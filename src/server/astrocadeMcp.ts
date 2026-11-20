@@ -1,0 +1,1493 @@
+import crypto from 'node:crypto';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  auth,
+  discoverOAuthServerInfo,
+  UnauthorizedError,
+  type OAuthClientProvider,
+  type OAuthDiscoveryState,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import type {
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
+  OAuthTokens,
+} from '@modelcontextprotocol/sdk/shared/auth.js';
+import {
+  assertQaToolAllowed,
+  assertReadOnlyTool,
+  ASTROCADE_MCP_ENDPOINT,
+  classifyDiscoveredTool,
+  evaluateAcceptanceCriteria,
+  isPrivateDraftEligible,
+  parseGamesInventoryResponse,
+  parsePaginatedGamesInventoryResponse,
+  parsePullGameResponse,
+  pickGameIdArgKey,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from '../lib/mcpSafety.ts';
+import type { OAuthCredentialSnapshot } from './durableStore.ts';
+import type {
+  CompatibilityProbeItem,
+  CompatibilityReport,
+  ConnectionStatus,
+  DiagnosticError,
+  DiscoveredMcpTool,
+  GameInventoryItem,
+  McpStatus,
+  OAuthStatus,
+  PulledGameDetails,
+  TestCheckResult,
+  TesterStateResponse,
+} from '../types/astrocade.ts';
+import { qaManager, type QaMcpBridge } from './qaManager.ts';
+
+export interface ServerSession {
+  id: string;
+  createdAt: number;
+  lastActiveAt: number;
+  connectionStatus: ConnectionStatus;
+  oauthStatus: OAuthStatus;
+  oauthExpired?: boolean;
+  mcpStatus: McpStatus;
+  // Server-side OAuth secrets & tokens — NEVER exposed to the browser
+  clientInformation?: OAuthClientInformationMixed;
+  restoredRedirectUri?: string;
+  tokens?: OAuthTokens;
+  codeVerifier?: string;
+  pendingState?: string;
+  pendingAuthUrl?: string;
+  discoveryState?: OAuthDiscoveryState;
+  // Active MCP transport/client
+  mcpClient?: Client;
+  mcpTransport?: StreamableHTTPClientTransport;
+  mcpSessionId?: string;
+  // Discovered read-only state
+  discoveredTools: DiscoveredMcpTool[];
+  games: GameInventoryItem[];
+  hasFetchedInventory: boolean;
+  selectedGame: PulledGameDetails | null;
+  syncTokensByGameId: Map<string, string>;
+  checks: Record<string, TestCheckResult>;
+  lastError: DiagnosticError | null;
+  lastCredentialSaveError?: string | null;
+}
+
+const sessions = new Map<string, ServerSession>();
+const stateToSessionId = new Map<string, string>();
+const cachedClientByRedirectUri = new Map<string, OAuthClientInformationMixed>();
+const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>();
+let latestCompatibilityReport: CompatibilityReport | null = null;
+
+type CredentialPersistenceHooks = {
+  onSave?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
+  onClear?: () => Promise<void>;
+};
+
+export interface CredentialFlushResult {
+  attemptedCount: number;
+  savedCount: number;
+  failedCount: number;
+  errors: string[];
+}
+
+let credentialHooks: CredentialPersistenceHooks = {};
+let startupRestorePromise: Promise<{ restored: boolean; session: ServerSession | null; error?: string }> | null =
+  null;
+
+interface TrackedCredentialSave {
+  promise: Promise<{ ok: boolean; error?: string }>;
+}
+const pendingCredentialSaves = new Set<TrackedCredentialSave>();
+
+export function setCredentialPersistenceHooks(hooks: CredentialPersistenceHooks): void {
+  credentialHooks = hooks;
+}
+
+export function resetOAuthSessionStateForTesting(): void {
+  sessions.clear();
+  stateToSessionId.clear();
+  cachedClientByRedirectUri.clear();
+  connectInFlightBySessionId.clear();
+  pendingCredentialSaves.clear();
+  credentialHooks = {};
+  startupRestorePromise = null;
+  latestCompatibilityReport = null;
+}
+
+async function persistSessionSnapshot(
+  session: ServerSession,
+  context: 'oauth_callback' | 'token_refresh'
+): Promise<{ ok: boolean; error?: string }> {
+  const snap = exportSessionCredentialSnapshot(session);
+  if (!snap || !credentialHooks.onSave) {
+    return { ok: true };
+  }
+
+  const entry: TrackedCredentialSave = {
+    promise: Promise.resolve({ ok: true }),
+  };
+  const runPromise = (async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await credentialHooks.onSave!(snap);
+      session.lastCredentialSaveError = null;
+      return { ok: true };
+    } catch (err) {
+      const safeError = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      session.lastCredentialSaveError = safeError;
+      session.lastError = {
+        stage: 'OAuth Credential Persistence',
+        message: `Failed to persist encrypted OAuth credentials (${context}): ${safeError}`,
+        nextRequirement:
+          'Verify Neon Postgres connectivity and AUTOMATION_TOKEN_KEY so updated OAuth tokens are saved across restarts.',
+        timestamp: new Date().toISOString(),
+      };
+      console.error(
+        `[OAuthCredentialPersistence] Failed saving credentials during ${context}:`,
+        safeError
+      );
+      return { ok: false, error: safeError };
+    } finally {
+      pendingCredentialSaves.delete(entry);
+    }
+  })();
+
+  entry.promise = runPromise;
+  pendingCredentialSaves.add(entry);
+  return runPromise;
+}
+
+export async function flushPendingCredentialSaves(options?: {
+  throwOnError?: boolean;
+}): Promise<CredentialFlushResult> {
+  if (pendingCredentialSaves.size === 0) {
+    return { attemptedCount: 0, savedCount: 0, failedCount: 0, errors: [] };
+  }
+  const tracked = Array.from(pendingCredentialSaves);
+  const settled = await Promise.all(tracked.map((item) => item.promise));
+  const errors = settled.filter((r) => !r.ok && r.error).map((r) => r.error!);
+  const savedCount = settled.filter((r) => r.ok).length;
+  const failedCount = settled.length - savedCount;
+  const result: CredentialFlushResult = {
+    attemptedCount: settled.length,
+    savedCount,
+    failedCount,
+    errors,
+  };
+  if (options?.throwOnError && failedCount > 0) {
+    throw new Error(
+      sanitizeDiagnosticText(`Failed to persist refreshed OAuth credentials: ${errors.join('; ')}`)
+    );
+  }
+  return result;
+}
+
+export function exportSessionCredentialSnapshot(
+  session: ServerSession
+): OAuthCredentialSnapshot | null {
+  if (!session.tokens?.access_token) return null;
+  return {
+    savedAt: new Date().toISOString(),
+    redirectUri: session.restoredRedirectUri || getRedirectUri(),
+    clientInformation: session.clientInformation,
+    tokens: session.tokens,
+    discoveryState: session.discoveryState,
+  };
+}
+
+export function createRestoredSessionFromSnapshot(
+  snapshot: OAuthCredentialSnapshot
+): ServerSession {
+  const session = getOrCreateSession();
+  session.restoredRedirectUri = snapshot.redirectUri;
+  session.clientInformation = snapshot.clientInformation;
+  session.tokens = snapshot.tokens;
+  session.discoveryState = snapshot.discoveryState;
+  if (snapshot.tokens?.access_token) {
+    session.oauthStatus = 'authenticated';
+    session.oauthExpired = false;
+    session.lastError = null;
+    session.lastCredentialSaveError = null;
+    setCheck(
+      session,
+      'oauth_auth',
+      'passed',
+      'Restored Astrocade OAuth session from encrypted Neon storage; tokens remain server-side only.'
+    );
+  }
+  if (snapshot.clientInformation) {
+    cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
+  }
+  return session;
+}
+
+export function findLatestAuthenticatedSession(): ServerSession | null {
+  let latest: ServerSession | null = null;
+  for (const s of sessions.values()) {
+    if (s.oauthStatus === 'authenticated' && s.tokens?.access_token) {
+      if (!latest || s.lastActiveAt > latest.lastActiveAt) {
+        latest = s;
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * Resolves a browser request's session without letting a missing or stale/unauthenticated
+ * browser cookie hide or overwrite an active restored/authenticated server session.
+ */
+export function resolveBrowserSession(requestedSessionId?: string): ServerSession {
+  if (requestedSessionId && sessions.has(requestedSessionId)) {
+    const existing = sessions.get(requestedSessionId)!;
+    const isIdleUnauthenticated =
+      existing.oauthStatus === 'unauthenticated' &&
+      !existing.pendingState &&
+      !existing.hasFetchedInventory;
+    if (isIdleUnauthenticated) {
+      const authenticated = findLatestAuthenticatedSession();
+      if (authenticated) {
+        authenticated.lastActiveAt = Date.now();
+        return authenticated;
+      }
+    }
+    existing.lastActiveAt = Date.now();
+    return existing;
+  }
+
+  const authenticated = findLatestAuthenticatedSession();
+  if (authenticated) {
+    authenticated.lastActiveAt = Date.now();
+    return authenticated;
+  }
+
+  return getOrCreateSession();
+}
+
+export async function restoreSessionOnStartup(
+  loadSnapshot: () => Promise<OAuthCredentialSnapshot | null>
+): Promise<{ restored: boolean; session: ServerSession | null; error?: string }> {
+  const existing = findLatestAuthenticatedSession();
+  if (existing) {
+    return { restored: true, session: existing };
+  }
+
+  if (startupRestorePromise) {
+    return startupRestorePromise;
+  }
+
+  startupRestorePromise = (async () => {
+    try {
+      const snapshot = await loadSnapshot();
+      if (!snapshot?.tokens?.access_token) {
+        return { restored: false, session: null };
+      }
+      const restoredSession = createRestoredSessionFromSnapshot(snapshot);
+      return { restored: true, session: restoredSession };
+    } catch (err) {
+      const safeErr = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      console.warn('[Startup] Encrypted OAuth session restoration skipped:', safeErr);
+      return { restored: false, session: null, error: safeErr };
+    } finally {
+      startupRestorePromise = null;
+    }
+  })();
+
+  return startupRestorePromise;
+}
+
+const SESSION_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [sid, session] of sessions.entries()) {
+    if (now - session.lastActiveAt > SESSION_TTL_MS) {
+      void closeMcpConnection(session);
+      sessions.delete(sid);
+    }
+  }
+}, 1000 * 60 * 15).unref();
+
+export function getAppBaseUrl(): string {
+  const configured = process.env.APP_URL?.trim();
+  if (configured && configured.length > 0 && configured !== 'MY_APP_URL') {
+    return configured.replace(/\/+$/, '');
+  }
+  return 'http://localhost:3000';
+}
+
+export function getRedirectUri(): string {
+  return `${getAppBaseUrl()}/auth/callback`;
+}
+
+function createInitialChecks(): Record<string, TestCheckResult> {
+  return {
+    compatibility: {
+      id: 'compatibility',
+      label: 'Phase 1: HTTP MCP & OAuth Metadata Discovery',
+      phase: 'phase1',
+      status: latestCompatibilityReport?.overallCompatible ? 'passed' : 'pending',
+      detail: latestCompatibilityReport?.overallCompatible
+        ? `Verified RFC 9728 / RFC 8414 discovery for ${ASTROCADE_MCP_ENDPOINT}`
+        : 'Pending compatibility probe against mcp.astrocade.com.',
+      updatedAt: latestCompatibilityReport?.checkedAt,
+    },
+    oauth_auth: {
+      id: 'oauth_auth',
+      label: 'Phase 2: Astrocade OAuth 2.0 + PKCE Authentication',
+      phase: 'phase2',
+      status: 'pending',
+      detail: 'Awaiting user sign-in and authorization via Astrocade OAuth.',
+    },
+    mcp_connect: {
+      id: 'mcp_connect',
+      label: 'Phase 3a: Streamable HTTP MCP Session & Tool Discovery',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Connects to mcp.astrocade.com/mcp and verifies read-only tools.',
+    },
+    list_my_games: {
+      id: 'list_my_games',
+      label: 'Phase 3b: Retrieve Real Game Inventory (list_my_games)',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Awaiting execution of read-only list_my_games tool.',
+    },
+    pull_game: {
+      id: 'pull_game',
+      label: 'Phase 3c: Retrieve Selected Game Details (pull_game)',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Select one game from inventory to retrieve its files.',
+    },
+  };
+}
+
+export function getOrCreateSession(sessionId?: string): ServerSession {
+  if (sessionId && sessions.has(sessionId)) {
+    const existing = sessions.get(sessionId)!;
+    existing.lastActiveAt = Date.now();
+    return existing;
+  }
+
+  const id = crypto.randomUUID();
+  const session: ServerSession = {
+    id,
+    createdAt: Date.now(),
+    lastActiveAt: Date.now(),
+    connectionStatus: 'disconnected',
+    oauthStatus: 'unauthenticated',
+    mcpStatus: 'disconnected',
+    discoveredTools: [],
+    games: [],
+    hasFetchedInventory: false,
+    selectedGame: null,
+    syncTokensByGameId: new Map<string, string>(),
+    checks: createInitialChecks(),
+    lastError: null,
+  };
+  sessions.set(id, session);
+  return session;
+}
+
+export function getSessionByOAuthState(state: string): ServerSession | undefined {
+  const sid = stateToSessionId.get(state);
+  if (!sid) return undefined;
+  return sessions.get(sid);
+}
+
+function setCheck(
+  session: ServerSession,
+  id: string,
+  status: TestCheckResult['status'],
+  detail: string
+): void {
+  const existing = session.checks[id];
+  if (!existing) return;
+  session.checks[id] = {
+    ...existing,
+    status,
+    detail: sanitizeDiagnosticText(detail),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function recordError(
+  session: ServerSession,
+  stage: string,
+  err: unknown,
+  nextRequirement: string
+): DiagnosticError {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const message = sanitizeDiagnosticText(rawMessage);
+  const diag: DiagnosticError = {
+    stage,
+    message,
+    nextRequirement,
+    timestamp: new Date().toISOString(),
+  };
+  session.lastError = diag;
+  session.connectionStatus = 'error';
+  return diag;
+}
+
+export function buildOAuthProvider(session: ServerSession): OAuthClientProvider {
+  const redirectUri = session.restoredRedirectUri || getRedirectUri();
+  const metadata: OAuthClientMetadata = {
+    client_name: 'Astrocade Connection Tester',
+    redirect_uris: [redirectUri],
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+    scope: 'creator',
+  };
+
+  return {
+    get redirectUrl() {
+      return redirectUri;
+    },
+    get clientMetadata() {
+      return metadata;
+    },
+    state() {
+      if (!session.pendingState) {
+        session.pendingState = crypto.randomBytes(24).toString('base64url');
+      }
+      stateToSessionId.set(session.pendingState, session.id);
+      return session.pendingState;
+    },
+    clientInformation() {
+      if (!session.clientInformation) {
+        const cached = cachedClientByRedirectUri.get(redirectUri);
+        if (cached) {
+          session.clientInformation = cached;
+        }
+      }
+      return session.clientInformation;
+    },
+    saveClientInformation(info) {
+      session.clientInformation = info;
+      cachedClientByRedirectUri.set(redirectUri, info);
+    },
+    tokens() {
+      return session.tokens;
+    },
+    async saveTokens(tokens) {
+      session.tokens = tokens;
+      if (tokens?.access_token) {
+        session.oauthStatus = 'authenticated';
+      }
+      const res = await persistSessionSnapshot(session, 'token_refresh');
+      if (!res.ok) {
+        throw new Error(`Failed to persist refreshed OAuth tokens: ${res.error ?? 'Unknown error'}`);
+      }
+    },
+    redirectToAuthorization(authorizationUrl) {
+      session.pendingAuthUrl = authorizationUrl.toString();
+    },
+    saveCodeVerifier(codeVerifier) {
+      session.codeVerifier = codeVerifier;
+    },
+    codeVerifier() {
+      if (!session.codeVerifier) {
+        throw new Error('Missing server-side PKCE code_verifier for this OAuth session.');
+      }
+      return session.codeVerifier;
+    },
+    discoveryState() {
+      return session.discoveryState;
+    },
+    saveDiscoveryState(state) {
+      session.discoveryState = state;
+    },
+    async invalidateCredentials(scope) {
+      if (scope === 'all' || scope === 'tokens') {
+        session.tokens = undefined;
+        session.oauthStatus = 'unauthenticated';
+        session.oauthExpired = true;
+        setCheck(
+          session,
+          'oauth_auth',
+          'failed',
+          'Astrocade OAuth session expired or was revoked. Click "Connect to Astrocade" to reconnect.'
+        );
+        if (credentialHooks.onClear) {
+          try {
+            await credentialHooks.onClear();
+          } catch (err) {
+            const safeErr = sanitizeDiagnosticText(
+              err instanceof Error ? err.message : String(err)
+            );
+            console.warn('[OAuthCredentialPersistence] Failed clearing stored credentials:', safeErr);
+          }
+        }
+      }
+      if (scope === 'all' || scope === 'client') {
+        session.clientInformation = undefined;
+        cachedClientByRedirectUri.delete(redirectUri);
+      }
+      if (scope === 'all' || scope === 'verifier') {
+        session.codeVerifier = undefined;
+      }
+      if (scope === 'all' || scope === 'discovery') {
+        session.discoveryState = undefined;
+      }
+    },
+  };
+}
+
+export async function runCompatibilityProbe(session?: ServerSession): Promise<CompatibilityReport> {
+  const checkedAt = new Date().toISOString();
+  const redirectUri = getRedirectUri();
+  const items: CompatibilityProbeItem[] = [];
+
+  let oauthIssuer: string | undefined;
+  let authorizationEndpoint: string | undefined;
+  let tokenEndpoint: string | undefined;
+  let registrationEndpoint: string | undefined;
+  let scopesSupported: string[] = [];
+  let pkceMethodsSupported: string[] = [];
+  let blockerReason: string | undefined;
+
+  // 1. Check MCP endpoint reachability & WWW-Authenticate challenge
+  try {
+    const probeRes = await fetch(ASTROCADE_MCP_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'Astrocade Connection Tester Probe', version: '1.0.0' },
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const wwwAuth = probeRes.headers.get('www-authenticate') ?? '';
+    const hasResourceMetadataChallenge =
+      probeRes.status === 401 && wwwAuth.toLowerCase().includes('resource_metadata');
+
+    items.push({
+      id: 'mcp_http_probe',
+      label: 'MCP Streamable HTTP Endpoint Reachability',
+      endpoint: ASTROCADE_MCP_ENDPOINT,
+      supported: probeRes.status === 401 || probeRes.ok,
+      detail: hasResourceMetadataChallenge
+        ? 'HTTP 401 challenge returned with RFC 9728 resource_metadata header.'
+        : `HTTP ${probeRes.status} responded from MCP endpoint.`,
+    });
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    blockerReason = `Unable to reach ${ASTROCADE_MCP_ENDPOINT}: ${msg}`;
+    items.push({
+      id: 'mcp_http_probe',
+      label: 'MCP Streamable HTTP Endpoint Reachability',
+      endpoint: ASTROCADE_MCP_ENDPOINT,
+      supported: false,
+      detail: blockerReason,
+    });
+  }
+
+  // 2. Discover OAuth Protected Resource + Authorization Server Metadata via official MCP SDK
+  try {
+    const info = await discoverOAuthServerInfo(ASTROCADE_MCP_ENDPOINT);
+    const meta = info.authorizationServerMetadata;
+    oauthIssuer = meta?.issuer ?? String(info.authorizationServerUrl);
+    authorizationEndpoint = meta?.authorization_endpoint;
+    tokenEndpoint = meta?.token_endpoint;
+    registrationEndpoint = meta?.registration_endpoint;
+    scopesSupported = info.resourceMetadata?.scopes_supported ?? meta?.scopes_supported ?? [];
+    pkceMethodsSupported = meta?.code_challenge_methods_supported ?? [];
+
+    const hasPkceS256 = pkceMethodsSupported.includes('S256');
+    const hasAuthCode = (meta?.grant_types_supported ?? ['authorization_code']).includes(
+      'authorization_code'
+    );
+
+    items.push({
+      id: 'oauth_resource_metadata',
+      label: 'RFC 9728 Protected Resource Metadata',
+      endpoint: 'https://mcp.astrocade.com/.well-known/oauth-protected-resource/mcp',
+      supported: Boolean(info.resourceMetadata?.authorization_servers?.length),
+      detail: `Authorization server: ${oauthIssuer}; scopes: ${scopesSupported.join(', ') || 'creator'}.`,
+    });
+
+    items.push({
+      id: 'oauth_server_metadata',
+      label: 'RFC 8414 OAuth Server & PKCE Support',
+      endpoint: `${oauthIssuer}/.well-known/oauth-authorization-server`,
+      supported: Boolean(authorizationEndpoint && tokenEndpoint && hasPkceS256 && hasAuthCode),
+      detail: `Auth code + PKCE (${pkceMethodsSupported.join(', ')}) supported; token endpoint: ${tokenEndpoint}.`,
+    });
+
+    items.push({
+      id: 'oauth_dcr',
+      label: 'RFC 7591 Dynamic Client Registration',
+      endpoint: registrationEndpoint,
+      supported: Boolean(registrationEndpoint),
+      detail: registrationEndpoint
+        ? `Public PKCE client registration available (${meta?.token_endpoint_auth_methods_supported?.join(', ') || 'none'}).`
+        : 'Dynamic client registration endpoint not advertised.',
+    });
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    blockerReason = blockerReason ?? `OAuth metadata discovery failed: ${msg}`;
+    items.push({
+      id: 'oauth_server_metadata',
+      label: 'OAuth 2.0 Metadata Discovery',
+      supported: false,
+      detail: msg,
+    });
+  }
+
+  // 3. Verify AI Studio server-side SDK & callback URI readiness
+  const redirectValid =
+    redirectUri.startsWith('https://') || redirectUri.startsWith('http://localhost:');
+  items.push({
+    id: 'server_sdk_callback',
+    label: 'Server-Side MCP SDK & OAuth Callback Route',
+    endpoint: redirectUri,
+    supported: redirectValid,
+    detail: redirectValid
+      ? `@modelcontextprotocol/sdk StreamableHTTPClientTransport ready; callback at ${redirectUri}.`
+      : `Invalid callback URI: ${redirectUri}`,
+  });
+
+  const overallCompatible = items.length >= 4 && items.every((item) => item.supported);
+
+  const report: CompatibilityReport = {
+    checkedAt,
+    overallCompatible,
+    mcpEndpoint: ASTROCADE_MCP_ENDPOINT,
+    redirectUri,
+    oauthIssuer,
+    authorizationEndpoint,
+    tokenEndpoint,
+    registrationEndpoint,
+    scopesSupported,
+    pkceMethodsSupported,
+    items,
+    blockerReason,
+  };
+
+  latestCompatibilityReport = report;
+  if (session) {
+    setCheck(
+      session,
+      'compatibility',
+      overallCompatible ? 'passed' : 'failed',
+      overallCompatible
+        ? `Compatible: Streamable HTTP + OAuth 2.0 PKCE (${pkceMethodsSupported.join('/')}) + DCR verified.`
+        : blockerReason || 'One or more compatibility probes failed.'
+    );
+  }
+
+  return report;
+}
+
+export async function startOAuthFlow(
+  session: ServerSession
+): Promise<{ authorizationUrl: string; state: string }> {
+  session.lastError = null;
+  session.oauthExpired = false;
+  session.oauthStatus = 'authorizing';
+  session.connectionStatus = 'connecting';
+  session.pendingState = crypto.randomBytes(24).toString('base64url');
+  session.pendingAuthUrl = undefined;
+
+  try {
+    const provider = buildOAuthProvider(session);
+    const result = await auth(provider, {
+      serverUrl: ASTROCADE_MCP_ENDPOINT,
+      scope: 'creator',
+    });
+
+    if (result === 'AUTHORIZED' && session.tokens) {
+      session.oauthStatus = 'authenticated';
+      setCheck(session, 'oauth_auth', 'passed', 'Server-side OAuth access token active.');
+      return { authorizationUrl: '', state: session.pendingState };
+    }
+
+    if (!session.pendingAuthUrl) {
+      throw new Error('OAuth SDK did not yield an Astrocade authorization URL.');
+    }
+
+    setCheck(
+      session,
+      'oauth_auth',
+      'pending',
+      'Waiting for user to sign in and approve access in the Astrocade OAuth popup.'
+    );
+
+    return {
+      authorizationUrl: session.pendingAuthUrl,
+      state: session.pendingState,
+    };
+  } catch (err) {
+    session.oauthStatus = 'error';
+    const diag = recordError(
+      session,
+      'OAuth Initiation',
+      err,
+      'Verify dynamic client registration and network reachability to www.astrocade.com and astrocade-api-prod.com.'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw err;
+  }
+}
+
+export async function completeOAuthCallback(params: {
+  session: ServerSession;
+  code?: string;
+  state?: string;
+  error?: string;
+  errorDescription?: string;
+}): Promise<void> {
+  const { session, code, state, error, errorDescription } = params;
+
+  if (session.pendingState) {
+    stateToSessionId.delete(session.pendingState);
+  }
+
+  if (error) {
+    session.oauthStatus = 'error';
+    const msg = errorDescription ? `${error}: ${errorDescription}` : error;
+    const diag = recordError(
+      session,
+      'OAuth Authorization Callback',
+      new Error(msg),
+      'Click "Connect to Astrocade" and approve creator access when prompted.'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw new Error(diag.message);
+  }
+
+  if (!code) {
+    session.oauthStatus = 'error';
+    const diag = recordError(
+      session,
+      'OAuth Authorization Callback',
+      new Error('Missing authorization code in Astrocade callback.'),
+      'Restart the OAuth sign-in flow using "Connect to Astrocade".'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw new Error(diag.message);
+  }
+
+  if (!state || state !== session.pendingState) {
+    session.oauthStatus = 'error';
+    const diag = recordError(
+      session,
+      'OAuth State Verification',
+      new Error('OAuth state parameter mismatch or expired authorization attempt.'),
+      'Click "Connect to Astrocade" again to start a fresh OAuth state and PKCE challenge.'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw new Error(diag.message);
+  }
+
+  try {
+    const provider = buildOAuthProvider(session);
+    const result = await auth(provider, {
+      serverUrl: ASTROCADE_MCP_ENDPOINT,
+      authorizationCode: code,
+      scope: 'creator',
+    });
+
+    if (result !== 'AUTHORIZED' || !session.tokens?.access_token) {
+      throw new Error('Token exchange did not return an access token.');
+    }
+
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.oauthStatus = 'authenticated';
+    session.oauthExpired = false;
+    session.lastError = null;
+    session.lastCredentialSaveError = null;
+
+    const flushRes = await flushPendingCredentialSaves({ throwOnError: true });
+    if (flushRes.attemptedCount === 0) {
+      const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
+      if (!saveRes.ok) {
+        throw new Error(
+          `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
+        );
+      }
+    }
+
+    setCheck(
+      session,
+      'oauth_auth',
+      'passed',
+      'Authenticated with Astrocade; access & refresh tokens encrypted and stored server-side only.'
+    );
+  } catch (err) {
+    session.oauthStatus = 'error';
+    const diag = recordError(
+      session,
+      'OAuth Token Exchange',
+      err,
+      'Ensure the authorization code has not expired and retry "Connect to Astrocade".'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw err;
+  }
+}
+
+async function closeMcpConnection(session: ServerSession): Promise<void> {
+  try {
+    if (session.mcpClient) {
+      await session.mcpClient.close();
+    } else if (session.mcpTransport) {
+      await session.mcpTransport.close();
+    }
+  } catch {
+    // Ignore close errors during cleanup
+  } finally {
+    session.mcpClient = undefined;
+    session.mcpTransport = undefined;
+    session.mcpSessionId = undefined;
+  }
+}
+
+export function isTransientNetworkError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const name = err instanceof Error ? err.name : '';
+
+  if (
+    ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE'].includes(code) ||
+    name === 'TimeoutError' ||
+    name === 'AbortError'
+  ) {
+    return true;
+  }
+
+  return /failed to persist refreshed oauth tokens|timeout|timed out|econnreset|econnrefused|etimedout|enotfound|eai_again|fetch failed|network|socket hang up|neon|postgres|connection terminated|http 50[0234]|http 429|\b50[0234]\b/i.test(
+    message
+  );
+}
+
+export function isConfirmedOAuthExpirationError(err: unknown): boolean {
+  if (isTransientNetworkError(err)) {
+    return false;
+  }
+
+  if (err instanceof UnauthorizedError) {
+    return true;
+  }
+
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const name = err instanceof Error ? err.name : '';
+  const errorCode = typeof errObj?.errorCode === 'string' ? errObj.errorCode : '';
+  const numericCode = typeof errObj?.code === 'number' ? errObj.code : undefined;
+  const numericStatus = typeof errObj?.status === 'number' ? errObj.status : undefined;
+
+  if (
+    ['UnauthorizedError', 'InvalidGrantError', 'InvalidClientError', 'UnauthorizedClientError'].includes(
+      name
+    ) ||
+    ['invalid_grant', 'invalid_token', 'invalid_client', 'unauthorized_client'].includes(errorCode) ||
+    numericCode === 401 ||
+    numericStatus === 401
+  ) {
+    return true;
+  }
+
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return /\b(401|unauthorized|invalid_grant|invalid_token|invalid_client|unauthorized_client)\b|server returned 401|token.*(expired|revoked)|refresh token.*(expired|invalid|revoked)/i.test(
+    message
+  );
+}
+
+async function handleConfirmedOAuthExpiration(
+  session: ServerSession,
+  rawError?: unknown
+): Promise<void> {
+  await closeMcpConnection(session);
+  session.tokens = undefined;
+  session.oauthStatus = 'unauthenticated';
+  session.oauthExpired = true;
+  session.mcpStatus = 'disconnected';
+  session.discoveredTools = [];
+  session.connectionStatus = 'error';
+
+  const detailSuffix = rawError
+    ? ` (${sanitizeDiagnosticText(rawError instanceof Error ? rawError.message : String(rawError))})`
+    : '';
+  const message = `Your Astrocade OAuth session has expired or been revoked${detailSuffix}.`;
+  const nextRequirement = 'Click "Connect to Astrocade" to sign in and reconnect.';
+
+  session.lastError = {
+    stage: 'OAuth Session Expired',
+    message,
+    nextRequirement,
+    timestamp: new Date().toISOString(),
+  };
+
+  setCheck(
+    session,
+    'oauth_auth',
+    'failed',
+    'Astrocade OAuth session expired or was revoked. Click "Connect to Astrocade" to reconnect.'
+  );
+
+  if (credentialHooks.onClear) {
+    try {
+      await credentialHooks.onClear();
+    } catch (err) {
+      const safeErr = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      console.warn('[OAuthCredentialPersistence] Failed clearing expired credentials:', safeErr);
+    }
+  }
+}
+
+export interface ConnectMcpOptions {
+  forceReconnect?: boolean;
+  connectTransport?: (session: ServerSession) => Promise<{
+    client: Client;
+    transport?: StreamableHTTPClientTransport;
+    mcpSessionId?: string;
+    tools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+  }>;
+}
+
+export async function connectAndDiscoverMcp(
+  session: ServerSession,
+  options?: ConnectMcpOptions
+): Promise<DiscoveredMcpTool[]> {
+  if (!session.tokens?.access_token) {
+    const err = new Error(
+      session.oauthExpired
+        ? 'Your Astrocade OAuth session has expired or been revoked. Reconnect Astrocade OAuth to continue.'
+        : 'Not authenticated with Astrocade. Complete OAuth sign-in first.'
+    );
+    recordError(
+      session,
+      session.oauthExpired ? 'OAuth Session Expired' : 'MCP Connection',
+      err,
+      'Click "Connect to Astrocade" to authenticate.'
+    );
+    setCheck(session, 'mcp_connect', 'failed', err.message);
+    throw err;
+  }
+
+  // Safe to repeat: reuse an already active connection instead of closing it
+  if (!options?.forceReconnect && session.mcpClient && session.mcpStatus === 'connected') {
+    session.connectionStatus = 'connected';
+    return session.discoveredTools;
+  }
+
+  // Per-session in-flight deduplication: concurrent callers await the same handshake
+  const existingInFlight = connectInFlightBySessionId.get(session.id);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const connectPromise = (async (): Promise<DiscoveredMcpTool[]> => {
+    session.mcpStatus = 'connecting';
+    session.connectionStatus = 'connecting';
+    session.lastError = null;
+
+    if (options?.forceReconnect || session.mcpClient || session.mcpTransport) {
+      await closeMcpConnection(session);
+    }
+
+    try {
+      let client: Client;
+      let transport: StreamableHTTPClientTransport | undefined;
+      let mcpSessionId: string | undefined;
+      let rawTools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+
+      if (options?.connectTransport) {
+        const custom = await options.connectTransport(session);
+        client = custom.client;
+        transport = custom.transport;
+        mcpSessionId = custom.mcpSessionId ?? transport?.sessionId;
+        rawTools = custom.tools;
+      } else {
+        const provider = buildOAuthProvider(session);
+        transport = new StreamableHTTPClientTransport(new URL(ASTROCADE_MCP_ENDPOINT), {
+          authProvider: provider,
+        });
+        client = new Client(
+          {
+            name: 'Astrocade Connection Tester',
+            version: '1.0.0',
+          },
+          {
+            capabilities: {},
+          }
+        );
+
+        await client.connect(transport);
+        const toolsResult = await client.listTools();
+        mcpSessionId = transport.sessionId;
+        rawTools = toolsResult.tools ?? [];
+      }
+
+      const discovered = rawTools.map((tool) => {
+        const schema = tool.inputSchema as { properties?: Record<string, unknown> } | undefined;
+        const props = schema?.properties ? Object.keys(schema.properties) : undefined;
+        return classifyDiscoveredTool(tool.name, tool.description, props);
+      });
+
+      session.mcpClient = client;
+      session.mcpTransport = transport;
+      session.mcpSessionId = mcpSessionId;
+      session.discoveredTools = discovered;
+      session.mcpStatus = 'connected';
+      session.connectionStatus = 'connected';
+      session.oauthExpired = false;
+
+      const hasList = discovered.some((t) => t.name === 'list_my_games');
+      const hasPull = discovered.some((t) => t.name === 'pull_game');
+      setCheck(
+        session,
+        'mcp_connect',
+        hasList && hasPull ? 'passed' : 'failed',
+        hasList && hasPull
+          ? `Connected to ${ASTROCADE_MCP_ENDPOINT}. Discovered ${discovered.length} tools; read-only guard active.`
+          : `Connected to MCP server, but expected tools (list_my_games, pull_game) were incomplete. Found: ${discovered.map((t) => t.name).join(', ') || 'none'}.`
+      );
+
+      return discovered;
+    } catch (err) {
+      if (isConfirmedOAuthExpirationError(err)) {
+        await handleConfirmedOAuthExpiration(session, err);
+        setCheck(
+          session,
+          'mcp_connect',
+          'failed',
+          'Astrocade OAuth session expired or was revoked. Reconnect required.'
+        );
+      } else {
+        session.mcpStatus = 'error';
+        const diag = recordError(
+          session,
+          'MCP Streamable HTTP Connection',
+          err,
+          'Verify network reachability to https://mcp.astrocade.com/mcp and retry connecting.'
+        );
+        setCheck(session, 'mcp_connect', 'failed', diag.message);
+      }
+      throw err;
+    }
+  })();
+
+  connectInFlightBySessionId.set(session.id, connectPromise);
+  try {
+    return await connectPromise;
+  } finally {
+    if (connectInFlightBySessionId.get(session.id) === connectPromise) {
+      connectInFlightBySessionId.delete(session.id);
+    }
+  }
+}
+
+async function ensureConnectedClient(session: ServerSession): Promise<Client> {
+  if (session.mcpClient && session.mcpStatus === 'connected') {
+    return session.mcpClient;
+  }
+  await connectAndDiscoverMcp(session);
+  if (!session.mcpClient) {
+    throw new Error('MCP client failed to initialize.');
+  }
+  return session.mcpClient;
+}
+
+export async function fetchMyGames(session: ServerSession): Promise<GameInventoryItem[]> {
+  assertReadOnlyTool('list_my_games');
+
+  try {
+    const client = await ensureConnectedClient(session);
+    const listToolMeta = session.discoveredTools.find((t) => t.name === 'list_my_games');
+    const supportedProps = listToolMeta?.inputProperties ?? [];
+
+    const allGames: GameInventoryItem[] = [];
+    const seenGameIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    const maxPages = 50;
+
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+      const args: Record<string, unknown> = {};
+      if (supportedProps.length === 0 || supportedProps.includes('page_size')) {
+        args.page_size = 100;
+      }
+      if (cursor) {
+        args.pagination_token = cursor;
+      }
+
+      const rawResult = await client.callTool({
+        name: 'list_my_games',
+        arguments: args,
+      });
+
+      const parsed = parsePaginatedGamesInventoryResponse(rawResult);
+      for (const item of parsed.games) {
+        if (!seenGameIds.has(item.id)) {
+          seenGameIds.add(item.id);
+          allGames.push(item);
+        }
+      }
+
+      if (!parsed.nextPaginationToken || seenCursors.has(parsed.nextPaginationToken)) {
+        break;
+      }
+      seenCursors.add(parsed.nextPaginationToken);
+      cursor = parsed.nextPaginationToken;
+    }
+
+    session.games = allGames;
+    session.hasFetchedInventory = true;
+    session.lastError = null;
+    session.connectionStatus = 'connected';
+    session.mcpStatus = 'connected';
+    qaManager.syncInventory(allGames);
+
+    setCheck(
+      session,
+      'list_my_games',
+      'passed',
+      `Retrieved ${allGames.length} real ${allGames.length === 1 ? 'game' : 'games'} from Astrocade via paginated list_my_games.`
+    );
+
+    return allGames;
+  } catch (err) {
+    if (isConfirmedOAuthExpirationError(err)) {
+      await handleConfirmedOAuthExpiration(session, err);
+      setCheck(
+        session,
+        'list_my_games',
+        'failed',
+        'Astrocade OAuth session expired or was revoked. Reconnect required.'
+      );
+    } else {
+      const diag = recordError(
+        session,
+        'Read Inventory (list_my_games)',
+        err,
+        'Ensure your Astrocade account has creator scope access and retry retrieving the inventory.'
+      );
+      setCheck(session, 'list_my_games', 'failed', diag.message);
+    }
+    throw err;
+  }
+}
+
+export async function pullSelectedGame(
+  session: ServerSession,
+  gameId: string
+): Promise<PulledGameDetails> {
+  assertReadOnlyTool('pull_game');
+
+  const trimmedId = gameId.trim();
+  if (!trimmedId) {
+    throw new Error('A valid game ID is required to call pull_game.');
+  }
+
+  const matchedGame = session.games.find((g) => g.id === trimmedId);
+
+  try {
+    const client = await ensureConnectedClient(session);
+    const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
+    const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
+
+    const rawResult = await client.callTool({
+      name: 'pull_game',
+      arguments: {
+        [idParamKey]: trimmedId,
+      },
+    });
+
+    const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
+    if (details.syncToken) {
+      session.syncTokensByGameId.set(details.id, details.syncToken);
+    }
+    session.selectedGame = details;
+    session.lastError = null;
+
+    setCheck(
+      session,
+      'pull_game',
+      'passed',
+      `Retrieved "${details.title}" (${details.id}) with ${details.fileNames.length} file(s) via pull_game.`
+    );
+
+    return details;
+  } catch (err) {
+    if (isConfirmedOAuthExpirationError(err)) {
+      await handleConfirmedOAuthExpiration(session, err);
+    }
+    const diag = isConfirmedOAuthExpirationError(err)
+      ? session.lastError!
+      : recordError(
+          session,
+          'Pull Selected Game (pull_game)',
+          err,
+          'Confirm the selected game ID exists in your inventory and retry pulling its details.'
+        );
+    session.selectedGame = {
+      id: trimmedId,
+      title: matchedGame?.title ?? trimmedId,
+      retrievalStatus: 'error',
+      fileNames: [],
+      filesPreview: [],
+      errorMessage: diag.message,
+    };
+    setCheck(session, 'pull_game', 'failed', diag.message);
+    throw err;
+  }
+}
+
+export async function pullGameForQa(
+  session: ServerSession,
+  gameId: string
+): Promise<PulledGameDetails> {
+  assertQaToolAllowed('pull_game');
+  const trimmedId = gameId.trim();
+  const matchedGame = session.games.find((g) => g.id === trimmedId);
+  const client = await ensureConnectedClient(session);
+  const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
+  const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
+
+  const rawResult = await client.callTool({
+    name: 'pull_game',
+    arguments: {
+      [idParamKey]: trimmedId,
+    },
+  });
+
+  const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
+  if (details.syncToken) {
+    session.syncTokensByGameId.set(details.id, details.syncToken);
+  }
+  if (!session.selectedGame || session.selectedGame.id === details.id) {
+    session.selectedGame = details;
+  }
+  return details;
+}
+
+export async function saveDraftForQa(
+  session: ServerSession,
+  params: {
+    game: GameInventoryItem;
+    filesMap: Record<string, string>;
+    summary: string;
+    syncToken?: string;
+  }
+): Promise<void> {
+  const { game, filesMap, summary } = params;
+  const strictCheck = verifyStrictPrivateUnpublishedDraft(game);
+  if (!strictCheck.eligible) {
+    throw new Error(`Safety violation: ${strictCheck.reason}`);
+  }
+  const eligible = isPrivateDraftEligible(game);
+
+  // Enforces private-draft-only + confirmed-bug safety gate and permanently blocks publish_game
+  assertQaToolAllowed('save_draft', {
+    isPrivateDraftEligible: eligible,
+    hasConfirmedBug: true,
+  });
+
+  const client = await ensureConnectedClient(session);
+  const saveToolMeta = session.discoveredTools.find((t) => t.name === 'save_draft');
+  if (!saveToolMeta) {
+    throw new Error('The Astrocade MCP server did not expose save_draft for this session.');
+  }
+
+  const props = saveToolMeta.inputProperties ?? [];
+  const idParamKey = pickGameIdArgKey(props);
+  const args: Record<string, unknown> = {
+    [idParamKey]: game.id,
+  };
+
+  const syncToken = params.syncToken ?? session.syncTokensByGameId.get(game.id);
+  if (props.includes('sync_token') && !syncToken) {
+    throw new Error(`Safety violation: fresh syncToken is required for save_draft on "${game.id}".`);
+  }
+  if (props.includes('sync_token') && syncToken) {
+    args.sync_token = syncToken;
+  }
+  if (props.includes('change_summary')) {
+    args.change_summary = summary;
+  }
+  if (props.includes('reason')) {
+    args.reason = summary;
+  }
+  if (props.includes('change_details')) {
+    args.change_details = summary;
+  }
+
+  if (props.includes('title')) {
+    args.title = game.title;
+  }
+  if (props.includes('files')) {
+    args.files = filesMap;
+  } else if (props.includes('sourceFiles')) {
+    args.sourceFiles = filesMap;
+  } else if (props.includes('source_files')) {
+    args.source_files = filesMap;
+  } else if (props.includes('html') && filesMap['index.html']) {
+    args.html = filesMap['index.html'];
+  } else if (props.includes('code')) {
+    args.code = filesMap['index.html'] ?? Object.values(filesMap)[0] ?? '';
+  } else {
+    args.files = filesMap;
+  }
+
+  if (props.includes('message')) {
+    args.message = summary;
+  } else if (props.includes('description') && game.rawMetadata?.description) {
+    args.description = game.rawMetadata.description;
+  }
+
+  const res = (await client.callTool({
+    name: 'save_draft',
+    arguments: args,
+  })) as { isError?: boolean; content?: Array<{ text?: string }> };
+
+  if (res?.isError) {
+    const errText = res.content?.map((c) => c.text).filter(Boolean).join('\n') || 'save_draft returned an error.';
+    throw new Error(errText);
+  }
+
+  const savedText = res?.content?.map((c) => c.text).filter(Boolean).join('\n');
+  if (savedText) {
+    try {
+      const parsed = JSON.parse(savedText) as { sync_token?: unknown; session?: { sync_token?: unknown } };
+      const nextSyncToken =
+        typeof parsed?.sync_token === 'string'
+          ? parsed.sync_token
+          : typeof parsed?.session?.sync_token === 'string'
+            ? parsed.session.sync_token
+            : undefined;
+      if (nextSyncToken) {
+        session.syncTokensByGameId.set(game.id, nextSyncToken);
+      }
+    } catch {
+      // Non-JSON save_draft acknowledgement
+    }
+  }
+}
+
+export function createQaBridge(session: ServerSession): QaMcpBridge {
+  return {
+    pullGameForQa: (gameId: string) => pullGameForQa(session, gameId),
+    saveDraftForQa: (params) => saveDraftForQa(session, params),
+  };
+}
+
+export async function disconnectSession(session: ServerSession): Promise<void> {
+  // Best-effort token revocation if Astrocade revocation endpoint & token exist
+  const tokenToRevoke = session.tokens?.refresh_token ?? session.tokens?.access_token;
+  const clientId = session.clientInformation?.client_id;
+  const authServerMeta = session.discoveryState?.authorizationServerMetadata as
+    | (Record<string, unknown> & { revocation_endpoint?: string })
+    | undefined;
+  const revocationEndpoint =
+    typeof authServerMeta?.revocation_endpoint === 'string'
+      ? authServerMeta.revocation_endpoint
+      : undefined;
+
+  if (tokenToRevoke && clientId && revocationEndpoint) {
+    try {
+      const body = new URLSearchParams({
+        token: tokenToRevoke,
+        client_id: clientId,
+      });
+      await fetch(revocationEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      // Best-effort revocation only
+    }
+  }
+
+  await closeMcpConnection(session);
+  connectInFlightBySessionId.delete(session.id);
+
+  if (session.pendingState) {
+    stateToSessionId.delete(session.pendingState);
+  }
+
+  session.tokens = undefined;
+  session.codeVerifier = undefined;
+  session.pendingState = undefined;
+  session.pendingAuthUrl = undefined;
+  session.connectionStatus = 'disconnected';
+  session.oauthStatus = 'unauthenticated';
+  session.oauthExpired = false;
+  session.mcpStatus = 'disconnected';
+  session.discoveredTools = [];
+  session.games = [];
+  session.hasFetchedInventory = false;
+  session.selectedGame = null;
+  session.syncTokensByGameId.clear();
+  session.lastError = null;
+  session.checks = createInitialChecks();
+
+  if (credentialHooks.onClear) {
+    await credentialHooks.onClear().catch(() => undefined);
+  }
+}
+
+export function serializeSessionState(session: ServerSession): TesterStateResponse {
+  const clientId = session.clientInformation?.client_id;
+  const clientIdPreview = clientId
+    ? `${clientId.slice(0, 6)}...${clientId.slice(-4)}`
+    : undefined;
+  const mcpSessionIdPreview = session.mcpSessionId
+    ? `${session.mcpSessionId.slice(0, 8)}...`
+    : undefined;
+
+  const acceptance = evaluateAcceptanceCriteria({
+    isAuthenticated: session.oauthStatus === 'authenticated' && Boolean(session.tokens?.access_token),
+    hasRealInventory: session.hasFetchedInventory,
+    hasRealPulledGame: session.selectedGame?.retrievalStatus === 'retrieved',
+    isSimulated: false,
+  });
+
+  const qaSnapshot = qaManager.getSnapshot(session.games);
+  const sanitizedSelectedGame = session.selectedGame
+    ? { ...session.selectedGame, filesMap: undefined, syncToken: undefined }
+    : null;
+
+  return {
+    connectionStatus: session.connectionStatus,
+    oauthStatus: session.oauthStatus,
+    oauthExpired: Boolean(session.oauthExpired),
+    mcpStatus: session.mcpStatus,
+    readOnlyEnforced: false,
+    publishingBlocked: true,
+    mcpEndpoint: ASTROCADE_MCP_ENDPOINT,
+    redirectUri: getRedirectUri(),
+    clientRegistered: Boolean(clientId),
+    clientIdPreview,
+    mcpSessionIdPreview,
+    discoveredTools: session.discoveredTools,
+    games: session.games,
+    inventoryLoaded: session.hasFetchedInventory,
+    selectedGame: sanitizedSelectedGame,
+    checks: Object.values(session.checks),
+    acceptance,
+    lastError: session.lastError,
+    browserRunner: qaSnapshot.browserRunner,
+    qaReports: qaSnapshot.qaReports,
+    batchState: qaSnapshot.batchState,
+    qaSummary: qaSnapshot.qaSummary,
+  };
+}

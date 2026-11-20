@@ -1,0 +1,1138 @@
+import crypto from 'node:crypto';
+import {
+  assertQaToolAllowed,
+  PERMANENT_PUBLISHING_BANNER,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from '../lib/mcpSafety.ts';
+import {
+  evaluateSchedulerTriggerRequest,
+  getLondonDateSlotKey,
+  getLondonScheduleInfo,
+} from '../lib/scheduler.ts';
+import type {
+  AutomationAuditEntry,
+  AutomationDashboardState,
+  AutomationQueueItem,
+  AutomationRunReport,
+  AutomationWorkerStatus,
+  GameBugReport,
+  GameInventoryItem,
+  GameQaReport,
+  PulledGameDetails,
+} from '../types/astrocade.ts';
+import {
+  connectAndDiscoverMcp,
+  createQaBridge,
+  createRestoredSessionFromSnapshot,
+  fetchMyGames,
+  findLatestAuthenticatedSession,
+  saveDraftForQa,
+  type ServerSession,
+} from './astrocadeMcp.ts';
+import { runRealGameplayTest } from './browserRunner.ts';
+import {
+  createDefaultDurableStore,
+  type DurableAutomationStore,
+  type PersistedAutomationState,
+} from './durableStore.ts';
+import { saveScreenshotBuffer } from './qaStore.ts';
+import {
+  generateTargetedPrivateDraftRepair,
+  type ProposedDraftRepair,
+} from './repairService.ts';
+
+export interface AutomationExecutionBridge {
+  ensureAuthenticatedAndListGames: () => Promise<GameInventoryItem[]>;
+  pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
+  saveDraftForQa: (params: {
+    game: GameInventoryItem;
+    filesMap: Record<string, string>;
+    summary: string;
+    syncToken: string;
+  }) => Promise<void>;
+}
+
+export interface AutomationDependencies {
+  store: DurableAutomationStore;
+  resolveBridge: () => Promise<AutomationExecutionBridge>;
+  runGameplayTest: (params: {
+    game: GameInventoryItem;
+    filesMap: Record<string, string>;
+    playableUrl?: string;
+    localBaseUrl: string;
+    labelPrefix?: string;
+  }) => Promise<GameQaReport>;
+  generateRepair: (input: {
+    game: GameInventoryItem;
+    filesMap: Record<string, string>;
+    bugs: GameBugReport[];
+    consoleErrors: string[];
+    pageErrors: string[];
+  }) => Promise<ProposedDraftRepair>;
+  getLocalBaseUrl: () => string;
+  getSchedulerSecret: () => string | undefined;
+  isExternalSchedulerConfigured: () => boolean;
+  maxTransientRetries?: number;
+  retryBaseDelayMs?: number;
+  lockTtlMs?: number;
+  maxRunMinutes?: number;
+}
+
+export class OAuthExpiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OAuthExpiredError';
+  }
+}
+
+export function isOAuthExpiredMessage(message: string): boolean {
+  return /401|unauthorized|invalid_token|invalid_grant|token expired|oauth.*expired|not authenticated|no authenticated astrocade oauth/i.test(
+    message
+  );
+}
+
+export function isTransientNetworkMessage(message: string): boolean {
+  return /timeout|timed out|econnreset|etimedout|enotfound|eai_again|fetch failed|network|socket hang up|http 50[0234]|http 429/i.test(
+    message
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function createDefaultAutomationDependencies(
+  store: DurableAutomationStore = createDefaultDurableStore()
+): AutomationDependencies {
+  const getLocalBaseUrl = () => {
+    const port = Number(process.env.PORT) || 3000;
+    return `http://127.0.0.1:${port}`;
+  };
+
+  const resolveSession = async (): Promise<ServerSession> => {
+    let session = findLatestAuthenticatedSession();
+    if (!session) {
+      const snapshot = await store.loadEncryptedOAuthCredentials();
+      if (snapshot?.tokens?.access_token) {
+        session = createRestoredSessionFromSnapshot(snapshot);
+      }
+    }
+    if (!session || !session.tokens?.access_token) {
+      throw new OAuthExpiredError(
+        'No authenticated Astrocade OAuth session found in memory or encrypted credential store. Reconnect Astrocade OAuth.'
+      );
+    }
+    return session;
+  };
+
+  return {
+    store,
+    resolveBridge: async () => {
+      const session = await resolveSession();
+      try {
+        await connectAndDiscoverMcp(session);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (isOAuthExpiredMessage(msg)) {
+          throw new OAuthExpiredError(msg);
+        }
+        throw err;
+      }
+      const qaBridge = createQaBridge(session);
+      return {
+        ensureAuthenticatedAndListGames: () => fetchMyGames(session),
+        pullGameForQa: (gameId) => qaBridge.pullGameForQa(gameId),
+        saveDraftForQa: (params) =>
+          saveDraftForQa(session, {
+            game: params.game,
+            filesMap: params.filesMap,
+            summary: params.summary,
+            syncToken: params.syncToken,
+          }),
+      };
+    },
+    runGameplayTest: ({ game, filesMap, playableUrl, localBaseUrl, labelPrefix }) =>
+      runRealGameplayTest({
+        game,
+        filesMap,
+        playableUrl,
+        localBaseUrl,
+        saveScreenshot: (label, buf) =>
+          saveScreenshotBuffer(
+            game.id,
+            labelPrefix ? `${labelPrefix} ${label}` : label,
+            buf
+          ),
+      }),
+    generateRepair: (input) => generateTargetedPrivateDraftRepair(input),
+    getLocalBaseUrl,
+    getSchedulerSecret: () => {
+      const raw = process.env.SCHEDULER_SECRET?.trim();
+      if (!raw || raw === 'CHANGE_ME_SCHEDULER_SECRET') return undefined;
+      return raw;
+    },
+    isExternalSchedulerConfigured: () =>
+      Boolean(
+        process.env.CLOUD_SCHEDULER_CONFIGURED === 'true' ||
+          process.env.EXTERNAL_SCHEDULER_CONFIGURED === 'true'
+      ),
+    maxTransientRetries: 3,
+    retryBaseDelayMs: 600,
+    lockTtlMs: 180_000,
+    maxRunMinutes: (() => {
+      const parsed = Number(process.env.WORKER_MAX_MINUTES_PER_RUN);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    })(),
+  };
+}
+
+export class AutomationWorker {
+  private readonly deps: AutomationDependencies;
+  private state!: PersistedAutomationState;
+  private initialized = false;
+  private lockHolderId: string | null = null;
+  private activeLoopPromise: Promise<void> | null = null;
+  private pauseRequested = false;
+  private stopRequested = false;
+
+  constructor(deps: AutomationDependencies) {
+    this.deps = deps;
+  }
+
+  private async ensureLoaded(forceReload = false): Promise<void> {
+    if (!this.initialized || forceReload) {
+      this.state = await this.deps.store.loadState();
+      this.initialized = true;
+    }
+  }
+
+  private createAuditEntry(entry: Omit<AutomationAuditEntry, 'id' | 'timestamp'>): AutomationAuditEntry {
+    return {
+      id: `audit-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+  }
+
+  private appendAudit(entry: Omit<AutomationAuditEntry, 'id' | 'timestamp'>): void {
+    this.state.auditHistory.push(this.createAuditEntry(entry));
+    if (this.state.auditHistory.length > 500) {
+      this.state.auditHistory = this.state.auditHistory.slice(-500);
+    }
+  }
+
+  private async persist(): Promise<void> {
+    await this.deps.store.saveState(this.state);
+  }
+
+  private async withTransientRetry<T>(operationLabel: string, fn: () => Promise<T>): Promise<T> {
+    const maxAttempts = Math.max(1, this.deps.maxTransientRetries ?? 3);
+    const baseDelay = this.deps.retryBaseDelayMs ?? 600;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
+          throw new OAuthExpiredError(msg);
+        }
+        if (!isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
+          throw err;
+        }
+        const delayMs = baseDelay * Math.pow(2, attempt - 1);
+        await sleep(delayMs);
+      }
+    }
+    throw lastError ?? new Error(`${operationLabel} failed after retries.`);
+  }
+
+  /**
+   * Called once on server boot or worker startup:
+   * resets any orphaned in-progress item from an interrupted instance back to 'queued'
+   * and sets interrupted status to 'paused' so Resume picks up cleanly without repeating completed items.
+   */
+  public async recoverOnStartup(): Promise<AutomationDashboardState> {
+    this.state = await this.deps.store.loadState();
+    this.initialized = true;
+
+    let recovered = false;
+    for (const item of this.state.queue) {
+      if (item.status === 'running') {
+        item.status = 'queued';
+        item.lastError = 'Interrupted during worker restart; re-queued cleanly for resume.';
+        recovered = true;
+      }
+    }
+
+    if (this.state.workerStatus === 'running') {
+      this.state.workerStatus = 'paused';
+      if (this.state.activeRun) {
+        this.state.activeRun.status = 'paused';
+        this.state.activeRun.updatedAt = new Date().toISOString();
+        this.state.activeRun.summary =
+          'Interrupted by server restart; paused with progress preserved. Ready to resume remaining queue.';
+      }
+      recovered = true;
+    }
+
+    if (recovered) {
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'startup-recovery',
+        action: 'worker_recovered',
+        status: 'paused',
+        detail:
+          'Recovered unfinished run state after restart; interrupted item restored to queued without repeating completed items.',
+      });
+      await this.persist();
+    }
+
+    return this.getDashboardState();
+  }
+
+  public async notifyOAuthReconnected(): Promise<void> {
+    await this.ensureLoaded();
+    if (this.state.oauthReconnectRequired) {
+      this.state.oauthReconnectRequired = false;
+      if (this.state.activeRun) {
+        this.state.activeRun.oauthReconnectRequired = false;
+        this.state.activeRun.updatedAt = new Date().toISOString();
+      }
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'oauth-reconnect',
+        action: 'oauth_reconnected',
+        status: 'ok',
+        detail: 'Astrocade OAuth session reconnected; automation worker may be resumed.',
+      });
+      await this.persist();
+    }
+  }
+
+  public async triggerScheduledRun(params: {
+    providedSecret: string | undefined;
+    now?: Date;
+    forceSlot?: boolean;
+    waitForCompletion?: boolean;
+  }): Promise<{
+    accepted: boolean;
+    httpStatus: 202 | 401 | 409 | 503;
+    reason: string;
+    slotKey: string;
+    state: AutomationDashboardState;
+  }> {
+    await this.ensureLoaded(true);
+    const lockHolder = await this.deps.store.getLockHolder();
+
+    const evalResult = evaluateSchedulerTriggerRequest({
+      providedSecret: params.providedSecret,
+      expectedSecret: this.deps.getSchedulerSecret(),
+      now: params.now,
+      lastScheduledSlotKey: this.state.lastScheduledSlotKey,
+      lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
+      workerStatus: this.state.workerStatus,
+      forceSlot: params.forceSlot,
+    });
+
+    if (!evalResult.accepted) {
+      return {
+        ...evalResult,
+        state: await this.getDashboardState(),
+      };
+    }
+
+    const holderId = `worker-${crypto.randomBytes(6).toString('hex')}`;
+    const ttlMs = this.deps.lockTtlMs ?? 180_000;
+    const lockAcquired = await this.deps.store.acquireLock(holderId, ttlMs);
+    if (!lockAcquired) {
+      return {
+        accepted: false,
+        httpStatus: 409,
+        reason: 'Concurrent execution prevented: unable to acquire exclusive worker lock.',
+        slotKey: evalResult.slotKey,
+        state: await this.getDashboardState(),
+      };
+    }
+
+    this.lockHolderId = holderId;
+    this.pauseRequested = false;
+    this.stopRequested = false;
+
+    const runId = `daily-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+    this.state.workerStatus = 'running';
+    this.state.controlSignal = 'none';
+    this.state.oauthReconnectRequired = false;
+    this.state.lastScheduledSlotKey = evalResult.slotKey;
+    this.state.queue = [];
+    this.state.activeRun = {
+      runId,
+      triggerSource: 'scheduler',
+      slotKey: evalResult.slotKey,
+      startedAt: nowIso,
+      updatedAt: nowIso,
+      status: 'running',
+      totalGamesInInventory: 0,
+      privateDraftsDiscovered: 0,
+      gamesTested: 0,
+      gamesPassed: 0,
+      confirmedFailures: 0,
+      repairsAttempted: 0,
+      repairsSaved: 0,
+      retestsSucceeded: 0,
+      needsReviewCount: 0,
+      readyToPublishCount: 0,
+      oauthReconnectRequired: false,
+      summary: `Started daily scheduled QA run for slot ${evalResult.slotKey}.`,
+    };
+    this.appendAudit({
+      runId,
+      action: 'scheduled_run_started',
+      status: 'running',
+      detail: `Triggered daily 14:00 Europe/London QA run (${evalResult.slotKey}).`,
+    });
+    await this.persist();
+    await this.deps.store.setControlSignal?.('none');
+
+    const loopPromise = this.executeRunLoop({ isResume: false, holderId }).finally(async () => {
+      await this.deps.store.releaseLock(holderId);
+      if (this.lockHolderId === holderId) {
+        this.lockHolderId = null;
+      }
+      this.activeLoopPromise = null;
+    });
+    this.activeLoopPromise = loopPromise;
+
+    if (params.waitForCompletion) {
+      await loopPromise;
+    }
+
+    return {
+      ...evalResult,
+      state: await this.getDashboardState(),
+    };
+  }
+
+  public async resumeWorker(options?: { waitForCompletion?: boolean }): Promise<{
+    resumed: boolean;
+    reason: string;
+    state: AutomationDashboardState;
+  }> {
+    await this.ensureLoaded(true);
+    const lockHolder = await this.deps.store.getLockHolder();
+    if (lockHolder || this.activeLoopPromise || this.state.workerStatus === 'running') {
+      return {
+        resumed: false,
+        reason: 'Worker is already running (concurrency = 1).',
+        state: await this.getDashboardState(),
+      };
+    }
+
+    const hasPendingQueue = this.state.queue.some((q) => q.status === 'queued' || q.status === 'running');
+    if (!this.state.activeRun || !hasPendingQueue) {
+      return {
+        resumed: false,
+        reason: 'No paused or unfinished automation queue to resume.',
+        state: await this.getDashboardState(),
+      };
+    }
+
+    const holderId = `worker-${crypto.randomBytes(6).toString('hex')}`;
+    const lockAcquired = await this.deps.store.acquireLock(holderId, this.deps.lockTtlMs ?? 180_000);
+    if (!lockAcquired) {
+      return {
+        resumed: false,
+        reason: 'Another worker holds the exclusive lock.',
+        state: await this.getDashboardState(),
+      };
+    }
+
+    this.lockHolderId = holderId;
+    this.pauseRequested = false;
+    this.stopRequested = false;
+    this.state.workerStatus = 'running';
+    this.state.controlSignal = 'none';
+    this.state.oauthReconnectRequired = false;
+    this.state.activeRun.status = 'running';
+    this.state.activeRun.oauthReconnectRequired = false;
+    this.state.activeRun.updatedAt = new Date().toISOString();
+    this.appendAudit({
+      runId: this.state.activeRun.runId,
+      action: 'worker_resumed',
+      status: 'running',
+      detail: 'Resumed unfinished queue without repeating previously completed games.',
+    });
+    await this.persist();
+    await this.deps.store.setControlSignal?.('none');
+
+    const loopPromise = this.executeRunLoop({ isResume: true, holderId }).finally(async () => {
+      await this.deps.store.releaseLock(holderId);
+      if (this.lockHolderId === holderId) {
+        this.lockHolderId = null;
+      }
+      this.activeLoopPromise = null;
+    });
+    this.activeLoopPromise = loopPromise;
+
+    if (options?.waitForCompletion) {
+      await loopPromise;
+    }
+
+    return {
+      resumed: true,
+      reason: 'Worker resumed remaining private-draft queue.',
+      state: await this.getDashboardState(),
+    };
+  }
+
+  public async pauseWorker(): Promise<AutomationDashboardState> {
+    await this.ensureLoaded(true);
+    this.pauseRequested = true;
+    this.state.controlSignal = 'pause';
+    await this.deps.store.setControlSignal?.('pause');
+    if (this.state.workerStatus === 'running') {
+      this.state.workerStatus = 'paused';
+      if (this.state.activeRun) {
+        this.state.activeRun.status = 'paused';
+        this.state.activeRun.updatedAt = new Date().toISOString();
+        this.state.activeRun.summary = 'Paused by operator; remaining queue preserved for resume.';
+      }
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'manual-pause',
+        action: 'worker_paused',
+        status: 'paused',
+        detail: 'Automation worker paused by user request (cross-process signal persisted).',
+      });
+      await this.persist();
+    }
+    return this.getDashboardState();
+  }
+
+  public async stopWorker(): Promise<AutomationDashboardState> {
+    await this.ensureLoaded(true);
+    this.stopRequested = true;
+    this.pauseRequested = false;
+    this.state.controlSignal = 'stop';
+    await this.deps.store.setControlSignal?.('stop');
+    this.state.workerStatus = 'stopped';
+    if (this.state.activeRun) {
+      this.state.activeRun.status = 'stopped';
+      this.state.activeRun.completedAt = new Date().toISOString();
+      this.state.activeRun.updatedAt = new Date().toISOString();
+      this.state.activeRun.summary = 'Stopped by operator before queue completion.';
+      this.state.lastRunReport = { ...this.state.activeRun };
+    }
+    this.appendAudit({
+      runId: this.state.activeRun?.runId ?? 'manual-stop',
+      action: 'worker_stopped',
+      status: 'stopped',
+      detail: 'Automation worker stopped by user request (cross-process signal persisted).',
+    });
+    await this.persist();
+    return this.getDashboardState();
+  }
+
+  private async executeRunLoop(params: { isResume: boolean; holderId: string }): Promise<void> {
+    const run = this.state.activeRun!;
+    const ttlMs = this.deps.lockTtlMs ?? 120_000;
+
+    let bridge: AutomationExecutionBridge;
+    let freshInventoryById = new Map<string, GameInventoryItem>();
+
+    try {
+      bridge = await this.deps.resolveBridge();
+      const fullInventory = await this.withTransientRetry('list_my_games', () =>
+        bridge.ensureAuthenticatedAndListGames()
+      );
+      freshInventoryById = new Map(fullInventory.map((g) => [g.id, g]));
+
+      if (!params.isResume || this.state.queue.length === 0) {
+        // Strict private unpublished drafts ONLY, preserving top-to-bottom inventory order
+        const strictPrivateDrafts: AutomationQueueItem[] = [];
+        for (let idx = 0; idx < fullInventory.length; idx++) {
+          const item = fullInventory[idx];
+          const check = verifyStrictPrivateUnpublishedDraft(item);
+          if (check.eligible) {
+            strictPrivateDrafts.push({
+              gameId: item.id,
+              title: item.title,
+              orderIndex: idx + 1,
+              publishedStatus: item.publishedStatus,
+              draftStatus: item.draftStatus,
+              visibility: 'private_draft',
+              status: 'queued',
+              attempts: 0,
+              repairAttempted: false,
+              repairSaved: false,
+              retestPassed: null,
+              syncTokenVerified: false,
+            });
+          }
+        }
+
+        this.state.queue = strictPrivateDrafts;
+        run.totalGamesInInventory = fullInventory.length;
+        run.privateDraftsDiscovered = strictPrivateDrafts.length;
+        run.updatedAt = new Date().toISOString();
+        this.appendAudit({
+          runId: run.runId,
+          action: 'inventory_paginated',
+          status: 'ok',
+          detail: `Discovered ${fullInventory.length} total game(s); queued ${strictPrivateDrafts.length} strict unpublished private draft(s) in top-to-bottom order.`,
+        });
+        await this.persist();
+      }
+    } catch (err) {
+      const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
+        this.state.workerStatus = 'paused';
+        this.state.oauthReconnectRequired = true;
+        run.status = 'paused';
+        run.oauthReconnectRequired = true;
+        run.errorMessage = msg;
+        run.summary = 'Paused: Astrocade OAuth session expired or missing. Please reconnect OAuth to resume.';
+        run.updatedAt = new Date().toISOString();
+        this.appendAudit({
+          runId: run.runId,
+          action: 'oauth_session_expired',
+          status: 'paused',
+          detail: msg,
+        });
+        await this.persist();
+        return;
+      }
+
+      this.state.workerStatus = 'failed';
+      run.status = 'failed';
+      run.errorMessage = msg;
+      run.completedAt = new Date().toISOString();
+      run.updatedAt = run.completedAt;
+      run.summary = `Failed initializing inventory / MCP connection: ${msg}`;
+      this.state.lastRunReport = { ...run };
+      this.appendAudit({
+        runId: run.runId,
+        action: 'run_failed',
+        status: 'failed',
+        detail: msg,
+      });
+      await this.persist();
+      return;
+    }
+
+    const markReadyToPublish = async (
+      queueItem: AutomationQueueItem,
+      invItem: GameInventoryItem,
+      finalQaStatus: 'PASS' | 'REPAIRED_RETEST_PASSED',
+      report: GameQaReport,
+      repaired: boolean,
+      repairSummary?: string
+    ) => {
+      const check = verifyStrictPrivateUnpublishedDraft(invItem);
+      if (!check.eligible || report.finalStatus !== 'PASS') {
+        await markNeedsReview(
+          queueItem,
+          'Refused READY_TO_PUBLISH promotion: private-draft verification or final QA PASS check failed.',
+          report
+        );
+        return;
+      }
+      queueItem.publishReadinessStatus = 'ready_to_publish';
+      queueItem.qaReportSummary = report;
+      run.readyToPublishCount = (run.readyToPublishCount ?? 0) + 1;
+      await this.deps.store.upsertReadyToPublishItem?.({
+        gameId: queueItem.gameId,
+        runId: run.runId,
+        orderIndex: queueItem.orderIndex,
+        title: queueItem.title,
+        slug: invItem.slug,
+        verifiedVisibility: 'private_draft',
+        finalQaStatus,
+        passedAllQaChecks: true,
+        repaired,
+        repairSummary,
+        verifiedAt: new Date().toISOString(),
+        publishState: 'ready_to_publish',
+        qaReportSummary: report,
+      });
+    };
+
+    const markNeedsReview = async (
+      queueItem: AutomationQueueItem,
+      reason: string,
+      report?: GameQaReport
+    ) => {
+      queueItem.publishReadinessStatus = 'needs_review';
+      if (report) {
+        queueItem.qaReportSummary = report;
+      }
+      await this.deps.store.holdFromReadyToPublish?.(queueItem.gameId, reason);
+    };
+
+    const loopStartedMs = Date.now();
+    const maxRunMs =
+      this.deps.maxRunMinutes && this.deps.maxRunMinutes > 0
+        ? this.deps.maxRunMinutes * 60_000
+        : 0;
+
+    // Sequential processing: strict concurrency = 1
+    for (const queueItem of this.state.queue) {
+      // Poll cross-process Pause / Stop signal from shared DB between games
+      const remoteSignal = (await this.deps.store.getControlSignal?.()) ?? 'none';
+      if (remoteSignal === 'stop') {
+        this.stopRequested = true;
+      } else if (remoteSignal === 'pause') {
+        this.pauseRequested = true;
+      }
+
+      if (
+        this.pauseRequested ||
+        this.stopRequested ||
+        (this.state.workerStatus as AutomationWorkerStatus) === 'stopped'
+      ) {
+        break;
+      }
+
+      // Skip already-finished items on resume without repeating them
+      if (queueItem.status !== 'queued' && queueItem.status !== 'running') {
+        continue;
+      }
+
+      // Soft time-budget checkpointing (protects monthly free GitHub Actions minute budget)
+      if (maxRunMs > 0 && Date.now() - loopStartedMs >= maxRunMs) {
+        this.pauseRequested = true;
+        this.appendAudit({
+          runId: run.runId,
+          action: 'time_budget_checkpoint',
+          status: 'paused',
+          detail: `Reached WORKER_MAX_MINUTES_PER_RUN (${this.deps.maxRunMinutes}m); checkpointed queue cleanly as paused for next cycle.`,
+        });
+        break;
+      }
+
+      await this.deps.store.renewLock(params.holderId, ttlMs);
+
+      queueItem.status = 'running';
+      queueItem.startedAt = new Date().toISOString();
+      queueItem.attempts += 1;
+      await this.persist();
+
+      // Re-verify latest inventory metadata before touching any game
+      const latestInventoryItem: GameInventoryItem = freshInventoryById.get(queueItem.gameId) ?? {
+        id: queueItem.gameId,
+        title: queueItem.title,
+        publishedStatus: queueItem.publishedStatus,
+        draftStatus: queueItem.draftStatus,
+        playCount: null,
+      };
+
+      const preCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem);
+      if (!preCheck.eligible) {
+        queueItem.status = 'skipped';
+        queueItem.publishReadinessStatus = 'skipped';
+        queueItem.lastError = preCheck.reason;
+        queueItem.completedAt = new Date().toISOString();
+        await this.deps.store.holdFromReadyToPublish?.(queueItem.gameId, preCheck.reason);
+        this.appendAudit({
+          runId: run.runId,
+          gameId: queueItem.gameId,
+          gameTitle: queueItem.title,
+          action: 'visibility_safety_skip',
+          status: 'skipped',
+          detail: preCheck.reason,
+        });
+        await this.persist();
+        continue;
+      }
+
+      try {
+        const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
+          bridge.pullGameForQa(queueItem.gameId)
+        );
+
+        const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
+        if (!pullCheck.eligible || !pulled.syncToken) {
+          queueItem.status = 'needs_review';
+          queueItem.syncTokenVerified = false;
+          queueItem.lastError = pullCheck.reason;
+          queueItem.completedAt = new Date().toISOString();
+          run.gamesTested += 1;
+          run.needsReviewCount += 1;
+          await markNeedsReview(queueItem, pullCheck.reason);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'pull_verification_failed',
+            status: 'needs_review',
+            detail: pullCheck.reason,
+          });
+          await this.persist();
+          continue;
+        }
+
+        queueItem.syncTokenVerified = true;
+        const filesMap = pulled.filesMap ?? {};
+        const report = await this.deps.runGameplayTest({
+          game: latestInventoryItem,
+          filesMap,
+          playableUrl: pulled.draftPlayUrl ?? pulled.playableUrl ?? latestInventoryItem.playableUrl,
+          localBaseUrl: this.deps.getLocalBaseUrl(),
+        });
+
+        run.gamesTested += 1;
+
+        if (report.finalStatus === 'PASS') {
+          queueItem.status = 'passed';
+          queueItem.completedAt = new Date().toISOString();
+          run.gamesPassed += 1;
+          await markReadyToPublish(queueItem, latestInventoryItem, 'PASS', report, false);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'qa_tested',
+            status: 'READY_TO_PUBLISH',
+            detail: 'Real browser QA passed with zero confirmed errors; marked READY_TO_PUBLISH.',
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          continue;
+        }
+
+        if (report.finalStatus === 'NEEDS_REVIEW' || report.bugsDiscovered.length === 0) {
+          queueItem.status = 'needs_review';
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          const reviewReason =
+            report.reviewReasons?.join(' ') ||
+            'Inconclusive automated verification; flagged NEEDS_REVIEW without modifying draft.';
+          await markNeedsReview(queueItem, reviewReason, report);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'qa_tested',
+            status: 'NEEDS_REVIEW',
+            detail: reviewReason,
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          continue;
+        }
+
+        // Confirmed reproducible bug in FAIL state
+        run.confirmedFailures += 1;
+
+        // Enforce strict 7-condition gate before any repair attempt + prevent duplicate saves per game
+        if (queueItem.repairAttempted || !pulled.syncToken || pulled.id !== queueItem.gameId) {
+          queueItem.status = 'fail';
+          queueItem.completedAt = new Date().toISOString();
+          await markNeedsReview(
+            queueItem,
+            'Repair skipped because repairAttempted was already set or syncToken/ID check failed.',
+            report
+          );
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_skipped',
+            status: 'FAIL',
+            detail: 'Repair skipped because repairAttempted was already set or syncToken/ID check failed.',
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          continue;
+        }
+
+        queueItem.repairAttempted = true;
+        run.repairsAttempted += 1;
+        await this.persist();
+
+        const proposal = await this.deps.generateRepair({
+          game: latestInventoryItem,
+          filesMap,
+          bugs: report.bugsDiscovered,
+          consoleErrors: report.consoleErrors,
+          pageErrors: report.pageErrors,
+        });
+
+        if (!proposal.canSafelyRepair) {
+          queueItem.status = 'needs_review';
+          queueItem.lastError = proposal.reasonIfSkipped || proposal.summary;
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          await markNeedsReview(queueItem, proposal.summary, report);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_aborted_unsafe',
+            status: 'NEEDS_REVIEW',
+            detail: proposal.summary,
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          continue;
+        }
+
+        // Backend safety enforcement (permanently blocks publish_game, allows private-draft save_draft)
+        assertQaToolAllowed('save_draft', {
+          isPrivateDraftEligible: true,
+          hasConfirmedBug: true,
+        });
+
+        const freshSyncToken = pulled.syncToken;
+        await this.withTransientRetry(`save_draft:${queueItem.gameId}`, () =>
+          bridge.saveDraftForQa({
+            game: latestInventoryItem,
+            filesMap: proposal.patchedFilesMap,
+            summary: proposal.summary,
+            syncToken: freshSyncToken,
+          })
+        );
+
+        queueItem.repairSaved = true;
+        run.repairsSaved += 1;
+        await this.persist();
+
+        // Re-pull saved draft and independently retest in real browser
+        const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
+          bridge.pullGameForQa(queueItem.gameId)
+        );
+        if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
+          queueItem.status = 'needs_review';
+          queueItem.retestPassed = false;
+          queueItem.lastError = 'Saved draft re-pull verification failed; marked NEEDS_REVIEW.';
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          await markNeedsReview(queueItem, queueItem.lastError, report);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_repull_mismatch',
+            status: 'NEEDS_REVIEW',
+            detail: queueItem.lastError,
+            syncTokenGameId: pulled.id,
+            repairSummary: proposal.summary,
+            retestPassed: false,
+          });
+          await this.persist();
+          continue;
+        }
+
+        const retestReport = await this.deps.runGameplayTest({
+          game: latestInventoryItem,
+          filesMap: repulled.filesMap,
+          playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl ?? latestInventoryItem.playableUrl,
+          localBaseUrl: this.deps.getLocalBaseUrl(),
+          labelPrefix: 'AutoRetest',
+        });
+
+        const retestPassed = retestReport.finalStatus === 'PASS';
+        queueItem.retestPassed = retestPassed;
+        queueItem.completedAt = new Date().toISOString();
+
+        if (retestPassed) {
+          queueItem.status = 'repaired_retest_passed';
+          run.retestsSucceeded += 1;
+          run.gamesPassed += 1;
+          await markReadyToPublish(
+            queueItem,
+            latestInventoryItem,
+            'REPAIRED_RETEST_PASSED',
+            retestReport,
+            true,
+            proposal.summary
+          );
+        } else {
+          queueItem.status = 'needs_review';
+          run.needsReviewCount += 1;
+          await markNeedsReview(
+            queueItem,
+            `Post-save retest ended with ${retestReport.finalStatus}; kept in NEEDS_REVIEW.`,
+            retestReport
+          );
+        }
+
+        this.appendAudit({
+          runId: run.runId,
+          gameId: queueItem.gameId,
+          gameTitle: queueItem.title,
+          action: 'repair_saved_and_retested',
+          status: retestPassed ? 'READY_TO_PUBLISH' : 'NEEDS_REVIEW',
+          detail: retestPassed
+            ? `Saved targeted repair via save_draft, passed independent retest, and marked READY_TO_PUBLISH.`
+            : `Saved targeted repair via save_draft, but retest did not PASS cleanly (${retestReport.finalStatus}); kept in NEEDS_REVIEW.`,
+          syncTokenGameId: pulled.id,
+          repairSummary: proposal.summary,
+          retestPassed,
+        });
+        await this.persist();
+      } catch (err) {
+        const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+        if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
+          // Restore item to queued so resuming re-runs it cleanly after OAuth reconnection
+          queueItem.status = 'queued';
+          queueItem.lastError = 'Paused due to expired OAuth session.';
+          this.state.workerStatus = 'paused';
+          this.state.oauthReconnectRequired = true;
+          run.status = 'paused';
+          run.oauthReconnectRequired = true;
+          run.errorMessage = msg;
+          run.summary = 'Paused during queue processing: OAuth token expired; awaiting reconnection.';
+          run.updatedAt = new Date().toISOString();
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'oauth_session_expired',
+            status: 'paused',
+            detail: msg,
+          });
+          await this.persist();
+          return;
+        }
+
+        queueItem.status = 'failed_error';
+        queueItem.lastError = msg;
+        queueItem.completedAt = new Date().toISOString();
+        await markNeedsReview(queueItem, msg);
+        this.appendAudit({
+          runId: run.runId,
+          gameId: queueItem.gameId,
+          gameTitle: queueItem.title,
+          action: 'item_processing_error',
+          status: 'NEEDS_REVIEW',
+          detail: msg,
+        });
+        await this.persist();
+      }
+    }
+
+    if (this.stopRequested || (this.state.workerStatus as AutomationWorkerStatus) === 'stopped') {
+      this.state.workerStatus = 'stopped';
+      this.state.controlSignal = 'none';
+      run.status = 'stopped';
+      run.completedAt = new Date().toISOString();
+      run.updatedAt = run.completedAt;
+      run.summary = `Stopped manually after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`;
+      this.state.lastRunReport = { ...run };
+      await this.persist();
+      await this.deps.store.setControlSignal?.('none');
+      return;
+    }
+
+    if (this.pauseRequested || (this.state.workerStatus as AutomationWorkerStatus) === 'paused') {
+      this.state.workerStatus = 'paused';
+      this.state.controlSignal = 'none';
+      run.status = 'paused';
+      run.updatedAt = new Date().toISOString();
+      run.summary = `Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`;
+      await this.persist();
+      await this.deps.store.setControlSignal?.('none');
+      return;
+    }
+
+    // All queue items processed
+    this.state.workerStatus = 'idle';
+    this.state.controlSignal = 'none';
+    run.status = 'completed';
+    run.completedAt = new Date().toISOString();
+    run.updatedAt = run.completedAt;
+    run.summary = `Completed daily run (${run.slotKey}): tested ${run.gamesTested}/${run.privateDraftsDiscovered} private drafts (${run.gamesPassed} passed, ${run.repairsSaved} repaired/saved, ${run.retestsSucceeded} retest passed, ${run.readyToPublishCount ?? run.gamesPassed} READY_TO_PUBLISH, ${run.needsReviewCount} NEEDS_REVIEW).`;
+    this.state.lastRunReport = { ...run };
+    this.state.activeRun = null;
+    this.appendAudit({
+      runId: run.runId,
+      action: 'run_completed',
+      status: 'completed',
+      detail: run.summary,
+    });
+    await this.persist();
+  }
+
+  public async getDashboardState(now: Date = new Date()): Promise<AutomationDashboardState> {
+    await this.ensureLoaded(true);
+    const lockHolderId = (await this.deps.store.getLockHolder()) ?? this.lockHolderId;
+    const schedule = getLondonScheduleInfo({
+      now,
+      lastScheduledSlotKey: this.state.lastScheduledSlotKey,
+      schedulerSecretConfigured: Boolean(this.deps.getSchedulerSecret()),
+      externalSchedulerConfigured: this.deps.isExternalSchedulerConfigured(),
+    });
+
+    const currentItem =
+      this.state.queue.find((q) => q.status === 'running') ??
+      null;
+    const remaining = this.state.queue.filter(
+      (q) => q.status === 'queued' || q.status === 'running'
+    );
+    const readyToPublishQueue =
+      (await this.deps.store.listReadyToPublishQueue?.()) ??
+      this.state.readyToPublishQueue?.filter((r) => r.publishState === 'ready_to_publish') ??
+      [];
+    const needsReviewItems = this.state.queue
+      .filter((q) => q.status === 'needs_review' || q.status === 'fail' || q.status === 'failed_error')
+      .map((q) => ({
+        gameId: q.gameId,
+        title: q.title,
+        orderIndex: q.orderIndex,
+        reason: q.lastError,
+        completedAt: q.completedAt,
+      }));
+
+    const active = this.state.activeRun;
+    const last = this.state.lastRunReport;
+    const statsSource = active ?? last;
+
+    return {
+      schedule,
+      workerStatus: this.state.workerStatus,
+      oauthReconnectRequired: this.state.oauthReconnectRequired,
+      currentGame: currentItem
+        ? {
+            id: currentItem.gameId,
+            title: currentItem.title,
+            orderIndex: currentItem.orderIndex,
+          }
+        : null,
+      storageStatus: this.deps.store.getStorageStatus(),
+      totalPrivateDraftsDiscovered: statsSource?.privateDraftsDiscovered ?? this.state.queue.length,
+      gamesTested: statsSource?.gamesTested ?? 0,
+      gamesPassed: statsSource?.gamesPassed ?? 0,
+      confirmedFailures: statsSource?.confirmedFailures ?? 0,
+      repairsAttempted: statsSource?.repairsAttempted ?? 0,
+      repairsSaved: statsSource?.repairsSaved ?? 0,
+      successfulRetests: statsSource?.retestsSucceeded ?? 0,
+      needsReviewCount: statsSource?.needsReviewCount ?? needsReviewItems.length,
+      readyToPublishCount: readyToPublishQueue.length,
+      readyToPublishQueue,
+      needsReviewItems,
+      remainingQueueCount: remaining.length,
+      remainingQueue: remaining.slice(0, 20).map((q) => ({
+        gameId: q.gameId,
+        title: q.title,
+        orderIndex: q.orderIndex,
+        status: q.status,
+      })),
+      activeRun: active,
+      lastRunReport: last,
+      auditHistory: this.state.auditHistory.slice(-50).reverse(),
+      lockHolderId,
+      publishingBlocked: true,
+      separatePublishingActive: false,
+      permanentNotice: PERMANENT_PUBLISHING_BANNER,
+    };
+  }
+}
+
+export const defaultDurableStore = createDefaultDurableStore();
+export const automationWorker = new AutomationWorker(
+  createDefaultAutomationDependencies(defaultDurableStore)
+);
+export { getLondonDateSlotKey };

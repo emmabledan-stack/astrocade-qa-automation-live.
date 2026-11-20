@@ -1,0 +1,345 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {
+  checkBrowserRunnerHealth,
+  closeBrowserRunner,
+  resolveSandboxAsset,
+  runRealGameplayTest,
+} from './browserRunner';
+import type { GameInventoryItem, GameScreenshotRef } from '../types/astrocade';
+
+const SEASIDE_FIXTURE_HTML = `<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Seaside Sandcastle Architect</title></head>
+  <body style="margin:0;background:#1e293b;color:#fff;font-family:sans-serif;text-align:center;">
+    <div id="hud">Score: <span id="score">0</span> | <span id="status">Title</span></div>
+    <button id="start-btn" type="button">Play</button>
+    <button id="pause-btn" type="button" style="display:none">Pause</button>
+    <button id="resume-btn" type="button" style="display:none">Resume</button>
+    <button id="restart-btn" type="button" style="display:none">Restart</button>
+    <canvas id="stage" width="400" height="300" style="display:block;margin:10px auto;background:#0ea5e9"></canvas>
+    <script>
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      const statusEl = document.getElementById('status');
+      const startBtn = document.getElementById('start-btn');
+      const pauseBtn = document.getElementById('pause-btn');
+      const resumeBtn = document.getElementById('resume-btn');
+      const restartBtn = document.getElementById('restart-btn');
+
+      let running = false;
+      let paused = false;
+      let score = 0;
+      let blockX = 40;
+      let dir = 4;
+      let blocks = [];
+
+      function render() {
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(0, 260, canvas.width, 40);
+        for (const b of blocks) {
+          ctx.fillStyle = '#eab308';
+          ctx.fillRect(b.x, b.y, 70, 20);
+        }
+        if (running && !paused) {
+          blockX += dir;
+          if (blockX < 10 || blockX > 320) dir *= -1;
+        }
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(blockX, 50, 70, 20);
+        requestAnimationFrame(render);
+      }
+
+      function dropBlock() {
+        if (!running || paused) return;
+        score += 10;
+        blocks.push({ x: blockX, y: 240 - blocks.length * 20 });
+        scoreEl.textContent = String(score);
+      }
+
+      startBtn.addEventListener('click', () => {
+        running = true;
+        paused = false;
+        statusEl.textContent = 'Playing';
+        startBtn.style.display = 'none';
+        pauseBtn.style.display = 'inline-block';
+        restartBtn.style.display = 'inline-block';
+      });
+      pauseBtn.addEventListener('click', () => {
+        paused = true;
+        statusEl.textContent = 'Paused';
+        pauseBtn.style.display = 'none';
+        resumeBtn.style.display = 'inline-block';
+      });
+      resumeBtn.addEventListener('click', () => {
+        paused = false;
+        statusEl.textContent = 'Playing';
+        resumeBtn.style.display = 'none';
+        pauseBtn.style.display = 'inline-block';
+      });
+      restartBtn.addEventListener('click', () => {
+        score = 0;
+        blocks = [];
+        paused = false;
+        running = true;
+        scoreEl.textContent = '0';
+        statusEl.textContent = 'Playing';
+      });
+      canvas.addEventListener('pointerdown', dropBlock);
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowDown') {
+          dropBlock();
+        }
+      });
+      render();
+    </script>
+  </body>
+</html>`;
+
+const BROKEN_DRAFT_HTML = `<!doctype html>
+<html>
+  <body>
+    <canvas id="stage" width="300" height="200"></canvas>
+    <script>
+      // Intentional runtime crash to verify real bug detection
+      const missing = document.getElementById('non-existent-node');
+      missing.addEventListener('click', () => {});
+    </script>
+  </body>
+</html>`;
+
+const PRIVATE_DRAFT_NO_PAUSE_HTML = `<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Private Sandcastle Draft</title></head>
+  <body style="margin:0;background:#0f172a;color:#fff;font-family:sans-serif;text-align:center;">
+    <div id="hud">Score: <span id="score">0</span></div>
+    <canvas id="stage" width="400" height="300" style="display:block;margin:10px auto;background:#0284c7"></canvas>
+    <script>
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      let score = 0;
+      let blockX = 40;
+      let dir = 5;
+      let blocks = [];
+
+      function frame() {
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        blockX += dir;
+        if (blockX < 10 || blockX > 310) dir *= -1;
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(blockX, 40, 70, 20);
+        for (const b of blocks) {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(b.x, b.y, 70, 20);
+        }
+        requestAnimationFrame(frame);
+      }
+
+      function drop() {
+        score += 10;
+        blocks.push({ x: blockX, y: 260 - blocks.length * 18 });
+        scoreEl.textContent = String(score);
+      }
+
+      canvas.addEventListener('pointerdown', drop);
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') drop();
+      });
+      frame();
+    </script>
+  </body>
+</html>`;
+
+const INCONCLUSIVE_ZERO_ERROR_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#1e1b4b;color:#e0e7ff;font-family:sans-serif;text-align:center;">
+    <canvas id="board" width="360" height="240" style="display:block;margin:16px auto;background:#312e81"></canvas>
+    <script>
+      const ctx = document.getElementById('board').getContext('2d');
+      ctx.fillStyle = '#312e81';
+      ctx.fillRect(0, 0, 360, 240);
+      ctx.fillStyle = '#818cf8';
+      ctx.fillRect(80, 70, 200, 100);
+      // Expects a very specific custom hotkey not generic click/Space
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyZ') {
+          ctx.fillStyle = '#34d399';
+          ctx.fillRect(100, 90, 50, 50);
+        }
+      });
+    </script>
+  </body>
+</html>`;
+
+const MISSING_ASSET_HTML = `<!doctype html>
+<html>
+  <body>
+    <canvas id="stage" width="300" height="200"></canvas>
+    <script src="./missing-engine.js"></script>
+  </body>
+</html>`;
+
+test('Playwright browser runner distinguishes PASS (including private drafts without pause/restart), FAIL (real crash/asset error), and NEEDS_REVIEW (zero-error inconclusive)', async () => {
+  const health = await checkBrowserRunnerHealth();
+  assert.equal(health.connected, true);
+  assert.ok(health.browserVersion);
+
+  const server = http.createServer((req, res) => {
+    const match = (req.url || '').match(/^\/qa-sandbox\/([^/]+)\/(.*)$/);
+    if (!match) {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    const asset = resolveSandboxAsset(match[1], match[2]);
+    if (!asset) {
+      res.writeHead(404);
+      res.end('Asset missing');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': asset.contentType });
+    res.end(asset.content);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const localBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    let shotSeq = 0;
+    const capturedBuffers: Buffer[] = [];
+    const saveShot = (label: string, buf: Buffer): GameScreenshotRef => {
+      shotSeq++;
+      capturedBuffers.push(buf);
+      return {
+        id: `shot-${shotSeq}`,
+        label,
+        url: `/api/qa/screenshots/shot-${shotSeq}.png`,
+        capturedAt: new Date().toISOString(),
+      };
+    };
+
+    // 1. Working game with Pause & Restart controls
+    const seasideGame: GameInventoryItem = {
+      id: 'seaside-test-id',
+      title: 'Seaside Sandcastle Architect',
+      publishedStatus: 'Published',
+      draftStatus: 'No Draft',
+      playCount: 100,
+      isPrivateDraft: false,
+    };
+
+    const passReport = await runRealGameplayTest({
+      game: seasideGame,
+      filesMap: { 'index.html': SEASIDE_FIXTURE_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+
+    assert.equal(passReport.loadingResult, 'loaded');
+    assert.equal(passReport.realGameplayExecuted, true);
+    assert.equal(passReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(passReport.finalStatus, 'PASS');
+    assert.ok(passReport.screenshots.length >= 3);
+    assert.ok(capturedBuffers.every((b) => b.length > 500));
+    assert.ok(passReport.controlsTested.includes('touch'));
+    assert.ok(passReport.controlsTested.includes('pointer'));
+    assert.ok(passReport.controlsTested.includes('keyboard'));
+    assert.ok(passReport.featuresTested.some((s) => s.id === 'scoring' && s.passed));
+    assert.ok(passReport.featuresTested.some((s) => s.id === 'pause_resume' && s.passed));
+    assert.ok(passReport.featuresTested.some((s) => s.id === 'restart' && s.passed));
+
+    // 2. Working Private Draft WITHOUT Pause or Restart controls -> must still PASS (Pause/Restart N/A)
+    const privateDraftPass = await runRealGameplayTest({
+      game: {
+        id: 'private-draft-pass',
+        title: 'Seaside Sandcastle Architect Private Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': PRIVATE_DRAFT_NO_PAUSE_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(privateDraftPass.finalStatus, 'PASS');
+    assert.equal(privateDraftPass.bugsDiscovered.length, 0);
+    assert.equal(
+      privateDraftPass.featuresTested.find((s) => s.id === 'pause_resume')?.status,
+      'not_applicable'
+    );
+    assert.equal(
+      privateDraftPass.featuresTested.find((s) => s.id === 'restart')?.status,
+      'not_applicable'
+    );
+    assert.ok(privateDraftPass.featuresTested.some((s) => s.id === 'scoring' && s.passed));
+
+    // 3. Inconclusive / Zero-Error Game -> must be NEEDS_REVIEW (never FAIL)
+    const reviewReport = await runRealGameplayTest({
+      game: {
+        id: 'inconclusive-id',
+        title: 'Quiet Canvas Game',
+        publishedStatus: 'Published',
+        draftStatus: 'No Draft',
+        playCount: 5,
+        isPrivateDraft: false,
+      },
+      filesMap: { 'index.html': INCONCLUSIVE_ZERO_ERROR_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(reviewReport.finalStatus, 'NEEDS_REVIEW');
+    assert.equal(reviewReport.bugsDiscovered.length, 0);
+    assert.ok((reviewReport.reviewReasons ?? []).length > 0);
+
+    // 4. Genuine Runtime Error Private Draft -> FAIL with runtime_error
+    const brokenDraft: GameInventoryItem = {
+      id: 'broken-draft-id',
+      title: 'Broken Private Draft',
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    };
+
+    const failReport = await runRealGameplayTest({
+      game: brokenDraft,
+      filesMap: { 'index.html': BROKEN_DRAFT_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+
+    assert.equal(failReport.finalStatus, 'FAIL');
+    assert.ok(failReport.pageErrors.length >= 1);
+    assert.ok(failReport.bugsDiscovered.some((b) => b.category === 'runtime_error'));
+
+    // 5. Missing critical JS asset -> FAIL with asset_failure
+    const missingAssetReport = await runRealGameplayTest({
+      game: {
+        id: 'missing-asset-id',
+        title: 'Missing Script Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': MISSING_ASSET_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(missingAssetReport.finalStatus, 'FAIL');
+    assert.ok(missingAssetReport.networkErrors.some((e) => e.includes('404')));
+    assert.ok(missingAssetReport.bugsDiscovered.some((b) => b.category === 'asset_failure'));
+  } finally {
+    server.close();
+    await closeBrowserRunner();
+  }
+});

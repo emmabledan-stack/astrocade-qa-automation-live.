@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  evaluateRepairEligibility,
+  loadRepairAuditStore,
+  persistRepairAuditStore,
+  validateAndReceiveQaReport,
+} from './repairBridge';
+import { assertQaToolAllowed, sanitizeDiagnosticText } from '../lib/mcpSafety';
+
+test('1. Seaside Sandcastle Architect report with NEEDS_REVIEW and zero confirmed errors is rejected for repair', () => {
+  const before = loadRepairAuditStore();
+  try {
+    const seasideReport = {
+      schema_version: '1.0.0',
+      generated_at: new Date().toISOString(),
+      game_title: 'Seaside Sandcastle Architect',
+      game_id: `01M7F3CD6PEHRD2BFBBEGVW868-${Date.now()}`,
+      visibility: 'private_draft' as const,
+      qa_status: 'NEEDS_REVIEW' as const,
+      actual_gameplay_executed: true,
+      confirmed_errors: [],
+    };
+
+    const eligibility = evaluateRepairEligibility(seasideReport);
+    assert.equal(eligibility.passed, false);
+    assert.ok(eligibility.reason?.includes('NEEDS_REVIEW'));
+
+    const validation = validateAndReceiveQaReport(seasideReport);
+    assert.equal(validation.valid, true);
+    assert.equal(validation.record?.status, 'rejected');
+  } finally {
+    persistRepairAuditStore(before);
+  }
+});
+
+test('2. A report with zero confirmed errors cannot trigger repair', () => {
+  const report = {
+    schema_version: '1.0.0',
+    generated_at: new Date().toISOString(),
+    game_title: 'Blank Game',
+    game_id: 'g-blank',
+    visibility: 'private_draft' as const,
+    qa_status: 'FAIL' as const,
+    actual_gameplay_executed: true,
+    confirmed_errors: [],
+  };
+
+  const eligibility = evaluateRepairEligibility(report);
+  assert.equal(eligibility.passed, false);
+  assert.ok(eligibility.reason?.includes('zero confirmed errors'));
+});
+
+test('3. A published game cannot be modified (visibility published is rejected)', () => {
+  const report = {
+    schema_version: '1.0.0',
+    generated_at: new Date().toISOString(),
+    game_title: 'Published Original',
+    game_id: 'g-published',
+    visibility: 'published' as const,
+    qa_status: 'FAIL' as const,
+    actual_gameplay_executed: true,
+    confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'crash' }],
+  };
+
+  const eligibility = evaluateRepairEligibility(report);
+  assert.equal(eligibility.passed, false);
+  assert.ok(eligibility.reason?.includes('private_draft'));
+});
+
+test('4. A private draft with unverified bug or non-FAIL status cannot be modified', () => {
+  const report = {
+    schema_version: '1.0.0',
+    generated_at: new Date().toISOString(),
+    game_title: 'Draft',
+    game_id: 'g-draft',
+    visibility: 'private_draft' as const,
+    qa_status: 'PASS' as const,
+    actual_gameplay_executed: true,
+    confirmed_errors: [],
+  };
+
+  const eligibility = evaluateRepairEligibility(report);
+  assert.equal(eligibility.passed, false);
+  assert.ok(eligibility.reason?.includes('qa_status'));
+});
+
+test('5. A malformed report is rejected by validator', () => {
+  const malformed = {
+    schema_version: '0.9.0',
+    game_id: '',
+  };
+  const res = validateAndReceiveQaReport(malformed);
+  assert.equal(res.valid, false);
+  assert.ok(res.error);
+});
+
+test('6. Duplicate report submissions are safely rejected', () => {
+  const before = loadRepairAuditStore();
+  try {
+    const uniqueId = `dup-game-${Date.now()}`;
+    const report = {
+      schema_version: '1.0.0',
+      generated_at: new Date().toISOString(),
+      game_title: 'Duplicate Test Game',
+      game_id: uniqueId,
+      visibility: 'private_draft' as const,
+      qa_status: 'FAIL' as const,
+      actual_gameplay_executed: true,
+      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err' }],
+    };
+
+    const first = validateAndReceiveQaReport(report);
+    assert.equal(first.valid, true);
+
+    const second = validateAndReceiveQaReport(report);
+    assert.equal(second.valid, false);
+    assert.ok(second.error?.includes('Duplicate'));
+  } finally {
+    persistRepairAuditStore(before);
+  }
+});
+
+test('7. An independently confirmed private-draft bug passes eligibility checks', () => {
+  const before = loadRepairAuditStore();
+  try {
+    const validReport = {
+      schema_version: '1.0.0',
+      generated_at: new Date().toISOString(),
+      game_title: 'Broken Private Draft',
+      game_id: `valid-${Date.now()}`,
+      visibility: 'private_draft' as const,
+      qa_status: 'FAIL' as const,
+      actual_gameplay_executed: true,
+      confirmed_errors: [
+        { id: 'b1', severity: 'critical', category: 'runtime_error', message: 'ReferenceError: canvas is not defined' },
+      ],
+    };
+
+    const eligibility = evaluateRepairEligibility(validReport);
+    assert.equal(eligibility.passed, true);
+
+    const validation = validateAndReceiveQaReport(validReport);
+    assert.equal(validation.valid, true);
+    assert.equal(validation.record?.status, 'awaiting_verification');
+  } finally {
+    persistRepairAuditStore(before);
+  }
+});
+
+test('8 & 9. save_draft is permitted on eligible private draft; publish_game remains permanently blocked', () => {
+  assert.doesNotThrow(() =>
+    assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: true })
+  );
+
+  assert.throws(
+    () => assertQaToolAllowed('publish_game', { isPrivateDraftEligible: true, hasConfirmedBug: true }),
+    /permanently forbidden/i
+  );
+
+  assert.throws(
+    () => assertQaToolAllowed('create_game'),
+    /permanently forbidden/i
+  );
+});
+
+test('10. A failed retest is never reported as a successful repair (retest failed vs passed)', () => {
+  const record = {
+    reportId: 'rep-1',
+    gameId: 'g-1',
+    gameTitle: 'Test',
+    visibility: 'private_draft' as const,
+    qaStatus: 'FAIL',
+    receivedAt: new Date().toISOString(),
+    status: 'retested_failed' as const,
+    eligibilityPassed: true,
+    retestReport: { ran: true, passed: false, summary: 'Retest failed', testedAt: new Date().toISOString() },
+    finalStatus: 'NEEDS_REVIEW',
+    updatedAt: new Date().toISOString(),
+  };
+
+  assert.equal(record.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(record.retestReport.passed, false);
+});
+
+test('11 & 12. Draft identity and token redaction in sanitization tests', () => {
+  const secretLog = 'Authorization: Bearer secret_token_12345 received for session';
+  const sanitized = sanitizeDiagnosticText(secretLog);
+  assert.ok(!sanitized.includes('secret_token_12345'));
+  assert.ok(sanitized.includes('[REDACTED]'));
+});

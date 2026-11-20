@@ -1,0 +1,656 @@
+import { EyeOff, ShieldBan } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CompatibilityPanel } from './components/CompatibilityPanel';
+import { GameInspectorPanel } from './components/GameInspectorPanel';
+import { GameQaReportPanel } from './components/GameQaReportPanel';
+import { GamesInventoryTable } from './components/GamesInventoryTable';
+import { QaControlCenter } from './components/QaControlCenter';
+import { RepairBridgeDashboard } from './components/RepairBridgeDashboard';
+import { StatusCards } from './components/StatusCards';
+import { ErrorPanel, ToolsAndReportSection } from './components/ToolsAndReportSection';
+import { TopBar } from './components/TopBar';
+import {
+  ASTROCADE_MCP_ENDPOINT,
+  evaluateAcceptanceCriteria,
+  getSimulatedGameDetails,
+  SIMULATED_PREVIEW_GAMES,
+} from './lib/mcpSafety';
+import {
+  mergeDiagnosticState,
+  runSequencedAppBootstrap,
+} from './lib/connectionBootstrap';
+import { createInitialBatchState, summarizeQaReports } from './lib/qaEngine';
+import type {
+  CompatibilityReport,
+  GameInventoryItem,
+  PulledGameDetails,
+  TesterStateResponse,
+} from './types/astrocade';
+
+const INITIAL_STATE: TesterStateResponse = {
+  connectionStatus: 'disconnected',
+  oauthStatus: 'unauthenticated',
+  oauthExpired: false,
+  mcpStatus: 'disconnected',
+  readOnlyEnforced: false,
+  publishingBlocked: true,
+  mcpEndpoint: ASTROCADE_MCP_ENDPOINT,
+  redirectUri: typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '',
+  clientRegistered: false,
+  discoveredTools: [],
+  games: [],
+  inventoryLoaded: false,
+  selectedGame: null,
+  checks: [
+    {
+      id: 'compatibility',
+      label: 'Phase 1: HTTP MCP & OAuth Metadata Discovery',
+      phase: 'phase1',
+      status: 'pending',
+      detail: 'Checking server-side HTTP transport & OAuth discovery support…',
+    },
+    {
+      id: 'oauth_auth',
+      label: 'Phase 2: Astrocade OAuth 2.0 + PKCE Authentication',
+      phase: 'phase2',
+      status: 'pending',
+      detail: 'Awaiting user sign-in and authorization via Astrocade OAuth.',
+    },
+    {
+      id: 'mcp_connect',
+      label: 'Phase 3a: Streamable HTTP MCP Session & Tool Discovery',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Connects to mcp.astrocade.com/mcp and verifies tools.',
+    },
+    {
+      id: 'list_my_games',
+      label: 'Phase 3b: Retrieve Real Game Inventory (list_my_games)',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Awaiting execution of read-only list_my_games tool.',
+    },
+    {
+      id: 'pull_game',
+      label: 'Phase 3c: Retrieve Selected Game Details (pull_game)',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Select one game from inventory to retrieve its files.',
+    },
+  ],
+  acceptance: evaluateAcceptanceCriteria({
+    isAuthenticated: false,
+    hasRealInventory: false,
+    hasRealPulledGame: false,
+  }),
+  lastError: null,
+  browserRunner: {
+    connected: false,
+    engine: 'Playwright Headless Chromium',
+    touchSupported: true,
+  },
+  qaReports: {},
+  batchState: createInitialBatchState([], {}, 10, false),
+  qaSummary: summarizeQaReports([], {}),
+};
+
+export default function App() {
+  const [state, setState] = useState<TesterStateResponse>(INITIAL_STATE);
+  const [compatibility, setCompatibility] = useState<CompatibilityReport | null>(null);
+  const [compatibilityLoading, setCompatibilityLoading] = useState<boolean>(true);
+  const [inventoryLoading, setInventoryLoading] = useState<boolean>(false);
+  const [pullLoading, setPullLoading] = useState<boolean>(false);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [browserCheckLoading, setBrowserCheckLoading] = useState<boolean>(false);
+  const [testingGameId, setTestingGameId] = useState<string | null>(null);
+  const [repairingGameId, setRepairingGameId] = useState<string | null>(null);
+  const [autoRepairPrivateDrafts, setAutoRepairPrivateDrafts] = useState<boolean>(false);
+  const [batchSize, setBatchSize] = useState<number>(10);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
+
+  const [selectedCandidate, setSelectedCandidate] = useState<GameInventoryItem | null>(null);
+  const [isSimulated, setIsSimulated] = useState<boolean>(false);
+  const [simulatedPulledGame, setSimulatedPulledGame] = useState<PulledGameDetails | null>(null);
+
+  const sessionIdRef = useRef<string | null>(null);
+  const bootstrapSeqRef = useRef<number>(0);
+  const connectInFlightRef = useRef<Promise<void> | null>(null);
+
+  const apiFetch = useCallback(
+    async (
+      url: string,
+      init?: RequestInit,
+      options?: { diagnosticMerge?: boolean }
+    ) => {
+      const headers = new Headers(init?.headers);
+      if (sessionIdRef.current) {
+        headers.set('x-astrocade-session', sessionIdRef.current);
+      }
+      const res = await fetch(url, {
+        ...init,
+        headers,
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (typeof data?.sessionId === 'string') {
+        sessionIdRef.current = data.sessionId;
+      }
+      if (data?.state) {
+        if (options?.diagnosticMerge) {
+          setState((prev) => mergeDiagnosticState(prev, data.state));
+        } else {
+          setState(data.state);
+        }
+      }
+      if (!res.ok) {
+        throw new Error(data?.error || `Request failed (${res.status})`);
+      }
+      return data;
+    },
+    []
+  );
+
+  const selectDefaultCandidate = useCallback((loadedGames: GameInventoryItem[]) => {
+    if (loadedGames.length > 0) {
+      const seaside = loadedGames.find((g) =>
+        g.title.toLowerCase().includes('seaside sandcastle')
+      );
+      setSelectedCandidate((prev) => prev ?? seaside ?? loadedGames[0]);
+    }
+  }, []);
+
+  const runCompatibilityCheck = useCallback(async () => {
+    setCompatibilityLoading(true);
+    try {
+      const data = await apiFetch('/api/compatibility', undefined, { diagnosticMerge: true });
+      if (data?.report) {
+        setCompatibility(data.report);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCompatibilityLoading(false);
+    }
+  }, [apiFetch]);
+
+  const checkBrowserHealth = useCallback(async () => {
+    setBrowserCheckLoading(true);
+    try {
+      await apiFetch('/api/qa/browser-health', undefined, { diagnosticMerge: true });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBrowserCheckLoading(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const seq = ++bootstrapSeqRef.current;
+    const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
+
+    void runSequencedAppBootstrap({
+      isCancelled,
+      fetchStatus: () => apiFetch('/api/status'),
+      runCompatibility: () => runCompatibilityCheck(),
+      runBrowserHealth: () => checkBrowserHealth(),
+      connectMcp: async () => {
+        setState((prev) => ({
+          ...prev,
+          mcpStatus: 'connecting',
+          connectionStatus: 'connecting',
+        }));
+        try {
+          return await apiFetch('/api/mcp/connect', { method: 'POST' });
+        } catch (err) {
+          setLocalError(err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+      },
+      loadInventory: async () => {
+        setInventoryLoading(true);
+        try {
+          const data = await apiFetch('/api/mcp/games', { method: 'POST' });
+          selectDefaultCandidate(data?.state?.games ?? []);
+          return data;
+        } catch (err) {
+          setLocalError(err instanceof Error ? err.message : String(err));
+          throw err;
+        } finally {
+          setInventoryLoading(false);
+        }
+      },
+    }).catch((err) => {
+      if (!isCancelled()) {
+        setLocalError(err instanceof Error ? err.message : String(err));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, runCompatibilityCheck, checkBrowserHealth, selectDefaultCandidate]);
+
+  // Poll /api/status while full-inventory batch QA is actively running
+  useEffect(() => {
+    if (state.batchState.status !== 'running') return;
+    const timer = setInterval(() => {
+      void apiFetch('/api/status').catch(() => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [state.batchState.status, apiFetch]);
+
+  const connectAndFetchInventory = useCallback(async () => {
+    if (connectInFlightRef.current) {
+      return connectInFlightRef.current;
+    }
+
+    const task = (async () => {
+      setInventoryLoading(true);
+      setLocalError(null);
+      setState((prev) => ({
+        ...prev,
+        mcpStatus: prev.mcpStatus === 'connected' ? 'connected' : 'connecting',
+        connectionStatus: prev.mcpStatus === 'connected' ? prev.connectionStatus : 'connecting',
+      }));
+      try {
+        await apiFetch('/api/mcp/connect', { method: 'POST' });
+        const data = await apiFetch('/api/mcp/games', { method: 'POST' });
+        const loadedGames: GameInventoryItem[] = data?.state?.games ?? [];
+        selectDefaultCandidate(loadedGames);
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setInventoryLoading(false);
+        connectInFlightRef.current = null;
+      }
+    })();
+
+    connectInFlightRef.current = task;
+    return task;
+  }, [apiFetch, selectDefaultCandidate]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const origin = event.origin;
+      const isTrustedOrigin =
+        origin === window.location.origin ||
+        origin.endsWith('.run.app') ||
+        origin.includes('localhost');
+      if (!isTrustedOrigin) return;
+
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        if (typeof event.data.sessionId === 'string') {
+          sessionIdRef.current = event.data.sessionId;
+        }
+        setAuthBusy(false);
+        setPendingAuthUrlFallback(null);
+        setIsSimulated(false);
+        setSimulatedPulledGame(null);
+        void connectAndFetchInventory();
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        setAuthBusy(false);
+        setPendingAuthUrlFallback(null);
+        setLocalError(event.data?.error || 'Astrocade OAuth authorization failed.');
+        void apiFetch('/api/status').catch(() => undefined);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [apiFetch, connectAndFetchInventory]);
+
+  const handleConnect = async () => {
+    setAuthBusy(true);
+    setLocalError(null);
+    setPendingAuthUrlFallback(null);
+    setIsSimulated(false);
+    setSimulatedPulledGame(null);
+
+    try {
+      const data = await apiFetch('/api/oauth/start', { method: 'POST' });
+      const authorizationUrl: string = data?.authorizationUrl ?? '';
+
+      if (!authorizationUrl) {
+        setAuthBusy(false);
+        await connectAndFetchInventory();
+        return;
+      }
+
+      const authPopup = window.open(
+        authorizationUrl,
+        'astrocade_oauth_popup',
+        'width=560,height=720,resizable=yes,scrollbars=yes'
+      );
+
+      if (!authPopup) {
+        setAuthBusy(false);
+        setPendingAuthUrlFallback(authorizationUrl);
+        setLocalError(
+          'Popup was blocked by the browser. Use the direct Astrocade authorization link below to sign in.'
+        );
+      }
+    } catch (err) {
+      setAuthBusy(false);
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setAuthBusy(true);
+    setLocalError(null);
+    setPendingAuthUrlFallback(null);
+    setSelectedCandidate(null);
+    setIsSimulated(false);
+    setSimulatedPulledGame(null);
+    try {
+      await apiFetch('/api/disconnect', { method: 'POST' });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePullGame = async (gameId: string) => {
+    if (isSimulated) {
+      const match = SIMULATED_PREVIEW_GAMES.find((g) => g.id === gameId);
+      if (match) {
+        setSimulatedPulledGame(getSimulatedGameDetails(match));
+      }
+      return;
+    }
+
+    setPullLoading(true);
+    setLocalError(null);
+    try {
+      await apiFetch(`/api/mcp/games/${encodeURIComponent(gameId)}/pull`, {
+        method: 'POST',
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPullLoading(false);
+    }
+  };
+
+  const handleRunSingleGameQa = async (gameOrId: GameInventoryItem | string) => {
+    const targetId = typeof gameOrId === 'string' ? gameOrId : gameOrId.id;
+    const targetObj =
+      typeof gameOrId === 'string'
+        ? state.games.find((g) => g.id === gameOrId) ?? null
+        : gameOrId;
+    if (targetObj) {
+      setSelectedCandidate(targetObj);
+    }
+
+    setTestingGameId(targetId);
+    setLocalError(null);
+    try {
+      await apiFetch(`/api/qa/games/${encodeURIComponent(targetId)}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoRepairPrivateDrafts }),
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTestingGameId(null);
+    }
+  };
+
+  const handleRepairPrivateDraft = async (gameId: string) => {
+    setRepairingGameId(gameId);
+    setLocalError(null);
+    try {
+      await apiFetch(`/api/qa/games/${encodeURIComponent(gameId)}/repair`, {
+        method: 'POST',
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRepairingGameId(null);
+    }
+  };
+
+  const handleStartBatch = async () => {
+    setLocalError(null);
+    try {
+      await apiFetch('/api/qa/batch/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ batchSize, autoRepairPrivateDrafts }),
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePauseBatch = async () => {
+    try {
+      await apiFetch('/api/qa/batch/pause', { method: 'POST' });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleStopBatch = async () => {
+    try {
+      await apiFetch('/api/qa/batch/stop', { method: 'POST' });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleResetBatch = async () => {
+    try {
+      await apiFetch('/api/qa/batch/reset', { method: 'POST' });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleSimulatedPreview = () => {
+    if (isSimulated) {
+      setIsSimulated(false);
+      setSimulatedPulledGame(null);
+      setSelectedCandidate(null);
+    } else {
+      setIsSimulated(true);
+      setSelectedCandidate(SIMULATED_PREVIEW_GAMES[0]);
+      setSimulatedPulledGame(null);
+    }
+  };
+
+  const displayedGames = isSimulated ? SIMULATED_PREVIEW_GAMES : state.games;
+  const displayedPulledGame = isSimulated ? simulatedPulledGame : state.selectedGame;
+  const displayedAcceptance = isSimulated
+    ? evaluateAcceptanceCriteria({
+        isAuthenticated: false,
+        hasRealInventory: false,
+        hasRealPulledGame: false,
+        isSimulated: true,
+      })
+    : state.acceptance;
+
+  const selectedQaReport =
+    !isSimulated && selectedCandidate
+      ? state.qaReports[selectedCandidate.id] ?? null
+      : null;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <TopBar
+        connectionStatus={state.connectionStatus}
+        oauthStatus={state.oauthStatus}
+        isBusy={authBusy || inventoryLoading}
+        onConnect={handleConnect}
+        onDisconnect={handleDisconnect}
+      />
+
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        {/* Page Header + Absolute Publishing Safety Indicator */}
+        <section id="overview" className="space-y-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance sm:text-3xl">
+                Astrocade Automated Gameplay QA
+              </h1>
+              <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                Real Chromium gameplay testing, bug detection, and private-draft repair across your Astrocade inventory via{' '}
+                <code className="font-mono text-xs text-slate-800">{state.mcpEndpoint}</code>.
+              </p>
+            </div>
+
+            <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 sm:items-center lg:shrink-0">
+              <ShieldBan className="mt-0.5 h-4 w-4 text-red-700 shrink-0 sm:mt-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">
+                Publishing Permanently Blocked · QA &amp; Private-Draft{' '}
+                <code className="font-mono text-slate-900">save_draft</code> Only
+              </span>
+            </div>
+          </div>
+
+          {isSimulated && (
+            <div className="flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <span className="font-semibold">Simulated Preview Mode:</span>{' '}
+                <span>
+                  Displaying sample placeholder games for UI layout verification. No real Astrocade authentication, browser QA, or MCP calls have occurred.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleSimulatedPreview}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Exit Simulated Preview</span>
+              </button>
+            </div>
+          )}
+
+          {pendingAuthUrlFallback && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+              <p className="font-medium">Direct Astrocade OAuth Authorization Link</p>
+              <p className="mt-1 text-xs text-blue-900">
+                Your browser blocked the popup window. Open the official Astrocade sign-in URL in a new tab or window:
+              </p>
+              <a
+                href={pendingAuthUrlFallback}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 inline-flex min-h-[40px] items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                Open Astrocade OAuth Sign-In
+              </a>
+            </div>
+          )}
+
+          <ErrorPanel
+            error={state.lastError}
+            localError={localError}
+            oauthExpired={state.oauthExpired}
+            isBusy={authBusy || inventoryLoading}
+            onReconnect={handleConnect}
+          />
+
+          <StatusCards
+            connectionStatus={state.connectionStatus}
+            oauthStatus={state.oauthStatus}
+            oauthExpired={state.oauthExpired}
+            mcpStatus={state.mcpStatus}
+            gamesCount={displayedGames.length}
+            mcpEndpoint={state.mcpEndpoint}
+            isSimulated={isSimulated}
+            clientIdPreview={state.clientIdPreview}
+            isBusy={authBusy || inventoryLoading}
+            onReconnect={handleConnect}
+          />
+        </section>
+
+        {/* Phase 2 Automated Gameplay QA Control Center */}
+        <QaControlCenter
+          browserRunner={state.browserRunner}
+          mcpStatus={state.mcpStatus}
+          batchState={state.batchState}
+          qaSummary={state.qaSummary}
+          games={state.games}
+          autoRepair={autoRepairPrivateDrafts}
+          batchSize={batchSize}
+          isBusy={browserCheckLoading || testingGameId !== null}
+          onChangeAutoRepair={setAutoRepairPrivateDrafts}
+          onChangeBatchSize={setBatchSize}
+          onCheckBrowserHealth={checkBrowserHealth}
+          onStartOrResumeBatch={handleStartBatch}
+          onPauseBatch={handlePauseBatch}
+          onStopBatch={handleStopBatch}
+          onResetProgress={handleResetBatch}
+          onTestSeaside={(game) => handleRunSingleGameQa(game)}
+        />
+
+        {/* Game Inventory + Source File Inspector */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <GamesInventoryTable
+              games={displayedGames}
+              inventoryLoaded={state.inventoryLoaded}
+              selectedGameId={selectedCandidate?.id ?? null}
+              oauthStatus={state.oauthStatus}
+              oauthExpired={state.oauthExpired}
+              loading={inventoryLoading}
+              isSimulated={isSimulated}
+              qaReports={state.qaReports}
+              itemStatuses={state.batchState.itemStatuses}
+              testingGameId={testingGameId}
+              onSelectGame={(game) => setSelectedCandidate(game)}
+              onRunGameQa={(game) => handleRunSingleGameQa(game)}
+              onRefreshInventory={connectAndFetchInventory}
+              onConnect={handleConnect}
+              onToggleSimulatedPreview={handleToggleSimulatedPreview}
+            />
+          </div>
+
+          <div className="lg:col-span-5">
+            <GameInspectorPanel
+              selectedCandidate={selectedCandidate}
+              pulledGame={displayedPulledGame}
+              loading={pullLoading}
+              isSimulated={isSimulated}
+              onPullGame={handlePullGame}
+            />
+          </div>
+        </div>
+
+        {/* Detailed Per-Game Gameplay QA Report & Screenshots */}
+        <GameQaReportPanel
+          selectedGame={isSimulated ? null : selectedCandidate}
+          report={selectedQaReport}
+          isTesting={Boolean(selectedCandidate && testingGameId === selectedCandidate.id)}
+          isRepairing={Boolean(selectedCandidate && repairingGameId === selectedCandidate.id)}
+          onRunSingleTest={(id) => handleRunSingleGameQa(id)}
+          onRepairPrivateDraft={(id) => handleRepairPrivateDraft(id)}
+        />
+
+        {/* Stage 2 Automatic Repair Bridge Dashboard */}
+        <RepairBridgeDashboard />
+
+        {/* Phase 1 Compatibility Probe */}
+        <CompatibilityPanel
+          report={compatibility}
+          loading={compatibilityLoading}
+          onRecheck={runCompatibilityCheck}
+        />
+
+        {/* Discovered Tools & Connection Acceptance Report */}
+        <ToolsAndReportSection
+          discoveredTools={state.discoveredTools}
+          checks={state.checks}
+          acceptance={displayedAcceptance}
+          isSimulated={isSimulated}
+        />
+      </main>
+    </div>
+  );
+}

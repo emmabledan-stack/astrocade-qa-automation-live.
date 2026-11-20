@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assertReadOnlyTool,
+  classifyDiscoveredTool,
+  evaluateAcceptanceCriteria,
+  isReadOnlyToolAllowed,
+  parseGamesInventoryResponse,
+  parsePullGameResponse,
+  pickGameIdArgKey,
+  sanitizeDiagnosticText,
+} from './mcpSafety';
+
+test('read-only safety allowlist permits only list_my_games and pull_game', () => {
+  assert.equal(isReadOnlyToolAllowed('list_my_games'), true);
+  assert.equal(isReadOnlyToolAllowed('pull_game'), true);
+  assert.doesNotThrow(() => assertReadOnlyTool('list_my_games'));
+  assert.doesNotThrow(() => assertReadOnlyTool('pull_game'));
+
+  const forbidden = [
+    'save_draft',
+    'publish_game',
+    'create_game',
+    'remix_game',
+    'restore_version',
+    'set_thumbnail',
+    'unknown_tool',
+  ];
+  for (const tool of forbidden) {
+    assert.equal(isReadOnlyToolAllowed(tool), false);
+    assert.throws(() => assertReadOnlyTool(tool), /Read-only safety violation/);
+  }
+});
+
+test('classifyDiscoveredTool marks write tools as blocked', () => {
+  const allowed = classifyDiscoveredTool('list_my_games', 'List games');
+  assert.equal(allowed.allowed, true);
+  assert.match(allowed.guardReason, /Allowed/);
+
+  const blocked = classifyDiscoveredTool('publish_game', 'Publish game');
+  assert.equal(blocked.allowed, false);
+  assert.match(blocked.guardReason, /blocked/i);
+});
+
+test('parseGamesInventoryResponse handles JSON text content with games wrapper', () => {
+  const mcpResult = {
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          games: [
+            {
+              game_id: 'g_101',
+              title: 'Star Hopper',
+              is_published: true,
+              has_draft: false,
+              play_count: 312,
+            },
+            {
+              id: 'g_102',
+              name: 'Dungeon Loom',
+              published: false,
+              hasDraft: true,
+              plays: '0',
+            },
+          ],
+        }),
+      },
+    ],
+  };
+
+  const games = parseGamesInventoryResponse(mcpResult);
+  assert.equal(games.length, 2);
+  assert.equal(games[0].id, 'g_101');
+  assert.equal(games[0].title, 'Star Hopper');
+  assert.equal(games[0].publishedStatus, 'Published');
+  assert.equal(games[0].draftStatus, 'No Draft');
+  assert.equal(games[0].playCount, 312);
+
+  assert.equal(games[1].id, 'g_102');
+  assert.equal(games[1].title, 'Dungeon Loom');
+  assert.equal(games[1].publishedStatus, 'Unpublished');
+  assert.equal(games[1].draftStatus, 'Has Draft');
+  assert.equal(games[1].playCount, 0);
+});
+
+test('parseGamesInventoryResponse handles structuredContent array and rejects error tool output', () => {
+  const games = parseGamesInventoryResponse({
+    structuredContent: {
+      items: [{ id: 'abc', title: 'Moon Lander', status: 'Published', playCount: 42 }],
+    },
+  });
+  assert.equal(games.length, 1);
+  assert.equal(games[0].id, 'abc');
+  assert.equal(games[0].playCount, 42);
+
+  assert.throws(
+    () =>
+      parseGamesInventoryResponse({
+        isError: true,
+        content: [{ type: 'text', text: 'Unauthorized scope' }],
+      }),
+    /Unauthorized scope/
+  );
+});
+
+test('parsePullGameResponse extracts title, id, and file names from object map or array', () => {
+  const detailsFromMap = parsePullGameResponse(
+    {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            id: 'g_101',
+            title: 'Star Hopper',
+            files: {
+              'index.html': '<html><body>Hello</body></html>',
+              'game.js': 'console.log("ok");',
+            },
+          }),
+        },
+      ],
+    },
+    'g_101'
+  );
+
+  assert.equal(detailsFromMap.id, 'g_101');
+  assert.equal(detailsFromMap.title, 'Star Hopper');
+  assert.equal(detailsFromMap.retrievalStatus, 'retrieved');
+  assert.deepEqual(detailsFromMap.fileNames, ['index.html', 'game.js']);
+  assert.equal(detailsFromMap.filesPreview.length, 2);
+
+  const detailsFromArray = parsePullGameResponse(
+    {
+      structuredContent: {
+        game: { gameId: 'g_202', title: 'Void Runner' },
+        files: [
+          { path: 'main.ts', content: 'export const v = 1;' },
+          'assets/ship.png',
+        ],
+      },
+    },
+    'g_202'
+  );
+  assert.equal(detailsFromArray.title, 'Void Runner');
+  assert.deepEqual(detailsFromArray.fileNames, ['main.ts', 'assets/ship.png']);
+});
+
+test('evaluateAcceptanceCriteria requires real authentication, inventory, and pulled game and blocks simulated data', () => {
+  const simResult = evaluateAcceptanceCriteria({
+    isAuthenticated: true,
+    hasRealInventory: true,
+    hasRealPulledGame: true,
+    isSimulated: true,
+  });
+  assert.equal(simResult.allPassed, false);
+  assert.equal(simResult.passedCount, 0);
+
+  const partial = evaluateAcceptanceCriteria({
+    isAuthenticated: true,
+    hasRealInventory: true,
+    hasRealPulledGame: false,
+  });
+  assert.equal(partial.passedCount, 2);
+  assert.equal(partial.allPassed, false);
+
+  const full = evaluateAcceptanceCriteria({
+    isAuthenticated: true,
+    hasRealInventory: true,
+    hasRealPulledGame: true,
+  });
+  assert.equal(full.passedCount, 3);
+  assert.equal(full.allPassed, true);
+});
+
+test('pickGameIdArgKey chooses schema-matching property name', () => {
+  assert.equal(pickGameIdArgKey(['gameId', 'includeFiles']), 'gameId');
+  assert.equal(pickGameIdArgKey(['id']), 'id');
+  assert.equal(pickGameIdArgKey(['game_id']), 'game_id');
+  assert.equal(pickGameIdArgKey(undefined), 'game_id');
+});
+
+test('sanitizeDiagnosticText redacts bearer tokens and OAuth secrets', () => {
+  const sanitized = sanitizeDiagnosticText(
+    'Failed header Bearer eyJhbGciOi.abc.def and refresh_token=secret123&code_verifier=xyz'
+  );
+  assert.equal(sanitized.includes('eyJhbGciOi'), false);
+  assert.equal(sanitized.includes('secret123'), false);
+  assert.equal(sanitized.includes('xyz'), false);
+  assert.match(sanitized, /Bearer \[REDACTED\]/);
+});

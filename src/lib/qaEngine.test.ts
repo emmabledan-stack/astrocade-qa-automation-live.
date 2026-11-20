@@ -1,0 +1,405 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assertQaToolAllowed,
+  isPrivateDraftEligible,
+} from './mcpSafety';
+import {
+  buildAdaptiveTestPlan,
+  classifyGameFromSource,
+  createInitialBatchState,
+  discoverControlsFromSource,
+  evaluateGameQaOutcome,
+  formatQaStatusLabel,
+  generateStructuredQaReportExport,
+  getNextPendingGameIndex,
+  reclassifyLegacyQaReport,
+  summarizeQaReports,
+} from './qaEngine';
+import type { GameInventoryItem, GameQaReport } from '../types/astrocade';
+
+test('assertQaToolAllowed enforces publishing safety and private-draft-only save_draft', () => {
+  assert.doesNotThrow(() => assertQaToolAllowed('list_my_games'));
+  assert.doesNotThrow(() => assertQaToolAllowed('pull_game'));
+
+  // publish_game is ALWAYS blocked
+  assert.throws(
+    () => assertQaToolAllowed('publish_game', { isPrivateDraftEligible: true, hasConfirmedBug: true }),
+    /permanently forbidden/i
+  );
+
+  // save_draft blocked on published originals
+  assert.throws(
+    () => assertQaToolAllowed('save_draft', { isPrivateDraftEligible: false, hasConfirmedBug: true }),
+    /published originals/i
+  );
+
+  // save_draft blocked without confirmed bug
+  assert.throws(
+    () => assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: false }),
+    /confirmed bug/i
+  );
+
+  // save_draft allowed ONLY for eligible private draft with confirmed bug
+  assert.doesNotThrow(() =>
+    assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: true })
+  );
+});
+
+test('isPrivateDraftEligible protects published originals and permits unpublished private drafts', () => {
+  assert.equal(
+    isPrivateDraftEligible({ publishedStatus: 'Published', draftStatus: 'No Draft' }),
+    false
+  );
+  assert.equal(
+    isPrivateDraftEligible({ publishedStatus: 'Published', draftStatus: 'Has Draft' }),
+    false
+  );
+  assert.equal(
+    isPrivateDraftEligible({ publishedStatus: 'Unpublished', draftStatus: 'Has Draft' }),
+    true
+  );
+  assert.equal(
+    isPrivateDraftEligible({ publishedStatus: 'Private Draft', draftStatus: 'Draft' }),
+    true
+  );
+});
+
+test('discoverControlsFromSource identifies actual controls without assuming pause or restart shortcuts', () => {
+  const minimalGame = discoverControlsFromSource('Minimal Clicker', {
+    'game.js': 'canvas.addEventListener("pointerdown", () => { dropBlock(); });',
+  });
+  assert.equal(minimalGame.pointerSupported, true);
+  assert.deepEqual(minimalGame.pauseControls, []);
+  assert.deepEqual(minimalGame.restartControls, []);
+  assert.deepEqual(minimalGame.actionKeys, []);
+
+  const plan = buildAdaptiveTestPlan('Minimal Clicker', {
+    'game.js': 'canvas.addEventListener("pointerdown", () => { dropBlock(); });',
+  });
+  assert.deepEqual(plan.pauseKeys, []);
+  assert.deepEqual(plan.restartKeys, []);
+
+  const seaside = buildAdaptiveTestPlan('Seaside Sandcastle Architect', {
+    'game.js': 'const kingTide = 50; window.addEventListener("keydown", e => { if (e.code === "Space") drop(); });',
+  });
+  assert.equal(seaside.isSeasideSandcastle, true);
+  assert.equal(seaside.gameCategory, 'timing_arcade');
+  assert.ok(seaside.gameplayInputs.some((i) => i.type === 'tap'));
+  assert.ok(seaside.gameplayInputs.some((i) => i.key === 'Space'));
+
+  const shooter = classifyGameFromSource('Astro Blaster', {
+    'main.js': 'function fireLaser() { bullet.y -= 10; }',
+  });
+  assert.equal(shooter.category, 'shooter');
+
+  const puzzle = classifyGameFromSource('Grid Logic', {
+    'board.js': 'const grid = [[0,1]];',
+  });
+  assert.equal(puzzle.category, 'puzzle_turn');
+});
+
+test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {
+  const inconclusive = evaluateGameQaOutcome({
+    loaded: true,
+    realGameplayExecuted: true,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [
+      { id: 'load', name: 'Game loads', passed: true, status: 'passed', detail: 'Loaded', durationMs: 100 },
+      {
+        id: 'pointer_controls',
+        name: 'Pointer & touch controls',
+        passed: false,
+        status: 'inconclusive',
+        detail: 'Touch/pointer events were dispatched without runtime errors, but no isolated state delta could be verified automatically.',
+        durationMs: 200,
+      },
+      {
+        id: 'scoring',
+        name: 'Scoring progression',
+        passed: false,
+        status: 'inconclusive',
+        detail: 'Score appears canvas-rendered; could not verify automatically.',
+        durationMs: 100,
+      },
+    ],
+    hadVisualChange: false,
+    scoreChanged: false,
+  });
+
+  assert.equal(inconclusive.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(inconclusive.bugs.length, 0);
+  assert.ok(inconclusive.reviewReasons.length >= 2);
+});
+
+test('evaluateGameQaOutcome separates runtime_error, asset_failure, broken_controls, frozen_gameplay, and PASS outcomes', () => {
+  // Genuine PASS with required checks succeeded (even when optional pause/restart were N/A)
+  const working = evaluateGameQaOutcome({
+    loaded: true,
+    realGameplayExecuted: true,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [
+      { id: 'load', name: 'Game loads', passed: true, status: 'passed', detail: 'Loaded', durationMs: 100 },
+      { id: 'pause_resume', name: 'Pause & resume', passed: true, status: 'not_applicable', detail: 'Skipped', durationMs: 10 },
+    ],
+    hadVisualChange: true,
+    scoreChanged: true,
+  });
+  assert.equal(working.finalStatus, 'PASS');
+  assert.equal(working.bugs.length, 0);
+  assert.equal(working.reviewReasons.length, 0);
+
+  // Genuine FAIL with separate asset_failure + runtime_error + confirmed control failure
+  const failed = evaluateGameQaOutcome({
+    loaded: true,
+    realGameplayExecuted: true,
+    consoleErrors: ['AudioWorklet error'],
+    pageErrors: ['TypeError: Cannot read properties of null'],
+    networkErrors: ['HTTP 404 on http://127.0.0.1/game.js'],
+    steps: [],
+    hadVisualChange: false,
+    scoreChanged: false,
+    confirmedControlFailures: [
+      {
+        controlName: 'Keyboard (Space)',
+        reason: 'Pressing Space threw TypeError',
+        evidence: 'TypeError in handleDrop',
+      },
+    ],
+  });
+  assert.equal(failed.finalStatus, 'FAIL');
+  assert.ok(failed.bugs.some((b) => b.category === 'runtime_error' && b.severity === 'critical'));
+  assert.ok(failed.bugs.some((b) => b.category === 'asset_failure' && b.severity === 'critical'));
+  assert.ok(failed.bugs.some((b) => b.category === 'broken_controls' && b.severity === 'major'));
+});
+
+test('reclassifyLegacyQaReport converts unsupported FAILs to NEEDS_REVIEW while preserving history, screenshots, and genuine FAILs', () => {
+  const legacyUnsupported: GameQaReport = {
+    gameId: 'g-legacy',
+    title: 'Antique Radio Repair',
+    isPrivateDraft: false,
+    publishedStatus: 'public',
+    draftStatus: 'Unknown',
+    gameCategory: 'timing_arcade',
+    executionMode: 'genuine_browser_hosted',
+    realGameplayExecuted: true,
+    loadingResult: 'loaded',
+    controlsTested: ['touch', 'pointer', 'keyboard'],
+    featuresTested: [
+      { id: 'load', name: 'Game loads', passed: true, detail: 'Loaded', durationMs: 100 },
+      {
+        id: 'pointer_controls',
+        name: 'Pointer & touch controls',
+        passed: false,
+        detail: 'Touch/pointer events dispatched; no distinct state delta isolated.',
+        durationMs: 200,
+      },
+      {
+        id: 'pause_resume',
+        name: 'Pause & resume controls',
+        passed: false,
+        detail: 'No dedicated pause/resume control detected on stage.',
+        durationMs: 100,
+      },
+      {
+        id: 'runtime_stability',
+        name: 'Zero critical runtime errors',
+        passed: false,
+        detail: '1 console error(s)',
+        durationMs: 50,
+      },
+    ],
+    screenshots: [
+      {
+        id: 'shot-keep',
+        label: '01 Initial Load',
+        url: '/api/qa/screenshots/shot-keep.png',
+        capturedAt: '2026-11-15T12:00:00Z',
+      },
+    ],
+    consoleErrors: ["Provider's accounts list is empty."],
+    pageErrors: [],
+    networkErrors: ['POST https://www.google.com/ccm/collect?foo=1: net::ERR_ABORTED'],
+    bugsDiscovered: [
+      { id: 'bug-console-0', severity: 'major', category: 'runtime_error', message: "Console error: Provider's accounts list is empty." },
+      { id: 'bug-net-0', severity: 'major', category: 'load_failure', message: 'Failed asset/network request: POST https://www.google.com/ccm/collect?foo=1: net::ERR_ABORTED' },
+      { id: 'bug-frozen', severity: 'critical', category: 'frozen_gameplay', message: 'Canvas/DOM showed zero visual or score changes across animation frames and simulated inputs.' },
+      { id: 'bug-pointer_controls', severity: 'major', category: 'broken_controls', message: 'Pointer & touch controls: Touch/pointer events dispatched; no distinct state delta isolated.' },
+      { id: 'bug-pause_resume', severity: 'minor', category: 'feature_failure', message: 'Pause & resume controls: No dedicated pause/resume control detected on stage.' },
+    ],
+    repairRecord: null,
+    retestReport: null,
+    finalStatus: 'FAIL',
+    testedAt: '2026-11-15T12:00:00Z',
+    durationMs: 3000,
+  };
+
+  const cleaned = reclassifyLegacyQaReport(legacyUnsupported);
+  assert.equal(cleaned.changed, true);
+  // Strictly NEEDS_REVIEW — never auto-promoted to PASS
+  assert.equal(cleaned.report.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(cleaned.report.bugsDiscovered.length, 0);
+  assert.equal(cleaned.report.screenshots.length, 1);
+  assert.equal(cleaned.report.screenshots[0].id, 'shot-keep');
+  assert.equal(
+    cleaned.report.featuresTested.find((s) => s.id === 'pause_resume')?.status,
+    'not_applicable'
+  );
+  assert.ok((cleaned.report.reviewReasons ?? []).length > 0);
+
+  // Genuine crash report MUST stay FAIL
+  const realCrash: GameQaReport = {
+    ...legacyUnsupported,
+    gameId: 'g-crash',
+    consoleErrors: [],
+    networkErrors: [],
+    pageErrors: ['ReferenceError: drawBoard is not defined'],
+    bugsDiscovered: [
+      {
+        id: 'bug-pageerr-0',
+        severity: 'critical',
+        category: 'runtime_error',
+        message: 'Uncaught page error: ReferenceError: drawBoard is not defined',
+      },
+    ],
+  };
+  const keptCrash = reclassifyLegacyQaReport(realCrash);
+  assert.equal(keptCrash.report.finalStatus, 'FAIL');
+  assert.equal(keptCrash.report.bugsDiscovered.length, 1);
+});
+
+test('batch queue skips already-tested games on resume and summarizes statuses including needsReview', () => {
+  const games: GameInventoryItem[] = [
+    { id: 'g1', title: 'Seaside Sandcastle Architect', publishedStatus: 'Published', draftStatus: 'No Draft', playCount: 10 },
+    { id: 'g2', title: 'Broken Draft', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0 },
+    { id: 'g3', title: 'Uncertain Game', publishedStatus: 'Published', draftStatus: 'No Draft', playCount: 5 },
+    { id: 'g4', title: 'Pending Game', publishedStatus: 'Published', draftStatus: 'No Draft', playCount: 5 },
+  ];
+
+  const mockReportBase = {
+    isPrivateDraft: false,
+    publishedStatus: 'Published',
+    draftStatus: 'No Draft',
+    gameCategory: 'timing_arcade' as const,
+    executionMode: 'genuine_browser_bundle' as const,
+    realGameplayExecuted: true,
+    loadingResult: 'loaded' as const,
+    controlsTested: ['pointer/touch', 'keyboard'],
+    featuresTested: [],
+    screenshots: [],
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    bugsDiscovered: [],
+    repairRecord: null,
+    retestReport: null,
+    testedAt: '2026-11-15T10:00:00Z',
+    durationMs: 2500,
+  };
+
+  const reports: Record<string, GameQaReport> = {
+    g1: { ...mockReportBase, gameId: 'g1', title: 'Seaside Sandcastle Architect', finalStatus: 'PASS' },
+    g2: { ...mockReportBase, gameId: 'g2', title: 'Broken Draft', isPrivateDraft: true, finalStatus: 'REPAIRED_RETEST_PASSED' },
+    g3: { ...mockReportBase, gameId: 'g3', title: 'Uncertain Game', finalStatus: 'NEEDS_REVIEW' },
+  };
+
+  assert.equal(getNextPendingGameIndex(games, reports), 3);
+  const summary = summarizeQaReports(games, reports);
+  assert.equal(summary.totalDiscovered, 4);
+  assert.equal(summary.tested, 3);
+  assert.equal(summary.passed, 2);
+  assert.equal(summary.needsReview, 1);
+  assert.equal(summary.repaired, 1);
+  assert.equal(summary.awaiting, 1);
+
+  const batch = createInitialBatchState(games, reports, 2, true);
+  assert.equal(batch.completedCount, 3);
+  assert.equal(batch.itemStatuses.g1, 'passed');
+  assert.equal(batch.itemStatuses.g2, 'repaired');
+  assert.equal(batch.itemStatuses.g3, 'needs_review');
+  assert.equal(batch.itemStatuses.g4, 'waiting');
+  assert.equal(formatQaStatusLabel('NEEDS_REVIEW'), 'NEEDS REVIEW');
+  assert.equal(formatQaStatusLabel('REPAIRED_RETEST_PASSED'), 'REPAIRED — RETEST PASSED');
+});
+
+test('generateStructuredQaReportExport produces valid versioned JSON schema with all required fields and local screenshot notes', () => {
+  const game: GameInventoryItem = {
+    id: 'game-123',
+    title: 'Seaside Sandcastle Architect',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 15,
+    isPrivateDraft: true,
+  };
+
+  const report: GameQaReport = {
+    gameId: 'game-123',
+    title: 'Seaside Sandcastle Architect',
+    isPrivateDraft: true,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    gameCategory: 'timing_arcade',
+    executionMode: 'genuine_browser_bundle',
+    realGameplayExecuted: true,
+    loadingResult: 'loaded',
+    controlsTested: ['touch', 'pointer', 'keyboard'],
+    featuresTested: [
+      { id: 'load', name: 'Game loads', passed: true, status: 'passed', detail: 'Loaded canvas', durationMs: 200 },
+    ],
+    screenshots: [
+      { id: 'shot-1', label: 'Initial Load', url: '/api/qa/screenshots/shot-1.png', capturedAt: '2026-11-15T12:00:00Z' },
+    ],
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    bugsDiscovered: [],
+    reviewReasons: ['Score indicator not found in DOM text.'],
+    repairRecord: null,
+    retestReport: null,
+    finalStatus: 'NEEDS_REVIEW',
+    testedAt: '2026-11-15T12:00:00Z',
+    durationMs: 1500,
+  };
+
+  const exported = generateStructuredQaReportExport(game, report);
+  const jsonString = JSON.stringify(exported, null, 2);
+  const parsed = JSON.parse(jsonString);
+
+  // Validate all required versioned fields exist
+  assert.equal(parsed.schema_version, '1.0.0');
+  assert.ok(parsed.generated_at);
+  assert.equal(parsed.game_title, 'Seaside Sandcastle Architect');
+  assert.equal(parsed.game_id, 'game-123');
+  assert.equal(parsed.visibility, 'private_draft');
+  assert.equal(parsed.qa_status, 'NEEDS_REVIEW');
+  assert.equal(parsed.actual_gameplay_executed, true);
+  assert.ok(parsed.test_environment);
+  assert.equal(parsed.loading_result, 'loaded');
+  assert.deepEqual(parsed.controls_tested, ['touch', 'pointer', 'keyboard']);
+  assert.ok(Array.isArray(parsed.features_tested));
+  assert.ok(parsed.observed_behaviour);
+  assert.ok(Array.isArray(parsed.confirmed_errors));
+  assert.ok(Array.isArray(parsed.reproduction_steps));
+  assert.ok(Array.isArray(parsed.screenshots));
+  assert.equal(parsed.screenshots[0].access_note, 'Note: Local screenshot capture URL accessible only within this applet session.');
+  assert.ok(Array.isArray(parsed.console_errors));
+  assert.ok(Array.isArray(parsed.page_errors));
+  assert.ok(Array.isArray(parsed.network_errors));
+  assert.equal(parsed.confidence_level, 'medium');
+  assert.equal(parsed.manual_review_required, true);
+  assert.ok(Array.isArray(parsed.review_reasons));
+
+  // Verify untested game handles missing evidence honestly
+  const untestedExport = generateStructuredQaReportExport(game, null);
+  assert.equal(untestedExport.qa_status, 'NOT_TESTED');
+  assert.equal(untestedExport.actual_gameplay_executed, false);
+  assert.equal(untestedExport.confidence_level, 'low');
+  assert.equal(untestedExport.confirmed_errors.length, 0);
+
+  // Verify export is pure side-effect-free (does not trigger repair or publishing)
+  assert.equal(untestedExport.repair_history, null);
+});

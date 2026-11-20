@@ -1,0 +1,805 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  completeOAuthCallback,
+  connectAndDiscoverMcp,
+  createQaBridge,
+  disconnectSession,
+  fetchMyGames,
+  findLatestAuthenticatedSession,
+  flushPendingCredentialSaves,
+  getOrCreateSession,
+  getSessionByOAuthState,
+  pullSelectedGame,
+  resolveBrowserSession,
+  restoreSessionOnStartup,
+  runCompatibilityProbe,
+  serializeSessionState,
+  setCredentialPersistenceHooks,
+  startOAuthFlow,
+} from './src/server/astrocadeMcp.ts';
+import {
+  automationWorker,
+  defaultDurableStore,
+} from './src/server/automationWorker.ts';
+import {
+  checkBrowserRunnerHealth,
+  resolveSandboxAsset,
+} from './src/server/browserRunner.ts';
+import {
+  EXPECTED_NEON_TABLES,
+  NeonPostgresDurableStore,
+  isConfiguredDatabaseUrl,
+} from './src/server/neonStore.ts';
+import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
+import { qaManager } from './src/server/qaManager.ts';
+import { readScreenshotBuffer } from './src/server/qaStore.ts';
+import {
+  loadRepairAuditStore,
+  processReportIndependentVerificationAndRepair,
+  recalculateStats,
+  validateAndReceiveQaReport,
+  type RepairAuditRecord,
+} from './src/server/repairBridge.ts';
+import { sanitizeDiagnosticText } from './src/lib/mcpSafety.ts';
+import {
+  authorizeDbHealthRequest,
+  extractSchedulerSecretFromHeaders,
+} from './src/lib/scheduler.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const SESSION_COOKIE_NAME = 'astrocade_mcp_sid';
+
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string' && forwardedProto.includes('https')) {
+    return true;
+  }
+  const appUrl = process.env.APP_URL ?? '';
+  return req.secure || appUrl.startsWith('https://');
+}
+
+function attachSessionCookie(req: Request, res: Response, sessionId: string): void {
+  const secure = isHttpsRequest(req);
+  res.cookie(SESSION_COOKIE_NAME, sessionId, {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    path: '/',
+    maxAge: 1000 * 60 * 60 * 6,
+  });
+}
+
+function resolveSession(req: Request, res: Response) {
+  const headerSid =
+    typeof req.headers['x-astrocade-session'] === 'string'
+      ? req.headers['x-astrocade-session']
+      : undefined;
+  const cookieSid =
+    typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+      ? req.cookies[SESSION_COOKIE_NAME]
+      : undefined;
+
+  const session = resolveBrowserSession(headerSid || cookieSid);
+  attachSessionCookie(req, res, session.id);
+  return session;
+}
+
+async function resolveOrRestoreSession(req: Request, res: Response) {
+  let session = resolveSession(req, res);
+  if (
+    session.oauthStatus === 'unauthenticated' &&
+    !session.pendingState &&
+    !session.oauthExpired &&
+    !findLatestAuthenticatedSession()
+  ) {
+    const restored = await restoreSessionOnStartup(() =>
+      defaultDurableStore.loadEncryptedOAuthCredentials()
+    );
+    if (restored.restored && restored.session) {
+      session = restored.session;
+      attachSessionCookie(req, res, session.id);
+    }
+  }
+  return session;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function resolveCliArgValue(flagName: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === `--${flagName}` && i + 1 < args.length) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`--${flagName}=`)) {
+      return arg.slice(flagName.length + 3);
+    }
+  }
+  return undefined;
+}
+
+function resolveServerPort(): number {
+  const cliPortRaw = resolveCliArgValue('port');
+  if (cliPortRaw && Number(cliPortRaw) > 0) {
+    return Number(cliPortRaw);
+  }
+
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+
+  // In nginx-fronted dev containers, PORT may inherit NGINX_PORT (8080); always bind DEFAULT_APP_PORT (3000) cleanly
+  if (envPort > 0 && !(nginxPort > 0 && envPort === nginxPort)) {
+    return envPort;
+  }
+
+  return defaultAppPort;
+}
+
+function resolveServerHost(): string {
+  return resolveCliArgValue('host') || process.env.HOST || '0.0.0.0';
+}
+
+async function startServer(): Promise<void> {
+  setCredentialPersistenceHooks({
+    onSave: async (snapshot) => {
+      await defaultDurableStore.saveEncryptedOAuthCredentials(snapshot);
+    },
+    onClear: async () => {
+      await defaultDurableStore.clearEncryptedOAuthCredentials();
+    },
+  });
+
+  try {
+    await automationWorker.recoverOnStartup();
+  } catch (err) {
+    console.warn(
+      '[Startup] Durable automation store recovery deferred:',
+      sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+    );
+  }
+
+  await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+
+  const app = express();
+  const port = resolveServerPort();
+  const host = resolveServerHost();
+
+  app.set('trust proxy', 1);
+  app.use(express.json());
+  app.use(cookieParser());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      readOnlyEnforced: false,
+      publishingBlocked: true,
+      storageBackend: defaultDurableStore.getStorageStatus().backend,
+    });
+  });
+
+  app.get('/api/compatibility', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const report = await runCompatibilityProbe(session);
+      res.json({ report, state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.get('/api/status', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  app.post('/api/oauth/start', async (req, res) => {
+    const session = resolveSession(req, res);
+    try {
+      const { authorizationUrl } = await startOAuthFlow(session);
+      res.json({
+        authorizationUrl,
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : undefined;
+    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+    const error = typeof req.query.error === 'string' ? req.query.error : undefined;
+    const errorDescription =
+      typeof req.query.error_description === 'string' ? req.query.error_description : undefined;
+
+    const cookieSid =
+      typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
+        ? req.cookies[SESSION_COOKIE_NAME]
+        : undefined;
+    const matchedByState = state ? getSessionByOAuthState(state) : undefined;
+    const session = matchedByState ?? getOrCreateSession(cookieSid);
+    attachSessionCookie(req, res, session.id);
+
+    try {
+      await completeOAuthCallback({
+        session,
+        code,
+        state,
+        error,
+        errorDescription,
+      });
+      await automationWorker.notifyOAuthReconnected();
+
+      res.status(200).send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Astrocade Authorization Complete</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; }
+      .card { max-width: 420px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; text-align: center; }
+      h1 { font-size: 18px; margin: 0 0 8px; }
+      p { font-size: 14px; color: #475569; margin: 0 0 16px; line-height: 1.5; }
+      button { background: #0f172a; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 500; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Astrocade Authentication Successful</h1>
+      <p>Tokens are stored securely on the server. Returning to Astrocade Connection Tester…</p>
+      <button type="button" onclick="window.close()">Close Window</button>
+    </div>
+    <script>
+      (function () {
+        var payload = { type: 'OAUTH_AUTH_SUCCESS', sessionId: ${JSON.stringify(session.id)} };
+        if (window.opener) {
+          window.opener.postMessage(payload, '*');
+          setTimeout(function () { window.close(); }, 350);
+        } else {
+          window.location.replace('/');
+        }
+      })();
+    </script>
+  </body>
+</html>`);
+    } catch (err) {
+      const safeError = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      res.status(400).send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Astrocade Authorization Error</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; background: #fef2f2; color: #7f1d1d; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; }
+      .card { max-width: 440px; background: #fff; border: 1px solid #fecaca; border-radius: 12px; padding: 24px; }
+      h1 { font-size: 18px; margin: 0 0 8px; color: #991b1b; }
+      p { font-size: 14px; color: #450a0a; margin: 0 0 16px; line-height: 1.5; word-break: break-word; }
+      button { background: #991b1b; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 14px; font-weight: 500; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Astrocade Authorization Failed</h1>
+      <p>${escapeHtml(safeError)}</p>
+      <button type="button" onclick="window.close()">Close Window</button>
+    </div>
+    <script>
+      (function () {
+        var payload = {
+          type: 'OAUTH_AUTH_ERROR',
+          error: ${JSON.stringify(safeError)},
+          sessionId: ${JSON.stringify(session.id)}
+        };
+        if (window.opener) {
+          window.opener.postMessage(payload, '*');
+        }
+      })();
+    </script>
+  </body>
+</html>`);
+    }
+  });
+
+  app.post('/api/mcp/connect', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    try {
+      await connectAndDiscoverMcp(session);
+      await flushPendingCredentialSaves({ throwOnError: true });
+      res.json({ state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      await flushPendingCredentialSaves({ throwOnError: false });
+      res.status(session.oauthExpired ? 401 : 502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/mcp/games', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    try {
+      await fetchMyGames(session);
+      await flushPendingCredentialSaves({ throwOnError: true });
+      res.json({ state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      await flushPendingCredentialSaves({ throwOnError: false });
+      res.status(session.oauthExpired ? 401 : 502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/mcp/games/:gameId/pull', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    const gameId = req.params.gameId;
+    try {
+      await pullSelectedGame(session, gameId);
+      await flushPendingCredentialSaves({ throwOnError: true });
+      res.json({ state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      await flushPendingCredentialSaves({ throwOnError: false });
+      res.status(session.oauthExpired ? 401 : 502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/disconnect', async (req, res) => {
+    const session = resolveSession(req, res);
+    await disconnectSession(session);
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  // --- Phase 2: Automated Gameplay QA Routes ---
+
+  // Local isolated HTTP sandbox for running pulled Astrocade game bundles in real Chromium
+  app.get('/qa-sandbox/:sandboxId/*', (req, res) => {
+    const sandboxId = req.params.sandboxId;
+    const wildcardParams = req.params as Record<string, string | undefined>;
+    const assetPath = wildcardParams['0'] || 'index.html';
+    const asset = resolveSandboxAsset(sandboxId, assetPath);
+    if (!asset) {
+      res.status(404).send('Game bundle asset not found');
+      return;
+    }
+    res.setHeader('Content-Type', asset.contentType);
+    res.send(asset.content);
+  });
+
+  app.get('/api/qa/screenshots/:screenshotId', (req, res) => {
+    const png = readScreenshotBuffer(req.params.screenshotId);
+    if (!png) {
+      res.status(404).send('Screenshot not found');
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(png);
+  });
+
+  app.get('/api/qa/browser-health', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    const runner = await checkBrowserRunnerHealth();
+    res.json({
+      browserRunner: runner,
+      state: serializeSessionState(session),
+      sessionId: session.id,
+    });
+  });
+
+  app.post('/api/qa/games/:gameId/test', async (req, res) => {
+    const session = resolveSession(req, res);
+    const gameId = req.params.gameId;
+    const autoRepairPrivateDrafts = Boolean(req.body?.autoRepairPrivateDrafts);
+    const game = session.games.find((g) => g.id === gameId);
+
+    if (!game) {
+      res.status(404).json({
+        error: `Game "${gameId}" not found in current session inventory. Refresh inventory first.`,
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+      return;
+    }
+
+    try {
+      const localBaseUrl = `http://127.0.0.1:${port}`;
+      const report = await qaManager.testSingleGame({
+        game,
+        bridge: createQaBridge(session),
+        localBaseUrl,
+        autoRepairPrivateDrafts,
+      });
+      res.json({ report, state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      res.status(502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/qa/games/:gameId/repair', async (req, res) => {
+    const session = resolveSession(req, res);
+    const gameId = req.params.gameId;
+    const game = session.games.find((g) => g.id === gameId);
+
+    if (!game) {
+      res.status(404).json({
+        error: `Game "${gameId}" not found in current session inventory.`,
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+      return;
+    }
+
+    try {
+      const localBaseUrl = `http://127.0.0.1:${port}`;
+      const report = await qaManager.repairSingleGame({
+        game,
+        bridge: createQaBridge(session),
+        localBaseUrl,
+      });
+      res.json({ report, state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      res.status(400).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/qa/reports', async (req, res) => {
+    const result = validateAndReceiveQaReport(req.body);
+    if (!result.valid) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    if (result.record && defaultDurableStore instanceof NeonPostgresDurableStore) {
+      await defaultDurableStore.saveRepairAuditRecord(result.record).catch(() => undefined);
+    }
+    res.json({ success: true, reportId: result.reportId, record: result.record });
+  });
+
+  app.get('/api/qa/reports/audit', async (_req, res) => {
+    const store = loadRepairAuditStore();
+    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+      try {
+        const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
+        for (const rec of dbRecords) {
+          const typed = rec as unknown as RepairAuditRecord;
+          if (typed.reportId && !store.reports[typed.reportId]) {
+            store.reports[typed.reportId] = typed;
+          }
+        }
+        recalculateStats(store);
+      } catch {
+        // Fallback cleanly to local store view
+      }
+    }
+    res.json(store);
+  });
+
+  app.post('/api/qa/reports/:reportId/verify-and-repair', async (req, res) => {
+    const session = resolveSession(req, res);
+    const reportId = req.params.reportId;
+    try {
+      const localBaseUrl = `http://127.0.0.1:${port}`;
+      const record = await processReportIndependentVerificationAndRepair({
+        reportId,
+        bridge: createQaBridge(session),
+        localBaseUrl,
+      });
+      if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+        await defaultDurableStore.saveRepairAuditRecord(record).catch(() => undefined);
+      }
+      res.json({ success: true, record, state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      res.status(400).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.post('/api/qa/batch/start', (req, res) => {
+    const session = resolveSession(req, res);
+    if (session.games.length === 0) {
+      res.status(400).json({
+        error: 'Retrieve your real Astrocade game inventory first before starting batch QA.',
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+      return;
+    }
+    const batchSize =
+      typeof req.body?.batchSize === 'number' && req.body.batchSize > 0
+        ? Math.min(50, Math.floor(req.body.batchSize))
+        : 10;
+    const autoRepairPrivateDrafts = Boolean(req.body?.autoRepairPrivateDrafts);
+    const localBaseUrl = `http://127.0.0.1:${port}`;
+
+    qaManager.startOrResumeBatch({
+      games: session.games,
+      bridge: createQaBridge(session),
+      localBaseUrl,
+      batchSize,
+      autoRepairPrivateDrafts,
+    });
+
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  app.post('/api/qa/batch/pause', (req, res) => {
+    const session = resolveSession(req, res);
+    qaManager.pauseBatch();
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  app.post('/api/qa/batch/stop', (req, res) => {
+    const session = resolveSession(req, res);
+    qaManager.stopBatch();
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  app.post('/api/qa/batch/reset', (req, res) => {
+    const session = resolveSession(req, res);
+    qaManager.resetProgress(session.games);
+    res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  // --- Stage 4: Daily Scheduled Automation & Durable Worker Routes ---
+
+  app.get('/api/automation/status', async (_req, res) => {
+    try {
+      const automation = await automationWorker.getDashboardState();
+      res.json({ automation });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.post('/api/automation/scheduler/trigger', async (req, res) => {
+    try {
+      const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
+      const result = await automationWorker.triggerScheduledRun({
+        providedSecret,
+        forceSlot: false,
+        waitForCompletion: false,
+      });
+      res.status(result.httpStatus).json({
+        accepted: result.accepted,
+        reason: result.reason,
+        slotKey: result.slotKey,
+        automation: result.state,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.post('/api/automation/pause', async (_req, res) => {
+    try {
+      const automation = await automationWorker.pauseWorker();
+      res.json({ automation });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.post('/api/automation/resume', async (_req, res) => {
+    try {
+      const result = await automationWorker.resumeWorker({ waitForCompletion: false });
+      res.status(result.resumed ? 202 : 409).json({
+        resumed: result.resumed,
+        reason: result.reason,
+        automation: result.state,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.post('/api/automation/stop', async (_req, res) => {
+    try {
+      const automation = await automationWorker.stopWorker();
+      res.json({ automation });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.get('/api/automation/ready-to-publish', async (_req, res) => {
+    try {
+      const items = (await defaultDurableStore.listReadyToPublishQueue?.()) ?? [];
+      res.json({
+        publishingBlocked: true,
+        separatePublishingActive: false,
+        count: items.length,
+        items,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  app.get('/api/automation/db-health', async (req, res) => {
+    const auth = authorizeDbHealthRequest({
+      headers: req.headers,
+      expectedSecret: process.env.SCHEDULER_SECRET,
+      remoteAddress: req.socket.remoteAddress,
+      nodeEnv: process.env.NODE_ENV,
+    });
+
+    if (!auth.authorized) {
+      res.status(401).json({
+        ok: false,
+        error: auth.reason,
+      });
+      return;
+    }
+
+    const dbUrlRaw = process.env.DATABASE_URL?.trim() ?? '';
+    const tokenKeyRaw = process.env.AUTOMATION_TOKEN_KEY?.trim() ?? '';
+    const schedSecretRaw = process.env.SCHEDULER_SECRET?.trim() ?? '';
+
+    const secrets = {
+      DATABASE_URL: {
+        present: dbUrlRaw.length > 0,
+        validPostgresUrl: isConfiguredDatabaseUrl(dbUrlRaw),
+        length: dbUrlRaw.length,
+      },
+      AUTOMATION_TOKEN_KEY: {
+        present: tokenKeyRaw.length > 0,
+        meetsMinLength16: isConfiguredEncryptionSecret(tokenKeyRaw),
+        isHex64: /^[0-9a-fA-F]{64}$/.test(tokenKeyRaw),
+        length: tokenKeyRaw.length,
+      },
+      SCHEDULER_SECRET: {
+        present: schedSecretRaw.length > 0,
+        meetsMinLength8: schedSecretRaw.length >= 8,
+        isHex64: /^[0-9a-fA-F]{64}$/.test(schedSecretRaw),
+        length: schedSecretRaw.length,
+      },
+    };
+
+    const storageBackend = defaultDurableStore.getStorageStatus().backend;
+
+    if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
+      const reasons: string[] = [];
+      if (!secrets.DATABASE_URL.present) {
+        reasons.push('DATABASE_URL is not set.');
+      } else if (!secrets.DATABASE_URL.validPostgresUrl) {
+        reasons.push('DATABASE_URL is not a valid postgres:// or postgresql:// connection string.');
+      }
+      if (!secrets.AUTOMATION_TOKEN_KEY.present) {
+        reasons.push('AUTOMATION_TOKEN_KEY is not set.');
+      } else if (!secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
+        reasons.push(
+          `AUTOMATION_TOKEN_KEY is ${secrets.AUTOMATION_TOKEN_KEY.length} characters (minimum 16 characters required; 64-character hex recommended).`
+        );
+      }
+
+      res.status(503).json({
+        ok: false,
+        authMethod: auth.method,
+        secrets,
+        storageBackend,
+        neonConnection: 'FAIL',
+        select1: 'FAIL',
+        existingTables: 'UNCHECKED',
+        expectedTables: [...EXPECTED_NEON_TABLES],
+        presentTables: [],
+        missingTables: [...EXPECTED_NEON_TABLES],
+        error:
+          reasons.length > 0
+            ? reasons.join(' ')
+            : `NeonPostgresDurableStore is not active (current storageBackend: ${storageBackend}).`,
+      });
+      return;
+    }
+
+    const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+    res.status(connectivity.connected ? 200 : 503).json({
+      ok: connectivity.connected,
+      authMethod: auth.method,
+      secrets,
+      storageBackend,
+      neonConnection: connectivity.connected ? 'PASS' : 'FAIL',
+      select1: connectivity.select1Passed ? 'PASS' : 'FAIL',
+      existingTables: connectivity.tablesStatus,
+      expectedTables: connectivity.expectedTables,
+      presentTables: connectivity.presentTables,
+      missingTables: connectivity.missingTables,
+      error: connectivity.error ?? null,
+    });
+  });
+
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const viteServerPromise = (async () => {
+      const { createServer: createViteServer } = await import('vite');
+      return createViteServer({
+        server: disableHmr
+          ? { middlewareMode: true, hmr: false, ws: false }
+          : {
+              middlewareMode: true,
+              ws: { server: httpServer },
+            },
+        appType: 'spa',
+      });
+    })();
+
+    app.use((req, res, next) => {
+      viteServerPromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  httpServer.on('error', (err) => {
+    console.error(
+      `Astrocade Connection Tester failed to bind http://${host}:${port}:`,
+      sanitizeDiagnosticText(err.message)
+    );
+  });
+
+  httpServer.listen(port, host, () => {
+    console.log(`Astrocade Connection Tester listening on http://${host}:${port}`);
+  });
+}
+
+void startServer();

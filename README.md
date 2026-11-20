@@ -1,11 +1,205 @@
-<div align="center">
+# Astrocade Connection Tester
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting state in Neon PostgreSQL.
 
-  <h1>Built with AI Studio</h2>
+> **PERMANENT SAFETY RESTRICTIONS — PUBLISHING DISABLED**
+>
+> - **Publishing is permanently blocked** throughout this application (`publishingBlocked: true`).
+> - **Published games must never be modified** (including published originals that have pending `unpublished_edits` or ambiguous visibility metadata).
+> - **Only verified private-draft repairs may be saved** via `save_draft` after real Chromium gameplay execution confirms a bug (`FAIL` with concrete error evidence) and a fresh `sync_token` is verified.
+> - **Permanently blocked MCP tools:** `publish_game`, `create_game`, `remix_game`, `restore_version`, `set_thumbnail`, `delete_game`, `update_game`, and `upload_asset` are hard-blocked at the safety layer (`src/lib/mcpSafety.ts`).
+> - **Publishing is handled separately.** No automatic publishing functionality is permitted or active in this repository.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 1. Project Overview
 
-</div>
+Astrocade Connection Tester connects to Astrocade's Streamable HTTP Model Context Protocol (MCP) endpoint using OAuth 2.0 + PKCE and executes automated end-to-end gameplay verification against real game bundles in isolated headless Chromium sandboxes.
+
+Core capabilities:
+- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in Neon PostgreSQL.
+- **Automatic Session & Inventory Restoration:** Sequenced startup and browser-mount initialization restores OAuth, reconnects MCP, and loads the game inventory automatically without manual refresh clicks.
+- **Real Browser Gameplay QA:** Executes games in Playwright headless Chromium (`/qa-sandbox/:sandboxId/*`), discovers controls from source files, tests interactions, and captures screenshots and runtime diagnostics (`console`, `pageerror`, network failures).
+- **Gated Private-Draft Repair & Retest:** Applies minimal validated patches only to verified private drafts with confirmed runtime bugs, saves via `save_draft`, and immediately re-pulls and retests in Chromium.
+- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in Neon PostgreSQL.
+
+---
+
+## 2. Architecture
+
+| Component | Role |
+|---|---|
+| `server.ts` | Express + Vite dev/production entrypoint (`port 3000`). Configures `resolveOrRestoreSession`, OAuth callback routes (`/auth/callback`, `/auth/callback/`), MCP endpoints (`/api/mcp/connect`, `/api/mcp/games`, `/api/mcp/games/:gameId/pull`), QA & repair bridge routes, isolated `/qa-sandbox/:sandboxId/*` asset server, and read-only `/api/health` and `/api/automation/db-health` diagnostics. |
+| `src/App.tsx` | Primary React dashboard. Runs the sequenced mount bootstrap via `src/lib/connectionBootstrap.ts`, manages UI state without leaking tokens to the browser, and wires telemetry cards, QA batch controls, game inspector, QA reports, and repair audit views. |
+| `src/server/astrocadeMcp.ts` | Server-side OAuth + MCP lifecycle manager (`@modelcontextprotocol/sdk`). Implements `restoreSessionOnStartup`, `resolveBrowserSession`, per-session in-flight MCP connection deduplication (`connectInFlightBySessionId`), confirmed OAuth expiration vs. transient error discrimination, `fetchMyGames`, `pullSelectedGame`, and strict `saveDraftForQa` safety checks. |
+| `src/server/qaManager.ts` | Interactive QA and batch execution coordinator. Synchronizes inventory, executes single-game tests (`testSingleGame`) and manual draft repairs (`repairSingleGame`), manages pause/stop/resume batch loops, and persists QA reports/batch progress. |
+| `src/server/repairBridge.ts` | Independent verification and audit bridge for structured QA reports (`validateAndReceiveQaReport`, `evaluateRepairEligibility`, `processReportIndependentVerificationAndRepair`). Re-verifies game files via `pull_game`, enforces `private_draft` + `FAIL` + `confirmed_errors` eligibility, applies repairs, saves via `save_draft`, and retests in Chromium. |
+| `src/server/repairService.ts` | Targeted repair generator (`generateTargetedPrivateDraftRepair`). Uses `@google/genai` (when `GEMINI_API_KEY` is configured) with strict guards against non-private drafts, zero-bug reports, missing files, excessive truncation (`< 50%` original length), and invalid JavaScript syntax. |
+| `src/lib/qaEngine.ts` | Pure QA analysis and state helpers: control discovery (`discoverControlsFromSource`), game categorization, outcome classification (`PASS`, `FAIL`, `NEEDS_REVIEW`, `REPAIRED_RETEST_PASSED`), legacy report reclassification, batch queue progression, and summary metrics. |
+| `src/lib/mcpSafety.ts` | Security and safety enforcement layer. Enforces `ALLOWED_MCP_TOOLS` (`list_my_games`, `pull_game`), `PERMANENTLY_BLOCKED_TOOLS`, `assertQaToolAllowed`, `isPrivateDraftEligible`, `verifyStrictPrivateUnpublishedDraft`, paginated response parsers, and secret/URI redaction (`sanitizeDiagnosticText`). |
+| `src/server/neonStore.ts` | Neon PostgreSQL implementation (`NeonPostgresDurableStore`) backed by `pg.Pool` with SSL and transient cold-start retries. Manages schema creation, atomic distributed worker locks, cross-process control signals, queue/audit persistence, `verifyReadOnlyConnectivity()`, and encrypted OAuth storage (paired with `src/server/storeShared.ts`). |
+| `src/server/automationWorker.ts` | Unattended sequential QA worker (`AutomationWorker`, `concurrency = 1`). Filters strictly to unpublished private drafts, verifies fresh `sync_token` per draft, enforces `WORKER_MAX_MINUTES_PER_RUN` checkpoints, pauses safely on expired OAuth, and stages `PASS` / `REPAIRED_RETEST_PASSED` drafts in `ready_to_publish_queue` while keeping publishing permanently blocked. |
+
+---
+
+## 3. Database and Security
+
+### Neon PostgreSQL Persistence
+When `DATABASE_URL` is configured, `createDefaultDurableStore()` activates `NeonPostgresDurableStore` (`storageBackend: "postgres_neon"`) over TLS (`pg` pool, rejecting unauthorized certificates unless `sslmode=disable` is explicitly set). It persists 8 tables:
+- `automation_state`
+- `automation_runs`
+- `automation_queue_items`
+- `automation_audit_history`
+- `ready_to_publish_queue`
+- `repair_audit_records`
+- `worker_locks`
+- `oauth_credentials`
+
+### Encrypted OAuth Credential Storage
+As implemented in `src/server/storeShared.ts` and `src/server/neonStore.ts`:
+- OAuth tokens, client registration metadata, redirect URI, and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side before storage in `oauth_credentials` using **AES-256-GCM** (`crypto.createCipheriv('aes-256-gcm', key, iv)`).
+- Each encrypted record generates a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
+- The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (required minimum 16 non-placeholder characters; 64-character hex recommended).
+- Decrypted tokens remain strictly server-side in `ServerSession` and are never serialized to browser responses or diagnostic logs.
+
+### Environment Variables (Placeholders Only)
+Configure these in your deployment secrets manager or local `.env` (never commit real values):
+
+| Variable | Purpose | Example Placeholder |
+|---|---|---|
+| `DATABASE_URL` | Neon PostgreSQL connection string (`sslmode=require`) shared by the app server and worker. | `postgresql://USER:PASSWORD@HOST/neondb?sslmode=require` |
+| `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting `oauth_credentials` in Neon. Must match identically across app server and worker environments. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
+| `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
+
+Additional variables documented in `.env.example`:
+- `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
+- `APP_URL="MY_APP_URL"` — public base URL used to construct `${APP_URL}/auth/callback`.
+- `WORKER_MAX_MINUTES_PER_RUN="55"` — soft per-run time budget before clean checkpoint pause.
+- `EXTERNAL_SCHEDULER_CONFIGURED="false"` — set to `"true"` once an external schedule (`cron-job.org` -> GitHub Actions) is active.
+- `FIREBASE_PROJECT_ID=""` and `FIRESTORE_DATABASE_ID="(default)"` — optional Google Cloud Firestore fallback settings (unused when `DATABASE_URL` is configured).
+
+---
+
+## 4. Astrocade Connection & Session Restoration
+
+### OAuth Authentication & Automatic Startup Restoration
+- Interactive sign-in uses OAuth 2.0 + PKCE (`scope: creator`) via `/api/oauth/start` and `/auth/callback` (and `/auth/callback/`).
+- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Neon into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
+- On HTTP requests, a shared `resolveOrRestoreSession(req, res)` helper is used consistently across `/api/status`, `/api/compatibility`, `/api/qa/browser-health`, `/api/mcp/connect`, `/api/mcp/games`, and `/api/mcp/games/:gameId/pull`, ensuring stale or missing browser cookies resolve cleanly without masking an active authenticated session or triggering unnecessary re-logins.
+
+### Sequenced Frontend Bootstrap & Deduplication
+On mount or browser refresh, `src/App.tsx` runs `runSequencedAppBootstrap()` (`src/lib/connectionBootstrap.ts`) rather than firing racing requests:
+1. **Session & Auth First:** Calls `GET /api/status` first to establish `sessionId` and current auth state.
+2. **Diagnostics Second:** Runs `GET /api/compatibility` and `GET /api/qa/browser-health` using `mergeDiagnosticState()`, preventing slower probe responses from regressing newer connection or inventory state.
+3. **Auto-Connect MCP:** If `oauthStatus === 'authenticated'` and `!oauthExpired`, automatically calls `POST /api/mcp/connect` (`StatusCards` displays `"OAuth verified · Initializing MCP connection"` while connecting).
+4. **Auto-Load Inventory:** Once `mcpStatus === 'connected'`, automatically calls `POST /api/mcp/games` if `!inventoryLoaded`. A legitimately empty 0-game account (`inventoryLoaded: true, games: []`) is treated as loaded and does not trigger retry loops.
+5. **Server-Side Deduplication:** `connectAndDiscoverMcp()` in `src/server/astrocadeMcp.ts` deduplicates concurrent per-session handshakes via `connectInFlightBySessionId` and reuses an already active `mcpClient` instead of tearing down working connections on repeated calls.
+
+### Reconnecting After Genuine OAuth Expiration
+- `connectAndDiscoverMcp()`, `fetchMyGames()`, and `pullSelectedGame()` distinguish **confirmed OAuth expiration/revocation** (`UnauthorizedError`, `InvalidGrantError`, `InvalidClientError`, `UnauthorizedClientError`, HTTP `401`, `invalid_grant`, `invalid_token`) from **temporary network/outage or database failures** (`ETIMEDOUT`, `ECONNRESET`, `502`/`503`/`504`, `429`, Neon errors).
+- Temporary outages preserve persisted Neon credentials and keep `oauthStatus: 'authenticated'`.
+- Only confirmed expiration/revocation clears persisted OAuth tokens, sets `oauthExpired: true`, marks `checks.oauth_auth` as `'failed'`, and surfaces **Session Expired** + **Reconnect to Astrocade** buttons in `StatusCards`, `ErrorPanel`, and `GamesInventoryTable`.
+
+---
+
+## 5. Permanent Safety Restrictions
+
+All automated and interactive QA paths enforce the following non-negotiable rules:
+1. **No Publishing:** `publish_game` is permanently forbidden in `src/lib/mcpSafety.ts`, `src/server/astrocadeMcp.ts`, `src/server/automationWorker.ts`, and `server.ts` (`publishingBlocked: true`).
+2. **No Modification of Published Games:** `isPrivateDraftEligible()` and `verifyStrictPrivateUnpublishedDraft()` reject any published game, including published originals carrying `unpublished_edits`, and any record with missing or ambiguous visibility metadata.
+3. **Private-Draft Repairs Only on Confirmed Bugs:** `save_draft` requires `isPrivateDraftEligible === true`, `qa_status === 'FAIL'` with confirmed runtime/asset/control evidence (`confirmed_errors.length > 0`), and a verified fresh `sync_token` from `pull_game`.
+4. **Separate Publishing Workflow:** `ready_to_publish_queue` records drafts that passed QA (`PASS` or `REPAIRED_RETEST_PASSED`) with `separatePublishingActive: false`. Publishing itself is completely outside this application.
+5. **No Unverified AI Repairs:** Inconclusive (`NEEDS_REVIEW`) runs with zero confirmed errors cannot trigger automatic code edits.
+
+---
+
+## 6. QA and Repair Workflow
+
+1. **Inventory Loading:** `fetchMyGames()` runs paginated read-only `list_my_games` calls (`page_size = 100`) and synchronizes the catalog into `qaManager`.
+2. **Game Testing (`pull_game` + Playwright):** `pullGameForQa()` retrieves the game source files and fresh `sync_token`. `browserRunner.ts` serves local bundles via `/qa-sandbox/:sandboxId/*` (or tests hosted URLs) in headless Chromium, executes source-discovered controls (`src/lib/qaEngine.ts`), and collects console/page/network errors and screenshots.
+3. **Verified Bug Detection:** Runs are classified deterministically:
+   - `PASS`: Loaded and verified real gameplay without critical errors.
+   - `FAIL`: Confirmed runtime crash, asset load failure, broken controls, or frozen gameplay.
+   - `NEEDS_REVIEW`: Zero confirmed errors, but gameplay checks were inconclusive (never falsely auto-repaired).
+4. **Private-Draft Repair (`save_draft`):** Only eligible private drafts with `FAIL` + confirmed bugs enter `repairService.ts` -> syntax & non-truncation validation -> MCP `save_draft` with `sync_token`.
+5. **Retesting & Final Status:** Saved drafts are re-pulled (`pull_game`) and re-tested in Chromium. Passing retests become `REPAIRED_RETEST_PASSED`; failing or uncertain retests become `NEEDS_REVIEW`.
+6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Neon (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Neon `worker_locks` lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
+
+---
+
+## 7. Scheduling
+
+- `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
+- The workflow currently uses **`on: workflow_dispatch:` (manual trigger only)** with inputs:
+  - `mode`: `"scheduled"` (default) or `"resume"`
+  - `force_slot`: boolean (`false` default) to override daily `Europe/London` slot deduplication
+- **Daily automated scheduling is NOT currently active.** There is no active `schedule:` cron block in `.github/workflows/daily-astrocade-qa.yml`.
+- Activating an external scheduler (such as `cron-job.org` dispatching the workflow or calling `/api/automation/scheduler/trigger` with `SCHEDULER_SECRET`) and running unattended worker jobs require separate configuration, GitHub Actions encrypted secrets (`DATABASE_URL`, `AUTOMATION_TOKEN_KEY`, `GEMINI_API_KEY`, `SCHEDULER_SECRET`, `APP_URL`), and explicit approval.
+
+---
+
+## 8. Installation and Configuration
+
+### Prerequisites
+- Node.js 22+
+- Chromium system dependencies for Playwright (`playwright-core`)
+- Neon PostgreSQL database (`DATABASE_URL`) and AES-256-GCM secret (`AUTOMATION_TOKEN_KEY`)
+
+### Setup Steps
+1. **Install dependencies:**
+
+```bash
+npm install
+```
+
+2. **Install Playwright Chromium browser binaries** (if not already present in the environment; optionally set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to point to an existing Chromium binary):
+
+```bash
+npx playwright-core install chromium --with-deps
+```
+
+3. **Create a local environment file** from `.env.example` and replace placeholder values in your secrets manager (never commit `.env`):
+
+```bash
+cp .env.example .env
+```
+
+4. **Start the development server** (runs Express + Vite middleware on port `3000`):
+
+```bash
+npm run dev
+```
+
+5. **Build and run in production** (optional):
+
+```bash
+npm run build
+npm start
+```
+
+### Available Package Scripts (`package.json`)
+
+| Command | Script | Description |
+|---|---|---|
+| `npm run dev` | `tsx server.ts` | Starts Express + Vite middleware dev server (port `3000`). |
+| `npm run build` | `vite build` | Builds the React frontend bundle into `dist/`. |
+| `npm start` | `node server.ts` | Starts the server in production mode (serves `dist/`). |
+| `npm run preview` | `vite preview` | Previews the built Vite frontend bundle. |
+| `npm run lint` | `tsc --noEmit` | Runs TypeScript type checking across the project. |
+| `npm run clean` | `rm -rf dist server.js` | Removes build artifacts. |
+
+### Unit Tests
+Run the complete current offline unit test suite (9 test files) with `tsx --test`:
+
+```bash
+./node_modules/.bin/tsx --test \
+  src/lib/connectionBootstrap.test.ts \
+  src/lib/mcpSafety.test.ts \
+  src/lib/qaEngine.test.ts \
+  src/lib/scheduler.test.ts \
+  src/server/astrocadeMcp.test.ts \
+  src/server/automationWorker.test.ts \
+  src/server/browserRunner.test.ts \
+  src/server/neonStore.test.ts \
+  src/server/repairBridge.test.ts
+```

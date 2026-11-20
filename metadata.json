@@ -1,0 +1,6 @@
+{
+  "name": "Astrocade Connection Tester",
+  "description": "Read-only MCP client and OAuth connection diagnostic tool for verifying connectivity with the official Astrocade MCP server.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

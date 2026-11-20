@@ -1,0 +1,456 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  buildOAuthProvider,
+  connectAndDiscoverMcp,
+  fetchMyGames,
+  flushPendingCredentialSaves,
+  getOrCreateSession,
+  resetOAuthSessionStateForTesting,
+  resolveBrowserSession,
+  restoreSessionOnStartup,
+  serializeSessionState,
+  setCredentialPersistenceHooks,
+} from './astrocadeMcp.ts';
+import {
+  NeonPostgresDurableStore,
+  type PostgresQueryExecutor,
+  type PostgresQueryResult,
+} from './neonStore.ts';
+
+function createOAuthTableMockExecutor(): PostgresQueryExecutor {
+  const oauthRows = new Map<string, { alg: string; iv: string; tag: string; ciphertext: string }>();
+
+  return {
+    query: async <Row = Record<string, unknown>>(
+      sql: string,
+      params: unknown[] = []
+    ): Promise<PostgresQueryResult<Row>> => {
+      const norm = sql.replace(/\s+/g, ' ').trim();
+      if (norm.startsWith('CREATE TABLE') || norm.includes('CREATE INDEX')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (norm.startsWith('INSERT INTO automation_state') && norm.includes('ON CONFLICT (id) DO NOTHING')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (norm.startsWith('INSERT INTO oauth_credentials')) {
+        oauthRows.set('astrocade_default', {
+          alg: String(params[0]),
+          iv: String(params[1]),
+          tag: String(params[2]),
+          ciphertext: String(params[3]),
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      if (norm.startsWith('SELECT alg, iv, tag, ciphertext FROM oauth_credentials')) {
+        const row = oauthRows.get('astrocade_default');
+        return {
+          rows: row ? ([row] as unknown as Row[]) : [],
+          rowCount: row ? 1 : 0,
+        };
+      }
+      if (norm.startsWith('DELETE FROM oauth_credentials')) {
+        oauthRows.delete('astrocade_default');
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected SQL in astrocadeMcp.test: ${norm}`);
+    },
+  };
+}
+
+const TEST_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+test('restores encrypted OAuth session on server restart with oauth_auth check passed and no exposed tokens', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-1234567890' },
+    tokens: {
+      access_token: 'astro-access-secret-xyz',
+      refresh_token: 'astro-refresh-secret-abc',
+      token_type: 'bearer',
+      expires_in: 3600,
+    },
+  });
+
+  // Simulate fresh server restart by wiping all in-memory sessions
+  resetOAuthSessionStateForTesting();
+
+  const restoreResult = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.equal(restoreResult.restored, true);
+  assert.ok(restoreResult.session);
+  assert.equal(restoreResult.session.oauthStatus, 'authenticated');
+
+  const oauthCheck = restoreResult.session.checks.oauth_auth;
+  assert.equal(oauthCheck.status, 'passed');
+
+  const serialized = serializeSessionState(restoreResult.session);
+  assert.equal(serialized.oauthStatus, 'authenticated');
+  assert.equal(serialized.acceptance.authenticated, true);
+  assert.equal(serialized.clientRegistered, true);
+  assert.equal(JSON.stringify(serialized).includes('astro-access-secret-xyz'), false);
+  assert.equal(JSON.stringify(serialized).includes('astro-refresh-secret-abc'), false);
+});
+
+test('unauthenticated or stale browser cookies resolve to restored session and never overwrite Neon credentials', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-restored-999' },
+    tokens: {
+      access_token: 'initial-access-token',
+      refresh_token: 'initial-refresh-token',
+      token_type: 'bearer',
+    },
+  });
+
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onSave: (snap) => store.saveEncryptedOAuthCredentials(snap),
+    onClear: async () => {
+      clearCount++;
+      await store.clearEncryptedOAuthCredentials();
+    },
+  });
+
+  // Create an idle unauthenticated session first (e.g. tab opened prior to restore)
+  const idleUnauth = getOrCreateSession();
+  assert.equal(idleUnauth.oauthStatus, 'unauthenticated');
+
+  // Startup restoration restores Neon OAuth session
+  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.equal(restored.restored, true);
+  assert.ok(restored.session);
+
+  // 1. Request with no cookie/header gets restored session
+  const noCookieSession = resolveBrowserSession(undefined);
+  assert.equal(noCookieSession.id, restored.session.id);
+  assert.equal(noCookieSession.oauthStatus, 'authenticated');
+
+  // 2. Request with stale pre-restart cookie gets restored session
+  const staleCookieSession = resolveBrowserSession('pre-restart-dead-session-id');
+  assert.equal(staleCookieSession.id, restored.session.id);
+  assert.equal(staleCookieSession.oauthStatus, 'authenticated');
+
+  // 3. Request with idle unauthenticated cookie resolves to restored session instead of masking it
+  const idleCookieSession = resolveBrowserSession(idleUnauth.id);
+  assert.equal(idleCookieSession.id, restored.session.id);
+  assert.equal(idleCookieSession.oauthStatus, 'authenticated');
+
+  // 4. An explicitly mid-OAuth authorizing session stays isolated when requested by ID
+  const authInProgress = getOrCreateSession();
+  authInProgress.oauthStatus = 'authorizing';
+  authInProgress.pendingState = 'csrf-state-123';
+  const resolvedAuthorizing = resolveBrowserSession(authInProgress.id);
+  assert.equal(resolvedAuthorizing.id, authInProgress.id);
+  assert.equal(resolvedAuthorizing.oauthStatus, 'authorizing');
+
+  // Stored Neon credentials remain completely intact and never cleared
+  assert.equal(clearCount, 0);
+  const persisted = await store.loadEncryptedOAuthCredentials();
+  assert.equal(persisted?.tokens?.access_token, 'initial-access-token');
+  assert.equal(persisted?.tokens?.refresh_token, 'initial-refresh-token');
+});
+
+test('token refresh persists rotated tokens to Neon and surfaces sanitized save failures without swallowing errors', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-refresh-1' },
+    tokens: {
+      access_token: 'old-access-token',
+      refresh_token: 'old-refresh-token',
+      token_type: 'bearer',
+    },
+  });
+
+  let shouldFailSave = false;
+  setCredentialPersistenceHooks({
+    onSave: async (snap) => {
+      if (shouldFailSave) {
+        throw new Error(
+          'Neon write failed for postgresql://neon_user:superSecretDbPass@ep-cool.neon.tech/neondb?sslmode=require access_token=leakedToken123'
+        );
+      }
+      await store.saveEncryptedOAuthCredentials(snap);
+    },
+    onClear: () => store.clearEncryptedOAuthCredentials(),
+  });
+
+  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.ok(restored.session);
+  const provider = buildOAuthProvider(restored.session);
+
+  // 1. Successful refresh persists new encrypted tokens to Neon
+  await provider.saveTokens({
+    access_token: 'rotated-access-token-2',
+    refresh_token: 'rotated-refresh-token-2',
+    token_type: 'bearer',
+    expires_in: 3600,
+  });
+
+  const flushedOk = await flushPendingCredentialSaves({ throwOnError: true });
+  assert.equal(flushedOk.failedCount, 0);
+
+  const reloaded = await store.loadEncryptedOAuthCredentials();
+  assert.equal(reloaded?.tokens?.access_token, 'rotated-access-token-2');
+  assert.equal(reloaded?.tokens?.refresh_token, 'rotated-refresh-token-2');
+
+  // 2. Persistence error during token refresh is surfaced cleanly and sanitized (never silently swallowed)
+  shouldFailSave = true;
+  await assert.rejects(
+    async () => {
+      await provider.saveTokens({
+        access_token: 'rotated-access-token-3',
+        refresh_token: 'rotated-refresh-token-3',
+        token_type: 'bearer',
+      });
+    },
+    /Failed to persist refreshed OAuth tokens/i
+  );
+
+  assert.ok(restored.session.lastCredentialSaveError);
+  assert.equal(restored.session.lastCredentialSaveError.includes('superSecretDbPass'), false);
+  assert.equal(restored.session.lastCredentialSaveError.includes('leakedToken123'), false);
+  assert.equal(restored.session.lastCredentialSaveError.includes('postgresql://[REDACTED]'), true);
+  assert.ok(restored.session.lastError);
+  assert.equal(restored.session.lastError.stage, 'OAuth Credential Persistence');
+  assert.equal(restored.session.lastError.message.includes('superSecretDbPass'), false);
+});
+
+test('restoreSessionOnStartup handles DB errors gracefully without crashing and sanitizes errors', async () => {
+  resetOAuthSessionStateForTesting();
+  const res = await restoreSessionOnStartup(async () => {
+    throw new Error('connect timeout postgresql://user:dbSecret88@ep.neon.tech/neondb?sslmode=require');
+  });
+  assert.equal(res.restored, false);
+  assert.equal(res.session, null);
+  assert.ok(res.error);
+  assert.equal(res.error.includes('dbSecret88'), false);
+  assert.equal(res.error.includes('postgresql://[REDACTED]'), true);
+});
+
+test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves active connection on repeat calls', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-mcp-dedup' },
+    tokens: {
+      access_token: 'valid-access-token',
+      refresh_token: 'valid-refresh-token',
+      token_type: 'bearer',
+    },
+  });
+
+  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.ok(restored.session);
+
+  let connectCalls = 0;
+  let closeCalls = 0;
+  let resolveGate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resolveGate = resolve;
+  });
+
+  const fakeClient = {
+    close: async () => {
+      closeCalls++;
+    },
+    callTool: async () => ({
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            games: [{ id: 'g-1', title: 'Restored Arcade', publishedStatus: 'draft', draftStatus: 'private' }],
+          }),
+        },
+      ],
+    }),
+  } as unknown as Client;
+
+  const connectTransport = async () => {
+    connectCalls++;
+    await gate;
+    return {
+      client: fakeClient,
+      mcpSessionId: 'mcp-sess-abc12345',
+      tools: [
+        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {} } } },
+        { name: 'pull_game', description: 'Pull game', inputSchema: { properties: { game_id: {} } } },
+      ],
+    };
+  };
+
+  // Fire two concurrent connection attempts before handshake completes
+  const p1 = connectAndDiscoverMcp(restored.session, { connectTransport });
+  const p2 = connectAndDiscoverMcp(restored.session, { connectTransport });
+  resolveGate();
+
+  const [tools1, tools2] = await Promise.all([p1, p2]);
+  assert.equal(connectCalls, 1);
+  assert.equal(closeCalls, 0);
+  assert.equal(tools1.length, 2);
+  assert.equal(tools2.length, 2);
+  assert.equal(restored.session.mcpStatus, 'connected');
+  assert.equal(restored.session.connectionStatus, 'connected');
+
+  // Repeating connectAndDiscoverMcp reuses active connection without closing or reconnecting
+  const tools3 = await connectAndDiscoverMcp(restored.session, { connectTransport });
+  assert.equal(connectCalls, 1);
+  assert.equal(closeCalls, 0);
+  assert.equal(tools3.length, 2);
+
+  // Inventory loads automatically using the connected MCP client
+  const games = await fetchMyGames(restored.session);
+  assert.equal(games.length, 1);
+  assert.equal(games[0].title, 'Restored Arcade');
+  const serialized = serializeSessionState(restored.session);
+  assert.equal(serialized.inventoryLoaded, true);
+  assert.equal(serialized.mcpStatus, 'connected');
+  assert.equal(serialized.oauthExpired, false);
+});
+
+test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials and sets reconnect state', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-expired-1' },
+    tokens: {
+      access_token: 'expired-access-token',
+      refresh_token: 'revoked-refresh-token',
+      token_type: 'bearer',
+    },
+  });
+
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onSave: (snap) => store.saveEncryptedOAuthCredentials(snap),
+    onClear: async () => {
+      clearCount++;
+      await store.clearEncryptedOAuthCredentials();
+    },
+  });
+
+  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.ok(restored.session);
+
+  await assert.rejects(
+    async () => {
+      await connectAndDiscoverMcp(restored.session!, {
+        connectTransport: async () => {
+          throw new UnauthorizedError('HTTP 401 invalid_grant: refresh token revoked');
+        },
+      });
+    },
+    /401|invalid_grant|unauthorized/i
+  );
+
+  assert.equal(clearCount, 1);
+  assert.equal(restored.session.oauthStatus, 'unauthenticated');
+  assert.equal(restored.session.oauthExpired, true);
+  assert.equal(restored.session.mcpStatus, 'disconnected');
+  assert.equal(restored.session.checks.oauth_auth.status, 'failed');
+  assert.match(restored.session.checks.oauth_auth.detail, /reconnect/i);
+  assert.equal(restored.session.lastError?.stage, 'OAuth Session Expired');
+  assert.match(restored.session.lastError?.nextRequirement ?? '', /Connect to Astrocade/i);
+
+  const persistedAfter = await store.loadEncryptedOAuthCredentials();
+  assert.equal(persistedAfter, null);
+
+  const serialized = serializeSessionState(restored.session);
+  assert.equal(serialized.oauthExpired, true);
+  assert.equal(serialized.oauthStatus, 'unauthenticated');
+});
+
+test('temporary network and Astrocade outage errors preserve valid persisted OAuth credentials', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-transient-1' },
+    tokens: {
+      access_token: 'good-access-token',
+      refresh_token: 'good-refresh-token',
+      token_type: 'bearer',
+    },
+  });
+
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onSave: (snap) => store.saveEncryptedOAuthCredentials(snap),
+    onClear: async () => {
+      clearCount++;
+      await store.clearEncryptedOAuthCredentials();
+    },
+  });
+
+  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  assert.ok(restored.session);
+
+  await assert.rejects(
+    async () => {
+      await connectAndDiscoverMcp(restored.session!, {
+        connectTransport: async () => {
+          const err = new Error('HTTP 503 Service Unavailable: upstream timeout');
+          throw err;
+        },
+      });
+    },
+    /503|timeout/i
+  );
+
+  // Persisted credentials & authenticated OAuth state MUST remain intact
+  assert.equal(clearCount, 0);
+  assert.equal(restored.session.oauthStatus, 'authenticated');
+  assert.equal(Boolean(restored.session.oauthExpired), false);
+  assert.equal(restored.session.checks.oauth_auth.status, 'passed');
+  assert.equal(restored.session.mcpStatus, 'error');
+
+  const stillPersisted = await store.loadEncryptedOAuthCredentials();
+  assert.equal(stillPersisted?.tokens?.access_token, 'good-access-token');
+  assert.equal(stillPersisted?.tokens?.refresh_token, 'good-refresh-token');
+});
+

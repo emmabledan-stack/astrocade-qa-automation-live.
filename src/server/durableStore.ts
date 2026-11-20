@@ -1,0 +1,509 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AutomationStorageStatus,
+  ReadyToPublishItem,
+} from '../types/astrocade.ts';
+import { isConfiguredDatabaseUrl, NeonPostgresDurableStore } from './neonStore.ts';
+import {
+  createEmptyPersistedAutomationState,
+  decryptCredentialSnapshot,
+  deriveEncryptionKey,
+  encryptCredentialSnapshot,
+  isConfiguredEncryptionSecret,
+  type DurableAutomationStore,
+  type DurableLockRecord,
+  type EncryptedCredentialEnvelope,
+  type OAuthCredentialSnapshot,
+  type PersistedAutomationState,
+  type WorkerControlSignal,
+} from './storeShared.ts';
+
+export {
+  createEmptyPersistedAutomationState,
+  decryptCredentialSnapshot,
+  deriveEncryptionKey,
+  encryptCredentialSnapshot,
+  isConfiguredEncryptionSecret,
+  type DurableAutomationStore,
+  type DurableLockRecord,
+  type EncryptedCredentialEnvelope,
+  type OAuthCredentialSnapshot,
+  type PersistedAutomationState,
+  type WorkerControlSignal,
+};
+
+export class LocalAtomicDurableStore implements DurableAutomationStore {
+  private readonly dir: string;
+  private readonly statePath: string;
+  private readonly lockPath: string;
+  private readonly oauthPath: string;
+  private readonly signalPath: string;
+  private readonly readyQueuePath: string;
+  private readonly encryptionSecret?: string;
+  private readonly isTestDir: boolean;
+
+  constructor(options?: { dir?: string; encryptionSecret?: string; isTestDir?: boolean }) {
+    this.dir = options?.dir ?? path.resolve(process.cwd(), '.qa-data', 'automation');
+    this.statePath = path.join(this.dir, 'state.json');
+    this.lockPath = path.join(this.dir, 'worker-lock.json');
+    this.oauthPath = path.join(this.dir, 'oauth-credentials.enc.json');
+    this.signalPath = path.join(this.dir, 'control-signal.json');
+    this.readyQueuePath = path.join(this.dir, 'ready-to-publish.json');
+    this.encryptionSecret = options?.encryptionSecret;
+    this.isTestDir = Boolean(options?.isTestDir);
+  }
+
+  public getStorageStatus(): AutomationStorageStatus {
+    const onCloudRun = Boolean(process.env.K_SERVICE);
+    return {
+      backend: 'local_ephemeral_dev_only',
+      isCloudRunDurable: false,
+      label: onCloudRun
+        ? 'Local Ephemeral Disk (Neon Postgres Not Configured)'
+        : 'Local Atomic File Store (Dev Only)',
+      detail: this.isTestDir
+        ? 'Isolated local atomic storage for verification.'
+        : 'Atomic local persistence in .qa-data/automation/. Not durable across Cloud Run instance restarts/scaling until Neon Postgres (DATABASE_URL) or Firestore is provisioned.',
+    };
+  }
+
+  private ensureDir(): void {
+    fs.mkdirSync(this.dir, { recursive: true });
+  }
+
+  private writeAtomic(filePath: string, payload: unknown): void {
+    this.ensureDir();
+    const tmp = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  }
+
+  private readReadyQueueFile(): ReadyToPublishItem[] {
+    try {
+      if (!fs.existsSync(this.readyQueuePath)) return [];
+      const raw = fs.readFileSync(this.readyQueuePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as ReadyToPublishItem[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async loadState(): Promise<PersistedAutomationState> {
+    try {
+      this.ensureDir();
+      const controlSignal = await this.getControlSignal();
+      const readyToPublishQueue = this.readReadyQueueFile();
+      if (!fs.existsSync(this.statePath)) {
+        const empty = createEmptyPersistedAutomationState();
+        empty.controlSignal = controlSignal;
+        empty.readyToPublishQueue = readyToPublishQueue;
+        return empty;
+      }
+      const raw = fs.readFileSync(this.statePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedAutomationState>;
+      const fallback = createEmptyPersistedAutomationState();
+      return {
+        version: typeof parsed.version === 'number' ? parsed.version : 1,
+        workerStatus: parsed.workerStatus ?? fallback.workerStatus,
+        controlSignal,
+        oauthReconnectRequired: Boolean(parsed.oauthReconnectRequired),
+        lastScheduledSlotKey: parsed.lastScheduledSlotKey ?? null,
+        activeRun: parsed.activeRun ?? null,
+        lastRunReport: parsed.lastRunReport ?? null,
+        queue: Array.isArray(parsed.queue) ? parsed.queue : [],
+        readyToPublishQueue,
+        auditHistory: Array.isArray(parsed.auditHistory) ? parsed.auditHistory : [],
+        updatedAt: parsed.updatedAt ?? fallback.updatedAt,
+      };
+    } catch {
+      return createEmptyPersistedAutomationState();
+    }
+  }
+
+  public async saveState(state: PersistedAutomationState): Promise<void> {
+    const next: PersistedAutomationState = {
+      ...state,
+      // Keep audit history bounded to latest 500 entries cleanly
+      auditHistory: state.auditHistory.slice(-500),
+      updatedAt: new Date().toISOString(),
+    };
+    this.writeAtomic(this.statePath, next);
+  }
+
+  public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
+    this.writeAtomic(this.signalPath, { signal, updatedAt: new Date().toISOString() });
+  }
+
+  public async getControlSignal(): Promise<WorkerControlSignal> {
+    try {
+      if (!fs.existsSync(this.signalPath)) return 'none';
+      const raw = fs.readFileSync(this.signalPath, 'utf8');
+      const parsed = JSON.parse(raw) as { signal?: string };
+      if (parsed.signal === 'pause' || parsed.signal === 'stop') return parsed.signal;
+      return 'none';
+    } catch {
+      return 'none';
+    }
+  }
+
+  public async upsertReadyToPublishItem(item: ReadyToPublishItem): Promise<void> {
+    if (item.verifiedVisibility !== 'private_draft' || item.passedAllQaChecks !== true) {
+      throw new Error(
+        `Safety violation: refusing to mark "${item.gameId}" READY_TO_PUBLISH without verified private_draft visibility and full QA pass.`
+      );
+    }
+    const current = this.readReadyQueueFile().filter((r) => r.gameId !== item.gameId);
+    current.push(item);
+    current.sort((a, b) => a.orderIndex - b.orderIndex);
+    this.writeAtomic(this.readyQueuePath, current);
+  }
+
+  public async holdFromReadyToPublish(gameId: string, _reason: string): Promise<void> {
+    const current = this.readReadyQueueFile().map((r) =>
+      r.gameId === gameId ? { ...r, publishState: 'held_needs_review' as const } : r
+    );
+    this.writeAtomic(this.readyQueuePath, current);
+  }
+
+  public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
+    return this.readReadyQueueFile().filter(
+      (r) => r.publishState === 'ready_to_publish'
+    );
+  }
+
+  private readLock(): DurableLockRecord | null {
+    try {
+      if (!fs.existsSync(this.lockPath)) return null;
+      const raw = fs.readFileSync(this.lockPath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<DurableLockRecord>;
+      if (
+        typeof parsed.holderId === 'string' &&
+        typeof parsed.expiresAtMs === 'number'
+      ) {
+        return {
+          holderId: parsed.holderId,
+          acquiredAtMs: parsed.acquiredAtMs ?? Date.now(),
+          expiresAtMs: parsed.expiresAtMs,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
+    const now = Date.now();
+    const existing = this.readLock();
+    if (existing && existing.expiresAtMs > now && existing.holderId !== holderId) {
+      return false;
+    }
+    this.writeAtomic(this.lockPath, {
+      holderId,
+      acquiredAtMs: now,
+      expiresAtMs: now + ttlMs,
+    } satisfies DurableLockRecord);
+    return true;
+  }
+
+  public async renewLock(holderId: string, ttlMs: number): Promise<boolean> {
+    const existing = this.readLock();
+    if (!existing || existing.holderId !== holderId) {
+      return false;
+    }
+    const now = Date.now();
+    this.writeAtomic(this.lockPath, {
+      holderId,
+      acquiredAtMs: existing.acquiredAtMs,
+      expiresAtMs: now + ttlMs,
+    } satisfies DurableLockRecord);
+    return true;
+  }
+
+  public async releaseLock(holderId: string): Promise<void> {
+    const existing = this.readLock();
+    if (!existing || existing.holderId === holderId) {
+      try {
+        if (fs.existsSync(this.lockPath)) {
+          fs.unlinkSync(this.lockPath);
+        }
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+
+  public async getLockHolder(): Promise<string | null> {
+    const existing = this.readLock();
+    if (!existing || existing.expiresAtMs <= Date.now()) {
+      return null;
+    }
+    return existing.holderId;
+  }
+
+  public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    this.writeAtomic(this.oauthPath, envelope);
+  }
+
+  public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+    try {
+      if (!fs.existsSync(this.oauthPath)) return null;
+      const raw = fs.readFileSync(this.oauthPath, 'utf8');
+      const envelope = JSON.parse(raw) as {
+        alg: string;
+        iv: string;
+        tag: string;
+        ciphertext: string;
+      };
+      return decryptCredentialSnapshot(envelope, this.encryptionSecret);
+    } catch {
+      return null;
+    }
+  }
+
+  public async clearEncryptedOAuthCredentials(): Promise<void> {
+    try {
+      if (fs.existsSync(this.oauthPath)) {
+        fs.unlinkSync(this.oauthPath);
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+/**
+ * Google Cloud Firestore v1 REST Durable Store.
+ * Activates only when FIREBASE_PROJECT_ID is configured AND GCE/Cloud Run Metadata
+ * Server access tokens are available. Keeps state, locks, and encrypted OAuth credentials
+ * persistent across Cloud Run scale-to-zero and container restarts.
+ */
+export class FirestoreDurableStore implements DurableAutomationStore {
+  private readonly projectId: string;
+  private readonly databaseId: string;
+  private readonly encryptionSecret?: string;
+  private cachedToken: { token: string; expiresAtMs: number } | null = null;
+
+  constructor(options: {
+    projectId: string;
+    databaseId?: string;
+    encryptionSecret?: string;
+  }) {
+    this.projectId = options.projectId;
+    this.databaseId = options.databaseId || '(default)';
+    this.encryptionSecret = options.encryptionSecret;
+  }
+
+  public getStorageStatus(): AutomationStorageStatus {
+    return {
+      backend: 'firestore',
+      isCloudRunDurable: true,
+      label: `Cloud Firestore (${this.projectId}/${this.databaseId})`,
+      detail: 'Durable cloud persistence enabled across Cloud Run restarts and scaling.',
+    };
+  }
+
+  private getDocUrl(docPath: string): string {
+    return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      this.projectId
+    )}/databases/${encodeURIComponent(this.databaseId)}/documents/${docPath}`;
+  }
+
+  private async getAccessToken(): Promise<string> {
+    if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
+      return this.cachedToken.token;
+    }
+    const resp = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (!resp.ok) {
+      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+    }
+    const data = (await resp.json()) as { access_token: string; expires_in: number };
+    this.cachedToken = {
+      token: data.access_token,
+      expiresAtMs: Date.now() + (data.expires_in ?? 300) * 1000,
+    };
+    return this.cachedToken.token;
+  }
+
+  private async readJsonDoc<T>(docPath: string): Promise<{ data: T; updateTime?: string } | null> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(this.getDocUrl(docPath), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (resp.status === 404) return null;
+    if (!resp.ok) {
+      throw new Error(`Firestore read failed (${resp.status}) for ${docPath}`);
+    }
+    const doc = (await resp.json()) as {
+      fields?: { jsonPayload?: { stringValue?: string } };
+      updateTime?: string;
+    };
+    const rawJson = doc.fields?.jsonPayload?.stringValue;
+    if (!rawJson) return null;
+    return {
+      data: JSON.parse(rawJson) as T,
+      updateTime: doc.updateTime,
+    };
+  }
+
+  private async writeJsonDoc(
+    docPath: string,
+    payload: unknown,
+    expectedUpdateTime?: string
+  ): Promise<void> {
+    const token = await this.getAccessToken();
+    const url = new URL(this.getDocUrl(docPath));
+    if (expectedUpdateTime) {
+      url.searchParams.set('currentDocument.updateTime', expectedUpdateTime);
+    }
+    const resp = await fetch(url.toString(), {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          jsonPayload: { stringValue: JSON.stringify(payload) },
+          updatedAt: { timestampValue: new Date().toISOString() },
+        },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Firestore write failed (${resp.status}) for ${docPath}`);
+    }
+  }
+
+  public async loadState(): Promise<PersistedAutomationState> {
+    const doc = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
+    return doc?.data ?? createEmptyPersistedAutomationState();
+  }
+
+  public async saveState(state: PersistedAutomationState): Promise<void> {
+    await this.writeJsonDoc('astrocade_qa_automation/state', {
+      ...state,
+      auditHistory: state.auditHistory.slice(-500),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
+    const now = Date.now();
+    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
+    if (existing && existing.data.expiresAtMs > now && existing.data.holderId !== holderId) {
+      return false;
+    }
+    try {
+      await this.writeJsonDoc(
+        'astrocade_qa_automation/lock',
+        {
+          holderId,
+          acquiredAtMs: now,
+          expiresAtMs: now + ttlMs,
+        } satisfies DurableLockRecord,
+        existing?.updateTime
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async renewLock(holderId: string, ttlMs: number): Promise<boolean> {
+    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
+    if (!existing || existing.data.holderId !== holderId) {
+      return false;
+    }
+    await this.writeJsonDoc('astrocade_qa_automation/lock', {
+      holderId,
+      acquiredAtMs: existing.data.acquiredAtMs,
+      expiresAtMs: Date.now() + ttlMs,
+    } satisfies DurableLockRecord);
+    return true;
+  }
+
+  public async releaseLock(holderId: string): Promise<void> {
+    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
+    if (!existing || existing.data.holderId === holderId) {
+      const token = await this.getAccessToken();
+      await fetch(this.getDocUrl('astrocade_qa_automation/lock'), {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
+  }
+
+  public async getLockHolder(): Promise<string | null> {
+    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
+    if (!existing || existing.data.expiresAtMs <= Date.now()) {
+      return null;
+    }
+    return existing.data.holderId;
+  }
+
+  public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
+  }
+
+  public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+    const doc = await this.readJsonDoc<{
+      alg: string;
+      iv: string;
+      tag: string;
+      ciphertext: string;
+    }>('astrocade_qa_automation/oauth_credentials');
+    if (!doc?.data) return null;
+    return decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+  }
+
+  public async clearEncryptedOAuthCredentials(): Promise<void> {
+    const token = await this.getAccessToken();
+    await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => undefined);
+  }
+}
+
+export function createDefaultDurableStore(): DurableAutomationStore {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  if (isConfiguredDatabaseUrl(databaseUrl)) {
+    if (isConfiguredEncryptionSecret(encryptionSecret)) {
+      return new NeonPostgresDurableStore({
+        connectionString: databaseUrl,
+        encryptionSecret,
+      });
+    }
+    console.warn(
+      '[Startup] DATABASE_URL is set, but AUTOMATION_TOKEN_KEY (16+ chars) is missing or placeholder. Using local fallback until AUTOMATION_TOKEN_KEY is configured.'
+    );
+  }
+
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
+    return new FirestoreDurableStore({
+      projectId,
+      databaseId,
+      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+    });
+  }
+
+  return new LocalAtomicDurableStore({
+    encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+  });
+}

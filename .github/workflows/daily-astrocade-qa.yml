@@ -1,0 +1,60 @@
+name: Daily Astrocade Private-Draft QA
+
+# Inactive until triggered manually or via cron-job.org (14:00 Europe/London GMT/BST).
+# Publishing tools (publish_game, etc.) remain permanently blocked in QA code.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Worker execution mode: scheduled or resume"
+        required: true
+        default: "scheduled"
+        type: choice
+        options:
+          - scheduled
+          - resume
+      force_slot:
+        description: "Override daily Europe/London slot deduplication"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: astrocade-daily-qa-concurrency-1
+  cancel-in-progress: false
+
+jobs:
+  qa-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium and Linux system dependencies
+        run: npx playwright-core install chromium --with-deps
+
+      - name: Run sequential private-draft QA worker (concurrency = 1)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          APP_URL: ${{ secrets.APP_URL }}
+          WORKER_MAX_MINUTES_PER_RUN: "55"
+          EXTERNAL_SCHEDULER_CONFIGURED: "true"
+        run: |
+          if [ "${{ inputs.force_slot }}" = "true" ]; then
+            npx tsx scripts/runDailyQaWorker.ts --mode=${{ inputs.mode }} --force-slot
+          else
+            npx tsx scripts/runDailyQaWorker.ts --mode=${{ inputs.mode }}
+          fi

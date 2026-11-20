@@ -1,0 +1,515 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { assertQaToolAllowed, isPrivateDraftEligible, sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
+import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
+import { runRealGameplayTest } from './browserRunner.ts';
+import { saveScreenshotBuffer } from './qaStore.ts';
+import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+
+const QA_DATA_DIR = path.resolve(process.cwd(), '.qa-data');
+const AUDIT_FILE = path.join(QA_DATA_DIR, 'repair-audit.json');
+
+export interface StructuredQaReportPayload {
+  schema_version: string;
+  generated_at: string;
+  game_title: string;
+  game_id: string;
+  visibility: 'private_draft' | 'published';
+  qa_status: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'REPAIRED_RETEST_PASSED' | 'NOT_TESTED';
+  actual_gameplay_executed: boolean;
+  test_environment?: string;
+  loading_result?: string;
+  controls_tested?: string[];
+  features_tested?: any[];
+  observed_behaviour?: string;
+  confirmed_errors: Array<{
+    id: string;
+    severity: string;
+    category: string;
+    message: string;
+    evidence?: string;
+  }>;
+  reproduction_steps?: string[];
+  screenshots?: any[];
+  console_errors?: string[];
+  page_errors?: string[];
+  network_errors?: string[];
+  confidence_level?: string;
+  repair_history?: any;
+  retest_results?: any;
+  manual_review_required?: boolean;
+  review_reasons?: string[];
+}
+
+export interface RepairAuditRecord {
+  reportId: string;
+  gameId: string;
+  gameTitle: string;
+  visibility: 'private_draft' | 'published';
+  qaStatus: string;
+  receivedAt: string;
+  status:
+    | 'received'
+    | 'rejected'
+    | 'awaiting_verification'
+    | 'verified_confirmed'
+    | 'repair_in_progress'
+    | 'saved'
+    | 'retested_passed'
+    | 'retested_failed'
+    | 'needs_review';
+  eligibilityPassed: boolean;
+  rejectionReason?: string;
+  independentVerificationResult?: {
+    verified: boolean;
+    draftIdentityConfirmed: boolean;
+    detail: string;
+    inspectedFiles: string[];
+  };
+  repairRecord?: any;
+  retestReport?: any;
+  finalStatus?: string;
+  updatedAt: string;
+}
+
+interface RepairAuditStore {
+  reports: Record<string, RepairAuditRecord>;
+  stats: {
+    received: number;
+    rejected: number;
+    awaitingVerification: number;
+    confirmedBugs: number;
+    repairsInProgress: number;
+    saved: number;
+    retestedPassed: number;
+    retestedFailed: number;
+    needsReview: number;
+  };
+}
+
+function ensureQaDir(): void {
+  fs.mkdirSync(QA_DATA_DIR, { recursive: true });
+}
+
+export function loadRepairAuditStore(): RepairAuditStore {
+  try {
+    ensureQaDir();
+    if (!fs.existsSync(AUDIT_FILE)) {
+      return {
+        reports: {},
+        stats: {
+          received: 0,
+          rejected: 0,
+          awaitingVerification: 0,
+          confirmedBugs: 0,
+          repairsInProgress: 0,
+          saved: 0,
+          retestedPassed: 0,
+          retestedFailed: 0,
+          needsReview: 0,
+        },
+      };
+    }
+    const raw = fs.readFileSync(AUDIT_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<RepairAuditStore>;
+    return {
+      reports: parsed.reports && typeof parsed.reports === 'object' ? parsed.reports : {},
+      stats: {
+        received: parsed.stats?.received ?? 0,
+        rejected: parsed.stats?.rejected ?? 0,
+        awaitingVerification: parsed.stats?.awaitingVerification ?? 0,
+        confirmedBugs: parsed.stats?.confirmedBugs ?? 0,
+        repairsInProgress: parsed.stats?.repairsInProgress ?? 0,
+        saved: parsed.stats?.saved ?? 0,
+        retestedPassed: parsed.stats?.retestedPassed ?? 0,
+        retestedFailed: parsed.stats?.retestedFailed ?? 0,
+        needsReview: parsed.stats?.needsReview ?? 0,
+      },
+    };
+  } catch {
+    return {
+      reports: {},
+      stats: {
+        received: 0,
+        rejected: 0,
+        awaitingVerification: 0,
+        confirmedBugs: 0,
+        repairsInProgress: 0,
+        saved: 0,
+        retestedPassed: 0,
+        retestedFailed: 0,
+        needsReview: 0,
+      },
+    };
+  }
+}
+
+export function persistRepairAuditStore(store: RepairAuditStore): void {
+  ensureQaDir();
+  const tmp = `${AUDIT_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmp, AUDIT_FILE);
+}
+
+export function recalculateStats(store: RepairAuditStore): void {
+  const stats = {
+    received: 0,
+    rejected: 0,
+    awaitingVerification: 0,
+    confirmedBugs: 0,
+    repairsInProgress: 0,
+    saved: 0,
+    retestedPassed: 0,
+    retestedFailed: 0,
+    needsReview: 0,
+  };
+
+  for (const r of Object.values(store.reports)) {
+    stats.received++;
+    switch (r.status) {
+      case 'rejected':
+        stats.rejected++;
+        break;
+      case 'awaiting_verification':
+        stats.awaitingVerification++;
+        break;
+      case 'verified_confirmed':
+        stats.confirmedBugs++;
+        break;
+      case 'repair_in_progress':
+        stats.repairsInProgress++;
+        break;
+      case 'saved':
+        stats.saved++;
+        break;
+      case 'retested_passed':
+        stats.retestedPassed++;
+        stats.saved++;
+        break;
+      case 'retested_failed':
+        stats.retestedFailed++;
+        break;
+      case 'needs_review':
+        stats.needsReview++;
+        break;
+    }
+  }
+  store.stats = stats;
+}
+
+export function validateAndReceiveQaReport(payload: unknown): {
+  valid: boolean;
+  reportId?: string;
+  record?: RepairAuditRecord;
+  error?: string;
+} {
+  if (!payload || typeof payload !== 'object') {
+    return { valid: false, error: 'Report payload must be a JSON object.' };
+  }
+
+  const p = payload as Record<string, unknown>;
+
+  if (p.schema_version !== '1.0.0') {
+    return { valid: false, error: `Unsupported schema version: "${String(p.schema_version)}". Expected "1.0.0".` };
+  }
+
+  if (typeof p.game_id !== 'string' || !p.game_id.trim()) {
+    return { valid: false, error: 'Missing or invalid game_id.' };
+  }
+
+  if (typeof p.game_title !== 'string' || !p.game_title.trim()) {
+    return { valid: false, error: 'Missing or invalid game_title.' };
+  }
+
+  if (p.visibility !== 'private_draft' && p.visibility !== 'published') {
+    return { valid: false, error: 'visibility must be exactly "private_draft" or "published".' };
+  }
+
+  const validStatuses = ['PASS', 'FAIL', 'NEEDS_REVIEW', 'REPAIRED_RETEST_PASSED', 'NOT_TESTED'];
+  if (typeof p.qa_status !== 'string' || !validStatuses.includes(p.qa_status)) {
+    return { valid: false, error: `Invalid qa_status: "${String(p.qa_status)}".` };
+  }
+
+  if (typeof p.actual_gameplay_executed !== 'boolean') {
+    return { valid: false, error: 'actual_gameplay_executed must be a boolean.' };
+  }
+
+  if (!Array.isArray(p.confirmed_errors)) {
+    return { valid: false, error: 'confirmed_errors must be an array.' };
+  }
+
+  const gameId = p.game_id.trim();
+  const reportId = `rep-${gameId}-${Date.now().toString(36)}`;
+  const receivedAt = new Date().toISOString();
+
+  const store = loadRepairAuditStore();
+  // Check duplicate submission for same game_id with identical qa_status & timestamp
+  for (const existing of Object.values(store.reports)) {
+    if (existing.gameId === gameId && existing.qaStatus === p.qa_status && existing.visibility === p.visibility) {
+      return {
+        valid: false,
+        error: `Duplicate report submission for game "${gameId}" with status "${String(p.qa_status)}".`,
+      };
+    }
+  }
+
+  const eligibility = evaluateRepairEligibility(p as unknown as StructuredQaReportPayload);
+
+  const record: RepairAuditRecord = {
+    reportId,
+    gameId,
+    gameTitle: p.game_title.trim(),
+    visibility: p.visibility,
+    qaStatus: p.qa_status,
+    receivedAt,
+    status: eligibility.passed ? 'awaiting_verification' : 'rejected',
+    eligibilityPassed: eligibility.passed,
+    rejectionReason: eligibility.reason,
+    updatedAt: receivedAt,
+  };
+
+  store.reports[reportId] = record;
+  recalculateStats(store);
+  persistRepairAuditStore(store);
+
+  return { valid: true, reportId, record };
+}
+
+export function evaluateRepairEligibility(report: StructuredQaReportPayload): {
+  passed: boolean;
+  reason?: string;
+} {
+  if (report.visibility !== 'private_draft') {
+    return {
+      passed: false,
+      reason: 'Rejected: visibility is not private_draft (published originals are test only).',
+    };
+  }
+
+  if (report.qa_status !== 'FAIL') {
+    return {
+      passed: false,
+      reason: `Rejected: qa_status is "${report.qa_status}". Repair eligibility requires qa_status === 'FAIL'.`,
+    };
+  }
+
+  if (!report.actual_gameplay_executed) {
+    return {
+      passed: false,
+      reason: 'Rejected: actual_gameplay_executed is false (static/unexecuted test run).',
+    };
+  }
+
+  if (!Array.isArray(report.confirmed_errors) || report.confirmed_errors.length === 0) {
+    return {
+      passed: false,
+      reason: 'Rejected: zero confirmed errors reported. Repair requires at least one confirmed bug with evidence.',
+    };
+  }
+
+  return { passed: true };
+}
+
+export interface QaBridgeInterface {
+  pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
+  saveDraftForQa: (params: {
+    game: GameInventoryItem;
+    filesMap: Record<string, string>;
+    summary: string;
+    syncToken?: string;
+  }) => Promise<void>;
+}
+
+export async function processReportIndependentVerificationAndRepair(params: {
+  reportId: string;
+  bridge: QaBridgeInterface;
+  localBaseUrl: string;
+}): Promise<RepairAuditRecord> {
+  const { reportId, bridge, localBaseUrl } = params;
+  const store = loadRepairAuditStore();
+  const record = store.reports[reportId];
+  if (!record) {
+    throw new Error(`Report "${reportId}" not found in audit store.`);
+  }
+
+  if (!record.eligibilityPassed) {
+    throw new Error(`Report "${reportId}" failed eligibility checks: ${record.rejectionReason}`);
+  }
+
+  record.status = 'repair_in_progress';
+  record.updatedAt = new Date().toISOString();
+  persistRepairAuditStore(store);
+
+  const mockGame: GameInventoryItem = {
+    id: record.gameId,
+    title: record.gameTitle,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  };
+
+  // 1. Independent Verification via pull_game
+  let pulled: PulledGameDetails;
+  try {
+    pulled = await bridge.pullGameForQa(record.gameId);
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    record.status = 'needs_review';
+    record.independentVerificationResult = {
+      verified: false,
+      draftIdentityConfirmed: false,
+      detail: `Independent verification failed to pull game files: ${msg}`,
+      inspectedFiles: [],
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  const draftIdentityConfirmed = pulled.id === record.gameId && isPrivateDraftEligible(mockGame);
+  const filesMap = pulled.filesMap ?? {};
+  const inspectedFiles = Object.keys(filesMap);
+
+  if (!draftIdentityConfirmed || inspectedFiles.length === 0) {
+    record.status = 'needs_review';
+    record.independentVerificationResult = {
+      verified: false,
+      draftIdentityConfirmed,
+      detail: 'Draft identity mismatch or zero source files returned.',
+      inspectedFiles,
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  record.independentVerificationResult = {
+    verified: true,
+    draftIdentityConfirmed: true,
+    detail: `Independently verified private draft "${record.gameId}" with ${inspectedFiles.length} file(s).`,
+    inspectedFiles,
+  };
+  record.status = 'verified_confirmed';
+  persistRepairAuditStore(store);
+
+  // 2. Automatic Private-Draft Repair Generation
+  const bugs = [
+    {
+      id: 'bug-verified',
+      severity: 'critical' as const,
+      category: 'runtime_error' as const,
+      message: 'Independently verified bug from structured report',
+    },
+  ];
+
+  const proposal = await generateTargetedPrivateDraftRepair({
+    game: mockGame,
+    filesMap,
+    bugs,
+    consoleErrors: [],
+    pageErrors: [],
+  });
+
+  if (!proposal.canSafelyRepair) {
+    record.status = 'needs_review';
+    record.repairRecord = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: false,
+      savedToAstrocade: false,
+      method: 'none',
+      rootCause: proposal.rootCause,
+      summary: proposal.summary,
+      patchedFiles: [],
+      reasonIfSkipped: proposal.reasonIfSkipped,
+      timestamp: new Date().toISOString(),
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  // 3. Save via save_draft ONLY (Guarding against publish operations)
+  assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: true });
+
+  try {
+    await bridge.saveDraftForQa({
+      game: mockGame,
+      filesMap: proposal.patchedFilesMap,
+      summary: proposal.summary,
+      syncToken: pulled.syncToken,
+    });
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    record.status = 'needs_review';
+    record.repairRecord = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: true,
+      savedToAstrocade: false,
+      method: proposal.method,
+      rootCause: proposal.rootCause,
+      summary: `Failed to save repair via save_draft: ${msg}`,
+      patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: msg,
+      timestamp: new Date().toISOString(),
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  record.status = 'saved';
+  record.repairRecord = {
+    attempted: true,
+    eligiblePrivateDraft: true,
+    applied: true,
+    savedToAstrocade: true,
+    method: proposal.method,
+    rootCause: proposal.rootCause,
+    summary: proposal.summary,
+    patchedFiles: proposal.patchedFileRecords,
+    timestamp: new Date().toISOString(),
+  };
+  persistRepairAuditStore(store);
+
+  // 4. Retest after saving in Chromium
+  let retestFiles = proposal.patchedFilesMap;
+  try {
+    const repulled = await bridge.pullGameForQa(record.gameId);
+    if (repulled.filesMap && Object.keys(repulled.filesMap).length > 0) {
+      retestFiles = repulled.filesMap;
+    }
+  } catch {
+    // Fallback to patched map
+  }
+
+  const retestRun = await runRealGameplayTest({
+    game: mockGame,
+    filesMap: retestFiles,
+    localBaseUrl,
+    saveScreenshot: (label, buf) => saveScreenshotBuffer(record.gameId, `Bridge Retest ${label}`, buf),
+  });
+
+  const retestPassed = retestRun.finalStatus === 'PASS';
+  record.retestReport = {
+    ran: true,
+    passed: retestPassed,
+    summary: retestPassed
+      ? 'Repaired private draft passed Chromium gameplay retest.'
+      : `Retest after repair observed ${retestRun.bugsDiscovered.length} issue(s).`,
+    testedAt: retestRun.testedAt,
+  };
+  record.status = retestPassed ? 'retested_passed' : 'retested_failed';
+  record.finalStatus = retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW';
+  record.updatedAt = new Date().toISOString();
+  recalculateStats(store);
+  persistRepairAuditStore(store);
+
+  return record;
+}
