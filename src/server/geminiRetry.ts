@@ -1,5 +1,5 @@
 export const DEFAULT_GEMINI_REPAIR_MODELS = [
-  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
   "gemini-3.1-flash-lite",
 ] as const;
 
@@ -37,6 +37,13 @@ function errorDetails(error: unknown): { status?: number; message: string } {
   }
   const match = message.match(/\b(429|500|502|503|504)\b/);
   return { status: match ? Number(match[1]) : undefined, message };
+}
+
+export function isGeminiModelUnavailableError(error: unknown): boolean {
+  const { message } = errorDetails(error);
+  return /(?:model|models)[^\n]{0,100}(?:not found|does not exist|not available|unsupported|not supported)|(?:not found|does not exist|not available|unsupported|not supported)[^\n]{0,100}(?:model|models)/i.test(
+    message
+  );
 }
 
 export function isRetryableGeminiError(error: unknown): boolean {
@@ -93,6 +100,12 @@ export async function generateWithGeminiModelFallback<T>(
         return { model, result: await invoke(model) };
       } catch (error) {
         lastError = error;
+
+        if (isGeminiModelUnavailableError(error)) {
+          // Model access/availability differs by API key and rollout. Try the
+          // next explicitly configured public API model instead of failing the repair.
+          break;
+        }
 
         if (!isRetryableGeminiError(error)) {
           throw error;
