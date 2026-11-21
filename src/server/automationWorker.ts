@@ -552,7 +552,7 @@ export class AutomationWorker {
         runId,
         action: 'scheduled_run_started',
         status: 'running',
-        detail: `Triggered daily 14:00 Europe/London QA run (${evalResult.slotKey}).`,
+        detail: `Triggered daily 05:00 Europe/London QA run (${evalResult.slotKey}).`,
       });
     }
 
