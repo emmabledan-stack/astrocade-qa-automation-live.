@@ -186,10 +186,16 @@ npm start
 | `npm start` | `node server.ts` | Starts the server in production mode (serves `dist/`). |
 | `npm run preview` | `vite preview` | Previews the built Vite frontend bundle. |
 | `npm run lint` | `tsc --noEmit` | Runs TypeScript type checking across the project. |
+| `npm test` | `tsx --test ...` | Runs the complete offline unit test suite, including Gemini retry/fallback tests. |
 | `npm run clean` | `rm -rf dist server.js` | Removes build artifacts. |
 
 ### Unit Tests
-Run the complete current offline unit test suite (9 test files) with `tsx --test`:
+Run the complete current offline unit test suite (10 test files) with:
+
+```bash
+npm test
+
+The underlying test command is:
 
 ```bash
 ./node_modules/.bin/tsx --test \
@@ -200,6 +206,7 @@ Run the complete current offline unit test suite (9 test files) with `tsx --test
   src/server/astrocadeMcp.test.ts \
   src/server/automationWorker.test.ts \
   src/server/browserRunner.test.ts \
+  src/server/geminiRetry.test.ts \
   src/server/neonStore.test.ts \
   src/server/repairBridge.test.ts
 ```
