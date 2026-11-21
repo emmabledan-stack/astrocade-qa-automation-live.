@@ -17,34 +17,40 @@ import {
   verifyStrictPrivateUnpublishedDraft,
 } from './mcpSafety';
 
-test('Europe/London 14:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1) in summer automatically', () => {
-  // Winter GMT date: 2026-01-15 10:00:00 UTC -> 10:00 GMT, next run is 2026-01-15T14:00:00.000Z
-  const winterMorning = new Date('2026-01-15T10:00:00.000Z');
+test('Europe/London 05:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1) in summer automatically', () => {
+  // Winter GMT before the target: 2026-01-15 04:30 UTC -> 05:00 GMT is 05:00 UTC
+  const winterMorning = new Date('2026-01-15T04:30:00.000Z');
   const winterParts = getLondonZonedParts(winterMorning);
   assert.equal(winterParts.isDstBst, false);
   assert.equal(winterParts.offsetMinutes, 0);
   const nextWinterRun = getNextLondonRunUtc(winterMorning);
-  assert.equal(nextWinterRun.toISOString(), '2026-01-15T14:00:00.000Z');
+  assert.equal(nextWinterRun.toISOString(), '2026-01-15T05:00:00.000Z');
 
-  // Spring forward transition day: 2026-03-29 (clocks jump 01:00 UTC -> 02:00 BST)
-  // At 00:30 UTC it is GMT; at 14:00 London time it is 13:00 UTC!
+  // After today's 05:00 GMT slot, the next slot is 05:00 GMT on the following date.
+  const winterAfterRun = new Date('2026-01-15T10:00:00.000Z');
+  assert.equal(
+    getNextLondonRunUtc(winterAfterRun).toISOString(),
+    '2026-01-16T05:00:00.000Z'
+  );
+
+  // Spring forward transition day: 2026-03-29 (clocks jump 01:00 UTC -> 02:00 BST).
+  // The 05:00 BST target therefore resolves to 04:00 UTC.
   const dstSpringMorning = new Date('2026-03-29T00:30:00.000Z');
   const springNextRun = getNextLondonRunUtc(dstSpringMorning);
-  assert.equal(springNextRun.toISOString(), '2026-03-29T13:00:00.000Z');
+  assert.equal(springNextRun.toISOString(), '2026-03-29T04:00:00.000Z');
 
-  // Summer BST date: 2026-07-10 13:05:00 UTC -> 14:05 BST (past today's 14:00 BST -> rolls to tomorrow 13:00 UTC)
+  // Summer BST date: 2026-07-10 13:05 UTC -> 14:05 BST; next 05:00 BST is 04:00 UTC tomorrow.
   const summerAfternoon = new Date('2026-07-10T13:05:00.000Z');
   const summerParts = getLondonZonedParts(summerAfternoon);
   assert.equal(summerParts.isDstBst, true);
   assert.equal(summerParts.offsetMinutes, 60);
   const nextSummerRun = getNextLondonRunUtc(summerAfternoon);
-  assert.equal(nextSummerRun.toISOString(), '2026-07-11T13:00:00.000Z');
+  assert.equal(nextSummerRun.toISOString(), '2026-07-11T04:00:00.000Z');
 
-  // Autumn fall-back day: 2026-10-25 (clocks go back from BST to GMT at 01:00 UTC)
-  // At 00:15 UTC it is still 01:15 BST, but 14:00 London later that day is 14:00:00 UTC!
+  // Autumn fall-back day: 05:00 is GMT again, so the target resolves to 05:00 UTC.
   const autumnMidnight = new Date('2026-10-25T00:15:00.000Z');
   const nextAutumnRun = getNextLondonRunUtc(autumnMidnight);
-  assert.equal(nextAutumnRun.toISOString(), '2026-10-25T14:00:00.000Z');
+  assert.equal(nextAutumnRun.toISOString(), '2026-10-25T05:00:00.000Z');
 
   const info = getLondonScheduleInfo({
     now: summerAfternoon,
@@ -53,7 +59,7 @@ test('Europe/London 14:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1
     externalSchedulerConfigured: false,
   });
   assert.equal(info.timezone, 'Europe/London');
-  assert.equal(info.targetTime, '14:00');
+  assert.equal(info.targetTime, '05:00');
   assert.equal(info.isDstBst, true);
 });
 
@@ -75,7 +81,7 @@ test('scheduler secret authentication validates headers safely and prevents unau
 
   const now = new Date('2026-06-10T13:00:00.000Z');
   const slotKey = getLondonDateSlotKey(now);
-  assert.equal(slotKey, '2026-06-10@14:00-Europe/London');
+  assert.equal(slotKey, '2026-06-10@05:00-Europe/London');
 
   // Unconfigured secret -> 503
   assert.equal(
@@ -134,7 +140,7 @@ test('scheduler secret authentication validates headers safely and prevents unau
     providedSecret: secret,
     expectedSecret: secret,
     now,
-    lastScheduledSlotKey: '2026-06-09@14:00-Europe/London',
+    lastScheduledSlotKey: '2026-06-09@05:00-Europe/London',
     lockActive: false,
     workerStatus: 'idle',
   });
