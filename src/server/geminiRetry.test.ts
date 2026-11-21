@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   generateWithGeminiModelFallback,
+  isGeminiModelUnavailableError,
   isRetryableGeminiError,
 } from "./geminiRetry";
 
@@ -75,6 +76,33 @@ test("skips short waits after a clearly exhausted daily quota and tries fallback
   assert.equal(result.model, "fallback");
   assert.equal(waits, 0);
   assert.deepEqual(calls, ["primary", "fallback"]);
+});
+
+test("falls through to the next model when the preferred model is unavailable", async () => {
+  const calls: string[] = [];
+
+  const result = await generateWithGeminiModelFallback(
+    async (model) => {
+      calls.push(model);
+      if (model === "primary") {
+        throw providerError(404, "Model gemini-primary is not found for this API version.");
+      }
+      return "fallback-generated";
+    },
+    {
+      models: ["primary", "fallback"],
+      retryDelaysMs: [0, 0],
+      wait: async () => undefined,
+    }
+  );
+
+  assert.equal(result.model, "fallback");
+  assert.equal(result.result, "fallback-generated");
+  assert.deepEqual(calls, ["primary", "fallback"]);
+  assert.equal(
+    isGeminiModelUnavailableError(providerError(404, "Model xyz is not supported.")),
+    true
+  );
 });
 
 test("does not retry or change models for non-retryable authentication errors", async () => {
