@@ -5,7 +5,7 @@ import type {
 } from '../types/astrocade.ts';
 
 export const LONDON_TIMEZONE = 'Europe/London' as const;
-export const DAILY_RUN_HOUR_LONDON = 14;
+export const DAILY_RUN_HOUR_LONDON = 5;
 export const DAILY_RUN_MINUTE_LONDON = 0;
 
 export interface LondonZonedParts {
@@ -109,7 +109,7 @@ export function formatLondonWallTime(date: Date): string {
 export function getLondonDateSlotKey(date: Date = new Date()): string {
   const p = getLondonZonedParts(date);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${p.year}-${pad(p.month)}-${pad(p.day)}@14:00-Europe/London`;
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}@05:00-Europe/London`;
 }
 
 export function getNextLondonRunUtc(
@@ -131,7 +131,7 @@ export function getNextLondonRunUtc(
     return todayTargetUtc;
   }
 
-  // Advance calendar day by 1 using UTC calendar math, then resolve London 14:00 on that date
+  // Advance calendar day by 1 using UTC calendar math, then resolve London 05:00 on that date
   const nextCal = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1));
   return londonLocalToUtc(
     nextCal.getUTCFullYear(),
@@ -155,7 +155,7 @@ export function getLondonScheduleInfo(params: {
 
   return {
     frequency: 'daily',
-    targetTime: '14:00',
+    targetTime: '05:00',
     timezone: LONDON_TIMEZONE,
     currentLondonTime: formatLondonWallTime(now),
     isDstBst: londonNow.isDstBst,
@@ -167,8 +167,8 @@ export function getLondonScheduleInfo(params: {
     schedulerSecretConfigured: params.schedulerSecretConfigured,
     externalSchedulerConfigured: params.externalSchedulerConfigured,
     externalSchedulerNote: params.externalSchedulerConfigured
-      ? 'External scheduler (cron-job.org -> GitHub Actions, 14:00 Europe/London GMT/BST) configured.'
-      : 'External scheduler not yet activated; configure cron-job.org (14:00 Europe/London) -> GitHub Actions workflow_dispatch (or /api/automation/scheduler/trigger) once Neon & GitHub secrets are ready.',
+      ? 'External scheduler (cron-job.org -> GitHub Actions, 05:00 Europe/London GMT/BST) configured.'
+      : 'External scheduler not yet activated; configure cron-job.org (05:00 Europe/London) -> GitHub Actions workflow_dispatch (or /api/automation/scheduler/trigger) once Neon & GitHub secrets are ready.',
   };
 }
 
