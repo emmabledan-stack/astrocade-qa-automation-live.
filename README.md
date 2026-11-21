@@ -130,6 +130,7 @@ All automated and interactive QA paths enforce the following non-negotiable rule
 ## 7. Scheduling
 
 - `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
+- The configured daily target is **05:00 Europe/London**, with the internal slot calculation and GitHub Actions timezone set to `Europe/London` for automatic GMT/BST handling.
 - The workflow currently uses **`on: workflow_dispatch:` (manual trigger only)** with inputs:
   - `mode`: `"scheduled"` (default) or `"resume"`
   - `force_slot`: boolean (`false` default) to override daily `Europe/London` slot deduplication
