@@ -194,19 +194,4 @@ Run the complete current offline unit test suite (10 test files) with:
 
 ```bash
 npm test
-
-The underlying test command is:
-
-```bash
-./node_modules/.bin/tsx --test \
-  src/lib/connectionBootstrap.test.ts \
-  src/lib/mcpSafety.test.ts \
-  src/lib/qaEngine.test.ts \
-  src/lib/scheduler.test.ts \
-  src/server/astrocadeMcp.test.ts \
-  src/server/automationWorker.test.ts \
-  src/server/browserRunner.test.ts \
-  src/server/geminiRetry.test.ts \
-  src/server/neonStore.test.ts \
-  src/server/repairBridge.test.ts
 ```
