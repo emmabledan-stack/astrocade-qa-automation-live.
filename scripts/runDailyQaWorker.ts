@@ -69,7 +69,11 @@ async function startLoopbackSandboxServer(): Promise<{
 }
 
 async function main(): Promise<void> {
-  const mode = parseCliFlag('mode') === 'resume' ? 'resume' : 'scheduled';
+  const rawMode = parseCliFlag('mode');
+  if (rawMode !== undefined && rawMode !== 'scheduled' && rawMode !== 'resume') {
+    throw new Error(`Invalid --mode value "${rawMode}". Expected "scheduled" or "resume".`);
+  }
+  const mode: 'scheduled' | 'resume' = rawMode === 'resume' ? 'resume' : 'scheduled';
   const forceSlot = hasCliFlag('force-slot');
 
   if (!isConfiguredDatabaseUrl(process.env.DATABASE_URL)) {

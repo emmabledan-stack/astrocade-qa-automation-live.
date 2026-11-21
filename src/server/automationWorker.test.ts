@@ -742,3 +742,383 @@ test('WORKER_MAX_MINUTES_PER_RUN soft time-budget checkpoints queue as paused an
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Subsequent scheduled run resumes paused unfinished queue in top-to-bottom order before starting a new inventory scan', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const drafts: GameInventoryItem[] = [
+      { id: 'seq-1', title: 'Seq 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'seq-2', title: 'Seq 2', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'seq-3', title: 'Seq 3', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+    const pulled: string[] = [];
+
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        // Pause externally after seq-1 starts so seq-2 & seq-3 remain queued
+        if (gameId === 'seq-1' && pulled.length === 1) {
+          await store.setControlSignal('pause');
+        }
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+    });
+
+    // Day 1 scheduled run processes seq-1, then pauses with seq-2 and seq-3 pending
+    const day1 = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-10T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(day1.accepted, true);
+    assert.equal(day1.state.workerStatus, 'paused');
+    assert.equal(day1.state.remainingQueueCount, 2);
+    assert.deepEqual(pulled, ['seq-1']);
+    const originalRunId = day1.state.activeRun?.runId;
+    assert.ok(originalRunId);
+
+    // Same-day duplicate trigger still blocked (409)
+    const sameDayDup = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-10T13:30:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(sameDayDup.accepted, false);
+    assert.equal(sameDayDup.httpStatus, 409);
+
+    // Day 2 scheduled run MUST resume seq-2 then seq-3 without discarding queue or repeating seq-1
+    const day2 = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-11T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(day2.accepted, true);
+    assert.equal(day2.state.workerStatus, 'idle');
+    assert.equal(day2.state.gamesTested, 3);
+    assert.equal(day2.state.remainingQueueCount, 0);
+    assert.equal(day2.state.lastRunReport?.runId, originalRunId);
+    assert.deepEqual(pulled, ['seq-1', 'seq-2', 'seq-3']);
+
+    // Day 3 scheduled run starts a fresh full inventory scan after unfinished queue completed
+    const day3 = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-12T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(day3.accepted, true);
+    assert.equal(day3.state.workerStatus, 'idle');
+    assert.notEqual(day3.state.lastRunReport?.runId, originalRunId);
+    assert.deepEqual(pulled, ['seq-1', 'seq-2', 'seq-3', 'seq-1', 'seq-2', 'seq-3']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Triggering scheduled run directly after crash without recoverOnStartup safely resumes unfinished queue in order', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    await store.saveState({
+      version: 1,
+      workerStatus: 'running', // simulates hard crash leaving running state & zero active lock
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-13@14:00-Europe/London',
+      activeRun: {
+        runId: 'crash-run-direct',
+        triggerSource: 'scheduler',
+        slotKey: '2026-08-13@14:00-Europe/London',
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'running',
+        totalGamesInInventory: 3,
+        privateDraftsDiscovered: 3,
+        gamesTested: 1,
+        gamesPassed: 1,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Crashed mid-run',
+      },
+      lastRunReport: null,
+      queue: [
+        {
+          gameId: 'c-1',
+          title: 'Completed 1',
+          orderIndex: 1,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'passed',
+          attempts: 1,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: true,
+        },
+        {
+          gameId: 'c-2',
+          title: 'Interrupted 2',
+          orderIndex: 2,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'running',
+          attempts: 1,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: true,
+        },
+        {
+          gameId: 'c-3',
+          title: 'Queued 3',
+          orderIndex: 3,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'queued',
+          attempts: 0,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: false,
+        },
+      ],
+      auditHistory: [],
+      updatedAt: new Date().toISOString(),
+    });
+
+    const pulled: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => [
+        { id: 'c-1', title: 'Completed 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+        { id: 'c-2', title: 'Interrupted 2', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+        { id: 'c-3', title: 'Queued 3', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      ],
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+    });
+
+    const nextDay = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-14T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(nextDay.accepted, true);
+    assert.equal(nextDay.state.workerStatus, 'idle');
+    assert.equal(nextDay.state.gamesTested, 3);
+    assert.deepEqual(pulled, ['c-2', 'c-3']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Interrupted mid-repair item cannot be saved twice and pauses with ambiguous recovery report', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    await store.saveState({
+      version: 1,
+      workerStatus: 'running',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-15@14:00-Europe/London',
+      activeRun: {
+        runId: 'run-mid-repair',
+        triggerSource: 'scheduler',
+        slotKey: '2026-08-15@14:00-Europe/London',
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'running',
+        totalGamesInInventory: 2,
+        privateDraftsDiscovered: 2,
+        gamesTested: 1,
+        gamesPassed: 0,
+        confirmedFailures: 1,
+        repairsAttempted: 1,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Interrupted during save_draft',
+      },
+      lastRunReport: null,
+      queue: [
+        {
+          gameId: 'rep-1',
+          title: 'Mid-Repair Draft',
+          orderIndex: 1,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'running',
+          attempts: 1,
+          repairAttempted: true,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: true,
+        },
+        {
+          gameId: 'rep-2',
+          title: 'Queued After Repair',
+          orderIndex: 2,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'queued',
+          attempts: 0,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: false,
+        },
+      ],
+      auditHistory: [],
+      updatedAt: new Date().toISOString(),
+    });
+
+    let saveCalls = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => [
+        { id: 'rep-1', title: 'Mid-Repair Draft', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+        { id: 'rep-2', title: 'Queued After Repair', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      ],
+      pullGameForQa: async (gameId) => ({
+        id: gameId,
+        title: gameId,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<html>OK</html>' },
+        syncToken: `tok-${gameId}`,
+      }),
+      saveDraftForQa: async () => {
+        saveCalls++;
+      },
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+    });
+
+    const recovered = await worker.recoverOnStartup();
+    assert.equal(recovered.workerStatus, 'paused');
+    assert.equal(recovered.needsReviewCount, 1);
+    assert.equal(recovered.needsReviewItems[0]?.gameId, 'rep-1');
+    assert.match(recovered.activeRun?.errorMessage ?? '', /Ambiguous recovery/);
+
+    // Subsequent scheduled run must pause cleanly without discarding queue or calling saveDraftForQa again
+    const nextTrigger = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-16T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(nextTrigger.accepted, false);
+    assert.equal(nextTrigger.httpStatus, 409);
+    assert.equal(saveCalls, 0);
+    assert.equal(nextTrigger.state.workerStatus, 'paused');
+    assert.equal(nextTrigger.state.remainingQueueCount, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Ambiguous persisted queue/run state pauses cleanly without discarding queue items or modifying games', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    // Queue has unfinished items, but activeRun is unexpectedly null (ambiguous metadata)
+    await store.saveState({
+      version: 1,
+      workerStatus: 'paused',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-17@14:00-Europe/London',
+      activeRun: null,
+      lastRunReport: null,
+      queue: [
+        {
+          gameId: 'ambig-q-1',
+          title: 'Orphaned Queue Item',
+          orderIndex: 1,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'queued',
+          attempts: 0,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: false,
+        },
+      ],
+      auditHistory: [],
+      updatedAt: new Date().toISOString(),
+    });
+
+    let listCalled = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => {
+        listCalled++;
+        return [];
+      },
+      pullGameForQa: async () => {
+        throw new Error('Should not pull during ambiguous recovery');
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+    });
+
+    const res = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-18T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(res.accepted, false);
+    assert.equal(res.httpStatus, 409);
+    assert.match(res.reason, /Ambiguous recovery/);
+    assert.equal(res.state.workerStatus, 'paused');
+    assert.equal(res.state.remainingQueueCount, 1);
+    assert.equal(listCalled, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

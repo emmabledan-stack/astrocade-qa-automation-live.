@@ -1,8 +1,12 @@
 name: Daily Astrocade Private-Draft QA
 
-# Inactive until triggered manually or via cron-job.org (14:00 Europe/London GMT/BST).
+# Prepared for 05:00 Europe/London (automatic GMT/BST DST handling).
+# Schedule trigger intentionally kept commented out (inactive) until final review.
 # Publishing tools (publish_game, etc.) remain permanently blocked in QA code.
 on:
+  # schedule:
+  #   - cron: '0 5 * * *'
+  #     timezone: 'Europe/London'
   workflow_dispatch:
     inputs:
       mode:
@@ -26,7 +30,7 @@ concurrency:
 jobs:
   qa-worker:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 47
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,8 +44,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright Chromium and Linux system dependencies
+      - name: Cache Playwright Chromium binaries
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium and OS dependencies (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install chromium --with-deps
+
+      - name: Install Playwright OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright-core install-deps chromium
 
       - name: Run sequential private-draft QA worker (concurrency = 1)
         env:
@@ -50,11 +66,12 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           APP_URL: ${{ secrets.APP_URL }}
-          WORKER_MAX_MINUTES_PER_RUN: "55"
-          EXTERNAL_SCHEDULER_CONFIGURED: "true"
+          WORKER_MAX_MINUTES_PER_RUN: "40"
+          EXTERNAL_SCHEDULER_CONFIGURED: "false"
         run: |
+          WORKER_MODE="${{ inputs.mode || 'scheduled' }}"
           if [ "${{ inputs.force_slot }}" = "true" ]; then
-            npx tsx scripts/runDailyQaWorker.ts --mode=${{ inputs.mode }} --force-slot
+            npx tsx scripts/runDailyQaWorker.ts --mode="$WORKER_MODE" --force-slot
           else
-            npx tsx scripts/runDailyQaWorker.ts --mode=${{ inputs.mode }}
+            npx tsx scripts/runDailyQaWorker.ts --mode="$WORKER_MODE"
           fi

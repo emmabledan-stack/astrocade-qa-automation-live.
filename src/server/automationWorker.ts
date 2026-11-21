@@ -251,31 +251,125 @@ export class AutomationWorker {
     throw lastError ?? new Error(`${operationLabel} failed after retries.`);
   }
 
+  private normalizeInterruptedQueueItems(): {
+    recovered: boolean;
+    interruptedRepairIds: string[];
+  } {
+    let recovered = false;
+    const interruptedRepairIds: string[] = [];
+
+    for (const item of this.state.queue) {
+      if (item.status === 'running') {
+        if (item.repairAttempted && item.retestPassed === null) {
+          item.status = 'needs_review';
+          item.lastError =
+            'Interrupted during repair/retest cycle; flagged NEEDS_REVIEW to prevent duplicate save_draft.';
+          item.completedAt = new Date().toISOString();
+          item.publishReadinessStatus = 'needs_review';
+          if (this.state.activeRun) {
+            this.state.activeRun.needsReviewCount =
+              (this.state.activeRun.needsReviewCount ?? 0) + 1;
+          }
+          interruptedRepairIds.push(item.gameId);
+          recovered = true;
+        } else {
+          item.status = 'queued';
+          item.lastError = 'Interrupted during worker restart; re-queued cleanly for resume.';
+          recovered = true;
+        }
+      }
+    }
+
+    return { recovered, interruptedRepairIds };
+  }
+
+  private assessRecoveryAmbiguity(interruptedRepairIds: string[]): string | null {
+    if (interruptedRepairIds.length > 0) {
+      return `Ambiguous recovery: worker interrupted mid-repair for game(s) [${interruptedRepairIds.join(', ')}]; paused and marked NEEDS_REVIEW to prevent duplicate save_draft.`;
+    }
+
+    const hasPendingQueue = this.state.queue.some(
+      (q) => q.status === 'queued' || q.status === 'running'
+    );
+    const hasQueue = this.state.queue.length > 0;
+
+    if (hasPendingQueue && !this.state.activeRun) {
+      return 'Ambiguous recovery: unfinished queue items exist without an active run record; paused without modifying games.';
+    }
+
+    if (
+      !hasQueue &&
+      this.state.activeRun &&
+      (this.state.activeRun.status === 'running' || this.state.activeRun.status === 'paused')
+    ) {
+      return 'Ambiguous recovery: active/paused run record exists with empty queue; paused without resetting inventory.';
+    }
+
+    if (
+      this.state.workerStatus === 'paused' &&
+      this.state.activeRun?.errorMessage?.startsWith('Ambiguous recovery:')
+    ) {
+      return this.state.activeRun.errorMessage;
+    }
+
+    if (hasPendingQueue) {
+      const seenGameIds = new Set<string>();
+      const seenOrderIndices = new Set<number>();
+      for (const item of this.state.queue) {
+        if (!item.gameId || seenGameIds.has(item.gameId)) {
+          return 'Ambiguous recovery: duplicate or missing gameId in persisted queue; paused for inspection.';
+        }
+        seenGameIds.add(item.gameId);
+        if (
+          !Number.isInteger(item.orderIndex) ||
+          item.orderIndex < 1 ||
+          seenOrderIndices.has(item.orderIndex)
+        ) {
+          return 'Ambiguous recovery: invalid or duplicate orderIndex in persisted queue; paused for inspection.';
+        }
+        seenOrderIndices.add(item.orderIndex);
+      }
+    }
+
+    return null;
+  }
+
   /**
    * Called once on server boot or worker startup:
-   * resets any orphaned in-progress item from an interrupted instance back to 'queued'
-   * and sets interrupted status to 'paused' so Resume picks up cleanly without repeating completed items.
+   * resets safely interrupted non-repair items back to 'queued', locks out interrupted
+   * repair items from duplicate save_draft calls, and pauses cleanly so progress is preserved.
    */
   public async recoverOnStartup(): Promise<AutomationDashboardState> {
     this.state = await this.deps.store.loadState();
     this.initialized = true;
 
-    let recovered = false;
+    const { recovered: itemsRecovered, interruptedRepairIds } =
+      this.normalizeInterruptedQueueItems();
+
     for (const item of this.state.queue) {
-      if (item.status === 'running') {
-        item.status = 'queued';
-        item.lastError = 'Interrupted during worker restart; re-queued cleanly for resume.';
-        recovered = true;
+      if (interruptedRepairIds.includes(item.gameId)) {
+        await this.deps.store.holdFromReadyToPublish?.(
+          item.gameId,
+          item.lastError ?? 'Interrupted during repair/retest cycle.'
+        );
       }
     }
 
-    if (this.state.workerStatus === 'running') {
+    let recovered = itemsRecovered;
+    const ambiguityReason = this.assessRecoveryAmbiguity(interruptedRepairIds);
+
+    if (this.state.workerStatus === 'running' || interruptedRepairIds.length > 0) {
       this.state.workerStatus = 'paused';
       if (this.state.activeRun) {
         this.state.activeRun.status = 'paused';
         this.state.activeRun.updatedAt = new Date().toISOString();
-        this.state.activeRun.summary =
-          'Interrupted by server restart; paused with progress preserved. Ready to resume remaining queue.';
+        if (ambiguityReason) {
+          this.state.activeRun.errorMessage = ambiguityReason;
+          this.state.activeRun.summary = ambiguityReason;
+        } else {
+          this.state.activeRun.summary =
+            'Interrupted by server restart; paused with progress preserved. Ready to resume remaining queue.';
+        }
       }
       recovered = true;
     }
@@ -283,9 +377,10 @@ export class AutomationWorker {
     if (recovered) {
       this.appendAudit({
         runId: this.state.activeRun?.runId ?? 'startup-recovery',
-        action: 'worker_recovered',
+        action: ambiguityReason ? 'recovery_ambiguous_paused' : 'worker_recovered',
         status: 'paused',
         detail:
+          ambiguityReason ??
           'Recovered unfinished run state after restart; interrupted item restored to queued without repeating completed items.',
       });
       await this.persist();
@@ -327,13 +422,20 @@ export class AutomationWorker {
     await this.ensureLoaded(true);
     const lockHolder = await this.deps.store.getLockHolder();
 
+    // Note: if workerStatus is 'running' in DB while lockHolder is null and activeLoopPromise is null,
+    // an earlier run crashed without cleanup — allow recovery evaluation inside the lock below.
+    const effectiveStatusForEval: AutomationWorkerStatus =
+      this.state.workerStatus === 'running' && !lockHolder && !this.activeLoopPromise
+        ? 'paused'
+        : this.state.workerStatus;
+
     const evalResult = evaluateSchedulerTriggerRequest({
       providedSecret: params.providedSecret,
       expectedSecret: this.deps.getSchedulerSecret(),
       now: params.now,
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
-      workerStatus: this.state.workerStatus,
+      workerStatus: effectiveStatusForEval,
       forceSlot: params.forceSlot,
     });
 
@@ -357,53 +459,115 @@ export class AutomationWorker {
       };
     }
 
+    const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
+    for (const item of this.state.queue) {
+      if (interruptedRepairIds.includes(item.gameId)) {
+        await this.deps.store.holdFromReadyToPublish?.(
+          item.gameId,
+          item.lastError ?? 'Interrupted during repair/retest cycle.'
+        );
+      }
+    }
+
+    const ambiguityReason = this.assessRecoveryAmbiguity(interruptedRepairIds);
+    if (ambiguityReason) {
+      this.state.workerStatus = 'paused';
+      this.state.lastScheduledSlotKey = evalResult.slotKey;
+      if (this.state.activeRun) {
+        this.state.activeRun.status = 'paused';
+        this.state.activeRun.updatedAt = new Date().toISOString();
+        this.state.activeRun.errorMessage = ambiguityReason;
+        this.state.activeRun.summary = ambiguityReason;
+      }
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'ambiguous-recovery',
+        action: 'recovery_ambiguous_paused',
+        status: 'paused',
+        detail: ambiguityReason,
+      });
+      await this.persist();
+      await this.deps.store.releaseLock(holderId);
+      return {
+        accepted: false,
+        httpStatus: 409,
+        reason: ambiguityReason,
+        slotKey: evalResult.slotKey,
+        state: await this.getDashboardState(),
+      };
+    }
+
+    const pendingQueueItems = this.state.queue.filter(
+      (q) => q.status === 'queued' || q.status === 'running'
+    );
+    const hasUnfinishedQueue = pendingQueueItems.length > 0;
+
     this.lockHolderId = holderId;
     this.pauseRequested = false;
     this.stopRequested = false;
 
-    const runId = `daily-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
     const nowIso = new Date().toISOString();
     this.state.workerStatus = 'running';
     this.state.controlSignal = 'none';
     this.state.oauthReconnectRequired = false;
     this.state.lastScheduledSlotKey = evalResult.slotKey;
-    this.state.queue = [];
-    this.state.activeRun = {
-      runId,
-      triggerSource: 'scheduler',
-      slotKey: evalResult.slotKey,
-      startedAt: nowIso,
-      updatedAt: nowIso,
-      status: 'running',
-      totalGamesInInventory: 0,
-      privateDraftsDiscovered: 0,
-      gamesTested: 0,
-      gamesPassed: 0,
-      confirmedFailures: 0,
-      repairsAttempted: 0,
-      repairsSaved: 0,
-      retestsSucceeded: 0,
-      needsReviewCount: 0,
-      readyToPublishCount: 0,
-      oauthReconnectRequired: false,
-      summary: `Started daily scheduled QA run for slot ${evalResult.slotKey}.`,
-    };
-    this.appendAudit({
-      runId,
-      action: 'scheduled_run_started',
-      status: 'running',
-      detail: `Triggered daily 14:00 Europe/London QA run (${evalResult.slotKey}).`,
-    });
+
+    if (hasUnfinishedQueue && this.state.activeRun) {
+      // Resume unfinished queue items in top-to-bottom order without discarding progress or repeating completed games
+      this.state.queue.sort((a, b) => a.orderIndex - b.orderIndex);
+      this.state.activeRun.status = 'running';
+      this.state.activeRun.oauthReconnectRequired = false;
+      this.state.activeRun.updatedAt = nowIso;
+      this.state.activeRun.errorMessage = undefined;
+      this.state.activeRun.summary = `Resuming ${pendingQueueItems.length} unfinished private draft(s) from prior run for slot ${evalResult.slotKey}.`;
+      this.appendAudit({
+        runId: this.state.activeRun.runId,
+        action: 'scheduled_run_resumed_unfinished',
+        status: 'running',
+        detail: `Scheduled slot ${evalResult.slotKey} resumed ${pendingQueueItems.length} remaining queued item(s) before starting a new inventory scan.`,
+      });
+    } else {
+      const runId = `daily-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      this.state.queue = [];
+      this.state.activeRun = {
+        runId,
+        triggerSource: 'scheduler',
+        slotKey: evalResult.slotKey,
+        startedAt: nowIso,
+        updatedAt: nowIso,
+        status: 'running',
+        totalGamesInInventory: 0,
+        privateDraftsDiscovered: 0,
+        gamesTested: 0,
+        gamesPassed: 0,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        readyToPublishCount: 0,
+        oauthReconnectRequired: false,
+        summary: `Started daily scheduled QA run for slot ${evalResult.slotKey}.`,
+      };
+      this.appendAudit({
+        runId,
+        action: 'scheduled_run_started',
+        status: 'running',
+        detail: `Triggered daily 14:00 Europe/London QA run (${evalResult.slotKey}).`,
+      });
+    }
+
     await this.persist();
     await this.deps.store.setControlSignal?.('none');
 
-    const loopPromise = this.executeRunLoop({ isResume: false, holderId }).finally(async () => {
-      await this.deps.store.releaseLock(holderId);
-      if (this.lockHolderId === holderId) {
-        this.lockHolderId = null;
+    const loopPromise = this.executeRunLoop({ isResume: hasUnfinishedQueue, holderId }).finally(
+      async () => {
+        await this.deps.store.releaseLock(holderId);
+        if (this.lockHolderId === holderId) {
+          this.lockHolderId = null;
+        }
+        this.activeLoopPromise = null;
       }
-      this.activeLoopPromise = null;
-    });
+    );
     this.activeLoopPromise = loopPromise;
 
     if (params.waitForCompletion) {
