@@ -151,7 +151,7 @@ Rules:
           },
         },
       })
-    );;
+    );
 
     const parsed = JSON.parse(response.text ?? '{}') as {
       canSafelyRepair?: boolean;
