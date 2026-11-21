@@ -1,6 +1,7 @@
 import vm from 'node:vm';
 import { GoogleGenAI, Type } from '@google/genai';
 import { isPrivateDraftEligible, sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
+import { generateWithGeminiModelFallback } from './geminiRetry.ts';
 import type { GameBugReport, GameInventoryItem, PatchedFileRecord } from '../types/astrocade.ts';
 
 export interface ProposedDraftRepair {
@@ -119,36 +120,38 @@ Rules:
 3. If the cause is ambiguous or repairing it could break unrelated functionality, set canSafelyRepair to false.
 4. For every modified file, return the COMPLETE updated file content (not a diff snippet) so it can be saved directly to the private draft.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction:
-          'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            canSafelyRepair: { type: Type.BOOLEAN },
-            rootCause: { type: Type.STRING },
-            summary: { type: Type.STRING },
-            reasonIfSkipped: { type: Type.STRING },
-            patches: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  fileName: { type: Type.STRING },
-                  updatedContent: { type: Type.STRING },
+    const { result: response } = await generateWithGeminiModelFallback((model) =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              canSafelyRepair: { type: Type.BOOLEAN },
+              rootCause: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              reasonIfSkipped: { type: Type.STRING },
+              patches: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    fileName: { type: Type.STRING },
+                    updatedContent: { type: Type.STRING },
+                  },
+                  required: ['fileName', 'updatedContent'],
                 },
-                required: ['fileName', 'updatedContent'],
               },
             },
+            required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
           },
-          required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
         },
-      },
-    });
+      })
+    );;
 
     const parsed = JSON.parse(response.text ?? '{}') as {
       canSafelyRepair?: boolean;
