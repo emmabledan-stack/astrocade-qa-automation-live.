@@ -5,6 +5,9 @@ import type {
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationAuditEntry,
   AutomationQueueItem,
   AutomationRunReport,
@@ -66,6 +69,21 @@ export interface DurableAutomationStore {
   upsertReadyToPublishItem?(item: ReadyToPublishItem): Promise<void>;
   holdFromReadyToPublish?(gameId: string, reason: string): Promise<void>;
   listReadyToPublishQueue?(): Promise<ReadyToPublishItem[]>;
+  listChatConversations?(limit?: number, ownerSessionId?: string): Promise<AiBrainChatConversation[]>;
+  createChatConversation?(params: {
+    id: string;
+    title: string;
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversation>;
+  getChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
+  appendChatMessages?(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversationDetail>;
+  clearChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
+  deleteChatConversation?(conversationId: string, ownerSessionId?: string): Promise<boolean>;
   close?(): Promise<void>;
 }
 

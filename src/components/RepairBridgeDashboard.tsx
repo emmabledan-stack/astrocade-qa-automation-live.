@@ -234,7 +234,7 @@ export function RepairBridgeDashboard() {
             </span>
           </div>
           <p className="mt-0.5 text-sm text-slate-600">
-            Daily 14:00 <code className="font-mono text-xs">Europe/London</code> persistent private-draft QA scheduler, concurrency-1 repair worker, and structured audit queue.
+            Daily 05:00 <code className="font-mono text-xs">Europe/London</code> persistent private-draft QA scheduler, concurrency-1 repair worker, and structured audit queue.
           </p>
         </div>
 
@@ -298,7 +298,7 @@ export function RepairBridgeDashboard() {
               </span>
             </div>
             <div className="text-sm font-semibold text-slate-900">
-              Every day at 14:00 (2:00 PM) Europe/London
+              Every day at 05:00 (5:00 AM) Europe/London
             </div>
             <dl className="space-y-1 text-xs text-slate-600">
               <div className="flex justify-between gap-2">
@@ -323,7 +323,7 @@ export function RepairBridgeDashboard() {
                   }`}
                 >
                   {automation?.schedule.externalSchedulerConfigured
-                    ? 'Active (14:00 UK)'
+                    ? 'Active (05:00 UK)'
                     : 'Not Yet Activated'}
                 </dd>
               </div>
@@ -511,7 +511,7 @@ export function RepairBridgeDashboard() {
               </div>
             ) : (
               <p className="text-xs text-slate-500">
-                No completed daily scheduled run recorded yet. Scheduled runs will appear here once cron-job.org / GitHub Actions triggers at 14:00 Europe/London.
+                No completed daily scheduled run recorded yet. Scheduled runs will appear here once cron-job.org / GitHub Actions triggers at 05:00 Europe/London.
               </p>
             )}
             <div className="flex justify-between gap-2 border-t border-slate-200/80 pt-2 text-xs font-mono text-slate-600">

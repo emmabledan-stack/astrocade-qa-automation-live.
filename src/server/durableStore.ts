@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationStorageStatus,
   ReadyToPublishItem,
 } from '../types/astrocade.ts';
@@ -41,6 +44,7 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   private readonly oauthPath: string;
   private readonly signalPath: string;
   private readonly readyQueuePath: string;
+  private readonly chatHistoryPath: string;
   private readonly encryptionSecret?: string;
   private readonly isTestDir: boolean;
 
@@ -51,6 +55,7 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     this.oauthPath = path.join(this.dir, 'oauth-credentials.enc.json');
     this.signalPath = path.join(this.dir, 'control-signal.json');
     this.readyQueuePath = path.join(this.dir, 'ready-to-publish.json');
+    this.chatHistoryPath = path.join(this.dir, 'chat-history.json');
     this.encryptionSecret = options?.encryptionSecret;
     this.isTestDir = Boolean(options?.isTestDir);
   }
@@ -273,6 +278,131 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     } catch {
       // Ignore cleanup errors
     }
+  }
+
+  private readChatMap(): Record<string, AiBrainChatConversationDetail> {
+    try {
+      if (!fs.existsSync(this.chatHistoryPath)) return {};
+      const raw = fs.readFileSync(this.chatHistoryPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, AiBrainChatConversationDetail>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
+    const map = this.readChatMap();
+    return Object.values(map)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map(({ messages: _messages, ...summary }) => summary);
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+  }): Promise<AiBrainChatConversation> {
+    const map = this.readChatMap();
+    if (!map[params.id]) {
+      const now = new Date().toISOString();
+      map[params.id] = {
+        id: params.id,
+        title: params.title.slice(0, 120) || 'New QA Chat',
+        messageCount: 0,
+        lastMessagePreview: null,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      this.writeAtomic(this.chatHistoryPath, map);
+    }
+    const { messages: _messages, ...summary } = map[params.id];
+    return summary;
+  }
+
+  public async getChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const map = this.readChatMap();
+    const conv = map[conversationId];
+    if (!conv) return null;
+    return {
+      ...conv,
+      messages: [...conv.messages],
+    };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+  }): Promise<AiBrainChatConversationDetail> {
+    const map = this.readChatMap();
+    const now = new Date().toISOString();
+    const existing = map[params.conversationId] ?? {
+      id: params.conversationId,
+      title: params.title?.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    const nextTitle =
+      existing.title === 'New QA Chat' && params.title && params.title !== 'New QA Chat'
+        ? params.title.slice(0, 120)
+        : existing.title;
+    const existingIds = new Set(existing.messages.map((m) => m.id));
+    const mergedMessages = [
+      ...existing.messages,
+      ...params.messages.filter((m) => !existingIds.has(m.id)),
+    ].slice(-200);
+    const last = mergedMessages[mergedMessages.length - 1];
+    const updated: AiBrainChatConversationDetail = {
+      ...existing,
+      title: nextTitle,
+      messageCount: mergedMessages.length,
+      lastMessagePreview: last ? last.content.slice(0, 140) : null,
+      updatedAt: now,
+      messages: mergedMessages,
+    };
+    map[params.conversationId] = updated;
+    this.writeAtomic(this.chatHistoryPath, map);
+    return {
+      ...updated,
+      messages: [...updated.messages],
+    };
+  }
+
+  public async clearChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const map = this.readChatMap();
+    const existing = map[conversationId];
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const cleared: AiBrainChatConversationDetail = {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: now,
+      messages: [],
+    };
+    map[conversationId] = cleared;
+    this.writeAtomic(this.chatHistoryPath, map);
+    return { ...cleared, messages: [] };
+  }
+
+  public async deleteChatConversation(conversationId: string): Promise<boolean> {
+    const map = this.readChatMap();
+    if (!map[conversationId]) return false;
+    delete map[conversationId];
+    this.writeAtomic(this.chatHistoryPath, map);
+    return true;
   }
 }
 

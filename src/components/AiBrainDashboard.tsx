@@ -16,24 +16,57 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react';
+import { AiBrainChat } from './AiBrainChat';
 
 export type AiBrainStatus = 'online' | 'idle' | 'analysing' | 'repairing' | 'error';
+
+export interface DiscoveredGeminiModelSummary {
+  id: string;
+  displayName: string;
+  supportsVision: boolean;
+  supportsStructuredJson: boolean;
+  runtimeStatus: 'ready' | 'active' | 'failed' | 'cooldown';
+  lastError: string | null;
+}
 
 export interface GeminiHealthSnapshot {
   configured: boolean;
   connectionStatus:
     | 'connected'
     | 'degraded_fallback'
+    | 'quota_limited'
+    | 'unavailable'
     | 'error'
     | 'unconfigured'
     | 'unverified';
-  primaryModel: string;
-  fallbackModel: string;
-  primaryModelStatus: 'available' | 'failed' | 'unverified';
-  fallbackModelStatus: 'available' | 'failed' | 'unverified';
+  discoveryStatus: 'idle' | 'discovering' | 'ready' | 'failed' | 'unconfigured';
+  discoveredModelsCount: number;
+  discoveredModels: DiscoveredGeminiModelSummary[];
+  selectedModel: string | null;
+  primaryModel: string | null;
+  fallbackModel: string | null;
+  fallbackModels: string[];
+  primaryModelStatus:
+    | 'available'
+    | 'failed'
+    | 'quota_limited'
+    | 'unavailable'
+    | 'none'
+    | 'unverified';
+  fallbackModelStatus:
+    | 'available'
+    | 'failed'
+    | 'quota_limited'
+    | 'unavailable'
+    | 'none'
+    | 'unverified';
   activeModel: string | null;
+  automaticRecoveryActive: boolean;
   lastCheckedAt: string | null;
+  lastDiscoveryAt: string | null;
+  lastSuccessfulRequestAt: string | null;
   lastError: string | null;
+  quotaError: string | null;
 }
 
 export interface AiSystemHealthReport {
@@ -149,10 +182,21 @@ function getSubsystemColor(
   if (status === 'degraded' || status === 'degraded_fallback') {
     return {
       badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-      label: status === 'degraded_fallback' ? 'FALLBACK ACTIVE' : 'DEGRADED',
+      label: status === 'degraded_fallback' ? 'RECOVERY ACTIVE' : 'DEGRADED',
     };
   }
-  if (status === 'error' || status === 'offline' || status === 'unconfigured') {
+  if (status === 'quota_limited') {
+    return {
+      badge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+      label: 'QUOTA LIMITED',
+    };
+  }
+  if (
+    status === 'unavailable' ||
+    status === 'error' ||
+    status === 'offline' ||
+    status === 'unconfigured'
+  ) {
     return {
       badge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
       label: status.toUpperCase(),
@@ -207,6 +251,18 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
     }
   }, [apiFetch]);
 
+  const handleAiBrainUpdate = useCallback(
+    (nextAiBrain?: AiBrainState, nextSystemHealth?: AiSystemHealthReport) => {
+      if (nextAiBrain) {
+        setAiState(nextAiBrain);
+      }
+      if (nextSystemHealth) {
+        setSystemHealth(nextSystemHealth);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     void fetchAiStatus();
     const interval = setInterval(() => {
@@ -221,6 +277,8 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
     try {
       const data = await apiFetch('/api/ai/brain/verify-connection', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceDiscovery: true }),
       });
       if (data?.aiBrain) setAiState(data.aiBrain);
       if (data?.systemHealth) setSystemHealth(data.systemHealth);
@@ -272,7 +330,9 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
 
   const effectiveStatus: AiBrainStatus =
     aiState.geminiHealth?.connectionStatus === 'error' ||
-    aiState.geminiHealth?.connectionStatus === 'unconfigured'
+    aiState.geminiHealth?.connectionStatus === 'unconfigured' ||
+    aiState.geminiHealth?.connectionStatus === 'quota_limited' ||
+    aiState.geminiHealth?.connectionStatus === 'unavailable'
       ? 'error'
       : aiState.status;
 
@@ -282,12 +342,22 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
       ? Math.round((aiState.successfulRepairs / aiState.repairsAttempted) * 100)
       : 0;
 
-  const backendBadge = getSubsystemColor(systemHealth?.backendHealth.status ?? (error ? 'offline' : 'healthy'));
+  const backendBadge = getSubsystemColor(
+    systemHealth?.backendHealth.status ?? (error ? 'offline' : 'healthy')
+  );
   const geminiBadge = getSubsystemColor(aiState.geminiHealth?.connectionStatus);
   const qaBadge = getSubsystemColor(systemHealth?.qaEngineHealth.status ?? 'unknown');
   const bridgeBadge = getSubsystemColor(systemHealth?.repairBridgeHealth.status ?? 'healthy');
 
-  const displayError = error || aiState.latestError || aiState.geminiHealth?.lastError;
+  const gHealth = aiState.geminiHealth;
+  const selectedModelLabel =
+    gHealth?.selectedModel ||
+    gHealth?.activeModel ||
+    gHealth?.primaryModel ||
+    'No Compatible Model';
+
+  const displayError =
+    error || gHealth?.quotaError || aiState.latestError || gHealth?.lastError;
 
   return (
     <div className="bg-slate-950 border border-slate-800 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-6">
@@ -302,11 +372,16 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
               <h2 className="text-xl font-bold tracking-tight text-white">Embedded AI Brain</h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1.5">
                 <Sparkles className="w-3 h-3 text-purple-300" />
-                {aiState.geminiHealth?.activeModel || aiState.geminiHealth?.primaryModel || 'gemini-4-hydrogen'}
+                {selectedModelLabel}
               </span>
+              {gHealth?.automaticRecoveryActive && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  Auto-Recovery Active
+                </span>
+              )}
             </div>
             <p className="text-sm text-slate-400">
-              Autonomous QA diagnostics, bug root-cause analysis, health monitoring, and private-draft repair supervision
+              Universal Gemini model discovery, automatic failover, QA diagnostics, and private-draft repair supervision
             </p>
           </div>
         </div>
@@ -326,7 +401,7 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
             className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 disabled:opacity-50 text-slate-200 font-medium text-xs rounded-xl transition-all cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${verifyingGemini ? 'animate-spin' : ''}`} />
-            <span>Verify Gemini Health</span>
+            <span>Refresh &amp; Verify Models</span>
           </button>
 
           <button
@@ -349,7 +424,13 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
         <div className="bg-rose-950/40 border border-rose-800/50 rounded-xl p-4 text-rose-200 text-sm flex items-start gap-3">
           <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
           <div className="space-y-1 min-w-0">
-            <div className="font-semibold text-rose-100">Latest System / AI Error</div>
+            <div className="font-semibold text-rose-100">
+              {gHealth?.connectionStatus === 'quota_limited'
+                ? 'Gemini Quota / Rate-Limit Status'
+                : gHealth?.connectionStatus === 'unavailable'
+                  ? 'Gemini Unavailable Status'
+                  : 'Latest System / AI Error'}
+            </div>
             <div className="text-xs text-rose-200 break-words">{displayError}</div>
           </div>
         </div>
@@ -373,26 +454,46 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
         </div>
 
         <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Wifi className="w-3.5 h-3.5 text-purple-400" />
-              Gemini Connection
+              Gemini Discovery
             </span>
             <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${geminiBadge.badge}`}>
               {geminiBadge.label}
             </span>
           </div>
-          <div className="text-xs text-slate-300 space-y-0.5">
-            <div>
-              Primary ({aiState.geminiHealth.primaryModel}):{' '}
-              <span className="font-semibold text-slate-100">
-                {aiState.geminiHealth.primaryModelStatus}
+          <div className="text-xs text-slate-300 space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Discovery:</span>
+              <span className="font-semibold text-slate-100 uppercase">
+                {gHealth?.discoveryStatus ?? 'idle'} ({gHealth?.discoveredModelsCount ?? 0} compatible)
               </span>
             </div>
-            <div>
-              Fallback ({aiState.geminiHealth.fallbackModel}):{' '}
-              <span className="font-semibold text-slate-100">
-                {aiState.geminiHealth.fallbackModelStatus}
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Selected:</span>
+              <span className="font-mono text-purple-300 truncate">{selectedModelLabel}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Primary:</span>
+              <span className="font-semibold text-slate-100 truncate">
+                {gHealth?.primaryModel || 'none'} ({gHealth?.primaryModelStatus ?? 'unverified'})
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Fallback:</span>
+              <span className="font-semibold text-slate-100 truncate">
+                {gHealth?.fallbackModel || 'none'} ({gHealth?.fallbackModelStatus ?? 'unverified'})
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Auto-Recovery:</span>
+              <span
+                className={`font-semibold ${
+                  gHealth?.automaticRecoveryActive ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {gHealth?.automaticRecoveryActive ? 'Active' : 'Standby'}
               </span>
             </div>
           </div>
@@ -430,6 +531,46 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
         </div>
       </div>
 
+      {/* Discovered Compatible Models Strip */}
+      {gHealth && gHealth.discoveredModels && gHealth.discoveredModels.length > 0 && (
+        <div className="bg-slate-900/50 border border-slate-800/80 rounded-xl p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-300 uppercase tracking-wider">
+              Discovered Compatible Gemini Models ({gHealth.discoveredModelsCount})
+            </span>
+            <span className="text-slate-400">
+              {gHealth.lastDiscoveryAt
+                ? `Updated ${new Date(gHealth.lastDiscoveryAt).toLocaleTimeString()}`
+                : 'Live project catalog'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {gHealth.discoveredModels.map((model) => {
+              const isSelected = model.id === gHealth.selectedModel || model.runtimeStatus === 'active';
+              const isCooldown = model.runtimeStatus === 'cooldown' || model.runtimeStatus === 'failed';
+              return (
+                <div
+                  key={model.id}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-purple-500/20 border-purple-500/50 text-purple-200'
+                      : isCooldown
+                        ? 'bg-rose-950/30 border-rose-800/40 text-rose-300'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-300'
+                  }`}
+                  title={model.lastError || model.displayName}
+                >
+                  <span>{model.id}</span>
+                  <span className="text-[10px] font-sans uppercase opacity-75">
+                    [{model.runtimeStatus}]
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Current Diagnosis & Activity Card */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800/80 rounded-xl p-5 space-y-4">
@@ -456,6 +597,14 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
             </p>
             <div className="pt-2 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div>
+                <span className="text-slate-400 mr-1.5">Last Successful Gemini Request:</span>
+                <span className="text-slate-200 font-mono">
+                  {gHealth?.lastSuccessfulRequestAt
+                    ? new Date(gHealth.lastSuccessfulRequestAt).toLocaleString()
+                    : 'Not yet executed'}
+                </span>
+              </div>
+              <div>
                 <span className="text-slate-400 mr-1.5">Last Successful AI Analysis:</span>
                 <span className="text-slate-200 font-mono">
                   {aiState.lastSuccessfulAnalysisAt
@@ -463,7 +612,7 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
                     : 'Not yet executed'}
                 </span>
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <span className="text-slate-400 mr-1.5">Recovery Status:</span>
                 <span className="text-slate-200">
                   {aiState.recoveryStatus || 'Nominal'}
@@ -541,6 +690,14 @@ export const AiBrainDashboard: React.FC<AiBrainDashboardProps> = ({ apiFetch }) 
           </div>
         </div>
       </div>
+
+      {/* Interactive AI Brain QA Chat (Strictly Read-Only) */}
+      <AiBrainChat
+        apiFetch={apiFetch}
+        aiState={aiState}
+        systemHealth={systemHealth}
+        onAiBrainUpdate={handleAiBrainUpdate}
+      />
 
       {/* Activity Log */}
       <div className="bg-slate-900/80 border border-slate-800/80 rounded-xl p-5 space-y-4">

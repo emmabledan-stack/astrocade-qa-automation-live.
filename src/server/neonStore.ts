@@ -1,6 +1,9 @@
 import pg, { type Pool, type PoolConfig } from 'pg';
 import { sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationAuditEntry,
   AutomationQueueItem,
   AutomationRunReport,
@@ -183,6 +186,27 @@ CREATE TABLE IF NOT EXISTS oauth_credentials (
   ciphertext TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS ai_brain_chat_conversations (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ai_brain_chat_messages (
+  id TEXT PRIMARY KEY,
+  seq BIGSERIAL,
+  conversation_id TEXT NOT NULL REFERENCES ai_brain_chat_conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+  content TEXT NOT NULL,
+  model_used TEXT,
+  used_fallback BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_brain_chat_messages_conv_seq
+  ON ai_brain_chat_messages (conversation_id, seq ASC);
 `;
 
 export function isConfiguredDatabaseUrl(rawUrl?: string): boolean {
@@ -944,6 +968,233 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       )
     );
     return res.rows.map((r) => r.payload_json);
+  }
+
+  public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
+    await this.ensureSchema();
+    const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        title: string;
+        created_at: string | Date;
+        updated_at: string | Date;
+        message_count: string | number;
+        last_message_preview: string | null;
+      }>(
+        `SELECT
+           c.id,
+           c.title,
+           c.created_at,
+           c.updated_at,
+           COUNT(m.id)::int AS message_count,
+           (
+             SELECT m2.content
+             FROM ai_brain_chat_messages m2
+             WHERE m2.conversation_id = c.id
+             ORDER BY m2.seq DESC
+             LIMIT 1
+           ) AS last_message_preview
+         FROM ai_brain_chat_conversations c
+         LEFT JOIN ai_brain_chat_messages m ON m.conversation_id = c.id
+         GROUP BY c.id, c.title, c.created_at, c.updated_at
+         ORDER BY c.updated_at DESC
+         LIMIT $1`,
+        [boundedLimit]
+      )
+    );
+
+    return res.rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      messageCount: Number(row.message_count) || 0,
+      lastMessagePreview: row.last_message_preview ? row.last_message_preview.slice(0, 140) : null,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString(),
+    }));
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+  }): Promise<AiBrainChatConversation> {
+    await this.ensureSchema();
+    const safeTitle = sanitizeDiagnosticText(params.title).slice(0, 120) || 'New QA Chat';
+    const now = new Date().toISOString();
+    await this.runWithRetry(() =>
+      this.executor.query(
+        `INSERT INTO ai_brain_chat_conversations (id, title, created_at, updated_at)
+         VALUES ($1, $2, $3, $3)
+         ON CONFLICT (id) DO NOTHING`,
+        [params.id, safeTitle, now]
+      )
+    );
+    const detail = await this.getChatConversation(params.id);
+    return (
+      detail ?? {
+        id: params.id,
+        title: safeTitle,
+        messageCount: 0,
+        lastMessagePreview: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+    );
+  }
+
+  public async getChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    await this.ensureSchema();
+    const convRes = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        title: string;
+        created_at: string | Date;
+        updated_at: string | Date;
+      }>(
+        `SELECT id, title, created_at, updated_at
+         FROM ai_brain_chat_conversations
+         WHERE id = $1
+         LIMIT 1`,
+        [conversationId]
+      )
+    );
+    const conv = convRes.rows[0];
+    if (!conv) return null;
+
+    const msgRes = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        conversation_id: string;
+        role: 'user' | 'assistant';
+        content: string;
+        model_used: string | null;
+        used_fallback: boolean;
+        created_at: string | Date;
+      }>(
+        `SELECT id, conversation_id, role, content, model_used, used_fallback, created_at
+         FROM ai_brain_chat_messages
+         WHERE conversation_id = $1
+         ORDER BY seq ASC
+         LIMIT 200`,
+        [conversationId]
+      )
+    );
+
+    const messages: AiBrainChatMessage[] = msgRes.rows.map((m) => ({
+      id: m.id,
+      conversationId: m.conversation_id,
+      role: m.role,
+      content: m.content,
+      modelUsed: m.model_used ?? null,
+      usedFallback: Boolean(m.used_fallback),
+      createdAt: new Date(m.created_at).toISOString(),
+    }));
+
+    const lastMsg = messages[messages.length - 1];
+    return {
+      id: conv.id,
+      title: conv.title,
+      messageCount: messages.length,
+      lastMessagePreview: lastMsg ? lastMsg.content.slice(0, 140) : null,
+      createdAt: new Date(conv.created_at).toISOString(),
+      updatedAt: new Date(conv.updated_at).toISOString(),
+      messages,
+    };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+  }): Promise<AiBrainChatConversationDetail> {
+    await this.ensureSchema();
+    const now = new Date().toISOString();
+    const safeTitle = params.title
+      ? sanitizeDiagnosticText(params.title).slice(0, 120)
+      : 'New QA Chat';
+
+    await this.runWithRetry(async () => {
+      await this.executor.query(
+        `INSERT INTO ai_brain_chat_conversations (id, title, created_at, updated_at)
+         VALUES ($1, $2, $3, $3)
+         ON CONFLICT (id) DO UPDATE SET
+           title = CASE
+             WHEN ai_brain_chat_conversations.title = 'New QA Chat' AND EXCLUDED.title <> 'New QA Chat'
+               THEN EXCLUDED.title
+             ELSE ai_brain_chat_conversations.title
+           END,
+           updated_at = EXCLUDED.updated_at`,
+        [params.conversationId, safeTitle, now]
+      );
+
+      for (const msg of params.messages) {
+        await this.executor.query(
+          `INSERT INTO ai_brain_chat_messages (
+             id, conversation_id, role, content, model_used, used_fallback, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            msg.id,
+            params.conversationId,
+            msg.role,
+            sanitizeDiagnosticText(msg.content),
+            msg.modelUsed ?? null,
+            Boolean(msg.usedFallback),
+            msg.createdAt,
+          ]
+        );
+      }
+    });
+
+    const detail = await this.getChatConversation(params.conversationId);
+    if (!detail) {
+      throw new Error('Failed to load AI Brain chat conversation after saving.');
+    }
+    return detail;
+  }
+
+  public async clearChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    await this.ensureSchema();
+    const existing = await this.getChatConversation(conversationId);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    await this.runWithRetry(async () => {
+      await this.executor.query(
+        `DELETE FROM ai_brain_chat_messages WHERE conversation_id = $1`,
+        [conversationId]
+      );
+      await this.executor.query(
+        `UPDATE ai_brain_chat_conversations
+         SET title = 'New QA Chat', updated_at = $2
+         WHERE id = $1`,
+        [conversationId, now]
+      );
+    });
+
+    return {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: now,
+      messages: [],
+    };
+  }
+
+  public async deleteChatConversation(conversationId: string): Promise<boolean> {
+    await this.ensureSchema();
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{ id: string }>(
+        `DELETE FROM ai_brain_chat_conversations WHERE id = $1 RETURNING id`,
+        [conversationId]
+      )
+    );
+    return (res.rowCount ?? res.rows.length) > 0;
   }
 
   public async close(): Promise<void> {

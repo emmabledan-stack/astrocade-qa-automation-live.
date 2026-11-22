@@ -436,3 +436,30 @@ export interface AutomationDashboardState {
   permanentNotice: string;
 }
 
+// --- Embedded AI Brain Interactive Chat Types (Strictly Read-Only) ---
+
+export type AiBrainChatRole = 'user' | 'assistant';
+
+export interface AiBrainChatMessage {
+  id: string;
+  conversationId: string;
+  role: AiBrainChatRole;
+  content: string;
+  modelUsed: string | null;
+  usedFallback: boolean;
+  createdAt: string;
+}
+
+export interface AiBrainChatConversation {
+  id: string;
+  title: string;
+  messageCount: number;
+  lastMessagePreview: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiBrainChatConversationDetail extends AiBrainChatConversation {
+  messages: AiBrainChatMessage[];
+}
+

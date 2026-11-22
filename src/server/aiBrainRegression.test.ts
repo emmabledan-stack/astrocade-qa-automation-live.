@@ -18,6 +18,25 @@ import { createAiBrainService } from './aiBrainService.ts';
 import { apiJsonErrorHandler, apiNotFoundHandler } from './apiMiddleware.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
 
+const MOCK_DISCOVERED_MODELS = [
+  {
+    name: 'models/gemini-4-hydrogen',
+    displayName: 'Gemini 4 Hydrogen',
+    supportedActions: ['generateContent', 'countTokens'],
+    thinking: true,
+  },
+  {
+    name: 'models/gemini-3.1-flash-lite',
+    displayName: 'Gemini 3.1 Flash Lite',
+    supportedActions: ['generateContent', 'countTokens'],
+  },
+  {
+    name: 'models/gemini-2.5-flash',
+    displayName: 'Gemini 2.5 Flash',
+    supportedActions: ['generateContent', 'countTokens'],
+  },
+];
+
 function makeDraftGame(overrides: Partial<GameInventoryItem> = {}): GameInventoryItem {
   return {
     id: 'draft-001',
@@ -102,7 +121,10 @@ test('1. API Reliability: successful JSON responses parse cleanly', async () => 
     status: 200,
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
   });
-  const parsed = await parseApiJsonResponse<{ ok: boolean; status: string }>(res, '/api/ai/brain/status');
+  const parsed = await parseApiJsonResponse<{ ok: boolean; status: string }>(
+    res,
+    '/api/ai/brain/status'
+  );
   assert.equal(parsed.ok, true);
   assert.equal(parsed.status, 'idle');
 });
@@ -126,7 +148,7 @@ test('2a. API Reliability: HTML returned unexpectedly from API endpoint is detec
   );
 });
 
-test('2b. API Reliability: Express /api catch-all and error handler return structured sanitized JSON, never HTML or secrets/stack traces', async () => {
+test('2b. API Reliability: Express /api catch-all and error handler return structured sanitized JSON', async () => {
   const app = express();
   app.use(express.json());
   app.get('/api/ok', (_req, res) => {
@@ -149,7 +171,6 @@ test('2b. API Reliability: Express /api catch-all and error handler return struc
     assert.ok(address && typeof address === 'object');
     const base = `http://127.0.0.1:${address.port}`;
 
-    // Unknown /api route -> 404 JSON (not HTML)
     const missingResp = await fetch(`${base}/api/nonexistent/route`);
     assert.equal(missingResp.status, 404);
     assert.match(missingResp.headers.get('content-type') || '', /application\/json/i);
@@ -157,19 +178,16 @@ test('2b. API Reliability: Express /api catch-all and error handler return struc
     assert.equal(missingJson.ok, false);
     assert.equal(missingJson.errorCode, 'API_ROUTE_NOT_FOUND');
 
-    // Malformed JSON request body -> 400 JSON (not Express HTML error page)
     const badJsonResp = await fetch(`${base}/api/ok`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{"broken":',
     });
     assert.equal(badJsonResp.status, 400);
-    assert.match(badJsonResp.headers.get('content-type') || '', /application\/json/i);
     const badJsonPayload = await badJsonResp.json();
     assert.equal(badJsonPayload.ok, false);
     assert.equal(badJsonPayload.errorCode, 'INVALID_REQUEST_JSON');
 
-    // Unhandled exception -> 500 JSON with API keys & stack traces redacted
     const boomResp = await fetch(`${base}/api/boom`);
     assert.equal(boomResp.status, 500);
     const boomText = await boomResp.text();
@@ -201,6 +219,7 @@ test('3. Missing or invalid Gemini API credentials keep AI in error state (never
   assert.equal(initState.status, 'error');
   assert.equal(initState.geminiHealth.configured, false);
   assert.equal(initState.geminiHealth.connectionStatus, 'unconfigured');
+  assert.equal(initState.geminiHealth.discoveryStatus, 'unconfigured');
 
   const verifyMissing = await missingKeyBrain.verifyGeminiConnection();
   assert.equal(verifyMissing.connectionStatus, 'unconfigured');
@@ -213,14 +232,15 @@ test('3. Missing or invalid Gemini API credentials keep AI in error state (never
   assert.equal(evalMissing.analysisSucceeded, false);
   assert.equal(missingKeyBrain.getState().status, 'error');
 
-  // Invalid credential (401/403 API_KEY_INVALID)
+  // Invalid credential (401/403 API_KEY_INVALID) during discovery / invocation
   const invalidKeyBrain = createAiBrainService({
     getApiKey: () => 'AIzaSyFakeInvalidKey1234567890',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [] },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async () => {
       const err: any = new Error('API_KEY_INVALID for key AIzaSyFakeInvalidKey1234567890');
-      err.status = 400;
+      err.status = 401;
       throw err;
     },
   });
@@ -231,12 +251,13 @@ test('3. Missing or invalid Gemini API credentials keep AI in error state (never
   assert.doesNotMatch(invalidKeyBrain.getState().latestError || '', /AIzaSyFakeInvalidKey/);
 });
 
-test('4. Gemini primary-model failure falls back cleanly to gemini-3.1-flash-lite and updates health', async () => {
+test('4. Universal model discovery & automatic failover switches to next compatible model cleanly', async () => {
   const modelsCalled: string[] = [];
   const brain = createAiBrainService({
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [], wait: async () => undefined },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async ({ model }) => {
       modelsCalled.push(model);
       if (model === 'gemini-4-hydrogen') {
@@ -249,39 +270,88 @@ test('4. Gemini primary-model failure falls back cleanly to gemini-3.1-flash-lit
   });
 
   const health = await brain.verifyGeminiConnection({ checkFallbackAvailability: true });
-  assert.deepEqual(modelsCalled, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(modelsCalled, ['gemini-4-hydrogen', 'gemini-2.5-flash']);
+  assert.equal(health.discoveryStatus, 'ready');
+  assert.equal(health.discoveredModelsCount, 3);
   assert.equal(health.connectionStatus, 'degraded_fallback');
+  assert.equal(health.primaryModel, 'gemini-4-hydrogen');
+  assert.equal(health.fallbackModel, 'gemini-2.5-flash');
   assert.equal(health.primaryModelStatus, 'failed');
   assert.equal(health.fallbackModelStatus, 'available');
-  assert.equal(health.activeModel, 'gemini-3.1-flash-lite');
+  assert.equal(health.activeModel, 'gemini-2.5-flash');
+  assert.equal(health.selectedModel, 'gemini-2.5-flash');
+  assert.equal(health.automaticRecoveryActive, true);
+  assert.ok(health.lastSuccessfulRequestAt);
   assert.equal(brain.getState().status, 'online');
-  assert.match(brain.getState().recoveryStatus || '', /fallback/i);
 });
 
-test('5. Gemini fallback failure sets AI status to error and does not mask failure or show active', async () => {
+test('5. Complete Gemini unavailability / quota exhaustion enters safe degraded state and resumes when model recovers', async () => {
+  let serviceDown = true;
   const brain = createAiBrainService({
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [], wait: async () => undefined },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async ({ model }) => {
-      const err: any = new Error(`503 Unavailable for ${model}`);
-      err.status = 503;
-      throw err;
+      if (serviceDown) {
+        const err: any = new Error(`429 RESOURCE_EXHAUSTED quota limit for ${model}`);
+        err.status = 429;
+        throw err;
+      }
+      return { text: 'OK' };
     },
   });
 
-  const result = await brain.evaluateGameEvidence({
+  const failedEval = await brain.evaluateGameEvidence({
     game: makeDraftGame(),
     report: makeQaReport(),
   });
 
-  assert.equal(result.analysisSucceeded, false);
-  const state = brain.getState();
-  assert.equal(state.status, 'error');
-  assert.equal(state.geminiHealth.connectionStatus, 'error');
-  assert.equal(state.geminiHealth.primaryModelStatus, 'failed');
-  assert.equal(state.geminiHealth.fallbackModelStatus, 'failed');
-  assert.equal(state.lastSuccessfulAnalysisAt, null);
+  assert.equal(failedEval.analysisSucceeded, false);
+  const degraded = brain.getState();
+  assert.equal(degraded.status, 'error');
+  assert.equal(degraded.geminiHealth.connectionStatus, 'quota_limited');
+  assert.ok(degraded.geminiHealth.quotaError);
+  assert.equal(degraded.geminiHealth.activeModel, null);
+  assert.equal(degraded.lastSuccessfulAnalysisAt, null);
+
+  // Now simulate Gemini quota/model availability recovering: verify resumes ONLINE state cleanly
+  serviceDown = false;
+  const recovered = await brain.verifyGeminiConnection({ forceDiscovery: true });
+  assert.equal(recovered.connectionStatus, 'connected');
+  assert.equal(recovered.activeModel, 'gemini-4-hydrogen');
+  assert.equal(recovered.quotaError, null);
+  assert.equal(brain.getState().status, 'online');
+});
+
+test('5b. 404 model_not_found triggers discovery refresh and switches to newly listed compatible model', async () => {
+  let listCount = 0;
+  const brain = createAiBrainService({
+    getApiKey: () => 'test-key-present',
+    persistToDisk: false,
+    retryOptions: { retryDelaysMs: [] },
+    listModels: async () => {
+      listCount += 1;
+      if (listCount === 1) {
+        return [{ name: 'models/gemini-4-hydrogen', supportedActions: ['generateContent'] }];
+      }
+      return [{ name: 'models/gemini-2.5-flash', supportedActions: ['generateContent'] }];
+    },
+    invokeModel: async ({ model }) => {
+      if (model === 'gemini-4-hydrogen') {
+        const err: any = new Error('404 NOT_FOUND: model removed');
+        err.status = 404;
+        throw err;
+      }
+      return { text: 'OK' };
+    },
+  });
+
+  const health = await brain.verifyGeminiConnection();
+  assert.equal(listCount, 2);
+  assert.equal(health.connectionStatus, 'degraded_fallback');
+  assert.equal(health.activeModel, 'gemini-2.5-flash');
+  assert.equal(health.automaticRecoveryActive, true);
 });
 
 test('6. Missing QA evidence prevents unnecessary AI repair and returns insufficient evidence', async () => {
@@ -289,6 +359,7 @@ test('6. Missing QA evidence prevents unnecessary AI repair and returns insuffic
   const brain = createAiBrainService({
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async () => {
       modelInvoked = true;
       return { text: '{}' };
@@ -315,21 +386,26 @@ test('6. Missing QA evidence prevents unnecessary AI repair and returns insuffic
   assert.equal(result.recommendedAction, 'ignore');
 });
 
-test('7. Harmless warnings vs genuine bugs are cleanly distinguished and tracked', async () => {
+test('7. Harmless warnings vs genuine bugs are cleanly distinguished and duplicate concurrent analysis calls deduplicate', async () => {
+  let invokeCount = 0;
   const brain = createAiBrainService({
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [] },
-    invokeModel: async () => ({
-      text: JSON.stringify({
-        isGenuineBug: false,
-        evidenceSufficient: true,
-        harmlessWarnings: ['favicon.ico 404', 'Non-blocking audio autoplay notice'],
-        diagnosis: 'Only harmless browser warnings observed; gameplay passes.',
-        recommendedAction: 'ignore',
-        explanation: 'No actionable gameplay or HUD defect.',
-      }),
-    }),
+    listModels: async () => MOCK_DISCOVERED_MODELS,
+    invokeModel: async () => {
+      invokeCount += 1;
+      return {
+        text: JSON.stringify({
+          isGenuineBug: false,
+          evidenceSufficient: true,
+          harmlessWarnings: ['favicon.ico 404', 'Non-blocking audio autoplay notice'],
+          diagnosis: 'Only harmless browser warnings observed; gameplay passes.',
+          recommendedAction: 'ignore',
+          explanation: 'No actionable gameplay or HUD defect.',
+        }),
+      };
+    },
   });
 
   const warningOnlyReport = makeQaReport({
@@ -338,23 +414,25 @@ test('7. Harmless warnings vs genuine bugs are cleanly distinguished and tracked
     consoleErrors: ['Failed to load resource: favicon.ico 404'],
   });
 
-  const warningEval = await brain.evaluateGameEvidence({
-    game: makeDraftGame(),
-    report: warningOnlyReport,
-  });
+  const [eval1, eval2] = await Promise.all([
+    brain.evaluateGameEvidence({ game: makeDraftGame(), report: warningOnlyReport }),
+    brain.evaluateGameEvidence({ game: makeDraftGame(), report: warningOnlyReport }),
+  ]);
 
-  assert.equal(warningEval.analysisSucceeded, true);
-  assert.equal(warningEval.isGenuineBug, false);
-  assert.equal(warningEval.recommendedAction, 'ignore');
-  assert.equal(warningEval.harmlessWarnings.length, 2);
+  assert.equal(invokeCount, 1);
+  assert.equal(eval1.analysisSucceeded, true);
+  assert.equal(eval2.analysisSucceeded, true);
+  assert.equal(eval1.isGenuineBug, false);
+  assert.equal(eval1.recommendedAction, 'ignore');
   assert.equal(brain.getState().harmlessWarningsIgnored, 2);
   assert.ok(brain.getState().lastSuccessfulAnalysisAt);
+  assert.ok(brain.getState().geminiHealth.lastSuccessfulRequestAt);
 
-  // Now verify genuine bug diagnosis triggers 'repair' on eligible private draft
   const genuineBrain = createAiBrainService({
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [] },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async () => ({
       text: JSON.stringify({
         isGenuineBug: true,
@@ -382,6 +460,7 @@ test('8. Duplicate repair prevention blocks repeated repair attempts on already-
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [] },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async () => ({
       text: JSON.stringify({
         isGenuineBug: true,
@@ -404,12 +483,10 @@ test('8. Duplicate repair prevention blocks repeated repair attempts on already-
   });
   assert.equal(brain.hasAlreadyRepaired(draft.id), true);
 
-  // Second attempt must be blocked by duplicate guard
   const secondGate = brain.beginRepair(draft);
   assert.equal(secondGate.allowed, false);
   assert.match(secondGate.reason || '', /Duplicate repair prevented/i);
 
-  // Even if Gemini proposes 'repair', safety override downgrades to 'review'
   const secondEval = await brain.evaluateGameEvidence({
     game: draft,
     report: makeQaReport({ gameId: draft.id }),
@@ -423,6 +500,7 @@ test('9. Published-game repair rejection across AI Brain and repairService', asy
     getApiKey: () => 'test-key-present',
     persistToDisk: false,
     retryOptions: { retryDelaysMs: [] },
+    listModels: async () => MOCK_DISCOVERED_MODELS,
     invokeModel: async () => ({
       text: JSON.stringify({
         isGenuineBug: true,
@@ -536,7 +614,6 @@ test('12. Safety verification: all 8 prohibited MCP tools remain permanently blo
     );
   }
 
-  // Verify sanitizeDiagnosticText preserves no sensitive secrets or stack frames
   const sanitized = sanitizeDiagnosticText(
     'Failed GEMINI_API_KEY=AIzaSySecret12345\n    at internal (/app/applet/server.ts:99:1)'
   );

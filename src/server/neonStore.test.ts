@@ -440,7 +440,7 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   empty.activeRun = {
     runId: 'run-neon-1',
     triggerSource: 'scheduler',
-    slotKey: '2026-08-10@14:00-Europe/London',
+    slotKey: '2026-08-10@05:00-Europe/London',
     startedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     status: 'running',

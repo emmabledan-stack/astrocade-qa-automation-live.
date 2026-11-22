@@ -6,7 +6,12 @@ import {
   verifyStrictPrivateUnpublishedDraft,
 } from '../lib/mcpSafety.ts';
 import type { GameBugReport, GameInventoryItem, PatchedFileRecord } from '../types/astrocade.ts';
-import { generateWithGeminiModelFallback } from './geminiRetry.ts';
+import { aiBrainService } from './aiBrainService.ts';
+import {
+  classifyGeminiError,
+  generateWithGeminiModelFallback,
+  InvalidGeminiResponseError,
+} from './geminiRetry.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -91,9 +96,25 @@ export async function generateTargetedPrivateDraftRepair(input: {
   }
 
   try {
+    const candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
+      capability: 'text_json',
+    });
+    if (candidateModels.length === 0) {
+      return {
+        canSafelyRepair: false,
+        method: 'none',
+        rootCause: 'No compatible Gemini content-generation models discovered for repair.',
+        summary: 'Stopped safely without saving: no compatible Gemini models available.',
+        patchedFilesMap: filesMap,
+        patchedFileRecords: [],
+        reasonIfSkipped: 'Model discovery found zero compatible Gemini models.',
+      };
+    }
+
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
+        timeout: 30_000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -126,46 +147,83 @@ Rules:
 4. If the cause is ambiguous or repairing it could break unrelated functionality, set canSafelyRepair to false.
 5. For every modified file, return the COMPLETE updated file content (not a diff snippet) so it can be saved directly to the private draft.`;
 
-    const { result: response } = await generateWithGeminiModelFallback((model) =>
-      ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              canSafelyRepair: { type: Type.BOOLEAN },
-              rootCause: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              reasonIfSkipped: { type: Type.STRING },
-              patches: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    fileName: { type: Type.STRING },
-                    updatedContent: { type: Type.STRING },
-                  },
-                  required: ['fileName', 'updatedContent'],
-                },
-              },
-            },
-            required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
-          },
-        },
-      })
-    );
-
-    const parsed = JSON.parse(response.text ?? '{}') as {
+    interface ParsedRepairPayload {
       canSafelyRepair?: boolean;
       rootCause?: string;
       summary?: string;
       reasonIfSkipped?: string;
       patches?: Array<{ fileName: string; updatedContent: string }>;
-    };
+    }
+
+    const { model: modelUsed, result: parsed } =
+      await generateWithGeminiModelFallback<ParsedRepairPayload>(
+        async (model) => {
+          const response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction:
+                'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  canSafelyRepair: { type: Type.BOOLEAN },
+                  rootCause: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  reasonIfSkipped: { type: Type.STRING },
+                  patches: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        fileName: { type: Type.STRING },
+                        updatedContent: { type: Type.STRING },
+                      },
+                      required: ['fileName', 'updatedContent'],
+                    },
+                  },
+                },
+                required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
+              },
+            },
+          });
+
+          const rawText = response.text?.trim() ?? '';
+          if (!rawText) {
+            throw new InvalidGeminiResponseError(
+              `Gemini repair model "${model}" returned empty response.`
+            );
+          }
+          try {
+            const obj = JSON.parse(rawText) as ParsedRepairPayload;
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+              throw new InvalidGeminiResponseError(
+                `Gemini repair model "${model}" returned non-object JSON.`
+              );
+            }
+            return obj;
+          } catch (parseErr) {
+            if (parseErr instanceof InvalidGeminiResponseError) throw parseErr;
+            throw new InvalidGeminiResponseError(
+              `Gemini repair model "${model}" returned malformed JSON.`
+            );
+          }
+        },
+        {
+          models: candidateModels,
+          onModelFailed: (record, classified) => {
+            aiBrainService.recordExternalModelFailure(
+              record.model,
+              classified.message,
+              classified.category === 'model_not_found'
+            );
+          },
+          onModelNotFound: () => aiBrainService.refreshAfterModelNotFound(),
+        }
+      );
+
+    aiBrainService.recordExternalGeminiSuccess(modelUsed);
 
     if (!parsed.canSafelyRepair || !parsed.patches || parsed.patches.length === 0) {
       return {
@@ -238,22 +296,30 @@ Rules:
       patchedFileRecords: records,
     };
   } catch (err) {
-    const rawMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-    const isCapacityErr = /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|rate limit/i.test(rawMsg);
+    const classified = classifyGeminiError(err);
+    const rawMsg = sanitizeDiagnosticText(classified.message);
+    const isCapacityOrQuota =
+      classified.isQuotaError ||
+      classified.category === 'service_unavailable' ||
+      classified.category === 'timeout';
     return {
       canSafelyRepair: false,
       method: 'none',
-      rootCause: isCapacityErr
-        ? 'Gemini repair service returned HTTP 503/429 (unavailable / rate-limited).'
-        : 'Repair analysis failed.',
-      summary: isCapacityErr
-        ? `Stopped safely without saving: Gemini returned 503/429 (${rawMsg}).`
+      rootCause: classified.isAuthError
+        ? 'Gemini API authentication/permission failure.'
+        : isCapacityOrQuota
+          ? `Gemini repair service unavailable (${classified.category}).`
+          : 'Repair analysis failed.',
+      summary: isCapacityOrQuota
+        ? `Stopped safely without saving: Gemini returned ${classified.category} (${rawMsg}).`
         : `Flagged for manual review: ${rawMsg}`,
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: isCapacityErr
-        ? 'Gemini API 503/429 error; stopped safely without saving unverified patch.'
-        : 'Repair service error.',
+      reasonIfSkipped: classified.isQuotaError
+        ? 'Gemini quota/rate-limit reached; stopped safely without saving unverified patch.'
+        : isCapacityOrQuota
+          ? 'Gemini service temporarily unavailable; stopped safely without saving unverified patch.'
+          : 'Repair service error.',
     };
   }
 }
