@@ -5,6 +5,7 @@ import { GameInspectorPanel } from './components/GameInspectorPanel';
 import { GameQaReportPanel } from './components/GameQaReportPanel';
 import { GamesInventoryTable } from './components/GamesInventoryTable';
 import { QaControlCenter } from './components/QaControlCenter';
+import { AiBrainDashboard } from './components/AiBrainDashboard';
 import { RepairBridgeDashboard } from './components/RepairBridgeDashboard';
 import { StatusCards } from './components/StatusCards';
 import { ErrorPanel, ToolsAndReportSection } from './components/ToolsAndReportSection';
@@ -19,6 +20,7 @@ import {
   mergeDiagnosticState,
   runSequencedAppBootstrap,
 } from './lib/connectionBootstrap';
+import { parseApiJsonResponse } from './lib/apiJson';
 import { createInitialBatchState, summarizeQaReports } from './lib/qaEngine';
 import type {
   CompatibilityReport,
@@ -132,7 +134,12 @@ export default function App() {
         headers,
         credentials: 'include',
       });
-      const data = await res.json();
+      let data: any;
+      try {
+        data = await parseApiJsonResponse<any>(res, url);
+      } catch (err) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
       if (typeof data?.sessionId === 'string') {
         sessionIdRef.current = data.sessionId;
       }
@@ -142,9 +149,6 @@ export default function App() {
         } else {
           setState(data.state);
         }
-      }
-      if (!res.ok) {
-        throw new Error(data?.error || `Request failed (${res.status})`);
       }
       return data;
     },
@@ -632,6 +636,9 @@ export default function App() {
           onRunSingleTest={(id) => handleRunSingleGameQa(id)}
           onRepairPrivateDraft={(id) => handleRepairPrivateDraft(id)}
         />
+
+        {/* Embedded AI Brain Dashboard */}
+        <AiBrainDashboard apiFetch={apiFetch} />
 
         {/* Stage 2 Automatic Repair Bridge Dashboard */}
         <RepairBridgeDashboard />

@@ -1,8 +1,12 @@
 import vm from 'node:vm';
 import { GoogleGenAI, Type } from '@google/genai';
-import { isPrivateDraftEligible, sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
-import { generateWithGeminiModelFallback } from './geminiRetry.ts';
+import {
+  isPrivateDraftEligible,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from '../lib/mcpSafety.ts';
 import type { GameBugReport, GameInventoryItem, PatchedFileRecord } from '../types/astrocade.ts';
+import { generateWithGeminiModelFallback } from './geminiRetry.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -35,7 +39,8 @@ export async function generateTargetedPrivateDraftRepair(input: {
 }): Promise<ProposedDraftRepair> {
   const { game, filesMap, bugs, consoleErrors, pageErrors } = input;
 
-  if (!isPrivateDraftEligible(game)) {
+  const strictCheck = verifyStrictPrivateUnpublishedDraft(game);
+  if (!isPrivateDraftEligible(game) || !strictCheck.eligible) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -43,7 +48,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
       summary: 'Skipped repair: publishing safety rules prohibit modifying non-private-draft games.',
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: 'Not an eligible private draft.',
+      reasonIfSkipped: strictCheck.reason || 'Not an eligible private draft.',
     };
   }
 
@@ -97,7 +102,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
     const sourceContext = fileEntries
       .slice(0, 8)
-      .map(([name, content]) => `--- FILE: ${name} ---\n${content.slice(0, 12000)}`)
+      .map(([name, content]) => `--- FILE: ${name} ---\n${content.slice(0, 45000)}`)
       .join('\n\n');
 
     const errorContext = [
@@ -106,9 +111,9 @@ export async function generateTargetedPrivateDraftRepair(input: {
       ...consoleErrors.map((e) => `[console.error] ${e}`),
     ].join('\n');
 
-    const prompt = `You are repairing a confirmed runtime bug in an Astrocade private-draft HTML5 game ("${game.title}", ID: ${game.id}).
+    const prompt = `You are repairing a confirmed bug in an Astrocade private-draft HTML5 game ("${game.title}", ID: ${game.id}).
 
-Observed runtime errors and failed checks from real Chromium gameplay testing:
+Observed errors and failed checks from real Chromium gameplay testing:
 ${errorContext}
 
 Source files:
@@ -116,9 +121,10 @@ ${sourceContext}
 
 Rules:
 1. Only propose a repair if the root cause is clear and the fix is minimal and safe.
-2. Preserve the game's original title, identity, visuals, controls, scoring, and unrelated mechanics.
-3. If the cause is ambiguous or repairing it could break unrelated functionality, set canSafelyRepair to false.
-4. For every modified file, return the COMPLETE updated file content (not a diff snippet) so it can be saved directly to the private draft.`;
+2. Repair ONLY the confirmed bug(s) listed above (such as LIVES / LEVEL HUD overlap or title subtitle/sprite collision). Do not change unrelated gameplay, controls, scoring, or files.
+3. For HUD/canvas text overlap or subtitle/sprite collision bugs, minimally adjust text coordinates, horizontal spacing, alignment, font size, or draw order so labels render cleanly without colliding with each other, HUD buttons (like RESTART/PAUSE), or character sprites on desktop or portrait mobile viewports (for example, keep SCORE/LIVES/LEVEL well inside the center gap between RESTART and PAUSE buttons, and on menu screens draw overlay text cleanly clear of character sprites or in a dedicated legible card/band after sprites).
+4. If the cause is ambiguous or repairing it could break unrelated functionality, set canSafelyRepair to false.
+5. For every modified file, return the COMPLETE updated file content (not a diff snippet) so it can be saved directly to the private draft.`;
 
     const { result: response } = await generateWithGeminiModelFallback((model) =>
       ai.models.generateContent({
@@ -226,20 +232,28 @@ Rules:
     return {
       canSafelyRepair: true,
       method: 'ai_assisted',
-      rootCause: parsed.rootCause || 'Confirmed runtime bug',
+      rootCause: parsed.rootCause || 'Confirmed runtime/layout bug',
       summary: parsed.summary || 'Applied targeted repair to private draft.',
       patchedFilesMap: updatedMap,
       patchedFileRecords: records,
     };
   } catch (err) {
+    const rawMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    const isCapacityErr = /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|rate limit/i.test(rawMsg);
     return {
       canSafelyRepair: false,
       method: 'none',
-      rootCause: 'Repair analysis failed.',
-      summary: `Flagged for manual review: ${sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))}`,
+      rootCause: isCapacityErr
+        ? 'Gemini repair service returned HTTP 503/429 (unavailable / rate-limited).'
+        : 'Repair analysis failed.',
+      summary: isCapacityErr
+        ? `Stopped safely without saving: Gemini returned 503/429 (${rawMsg}).`
+        : `Flagged for manual review: ${rawMsg}`,
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: 'Repair service error.',
+      reasonIfSkipped: isCapacityErr
+        ? 'Gemini API 503/429 error; stopped safely without saving unverified patch.'
+        : 'Repair service error.',
     };
   }
 }

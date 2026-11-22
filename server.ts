@@ -45,7 +45,14 @@ import {
   validateAndReceiveQaReport,
   type RepairAuditRecord,
 } from './src/server/repairBridge.ts';
-import { sanitizeDiagnosticText } from './src/lib/mcpSafety.ts';
+import {
+  isPrivateDraftEligible,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from './src/lib/mcpSafety.ts';
+import { createStructuredApiError } from './src/lib/apiJson.ts';
+import { apiJsonErrorHandler, apiNotFoundHandler } from './src/server/apiMiddleware.ts';
+import { aiBrainService } from './src/server/aiBrainService.ts';
 import {
   authorizeDbHealthRequest,
   extractSchedulerSecretFromHeaders,
@@ -184,11 +191,14 @@ async function startServer(): Promise<void> {
   app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
+    const aiBrain = aiBrainService.getState();
     res.json({
       ok: true,
       readOnlyEnforced: false,
       publishingBlocked: true,
       storageBackend: defaultDurableStore.getStorageStatus().backend,
+      geminiConfigured: aiBrain.geminiHealth.configured,
+      aiBrainStatus: aiBrain.status,
     });
   });
 
@@ -399,7 +409,13 @@ async function startServer(): Promise<void> {
   app.get('/api/qa/screenshots/:screenshotId', (req, res) => {
     const png = readScreenshotBuffer(req.params.screenshotId);
     if (!png) {
-      res.status(404).send('Screenshot not found');
+      res.status(404).json(
+        createStructuredApiError({
+          status: 404,
+          errorCode: 'SCREENSHOT_NOT_FOUND',
+          message: 'Screenshot not found.',
+        })
+      );
       return;
     }
     res.setHeader('Content-Type', 'image/png');
@@ -581,6 +597,235 @@ async function startServer(): Promise<void> {
     res.json({ state: serializeSessionState(session), sessionId: session.id });
   });
 
+  // --- Embedded AI Brain Routes ---
+  const buildSystemHealthPayload = (gamesCountSource?: number) => {
+    const qaSnap = qaManager.getSnapshot([]);
+    return aiBrainService.getHealthReport({
+      storageBackend: defaultDurableStore.getStorageStatus().backend,
+      browserConnected: qaSnap.browserRunner.connected,
+      reportsCount: gamesCountSource ?? Object.keys(qaSnap.qaReports).length,
+    });
+  };
+
+  app.get('/api/ai/brain/status', (_req, res) => {
+    try {
+      res.json({
+        ok: true,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_BRAIN_STATUS_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/health', (_req, res) => {
+    try {
+      res.json({
+        ok: true,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_BRAIN_HEALTH_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/verify-connection', async (_req, res) => {
+    try {
+      const geminiHealth = await aiBrainService.verifyGeminiConnection({
+        checkFallbackAvailability: true,
+      });
+      const healthy =
+        geminiHealth.connectionStatus === 'connected' ||
+        geminiHealth.connectionStatus === 'degraded_fallback';
+      res.status(healthy ? 200 : 503).json({
+        ok: healthy,
+        geminiHealth,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        ...(healthy
+          ? {}
+          : {
+              error:
+                geminiHealth.lastError ||
+                'Gemini primary and fallback models failed verification.',
+              errorCode:
+                geminiHealth.connectionStatus === 'unconfigured'
+                  ? 'GEMINI_API_KEY_MISSING'
+                  : 'GEMINI_CONNECTION_FAILED',
+            }),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'GEMINI_VERIFY_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/controlled-candidate', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const candidate = aiBrainService.selectControlledCandidate(session.games);
+      res.json({
+        ok: true,
+        candidate,
+        inventoryCount: session.games.length,
+        aiBrain: aiBrainService.getState(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CONTROLLED_CANDIDATE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/analyze/:gameId', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const gameId = req.params.gameId;
+      const game = session.games.find((g) => g.id === gameId);
+      const report = qaManager.getSnapshot(session.games).qaReports[gameId];
+      if (!game || !report) {
+        res.status(404).json(
+          createStructuredApiError({
+            status: 404,
+            errorCode: 'QA_REPORT_NOT_FOUND',
+            message: 'Game or QA report not found in current session.',
+          })
+        );
+        return;
+      }
+
+      const evaluation = await aiBrainService.evaluateGameEvidence({ game, report });
+      const status = evaluation.analysisSucceeded ? 200 : 502;
+      res.status(status).json({
+        ok: evaluation.analysisSucceeded,
+        evaluation,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        ...(evaluation.analysisSucceeded
+          ? {}
+          : {
+              error: evaluation.error || evaluation.diagnosis,
+              errorCode: 'GEMINI_ANALYSIS_FAILED',
+            }),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_ANALYZE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/run-autonomous', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const snapshot = qaManager.getSnapshot(session.games);
+      const reports = snapshot.qaReports;
+      const bridge = createQaBridge(session);
+      const localBaseUrl = `http://127.0.0.1:${port}`;
+
+      let evaluatedCount = 0;
+      let repairedCount = 0;
+
+      for (const game of session.games) {
+        if (!isPrivateDraftEligible(game) || !verifyStrictPrivateUnpublishedDraft(game).eligible) {
+          continue;
+        }
+        if (aiBrainService.hasAlreadyRepaired(game.id)) {
+          continue;
+        }
+        const report = reports[game.id];
+        if (!report || report.finalStatus !== 'FAIL' || report.bugsDiscovered.length === 0) {
+          continue;
+        }
+
+        evaluatedCount++;
+        const pulled = await bridge.pullGameForQa(game.id).catch(() => null);
+        const filesMap = pulled?.filesMap;
+
+        const evaluation = await aiBrainService.evaluateGameEvidence({ game, report, filesMap });
+        if (!evaluation.analysisSucceeded) {
+          res.status(502).json({
+            ok: false,
+            error: evaluation.error || 'Gemini analysis failed; autonomous cycle stopped safely.',
+            errorCode: 'GEMINI_ANALYSIS_FAILED',
+            evaluatedCount,
+            repairedCount,
+            aiBrain: aiBrainService.getState(),
+            systemHealth: buildSystemHealthPayload(),
+          });
+          return;
+        }
+
+        if (evaluation.recommendedAction === 'repair' && filesMap) {
+          const repairResult = await qaManager
+            .repairSingleGame({
+              game,
+              bridge,
+              localBaseUrl,
+            })
+            .catch(() => null);
+
+          if (
+            repairResult &&
+            (repairResult.finalStatus === 'REPAIRED_RETEST_PASSED' ||
+              repairResult.repairRecord?.savedToAstrocade)
+          ) {
+            repairedCount++;
+          }
+        } else if (evaluation.recommendedAction === 'review') {
+          aiBrainService.recordAwaitingInvestigation(game.id, game.title);
+        }
+      }
+
+      res.json({
+        ok: true,
+        success: true,
+        evaluatedCount,
+        repairedCount,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ...createStructuredApiError({
+          status: 500,
+          errorCode: 'AUTONOMOUS_CYCLE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        aiBrain: aiBrainService.getState(),
+      });
+    }
+  });
+
   // --- Stage 4: Daily Scheduled Automation & Durable Worker Routes ---
 
   app.get('/api/automation/status', async (_req, res) => {
@@ -630,8 +875,10 @@ async function startServer(): Promise<void> {
     try {
       const result = await automationWorker.resumeWorker({ waitForCompletion: false });
       res.status(result.resumed ? 202 : 409).json({
+        ok: result.resumed,
         resumed: result.resumed,
         reason: result.reason,
+        ...(result.resumed ? {} : { error: result.reason, errorCode: 'AUTOMATION_RESUME_CONFLICT' }),
         automation: result.state,
       });
     } catch (err) {
@@ -760,6 +1007,11 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Guarantee every unmatched /api/* route returns structured JSON (never SPA HTML)
+  app.use('/api', apiNotFoundHandler);
+  // Guarantee Express / body-parser errors on /api/* return sanitized JSON (never HTML or stack traces)
+  app.use(apiJsonErrorHandler);
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
@@ -799,6 +1051,10 @@ async function startServer(): Promise<void> {
 
   httpServer.listen(port, host, () => {
     console.log(`Astrocade Connection Tester listening on http://${host}:${port}`);
+    // Non-blocking initial Gemini health probe (primary + fallback) without touching any games
+    void aiBrainService
+      .verifyGeminiConnection({ checkFallbackAvailability: true })
+      .catch(() => undefined);
   });
 }
 

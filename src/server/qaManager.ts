@@ -1,4 +1,8 @@
-import { isPrivateDraftEligible, sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
+import {
+  isPrivateDraftEligible,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from '../lib/mcpSafety.ts';
 import {
   createInitialBatchState,
   getNextPendingGameIndex,
@@ -12,6 +16,7 @@ import type {
   GameQaReport,
   PulledGameDetails,
 } from '../types/astrocade.ts';
+import { aiBrainService } from './aiBrainService.ts';
 import {
   checkBrowserRunnerHealth,
   getCachedBrowserRunnerStatus,
@@ -71,6 +76,7 @@ class QaManager {
 
   public syncInventory(games: GameInventoryItem[]): void {
     this.latestGames = games;
+    aiBrainService.selectControlledCandidate(games);
     if (this.batchState.status === 'idle' || this.batchState.status === 'completed' || this.batchState.totalGames !== games.length) {
       const prevSize = this.batchState.batchSize || 10;
       const prevAutoRepair = this.batchState.autoRepairPrivateDrafts;
@@ -182,7 +188,8 @@ class QaManager {
       report.finalStatus === 'FAIL' &&
       report.bugsDiscovered.length > 0 &&
       autoRepairPrivateDrafts &&
-      isPrivateDraftEligible(game)
+      isPrivateDraftEligible(game) &&
+      verifyStrictPrivateUnpublishedDraft(game).eligible
     ) {
       report = await this.attemptRepairAndRetest({
         game,
@@ -215,7 +222,8 @@ class QaManager {
     if (!existing) {
       throw new Error('Run a real gameplay QA test on this game before attempting a repair.');
     }
-    if (!isPrivateDraftEligible(game)) {
+    const strictCheck = verifyStrictPrivateUnpublishedDraft(game);
+    if (!isPrivateDraftEligible(game) || !strictCheck.eligible) {
       throw new Error(
         'Safety block: only unpublished private drafts are eligible for repair. Published originals cannot be modified.'
       );
@@ -223,6 +231,11 @@ class QaManager {
     if (existing.finalStatus !== 'FAIL' || existing.bugsDiscovered.length === 0) {
       throw new Error(
         'Repair blocked: no confirmed runtime, asset, or gameplay failure exists. Inconclusive (NEEDS REVIEW) runs require manual review before modifying draft code.'
+      );
+    }
+    if (existing.repairRecord?.savedToAstrocade || aiBrainService.hasAlreadyRepaired(game.id)) {
+      throw new Error(
+        `Duplicate repair blocked: "${game.title}" already has a saved repair record.`
       );
     }
 
@@ -252,16 +265,17 @@ class QaManager {
     const { game, filesMap, syncToken, originalReport, bridge, localBaseUrl } = params;
     const timestamp = new Date().toISOString();
 
-    if (!isPrivateDraftEligible(game)) {
+    const gate = aiBrainService.beginRepair(game);
+    if (!gate.allowed) {
       const skipped: DraftRepairRecord = {
         attempted: false,
-        eligiblePrivateDraft: false,
+        eligiblePrivateDraft: isPrivateDraftEligible(game),
         applied: false,
         savedToAstrocade: false,
         method: 'none',
-        summary: 'Repair skipped: published originals must not be modified.',
+        summary: gate.reason || 'Repair skipped by safety gate.',
         patchedFiles: [],
-        reasonIfSkipped: 'Not a private draft.',
+        reasonIfSkipped: gate.reason || 'Safety gate rejected repair.',
         timestamp,
       };
       return { ...originalReport, repairRecord: skipped };
@@ -276,6 +290,13 @@ class QaManager {
     });
 
     if (!proposal.canSafelyRepair) {
+      aiBrainService.recordRepairAttempt(
+        game.id,
+        game.title,
+        false,
+        proposal.reasonIfSkipped || proposal.summary,
+        { retestPassed: false }
+      );
       const flagged: DraftRepairRecord = {
         attempted: true,
         eligiblePrivateDraft: true,
@@ -307,6 +328,13 @@ class QaManager {
       savedToAstrocade = true;
     } catch (err) {
       const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      aiBrainService.recordRepairAttempt(
+        game.id,
+        game.title,
+        false,
+        `Proposed repair failed to save via save_draft: ${msg}`,
+        { retestPassed: false }
+      );
       const failedSave: DraftRepairRecord = {
         attempted: true,
         eligiblePrivateDraft: true,
@@ -346,6 +374,16 @@ class QaManager {
     });
 
     const retestPassed = retestRun.finalStatus === 'PASS';
+    aiBrainService.recordRepairAttempt(
+      game.id,
+      game.title,
+      savedToAstrocade && retestPassed,
+      retestPassed
+        ? proposal.summary
+        : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
+      { retestPassed }
+    );
+
     const repairRecord: DraftRepairRecord = {
       attempted: true,
       eligiblePrivateDraft: true,

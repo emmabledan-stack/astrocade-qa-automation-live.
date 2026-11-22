@@ -14,6 +14,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react';
+import { parseApiJsonResponse } from '../lib/apiJson';
 import type { AutomationDashboardState } from '../types/astrocade';
 
 interface RepairAuditRecord {
@@ -97,15 +98,18 @@ export function RepairBridgeDashboard() {
         fetch('/api/qa/reports/audit'),
         fetch('/api/automation/status'),
       ]);
-      if (!auditResp.ok) throw new Error('Failed to load repair audit history.');
-      const auditData = (await auditResp.json()) as RepairAuditStore;
+      const auditData = await parseApiJsonResponse<RepairAuditStore>(
+        auditResp,
+        '/api/qa/reports/audit'
+      );
       setStore(auditData);
 
-      if (autoResp.ok) {
-        const autoData = (await autoResp.json()) as { automation?: AutomationDashboardState };
-        if (autoData.automation) {
-          setAutomation(autoData.automation);
-        }
+      const autoData = await parseApiJsonResponse<{ automation?: AutomationDashboardState }>(
+        autoResp,
+        '/api/automation/status'
+      );
+      if (autoData.automation) {
+        setAutomation(autoData.automation);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -132,17 +136,15 @@ export function RepairBridgeDashboard() {
     setControlFeedback(null);
     try {
       const resp = await fetch(`/api/automation/${action}`, { method: 'POST' });
-      const data = (await resp.json()) as {
+      const data = await parseApiJsonResponse<{
         automation?: AutomationDashboardState;
         reason?: string;
         error?: string;
-      };
+      }>(resp, `/api/automation/${action}`);
       if (data.automation) {
         setAutomation(data.automation);
       }
-      if (!resp.ok && data.reason) {
-        setControlFeedback(data.reason);
-      } else if (data.reason) {
+      if (data.reason) {
         setControlFeedback(data.reason);
       }
     } catch (err) {
@@ -156,13 +158,11 @@ export function RepairBridgeDashboard() {
     setIsVerifying(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch(`/api/qa/reports/${encodeURIComponent(reportId)}/verify-and-repair`, {
+      const url = `/api/qa/reports/${encodeURIComponent(reportId)}/verify-and-repair`;
+      const resp = await fetch(url, {
         method: 'POST',
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'Verification and repair failed.');
-      }
+      await parseApiJsonResponse(resp, url);
       await fetchDashboardData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));

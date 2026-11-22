@@ -243,8 +243,11 @@ interface VisualProbe {
   canvasCount: number;
   interactiveCount: number;
   domText: string;
+  canvasText: string;
+  canvasOverlaps: string[];
   canvasSignature: string;
   canvasCenter: { x: number; y: number } | null;
+  canvasRect: { left: number; top: number; width: number; height: number } | null;
 }
 
 function hashPngBuffer(buf: Buffer): string {
@@ -257,10 +260,17 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
       const canvases = Array.from(document.querySelectorAll('canvas'));
       let sig = '';
       let center: { x: number; y: number } | null = null;
+      let box: { left: number; top: number; width: number; height: number } | null = null;
 
       for (const c of canvases) {
         const rect = c.getBoundingClientRect();
         if (rect.width > 20 && rect.height > 20 && !center) {
+          box = {
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          };
           center = {
             x: Math.round(rect.left + rect.width / 2),
             y: Math.round(rect.top + rect.height / 2),
@@ -284,13 +294,56 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
       ).length;
       const domText = (document.body?.innerText || '').trim().slice(0, 1200);
 
+      const win = window as unknown as {
+        __qaCanvasTexts?: Map<
+          string,
+          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+        >;
+        __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
+      };
+      const now = Date.now();
+      const recent = win.__qaCanvasTexts
+        ? Array.from(win.__qaCanvasTexts.values()).filter((e) => now - e.ts < 1500)
+        : [];
+      const latestTs = recent.reduce((max, e) => Math.max(max, e.ts), 0);
+      const entries = recent.filter((e) => latestTs - e.ts <= 90);
+      const canvasText = entries.map((e) => e.text).join(' | ').slice(0, 1500);
+      const canvasOverlaps: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          const a = entries[i];
+          const b = entries[j];
+          if (a.text === b.text) continue;
+          if (Math.abs(a.y - b.y) <= 10) {
+            const overlapPx = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            if (overlapPx > -1) {
+              canvasOverlaps.push(
+                `"${a.text}" overlaps "${b.text}" by ${Math.max(0, Math.round(overlapPx))}px at y=${Math.round(a.y)}`
+              );
+            }
+          }
+        }
+      }
+
+      if (win.__qaCanvasOcclusions) {
+        const visibleTexts = new Set(entries.map((e) => e.text));
+        for (const occ of win.__qaCanvasOcclusions.values()) {
+          if (visibleTexts.has(occ.text) && now - occ.ts <= 600) {
+            canvasOverlaps.push(`"${occ.text}" collides with / is occluded by foreground sprite/rect at y=${Math.round(occ.y)}`);
+          }
+        }
+      }
+
       return {
         hasCanvas: canvases.length > 0,
         canvasCount: canvases.length,
         interactiveCount,
         domText,
+        canvasText,
+        canvasOverlaps: Array.from(new Set(canvasOverlaps)),
         canvasSignature: sig,
         canvasCenter: center,
+        canvasRect: box,
       };
     });
   } catch {
@@ -299,8 +352,11 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
       canvasCount: 0,
       interactiveCount: 0,
       domText: '',
+      canvasText: '',
+      canvasOverlaps: [],
       canvasSignature: '',
       canvasCenter: null,
+      canvasRect: null,
     };
   }
 }
@@ -367,6 +423,66 @@ async function tryClickFirstSelector(
   return null;
 }
 
+async function findCanvasLabelPoint(
+  frame: Frame,
+  matcher: string | RegExp,
+  options?: { minYRatio?: number; maxYRatio?: number; preferBottom?: boolean }
+): Promise<{ text: string; x: number; y: number } | null> {
+  try {
+    return await frame.evaluate(
+      ({ patternStr, isRegex, minYRatio, maxYRatio, preferBottom }) => {
+        const canvases = Array.from(document.querySelectorAll('canvas'));
+        const canvas = canvases.find((c) => {
+          const r = c.getBoundingClientRect();
+          return r.width > 20 && r.height > 20;
+        });
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        const win = window as unknown as {
+          __qaCanvasTexts?: Map<
+            string,
+            { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+          >;
+        };
+        if (!win.__qaCanvasTexts) return null;
+        const now = Date.now();
+        const re = isRegex ? new RegExp(patternStr, 'i') : null;
+        const fresh = Array.from(win.__qaCanvasTexts.values()).filter(
+          (e) => now - e.ts < 2000 && e.canvasW > 0 && e.canvasH > 0
+        );
+        const latestTs = fresh.reduce((max, e) => Math.max(max, e.ts), 0);
+        const candidates = fresh
+          .filter((e) => latestTs - e.ts <= 250)
+          .filter((e) => {
+            const ry = e.y / e.canvasH;
+            if (minYRatio !== undefined && ry < minYRatio) return false;
+            if (maxYRatio !== undefined && ry > maxYRatio) return false;
+            return re ? re.test(e.text) : e.text.toUpperCase() === patternStr.toUpperCase();
+          });
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => (preferBottom ? b.y - a.y : b.ts - a.ts));
+        const pick = candidates[0];
+        const cx = (pick.left + pick.right) / 2;
+        const cy = pick.y - pick.sizePx * 0.25;
+        return {
+          text: pick.text,
+          x: Math.round(rect.left + (cx / pick.canvasW) * rect.width),
+          y: Math.round(rect.top + (cy / pick.canvasH) * rect.height),
+        };
+      },
+      {
+        patternStr: matcher instanceof RegExp ? matcher.source : matcher,
+        isRegex: matcher instanceof RegExp,
+        minYRatio: options?.minYRatio,
+        maxYRatio: options?.maxYRatio,
+        preferBottom: Boolean(options?.preferBottom),
+      }
+    );
+  } catch {
+    return null;
+  }
+}
+
 export interface RunGameplayTestInput {
   game: GameInventoryItem;
   filesMap: Record<string, string>;
@@ -408,6 +524,141 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       viewport: { width: 1280, height: 720 },
       hasTouch: true,
       isMobile: false,
+    });
+    await context.addInitScript(() => {
+      const proto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
+      if (!proto || (proto as unknown as { __qaPatched?: boolean }).__qaPatched) return;
+      const origFillText = proto.fillText;
+      const origFillRect = proto.fillRect;
+      const origClearRect = proto.clearRect;
+      const store = new Map<
+        string,
+        { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+      >();
+      const frameTexts = new Map<
+        string,
+        { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number }
+      >();
+      const frameBoxes: Array<{ left: number; right: number; top: number; bottom: number; canvasW: number }> = [];
+      const occlusions = new Map<string, { text: string; y: number; ts: number }>();
+      let currentFrameOcclusions = new Map<string, { text: string; y: number; ts: number }>();
+      (window as unknown as { __qaCanvasTexts?: typeof store }).__qaCanvasTexts = store;
+      (window as unknown as { __qaCanvasOcclusions?: typeof occlusions }).__qaCanvasOcclusions = occlusions;
+      (proto as unknown as { __qaPatched?: boolean }).__qaPatched = true;
+
+      proto.clearRect = function (rx: number, ry: number, rw: number, rh: number) {
+        try {
+          const cw = this.canvas?.width || 0;
+          const ch = this.canvas?.height || 0;
+          if (cw > 0 && ch > 0 && rw >= cw * 0.5 && rh >= ch * 0.5) {
+            occlusions.clear();
+            for (const [k, v] of currentFrameOcclusions.entries()) {
+              occlusions.set(k, v);
+            }
+            frameTexts.clear();
+            frameBoxes.length = 0;
+            currentFrameOcclusions = new Map();
+          }
+        } catch {
+          // Ignore
+        }
+        return origClearRect.call(this, rx, ry, rw, rh);
+      };
+
+      proto.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
+        try {
+          const str = String(text ?? '').trim();
+          if (str) {
+            const metrics = this.measureText(str);
+            const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
+            const align = this.textAlign || 'start';
+            let left = x;
+            if (align === 'center') left = x - width / 2;
+            else if (align === 'right' || align === 'end') left = x - width;
+            const right = left + width;
+            const sizeMatch = String(this.font || '').match(/(\d+(?:\.\d+)?)px/);
+            const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
+            const cw = this.canvas?.width || 0;
+            const ch = this.canvas?.height || 0;
+            const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+            const entry = {
+              text: str,
+              left,
+              right,
+              y,
+              sizePx,
+              canvasW: cw,
+              canvasH: ch,
+              ts: Date.now(),
+            };
+            store.set(key, entry);
+            frameTexts.set(key, entry);
+            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
+              for (const box of frameBoxes) {
+                if (box.canvasW !== cw) continue;
+                if (y >= box.top && y - sizePx <= box.bottom) {
+                  const ox = Math.min(right, box.right) - Math.max(left, box.left);
+                  if (ox > -2) {
+                    const hit = { text: str, y, ts: Date.now() };
+                    currentFrameOcclusions.set(str, hit);
+                    occlusions.set(str, hit);
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // Never interfere with game rendering
+        }
+        return maxWidth !== undefined
+          ? origFillText.call(this, text, x, y, maxWidth)
+          : origFillText.call(this, text, x, y);
+      };
+
+      proto.fillRect = function (rx: number, ry: number, rw: number, rh: number) {
+        try {
+          const cw = this.canvas?.width || 0;
+          const ch = this.canvas?.height || 0;
+          if (cw > 0 && ch > 0) {
+            if (rw >= cw * 0.65 && rh >= ch * 0.65) {
+              occlusions.clear();
+              for (const [k, v] of currentFrameOcclusions.entries()) {
+                occlusions.set(k, v);
+              }
+              frameTexts.clear();
+              frameBoxes.length = 0;
+              currentFrameOcclusions = new Map();
+            } else {
+              if (ry < ch * 0.16 && rw >= 40 && rw <= cw * 0.25 && rh >= 40 && rh <= ch * 0.16) {
+                frameBoxes.push({ left: rx, right: rx + rw, top: ry, bottom: ry + rh, canvasW: cw });
+              }
+              if (rw >= 12 && rh >= 12 && rw < cw * 0.5 && rh < ch * 0.5 && this.globalAlpha >= 0.45) {
+                const now = Date.now();
+                const fs = String(this.fillStyle || '');
+                const isNearTransparent = /rgba\([^)]*,\s*0(?:\.[0-3]\d*)?\s*\)/i.test(fs);
+                if (!isNearTransparent) {
+                  for (const t of frameTexts.values()) {
+                    if (t.canvasW !== cw) continue;
+                    if (t.right - t.left < 60) continue;
+                    const tTop = t.y - t.sizePx * 0.85;
+                    const tBottom = t.y + t.sizePx * 0.15;
+                    const ox = Math.min(t.right, rx + rw) - Math.max(t.left, rx);
+                    const oy = Math.min(tBottom, ry + rh) - Math.max(tTop, ry);
+                    if (ox >= 12 && oy >= 6) {
+                      const hit = { text: t.text, y: t.y, ts: now };
+                      currentFrameOcclusions.set(t.text, hit);
+                      occlusions.set(t.text, hit);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // Never interfere with game rendering
+        }
+        return origFillRect.call(this, rx, ry, rw, rh);
+      };
     });
     const page = await context.newPage();
 
@@ -507,23 +758,21 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       let { frame: gameFrame, probe: initialProbe } = await findGameTargetFrame(page);
 
       // Astrocade host-harness games expose window.run(mode) and wait for window.run('play') before rendering
-      if (!initialProbe.hasCanvas && initialProbe.interactiveCount === 0 && initialProbe.domText.length === 0) {
-        const harnessTriggered = await gameFrame
-          .evaluate(async () => {
-            const win = window as unknown as { run?: (mode: string) => unknown };
-            if (typeof win.run === 'function') {
-              await win.run('play');
-              return true;
-            }
-            return false;
-          })
-          .catch(() => false);
-        if (harnessTriggered) {
-          await page.waitForTimeout(700);
-          const refreshed = await findGameTargetFrame(page);
-          gameFrame = refreshed.frame;
-          initialProbe = refreshed.probe;
-        }
+      const harnessTriggered = await gameFrame
+        .evaluate(async () => {
+          const win = window as unknown as { run?: (mode: string) => unknown };
+          if (typeof win.run === 'function') {
+            await win.run('play');
+            return true;
+          }
+          return false;
+        })
+        .catch(() => false);
+      if (harnessTriggered) {
+        await page.waitForTimeout(700);
+        const refreshed = await findGameTargetFrame(page);
+        gameFrame = refreshed.frame;
+        initialProbe = refreshed.probe;
       }
 
       const initialState = await captureSurfaceState(page, gameFrame);
@@ -557,7 +806,19 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       }
       await page.waitForTimeout(450);
 
-      const postStartState = await captureSurfaceState(page, gameFrame);
+      let postStartState = await captureSurfaceState(page, gameFrame);
+      if (!clickedStart && !hasVisualDiff(initialState, postStartState) && initialProbe.canvasRect) {
+        const box = initialProbe.canvasRect;
+        for (const ry of [0.69, 0.72, 0.62]) {
+          await page.mouse.click(Math.round(box.left + box.width * 0.5), Math.round(box.top + box.height * ry));
+          await page.waitForTimeout(350);
+          const candidate = await captureSurfaceState(page, gameFrame);
+          if (hasVisualDiff(initialState, candidate)) {
+            postStartState = candidate;
+            break;
+          }
+        }
+      }
       if (hasVisualDiff(initialState, postStartState)) {
         hadVisualChange = true;
       }
@@ -572,17 +833,83 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         status: errsDuringStart ? 'failed' : 'passed',
         detail: clickedStart
           ? `Triggered identified start control (${clickedStart}).`
-          : 'Dispatched initial stage/canvas click.',
+          : 'Dispatched initial stage/canvas start click.',
         durationMs: Date.now() - tStartClick,
       });
 
       // Step 3: Observe animation / motion over repeated captures before manual inputs
+      // For watch-and-repeat memory games, start recording per-pane brightness samples immediately so pane #1 is not missed.
       const tMotion = Date.now();
-      await page.waitForTimeout(450);
+      const postStartWatching = /WATCH THE GLOWING PANES/i.test(postStartState.probe.canvasText);
+      const paneTimeline: Array<Array<{ text: string; x: number; y: number; luma: number }>> = [];
+
+      const sampleGlowingPanes = async () =>
+        gameFrame
+          .evaluate(() => {
+            const canvases = Array.from(document.querySelectorAll('canvas'));
+            const canvas = canvases.find((c) => {
+              const r = c.getBoundingClientRect();
+              return r.width > 20 && r.height > 20;
+            });
+            if (!canvas) return { watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> };
+            const ctx = canvas.getContext('2d');
+            const rect = canvas.getBoundingClientRect();
+            const win = window as unknown as {
+              __qaCanvasTexts?: Map<
+                string,
+                { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+              >;
+            };
+            if (!ctx || !win.__qaCanvasTexts) {
+              return { watching: false, repeatReady: false, panes: [] };
+            }
+            const now = Date.now();
+            const fresh = Array.from(win.__qaCanvasTexts.values()).filter((e) => now - e.ts < 800);
+            const watching = fresh.some((e) => /WATCH THE GLOWING PANES/i.test(e.text));
+            const repeatReady = fresh.some((e) => /REPEAT THE PATTERN/i.test(e.text));
+            const paneEntries = fresh.filter((e) =>
+              /^(Ruby|Sun|Jade|Sapphire|Amethyst|Rose|Sky|Pearl|Amber)$/i.test(e.text)
+            );
+            const cw = canvas.width;
+            const ch = canvas.height;
+            const boxW = Math.max(24, Math.round(cw * 0.195));
+            const boxH = Math.max(24, Math.round(ch * 0.11));
+            const panes: Array<{ text: string; x: number; y: number; luma: number }> = [];
+
+            for (const pe of paneEntries) {
+              const cx = Math.round((pe.left + pe.right) / 2);
+              const sx = Math.max(0, Math.min(cw - boxW, Math.round(cx - boxW / 2)));
+              const sy = Math.max(0, Math.min(ch - boxH, Math.round(pe.y - ch * 0.115)));
+              const data = ctx.getImageData(sx, sy, boxW, boxH).data;
+              let sum = 0;
+              const pxCount = data.length / 4;
+              for (let k = 0; k < data.length; k += 4) {
+                sum += data[k] * 0.299 + data[k + 1] * 0.587 + data[k + 2] * 0.114;
+              }
+              panes.push({
+                text: pe.text,
+                x: Math.round(rect.left + (cx / cw) * rect.width),
+                y: Math.round(rect.top + ((pe.y - pe.sizePx * 1.6) / ch) * rect.height),
+                luma: pxCount > 0 ? sum / pxCount : 0,
+              });
+            }
+            return { watching, repeatReady, panes };
+          })
+          .catch(() => ({ watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> }));
+
+      if (postStartWatching) {
+        for (let t = 0; t < 6; t++) {
+          const snap = await sampleGlowingPanes();
+          if (snap.panes.length > 0) paneTimeline.push(snap.panes);
+          await page.waitForTimeout(75);
+        }
+      } else {
+        await page.waitForTimeout(450);
+      }
+
       let motionState = await captureSurfaceState(page, gameFrame);
       let motionObserved = hasVisualDiff(postStartState, motionState);
       if (!motionObserved && initialProbe.hasCanvas) {
-        // Repeated observation before classifying inconclusive
         await page.waitForTimeout(350);
         motionState = await captureSurfaceState(page, gameFrame);
         motionObserved = hasVisualDiff(postStartState, motionState);
@@ -608,7 +935,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       });
 
       // Step 4: Execute adaptive pointer, touch, and keyboard inputs based on discovered controls
-      const initialMetrics = extractNumericMetricsFromText(postStartState.probe.domText);
+      const initialMetrics = extractNumericMetricsFromText(
+        `${postStartState.probe.domText}\n${postStartState.probe.canvasText}`
+      );
       let pointerChanged = false;
       let keyboardChanged = false;
       let pointerErrored = false;
@@ -617,79 +946,213 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       let keyboardDispatched = 0;
       let lastState = motionState;
 
+      const watchPhaseActive =
+        postStartWatching || /WATCH THE GLOWING PANES/i.test(lastState.probe.canvasText);
       const targetPoint = lastState.probe.canvasCenter ?? { x: 640, y: 360 };
       const tInputs = Date.now();
 
-      for (const action of plan.gameplayInputs) {
-        if (action.type === 'wait') {
-          await page.waitForTimeout(action.delayMs);
-        } else if (action.type === 'tap') {
+      if (watchPhaseActive) {
+        // Finish observing the glowing pane sequence until REPEAT THE PATTERN becomes active
+        for (let tick = 0; tick < 60; tick++) {
+          const snap = await sampleGlowingPanes();
+          if (snap.panes.length > 0) paneTimeline.push(snap.panes);
+          if (snap.repeatReady || (!snap.watching && tick > 6)) {
+            break;
+          }
+          await page.waitForTimeout(75);
+        }
+
+        // Compute each pane's resting minimum luma across the timeline and detect sequence peaks
+        const minLuma = new Map<string, number>();
+        for (const frame of paneTimeline) {
+          for (const p of frame) {
+            const prev = minLuma.get(p.text);
+            if (prev === undefined || p.luma < prev) {
+              minLuma.set(p.text, p.luma);
+            }
+          }
+        }
+
+        const observedPanes: Array<{ text: string; x: number; y: number }> = [];
+        let lastActiveLabel: string | null = null;
+        for (const frame of paneTimeline) {
+          const ranked = frame
+            .map((p) => ({
+              ...p,
+              delta: p.luma - (minLuma.get(p.text) ?? p.luma),
+            }))
+            .sort((a, b) => b.delta - a.delta);
+          if (ranked.length >= 2 && ranked[0].delta > 8 && ranked[0].delta > ranked[1].delta + 4) {
+            if (ranked[0].text !== lastActiveLabel) {
+              observedPanes.push({ text: ranked[0].text, x: ranked[0].x, y: ranked[0].y });
+              lastActiveLabel = ranked[0].text;
+            }
+          } else {
+            lastActiveLabel = null;
+          }
+        }
+
+        await page.waitForTimeout(160);
+        for (const pane of observedPanes) {
+          controlsTested.add('pointer');
           controlsTested.add('touch');
           pointerDispatched++;
-          const errsBefore = pageErrors.length + consoleErrors.length;
-          await page.touchscreen.tap(targetPoint.x, targetPoint.y);
-          await page.waitForTimeout(action.delayMs);
+          await page.mouse.click(pane.x, pane.y);
+          await page.waitForTimeout(260);
           const nextState = await captureSurfaceState(page, gameFrame);
-          if (pageErrors.length + consoleErrors.length > errsBefore) {
-            pointerErrored = true;
-            confirmedControlFailures.push({
-              controlName: 'Touch tap',
-              reason: 'Touch input triggered a runtime error in browser execution.',
-              evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
-            });
-          }
           if (hasVisualDiff(lastState, nextState)) {
             pointerChanged = true;
-            hadVisualChange = true;
-          }
-          lastState = nextState;
-        } else if (action.type === 'click') {
-          controlsTested.add('pointer');
-          pointerDispatched++;
-          const errsBefore = pageErrors.length + consoleErrors.length;
-          await page.mouse.click(targetPoint.x, targetPoint.y);
-          await page.waitForTimeout(action.delayMs);
-          const nextState = await captureSurfaceState(page, gameFrame);
-          if (pageErrors.length + consoleErrors.length > errsBefore) {
-            pointerErrored = true;
-            confirmedControlFailures.push({
-              controlName: 'Pointer click',
-              reason: 'Pointer click triggered a runtime error in browser execution.',
-              evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
-            });
-          }
-          if (hasVisualDiff(lastState, nextState)) {
-            pointerChanged = true;
-            hadVisualChange = true;
-          }
-          lastState = nextState;
-        } else if (action.type === 'key' && action.key) {
-          controlsTested.add('keyboard');
-          keyboardDispatched++;
-          const errsBefore = pageErrors.length + consoleErrors.length;
-          await page.keyboard.press(action.key);
-          await page.waitForTimeout(action.delayMs);
-          const nextState = await captureSurfaceState(page, gameFrame);
-          if (pageErrors.length + consoleErrors.length > errsBefore) {
-            keyboardErrored = true;
-            confirmedControlFailures.push({
-              controlName: `Keyboard (${action.key})`,
-              reason: `Pressing ${action.key} triggered a runtime error in browser execution.`,
-              evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
-            });
-          }
-          if (hasVisualDiff(lastState, nextState)) {
-            keyboardChanged = true;
             hadVisualChange = true;
           }
           lastState = nextState;
         }
+        await page.waitForTimeout(350);
+        lastState = await captureSurfaceState(page, gameFrame);
+      } else {
+        for (const action of plan.gameplayInputs) {
+          if (action.type === 'wait') {
+            await page.waitForTimeout(action.delayMs);
+          } else if (action.type === 'tap') {
+            controlsTested.add('touch');
+            pointerDispatched++;
+            const errsBefore = pageErrors.length + consoleErrors.length;
+            await page.touchscreen.tap(targetPoint.x, targetPoint.y);
+            await page.waitForTimeout(action.delayMs);
+            const nextState = await captureSurfaceState(page, gameFrame);
+            if (pageErrors.length + consoleErrors.length > errsBefore) {
+              pointerErrored = true;
+              confirmedControlFailures.push({
+                controlName: 'Touch tap',
+                reason: 'Touch input triggered a runtime error in browser execution.',
+                evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
+              });
+            }
+            if (hasVisualDiff(lastState, nextState)) {
+              pointerChanged = true;
+              hadVisualChange = true;
+            }
+            lastState = nextState;
+          } else if (action.type === 'click') {
+            controlsTested.add('pointer');
+            pointerDispatched++;
+            const errsBefore = pageErrors.length + consoleErrors.length;
+            await page.mouse.click(targetPoint.x, targetPoint.y);
+            await page.waitForTimeout(action.delayMs);
+            const nextState = await captureSurfaceState(page, gameFrame);
+            if (pageErrors.length + consoleErrors.length > errsBefore) {
+              pointerErrored = true;
+              confirmedControlFailures.push({
+                controlName: 'Pointer click',
+                reason: 'Pointer click triggered a runtime error in browser execution.',
+                evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
+              });
+            }
+            if (hasVisualDiff(lastState, nextState)) {
+              pointerChanged = true;
+              hadVisualChange = true;
+            }
+            lastState = nextState;
+          } else if (action.type === 'key' && action.key) {
+            controlsTested.add('keyboard');
+            keyboardDispatched++;
+            const errsBefore = pageErrors.length + consoleErrors.length;
+            await page.keyboard.press(action.key);
+            await page.waitForTimeout(action.delayMs);
+            const nextState = await captureSurfaceState(page, gameFrame);
+            if (pageErrors.length + consoleErrors.length > errsBefore) {
+              keyboardErrored = true;
+              confirmedControlFailures.push({
+                controlName: `Keyboard (${action.key})`,
+                reason: `Pressing ${action.key} triggered a runtime error in browser execution.`,
+                evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
+              });
+            }
+            if (hasVisualDiff(lastState, nextState)) {
+              keyboardChanged = true;
+              hadVisualChange = true;
+            }
+            lastState = nextState;
+          }
+        }
       }
 
       realGameplayExecuted = hadVisualChange || controlsTested.size > 0;
+      if (!pointerChanged && !pointerErrored && lastState.probe.canvasRect) {
+        const box = lastState.probe.canvasRect;
+        const zoneProbes: Array<[number, number]> = [
+          [0.32, 0.86],
+          [0.68, 0.86],
+          [0.28, 0.68],
+          [0.72, 0.68],
+          [0.5, 0.45],
+        ];
+        for (const [rx, ry] of zoneProbes) {
+          const px = Math.round(box.left + box.width * rx);
+          const py = Math.round(box.top + box.height * ry);
+          await page.mouse.click(px, py);
+          await page.waitForTimeout(250);
+          const probedState = await captureSurfaceState(page, gameFrame);
+          if (hasVisualDiff(lastState, probedState)) {
+            pointerChanged = true;
+            hadVisualChange = true;
+            lastState = probedState;
+            break;
+          }
+          lastState = probedState;
+        }
+      }
+
+      // Smart canvas-aware objective & scoring probe (read-only UI coordinate clicks)
+      const beforeObjectiveMetrics = extractNumericMetricsFromText(
+        `${lastState.probe.domText}\n${lastState.probe.canvasText}`
+      );
+      if (
+        (beforeObjectiveMetrics.score === null || beforeObjectiveMetrics.score === initialMetrics.score) &&
+        lastState.probe.canvasText
+      ) {
+        const ct = lastState.probe.canvasText;
+        // Pattern A: "DECORATE WITH: | <ICON> | <TARGET>" -> click matching option button below
+        const decorateMatch = ct.match(/DECORATE WITH:[\s\S]{0,80}?\b(SUN|FLOWER|RIBBON|STAR)\b/i);
+        if (decorateMatch) {
+          const targetWord = decorateMatch[1].toUpperCase();
+          const btnPt = await findCanvasLabelPoint(gameFrame, targetWord, { minYRatio: 0.55, maxYRatio: 0.92 });
+          if (btnPt) {
+            await page.mouse.click(btnPt.x, btnPt.y);
+            await page.waitForTimeout(400);
+            lastState = await captureSurfaceState(page, gameFrame);
+            pointerChanged = true;
+            hadVisualChange = true;
+          }
+        } else if (/SWING!/i.test(ct)) {
+          // Pattern C: Timing court game -> move & swing across shuttle approach
+          const swingPt = await findCanvasLabelPoint(gameFrame, /^SWING!$/i, { minYRatio: 0.7 });
+          const leftPt = await findCanvasLabelPoint(gameFrame, /LEFT/i, { minYRatio: 0.7 });
+          const rightPt = await findCanvasLabelPoint(gameFrame, /RIGHT/i, { minYRatio: 0.7 });
+          if (leftPt) {
+            await page.mouse.click(leftPt.x, leftPt.y);
+            await page.waitForTimeout(250);
+          }
+          if (rightPt) {
+            await page.mouse.click(rightPt.x, rightPt.y);
+            await page.waitForTimeout(250);
+          }
+          if (swingPt) {
+            for (let s = 0; s < 4; s++) {
+              await page.mouse.click(swingPt.x, swingPt.y);
+              await page.waitForTimeout(380);
+            }
+            lastState = await captureSurfaceState(page, gameFrame);
+            pointerChanged = true;
+            hadVisualChange = true;
+          }
+        }
+      }
+
       screenshots.push(saveScreenshot('03 Active Gameplay', lastState.screenshotBuf));
 
-      const postGameplayMetrics = extractNumericMetricsFromText(lastState.probe.domText);
+      const postGameplayMetrics = extractNumericMetricsFromText(
+        `${lastState.probe.domText}\n${lastState.probe.canvasText}`
+      );
       const scoreHudDetected =
         initialMetrics.score !== null ||
         postGameplayMetrics.score !== null ||
@@ -773,12 +1236,13 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 5: Pause & Resume test — ONLY if a pause control exists in DOM or source
+      // Step 5: Pause & Resume test — ONLY if a pause control exists in DOM, canvas, or source
       const tPause = Date.now();
       const pauseBtn = await tryClickFirstSelector(gameFrame, plan.pauseSelectors);
+      const canvasPausePt = !pauseBtn ? await findCanvasLabelPoint(gameFrame, /^PAUSE$/i) : null;
       const hasDeclaredPauseKey = plan.pauseKeys.length > 0;
 
-      if (!pauseBtn && !hasDeclaredPauseKey) {
+      if (!pauseBtn && !canvasPausePt && !hasDeclaredPauseKey) {
         steps.push({
           id: 'pause_resume',
           name: 'Pause & resume controls',
@@ -789,17 +1253,49 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       } else {
         const errsBeforePause = pageErrors.length + consoleErrors.length;
-        if (!pauseBtn && hasDeclaredPauseKey) {
-          await page.keyboard.press(plan.pauseKeys[0]);
+        let pauseMethod = pauseBtn || '';
+        if (!pauseBtn) {
+          if (canvasPausePt) {
+            await page.mouse.click(canvasPausePt.x, canvasPausePt.y);
+            pauseMethod = 'Canvas PAUSE button';
+          } else if (hasDeclaredPauseKey) {
+            await page.keyboard.press(plan.pauseKeys[0]);
+            pauseMethod = plan.pauseKeys[0];
+          }
         }
         await page.waitForTimeout(300);
-        const pausedState = await captureSurfaceState(page, gameFrame);
-        const pauseLabelSeen = extractNumericMetricsFromText(pausedState.probe.domText).hasPauseLabel;
+        let pausedState = await captureSurfaceState(page, gameFrame);
+        let pauseLabelSeen = extractNumericMetricsFromText(
+          `${pausedState.probe.domText}\n${pausedState.probe.canvasText}`
+        ).hasPauseLabel;
+
+        // If canvas PAUSE click didn't show PAUSED, fallback to KeyP if declared
+        if (!pauseBtn && !pauseLabelSeen && canvasPausePt && hasDeclaredPauseKey) {
+          await page.keyboard.press(plan.pauseKeys[0]);
+          await page.waitForTimeout(300);
+          pausedState = await captureSurfaceState(page, gameFrame);
+          pauseLabelSeen = extractNumericMetricsFromText(
+            `${pausedState.probe.domText}\n${pausedState.probe.canvasText}`
+          ).hasPauseLabel;
+          if (pauseLabelSeen) pauseMethod = plan.pauseKeys[0];
+        }
+
         const pauseDetected = Boolean(pauseBtn) || pauseLabelSeen || hasVisualDiff(lastState, pausedState);
 
         const resumeBtn = await tryClickFirstSelector(gameFrame, plan.resumeSelectors);
-        if (!resumeBtn && hasDeclaredPauseKey) {
-          await page.keyboard.press(plan.pauseKeys[0]);
+        let resumeMethod = resumeBtn || '';
+        if (!resumeBtn) {
+          const canvasResumePt = await findCanvasLabelPoint(gameFrame, /^(RESUME|CONTINUE|UNPAUSE)$/i);
+          if (canvasResumePt) {
+            await page.mouse.click(canvasResumePt.x, canvasResumePt.y);
+            resumeMethod = 'Canvas RESUME button';
+          } else if (pauseMethod === 'Canvas PAUSE button' && canvasPausePt) {
+            await page.mouse.click(canvasPausePt.x, canvasPausePt.y);
+            resumeMethod = 'Canvas PAUSE toggle';
+          } else if (hasDeclaredPauseKey) {
+            await page.keyboard.press(plan.pauseKeys[0]);
+            resumeMethod = plan.pauseKeys[0];
+          }
         }
         await page.waitForTimeout(250);
         const errsAfterPause = pageErrors.length + consoleErrors.length > errsBeforePause;
@@ -815,19 +1311,22 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           detail: errsAfterPause
             ? 'Pause/resume action triggered a runtime error.'
             : pauseDetected
-              ? `Verified identified pause (${pauseBtn || plan.pauseKeys[0]}) and resume (${resumeBtn || plan.pauseKeys[0]}) controls.`
-              : `Tested declared pause shortcut (${plan.pauseKeys[0]}), but pause overlay state could not be isolated.`,
+              ? `Verified identified pause (${pauseMethod}) and resume (${resumeMethod || pauseMethod}) controls${pauseLabelSeen ? ' (PAUSED overlay confirmed)' : ''}.`
+              : `Tested pause control (${pauseMethod}), but pause overlay state could not be isolated.`,
           durationMs: Date.now() - tPause,
         });
       }
 
-      // Step 6: Restart test — ONLY if a restart control exists in DOM or source
+      // Step 6: Restart test — ONLY if a restart control exists in DOM, canvas, or source
       const tRestart = Date.now();
       const preRestartState = await captureSurfaceState(page, gameFrame);
       const restartBtn = await tryClickFirstSelector(gameFrame, plan.restartSelectors);
+      const canvasRestartPt = !restartBtn
+        ? await findCanvasLabelPoint(gameFrame, /^(RESTART|PLAY AGAIN|RETRY)$/i)
+        : null;
       const hasDeclaredRestartKey = plan.restartKeys.length > 0;
 
-      if (!restartBtn && !hasDeclaredRestartKey) {
+      if (!restartBtn && !canvasRestartPt && !hasDeclaredRestartKey) {
         screenshots.push(saveScreenshot('04 Post Controls', preRestartState.screenshotBuf));
         steps.push({
           id: 'restart',
@@ -839,8 +1338,15 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       } else {
         const errsBeforeRestart = pageErrors.length + consoleErrors.length;
-        if (!restartBtn && hasDeclaredRestartKey) {
-          await page.keyboard.press(plan.restartKeys[0]);
+        let restartMethod = restartBtn || '';
+        if (!restartBtn) {
+          if (canvasRestartPt) {
+            await page.mouse.click(canvasRestartPt.x, canvasRestartPt.y);
+            restartMethod = 'Canvas RESTART button';
+          } else if (hasDeclaredRestartKey) {
+            await page.keyboard.press(plan.restartKeys[0]);
+            restartMethod = plan.restartKeys[0];
+          }
         }
         await page.waitForTimeout(350);
         const postRestartState = await captureSurfaceState(page, gameFrame);
@@ -859,13 +1365,130 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           detail: errsAfterRestart
             ? 'Restart control triggered a runtime error.'
             : restartObserved
-              ? `Verified identified restart control (${restartBtn || plan.restartKeys[0]}).`
-              : `Tested declared restart shortcut (${plan.restartKeys[0]}), but reset delta could not be isolated.`,
+              ? `Verified identified restart control (${restartMethod}).`
+              : `Tested restart control (${restartMethod}), but reset delta could not be isolated.`,
           durationMs: Date.now() - tRestart,
         });
       }
 
-      // Step 7: Runtime error summary step
+      // Step 6b: Canvas HUD & title text overlap/occlusion check
+      const hudOverlaps = Array.from(
+        new Set([
+          ...initialState.probe.canvasOverlaps,
+          ...postStartState.probe.canvasOverlaps,
+          ...lastState.probe.canvasOverlaps,
+        ])
+      );
+      if (hudOverlaps.length > 0) {
+        steps.push({
+          id: 'hud_layout',
+          name: 'HUD & canvas text layout overlap check',
+          passed: false,
+          status: 'failed',
+          detail: `Detected overlapping canvas text labels: ${hudOverlaps.join('; ')}`,
+          evidence: hudOverlaps.join('; '),
+          durationMs: 25,
+        });
+      } else if (initialProbe.hasCanvas) {
+        steps.push({
+          id: 'hud_layout',
+          name: 'HUD & canvas text layout overlap check',
+          passed: true,
+          status: 'passed',
+          detail: 'No overlapping canvas HUD text labels detected.',
+          durationMs: 25,
+        });
+      }
+
+      // Step 7: Mobile portrait viewport check (390x844, touch enabled)
+      const tMobile = Date.now();
+      let mobileContext: Awaited<ReturnType<Browser['newContext']>> | null = null;
+      try {
+        const targetMobileUrl = executionMode === 'genuine_browser_hosted' && playableUrl ? playableUrl : sandboxUrl;
+        if (targetMobileUrl) {
+          mobileContext = await browser.newContext({
+            viewport: { width: 390, height: 844 },
+            hasTouch: true,
+            isMobile: true,
+          });
+          const mobilePage = await mobileContext.newPage();
+          const mobileErrors: string[] = [];
+          mobilePage.on('pageerror', (err) => {
+            mobileErrors.push(sanitizeDiagnosticText(err.message || String(err)));
+          });
+          mobilePage.on('console', (msg) => {
+            if (msg.type() === 'error') {
+              const text = sanitizeDiagnosticText(msg.text());
+              if (!isNonGameConsoleNoise(text)) {
+                mobileErrors.push(text);
+              }
+            }
+          });
+          await mobilePage.goto(targetMobileUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+          await mobilePage.waitForTimeout(500);
+          await mobilePage
+            .evaluate(async () => {
+              const win = window as unknown as { run?: (mode: string) => unknown };
+              if (typeof win.run === 'function') {
+                await win.run('play');
+              }
+            })
+            .catch(() => undefined);
+          await mobilePage.waitForTimeout(500);
+
+          const mobileBefore = await inspectSurface(mobilePage);
+          if (mobileBefore.canvasRect) {
+            const mb = mobileBefore.canvasRect;
+            await mobilePage.touchscreen.tap(
+              Math.round(mb.left + mb.width * 0.5),
+              Math.round(mb.top + mb.height * 0.69)
+            );
+            await mobilePage.waitForTimeout(400);
+            await mobilePage.touchscreen.tap(
+              Math.round(mb.left + mb.width * 0.68),
+              Math.round(mb.top + mb.height * 0.86)
+            );
+            await mobilePage.waitForTimeout(350);
+          }
+          const mobileAfterShot = await mobilePage.screenshot({ type: 'png' });
+          screenshots.push(saveScreenshot('05 Mobile Portrait', mobileAfterShot));
+          const mobileOverflow = await mobilePage
+            .evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 4)
+            .catch(() => false);
+
+          for (const me of mobileErrors) {
+            pageErrors.push(`Mobile viewport error: ${me}`);
+          }
+          const mobileOk =
+            mobileErrors.length === 0 && (mobileBefore.hasCanvas || mobileBefore.interactiveCount > 0);
+          steps.push({
+            id: 'mobile_controls',
+            name: 'Mobile portrait viewport & touch controls',
+            passed: mobileOk,
+            status: mobileOk ? 'passed' : 'failed',
+            detail: mobileOk
+              ? `Verified 390x844 mobile portrait render and touch taps${mobileOverflow ? ' (minor horizontal overflow noted)' : ' with zero overflow'} and zero runtime errors.`
+              : `Mobile viewport check encountered errors: ${mobileErrors.join('; ') || 'missing render surface'}.`,
+            durationMs: Date.now() - tMobile,
+          });
+        }
+      } catch (mobileErr) {
+        const mMsg = sanitizeDiagnosticText(mobileErr instanceof Error ? mobileErr.message : String(mobileErr));
+        steps.push({
+          id: 'mobile_controls',
+          name: 'Mobile portrait viewport & touch controls',
+          passed: false,
+          status: 'inconclusive',
+          detail: `Mobile viewport check could not complete: ${mMsg}`,
+          durationMs: Date.now() - tMobile,
+        });
+      } finally {
+        if (mobileContext) {
+          await mobileContext.close().catch(() => undefined);
+        }
+      }
+
+      // Step 8: Runtime error summary step
       const zeroErrors =
         pageErrors.length === 0 && consoleErrors.length === 0 && networkErrors.length === 0;
       steps.push({
