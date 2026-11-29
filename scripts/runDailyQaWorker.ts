@@ -116,6 +116,16 @@ async function main(): Promise<void> {
           gamesTested: result.state.gamesTested,
           readyToPublishCount: result.state.readyToPublishCount,
           needsReviewCount: result.state.needsReviewCount,
+          remainingQueueCount: result.state.remainingQueueCount,
+          oauthReconnectRequired: result.state.oauthReconnectRequired,
+          storageStatus: result.state.storageStatus,
+          activeRunStatus: result.state.activeRun?.status ?? null,
+          activeRunSummary: result.state.activeRun?.summary
+            ? sanitizeDiagnosticText(result.state.activeRun.summary)
+            : null,
+          activeRunError: result.state.activeRun?.errorMessage
+            ? sanitizeDiagnosticText(result.state.activeRun.errorMessage)
+            : null,
           publishingBlocked: result.state.publishingBlocked,
         })
       );
