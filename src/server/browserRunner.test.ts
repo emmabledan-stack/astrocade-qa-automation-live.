@@ -246,7 +246,19 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passReport.loadingResult, 'loaded');
     assert.equal(passReport.realGameplayExecuted, true);
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
-    assert.equal(passReport.finalStatus, 'PASS');
+    assert.equal(
+      passReport.finalStatus,
+      'PASS',
+      `Expected healthy fixture to pass; diagnostics: ${JSON.stringify({
+        pageErrors: passReport.pageErrors,
+        consoleErrors: passReport.consoleErrors,
+        networkErrors: passReport.networkErrors,
+        failedChecks: passReport.checks?.filter((check) => check.status === 'failed'),
+        executionMode: passReport.executionMode,
+        loadingResult: passReport.loadingResult,
+        gameplay: passReport.realGameplayExecuted,
+      })}`
+    );
     assert.ok(passReport.screenshots.length >= 3);
     assert.ok(capturedBuffers.every((b) => b.length > 500));
     assert.ok(passReport.controlsTested.includes('touch'));
