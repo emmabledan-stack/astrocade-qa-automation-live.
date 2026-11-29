@@ -1,0 +1,27 @@
+name: Read-only OAuth Encryption Key Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Check whether GitHub key decrypts saved OAuth record (read-only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: npx tsx scripts/checkOAuthKey.ts
