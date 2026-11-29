@@ -1300,6 +1300,24 @@ export async function saveDraftForQa(
     hasConfirmedBug: true,
   });
 
+  // Re-read the live inventory immediately before the write. The earlier QA
+  // scan/pull may be stale if the owner published, deleted, or changed visibility
+  // while the repair was being generated. Fail closed unless the same ID is still
+  // explicitly verified as an unpublished private draft right now.
+  const latestInventory = await fetchMyGames(session);
+  const latestGame = latestInventory.find((item) => item.id === game.id);
+  if (!latestGame) {
+    throw new Error(
+      `Safety violation: game "${game.id}" is no longer present in the latest Astrocade inventory; repair was not saved.`
+    );
+  }
+  const latestStrictCheck = verifyStrictPrivateUnpublishedDraft(latestGame);
+  if (!latestStrictCheck.eligible || !isPrivateDraftEligible(latestGame)) {
+    throw new Error(
+      `Safety violation: latest inventory no longer confirms "${game.id}" as an unpublished private draft; repair was not saved. ${latestStrictCheck.reason}`
+    );
+  }
+
   const client = await ensureConnectedClient(session);
   const saveToolMeta = session.discoveredTools.find((t) => t.name === 'save_draft');
   if (!saveToolMeta) {
@@ -1330,7 +1348,7 @@ export async function saveDraftForQa(
   }
 
   if (props.includes('title')) {
-    args.title = game.title;
+    args.title = latestGame.title;
   }
   if (props.includes('files')) {
     args.files = filesMap;
