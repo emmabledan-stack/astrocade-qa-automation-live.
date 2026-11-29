@@ -191,6 +191,11 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
   assert.ok(health.browserVersion);
 
   const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     const match = (req.url || '').match(/^\/qa-sandbox\/([^/]+)\/(.*)$/);
     if (!match) {
       res.writeHead(404);
