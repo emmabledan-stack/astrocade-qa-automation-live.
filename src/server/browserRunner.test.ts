@@ -253,7 +253,6 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
         pageErrors: passReport.pageErrors,
         consoleErrors: passReport.consoleErrors,
         networkErrors: passReport.networkErrors,
-        failedChecks: passReport.checks?.filter((check) => check.status === 'failed'),
         executionMode: passReport.executionMode,
         loadingResult: passReport.loadingResult,
         gameplay: passReport.realGameplayExecuted,
