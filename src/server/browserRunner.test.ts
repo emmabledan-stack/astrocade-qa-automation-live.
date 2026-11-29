@@ -270,7 +270,19 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(privateDraftPass.finalStatus, 'PASS');
+    assert.equal(
+      privateDraftPass.finalStatus,
+      'PASS',
+      JSON.stringify({
+        finalStatus: privateDraftPass.finalStatus,
+        featuresTested: privateDraftPass.featuresTested.map(({ id, status, detail }) => ({ id, status, detail })),
+        pageErrors: privateDraftPass.pageErrors,
+        consoleErrors: privateDraftPass.consoleErrors,
+        networkErrors: privateDraftPass.networkErrors,
+        bugsDiscovered: privateDraftPass.bugsDiscovered,
+        reviewReasons: privateDraftPass.reviewReasons,
+      }, null, 2)
+    );
     assert.equal(privateDraftPass.bugsDiscovered.length, 0);
     assert.equal(
       privateDraftPass.featuresTested.find((s) => s.id === 'pause_resume')?.status,
