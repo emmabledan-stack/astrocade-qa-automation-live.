@@ -1,12 +1,12 @@
 name: Daily Astrocade Private-Draft QA
 
-# Prepared for 05:00 Europe/London (automatic GMT/BST DST handling).
-# Schedule trigger intentionally kept commented out (inactive) until final review.
+# Runs at 05:00 Europe/London year-round.
+# GitHub cron is UTC, so both possible UTC hours are scheduled; the guard below
+# allows the worker to start only when the runner's London clock is 05:xx.
 # Publishing tools (publish_game, etc.) remain permanently blocked in QA code.
 on:
-  # schedule:
-  #   - cron: '0 5 * * *'
-  #     timezone: 'Europe/London'
+  schedule:
+    - cron: '0 4,5 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -69,6 +69,11 @@ jobs:
           WORKER_MAX_MINUTES_PER_RUN: "40"
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
         run: |
+          # Manual runs are allowed immediately. Scheduled runs proceed only at 05:00 London.
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(TZ=Europe/London date +%H)" != "05" ]; then
+            echo "Skipping alternate UTC cron; it is not 05:00 in Europe/London."
+            exit 0
+          fi
           WORKER_MODE="${{ inputs.mode || 'scheduled' }}"
           if [ "${{ inputs.force_slot }}" = "true" ]; then
             npx tsx scripts/runDailyQaWorker.ts --mode="$WORKER_MODE" --force-slot
