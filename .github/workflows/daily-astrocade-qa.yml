@@ -1,10 +1,8 @@
 name: Daily Astrocade Private-Draft QA
 
-# Send one authenticated trigger to the persistent Astrocade app at 05:00 Europe/London.
-# GitHub cron is UTC: 04:00 UTC during BST, 05:00 UTC during GMT.
-# The London-time guard skips the alternate UTC invocation.
-# The app server owns the worker, Neon persistence, Playwright and recovery.
-# This workflow never runs a second standalone worker or publishes games.
+# Execute the existing app on the GitHub-hosted runner; no public app URL required.
+# Dual UTC cron + Europe/London guard preserves 05:00 GMT/BST.
+# QA remains sequential, Neon-backed, and permanently blocked from publishing.
 
 on:
   schedule:
@@ -15,79 +13,134 @@ permissions:
   contents: read
 
 concurrency:
-  group: astrocade-daily-qa-trigger
+  group: astrocade-daily-qa-run
   cancel-in-progress: false
 
 jobs:
-  trigger-qa:
+  daily-private-draft-qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 55
     steps:
-      - name: Confirm this is 05:00 in Europe/London
+      - name: Confirm London 05:00 slot
         id: london-time
-        shell: bash
         run: |
           HOUR="$(TZ=Europe/London date +%H)"
-          if [ "$HOUR" != "05" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Skipping alternate UTC cron; London local hour is $HOUR."
-          else
+          if [ "$HOUR" = "05" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "London 05:00 window confirmed."
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping alternate UTC cron."
           fi
 
-      - name: Send authenticated trigger to persistent Astrocade app
+      - name: Validate required repository secrets without displaying values
         if: steps.london-time.outputs.skip == 'false'
-        shell: bash
         env:
-          APP_URL: ${{ secrets.APP_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
+          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+            if [ -z "${!name:-}" ]; then echo "::error::Missing repository secret: $name"; exit 1; fi
+          done
+          [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || { echo "::error::DATABASE_URL format invalid"; exit 1; }
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short"; exit 1; }
+          [ "${#SCHEDULER_SECRET}" -ge 8 ] || { echo "::error::SCHEDULER_SECRET too short"; exit 1; }
+          echo "Required secret names and basic formats verified; values hidden."
 
-          if [ -z "${APP_URL:-}" ]; then
-            echo "::error::GitHub secret APP_URL is missing."
+      - name: Check out existing app
+        if: steps.london-time.outputs.skip == 'false'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        if: steps.london-time.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and headless Chromium
+        if: steps.london-time.outputs.skip == 'false'
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+
+      - name: Build existing dashboard
+        if: steps.london-time.outputs.skip == 'false'
+        run: npm run build
+
+      - name: Start app on local runner
+        if: steps.london-time.outputs.skip == 'false'
+        env:
+          NODE_ENV: production
+          HOST: 127.0.0.1
+          PORT: '3000'
+          APP_URL: http://127.0.0.1:3000
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          EXTERNAL_SCHEDULER_CONFIGURED: 'true'
+          WORKER_MAX_MINUTES_PER_RUN: '45'
+          DISABLE_HMR: 'true'
+        run: |
+          nohup npx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
+          echo $! > /tmp/astrocade-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:3000/api/health >/tmp/astrocade-health.json; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::App failed to start"
+          tail -n 100 /tmp/astrocade-server.log
+          exit 1
+
+      - name: Verify Neon database and required tables before QA
+        if: steps.london-time.outputs.skip == 'false'
+        env:
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --header "x-scheduler-token: $SCHEDULER_SECRET" http://127.0.0.1:3000/api/automation/db-health -o /tmp/db-health.json
+          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) process.exit(1); console.log('Neon connection and schema verified.')"
+
+      - name: Trigger authenticated daily QA worker locally
+        if: steps.london-time.outputs.skip == 'false'
+        env:
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' -X POST -H "x-scheduler-token: $SCHEDULER_SECRET" -H 'accept: application/json' http://127.0.0.1:3000/api/automation/scheduler/trigger)"
+          if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string'?0:1)"; then
+            echo "::error::Authenticated trigger rejected (HTTP $CODE)"
+            cat /tmp/trigger.json
             exit 1
           fi
-          if [ -z "${SCHEDULER_SECRET:-}" ]; then
-            echo "::error::GitHub secret SCHEDULER_SECRET is missing."
-            exit 1
-          fi
+          node -e "console.log('Accepted slot:',require('/tmp/trigger.json').slotKey)"
 
-          BASE_URL="${APP_URL%/}"
-          case "$BASE_URL" in
-            https://*) ;;
-            *)
-              echo "::error::APP_URL must be a public HTTPS URL for the persistent app server."
-              exit 1
-              ;;
-          esac
+      - name: Wait for worker and verify final state
+        if: steps.london-time.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          DEADLINE=$((SECONDS + 3000))
+          while [ "$SECONDS" -lt "$DEADLINE" ]; do
+            curl --silent --show-error --fail http://127.0.0.1:3000/api/automation/status -o /tmp/automation.json
+            STATE="$(node -e "console.log(require('/tmp/automation.json').automation.workerStatus||'unknown')")"
+            echo "Worker state: $STATE"
+            case "$STATE" in
+              running) sleep 20 ;;
+              idle)
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2)); if(x.publishingBlocked!==true) process.exit(1)"
+                exit 0 ;;
+              paused|failed|stopped)
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,oauthReconnectRequired:x.oauthReconnectRequired,activeRun:x.activeRun,lastRunReport:x.lastRunReport,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2))"
+                echo "::error::Worker ended in $STATE; queue remains persisted."
+                exit 1 ;;
+              *) echo "::error::Unexpected worker state $STATE"; exit 1 ;;
+            esac
+          done
+          echo "::error::Worker exceeded 50-minute observation window; Neon checkpoint remains persisted."
+          exit 1
 
-          RESPONSE_FILE="$(mktemp)"
-          HTTP_STATUS="$(curl --silent --show-error --max-time 30 \
-            --output "$RESPONSE_FILE" \
-            --write-out '%{http_code}' \
-            --request POST \
-            --header "x-scheduler-token: $SCHEDULER_SECRET" \
-            --header 'accept: application/json' \
-            "$BASE_URL/api/automation/scheduler/trigger")"
-
-          echo "Scheduler endpoint HTTP status: $HTTP_STATUS"
-          if [ "$HTTP_STATUS" != "202" ]; then
-            echo "::error::Scheduler endpoint did not accept the authenticated trigger."
-            if command -v jq >/dev/null 2>&1; then
-              jq -c '{accepted, reason, slotKey, error}' "$RESPONSE_FILE" 2>/dev/null || head -c 1000 "$RESPONSE_FILE"
-            else
-              head -c 1000 "$RESPONSE_FILE"
-            fi
-            exit 1
-          fi
-
-          if ! jq -e '.accepted == true and (.slotKey | type == "string")' "$RESPONSE_FILE" >/dev/null; then
-            echo "::error::HTTP 202 response did not confirm an accepted scheduler trigger."
-            jq -c '{accepted, reason, slotKey, error}' "$RESPONSE_FILE" 2>/dev/null || head -c 1000 "$RESPONSE_FILE"
-            exit 1
-          fi
-
-          jq -c '{accepted, reason, slotKey}' "$RESPONSE_FILE"
-          echo "Authenticated trigger accepted by the persistent Astrocade app."
+      - name: Show server diagnostics if the job fails
+        if: failure() && steps.london-time.outputs.skip == 'false'
+        run: |
+          if [ -f /tmp/astrocade-server.log ]; then tail -n 120 /tmp/astrocade-server.log; fi
