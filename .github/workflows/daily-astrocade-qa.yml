@@ -1,82 +1,93 @@
 name: Daily Astrocade Private-Draft QA
 
-# Runs at 05:00 Europe/London year-round.
-# GitHub cron is UTC, so both possible UTC hours are scheduled; the guard below
-# allows the worker to start only when the runner's London clock is 05:xx.
-# Publishing tools (publish_game, etc.) remain permanently blocked in QA code.
+# Send one authenticated trigger to the persistent Astrocade app at 05:00 Europe/London.
+# GitHub cron is UTC: 04:00 UTC during BST, 05:00 UTC during GMT.
+# The London-time guard skips the alternate UTC invocation.
+# The app server owns the worker, Neon persistence, Playwright and recovery.
+# This workflow never runs a second standalone worker or publishes games.
+
 on:
   schedule:
-    - cron: '0 4,5 * * *'
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Worker execution mode: scheduled or resume"
-        required: true
-        default: "scheduled"
-        type: choice
-        options:
-          - scheduled
-          - resume
-      force_slot:
-        description: "Override daily Europe/London slot deduplication"
-        required: false
-        default: false
-        type: boolean
+    - cron: '0 4 * * *'
+    - cron: '0 5 * * *'
+
+permissions:
+  contents: read
 
 concurrency:
-  group: astrocade-daily-qa-concurrency-1
+  group: astrocade-daily-qa-trigger
   cancel-in-progress: false
 
 jobs:
-  qa-worker:
+  trigger-qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 47
+    timeout-minutes: 5
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-          cache: "npm"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Cache Playwright Chromium binaries
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-
-      - name: Install Playwright Chromium and OS dependencies (cache miss)
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright-core install chromium --with-deps
-
-      - name: Install Playwright OS dependencies (cache hit)
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright-core install-deps chromium
-
-      - name: Run sequential private-draft QA worker (concurrency = 1)
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
-          APP_URL: ${{ secrets.APP_URL }}
-          WORKER_MAX_MINUTES_PER_RUN: "40"
-          EXTERNAL_SCHEDULER_CONFIGURED: "false"
+      - name: Confirm this is 05:00 in Europe/London
+        id: london-time
+        shell: bash
         run: |
-          # Manual runs are allowed immediately. Scheduled runs proceed only at 05:00 London.
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(TZ=Europe/London date +%H)" != "05" ]; then
-            echo "Skipping alternate UTC cron; it is not 05:00 in Europe/London."
-            exit 0
-          fi
-          WORKER_MODE="${{ inputs.mode || 'scheduled' }}"
-          if [ "${{ inputs.force_slot }}" = "true" ]; then
-            npx tsx scripts/runDailyQaWorker.ts --mode="$WORKER_MODE" --force-slot
+          HOUR="$(TZ=Europe/London date +%H)"
+          if [ "$HOUR" != "05" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping alternate UTC cron; London local hour is $HOUR."
           else
-            npx tsx scripts/runDailyQaWorker.ts --mode="$WORKER_MODE"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "London 05:00 window confirmed."
           fi
+
+      - name: Send authenticated trigger to persistent Astrocade app
+        if: steps.london-time.outputs.skip == 'false'
+        shell: bash
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APP_URL:-}" ]; then
+            echo "::error::GitHub secret APP_URL is missing."
+            exit 1
+          fi
+          if [ -z "${SCHEDULER_SECRET:-}" ]; then
+            echo "::error::GitHub secret SCHEDULER_SECRET is missing."
+            exit 1
+          fi
+
+          BASE_URL="${APP_URL%/}"
+          case "$BASE_URL" in
+            https://*) ;;
+            *)
+              echo "::error::APP_URL must be a public HTTPS URL for the persistent app server."
+              exit 1
+              ;;
+          esac
+
+          RESPONSE_FILE="$(mktemp)"
+          HTTP_STATUS="$(curl --silent --show-error --max-time 30 \
+            --output "$RESPONSE_FILE" \
+            --write-out '%{http_code}' \
+            --request POST \
+            --header "x-scheduler-token: $SCHEDULER_SECRET" \
+            --header 'accept: application/json' \
+            "$BASE_URL/api/automation/scheduler/trigger")"
+
+          echo "Scheduler endpoint HTTP status: $HTTP_STATUS"
+          if [ "$HTTP_STATUS" != "202" ]; then
+            echo "::error::Scheduler endpoint did not accept the authenticated trigger."
+            if command -v jq >/dev/null 2>&1; then
+              jq -c '{accepted, reason, slotKey, error}' "$RESPONSE_FILE" 2>/dev/null || head -c 1000 "$RESPONSE_FILE"
+            else
+              head -c 1000 "$RESPONSE_FILE"
+            fi
+            exit 1
+          fi
+
+          if ! jq -e '.accepted == true and (.slotKey | type == "string")' "$RESPONSE_FILE" >/dev/null; then
+            echo "::error::HTTP 202 response did not confirm an accepted scheduler trigger."
+            jq -c '{accepted, reason, slotKey, error}' "$RESPONSE_FILE" 2>/dev/null || head -c 1000 "$RESPONSE_FILE"
+            exit 1
+          fi
+
+          jq -c '{accepted, reason, slotKey}' "$RESPONSE_FILE"
+          echo "Authenticated trigger accepted by the persistent Astrocade app."
