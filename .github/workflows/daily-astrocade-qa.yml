@@ -5,6 +5,7 @@ name: Daily Astrocade Private-Draft QA
 # QA remains sequential, Neon-backed, and permanently blocked from publishing.
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '0 4 * * *'
     - cron: '0 5 * * *'
@@ -25,7 +26,7 @@ jobs:
         id: london-time
         run: |
           HOUR="$(TZ=Europe/London date +%H)"
-          if [ "$HOUR" = "05" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$HOUR" = "05" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
           else
             echo "skip=true" >> "$GITHUB_OUTPUT"
