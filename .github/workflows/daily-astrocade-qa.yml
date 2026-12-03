@@ -47,7 +47,12 @@ jobs:
           [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || { echo "::error::DATABASE_URL format invalid"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short"; exit 1; }
           [ "${#SCHEDULER_SECRET}" -ge 8 ] || { echo "::error::SCHEDULER_SECRET too short"; exit 1; }
-          if [[ "$SCHEDULER_SECRET" == *
+          case "$SCHEDULER_SECRET" in *$'\n'*|*$'\r'*)
+            echo "::error::SCHEDULER_SECRET contains a line break. It must be stored as one single-line value; secret contents remain hidden."
+            exit 1
+            ;;
+          esac
+          echo "Required secret names, basic formats, and single-line scheduler header verified; values hidden."
 
       - name: Check out existing app
         if: steps.london-time.outputs.skip == 'false'
