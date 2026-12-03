@@ -100,8 +100,13 @@ jobs:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
-          curl --silent --show-error --fail --header "x-scheduler-token: $SCHEDULER_SECRET" http://127.0.0.1:3000/api/automation/db-health -o /tmp/db-health.json
-          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) process.exit(1); console.log('Neon connection and schema verified.')"
+          CODE="$(curl --silent --show-error --output /tmp/db-health.json --write-out '%{http_code}' --header "x-scheduler-token: $SCHEDULER_SECRET" http://127.0.0.1:3000/api/automation/db-health)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Database health check returned HTTP $CODE"
+            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,authMethod:x.authMethod,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables,secrets:x.secrets},null,2)); } catch { console.log('Database health endpoint returned a non-JSON response.'); }"
+            exit 1
+          fi
+          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables,secrets:x.secrets},null,2)); process.exit(1); } console.log('Neon connection and schema verified.')"
 
       - name: Trigger authenticated daily QA worker locally
         if: steps.london-time.outputs.skip == 'false'
