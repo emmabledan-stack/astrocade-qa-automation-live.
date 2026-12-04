@@ -458,6 +458,16 @@ export class AutomationWorker {
         ? 'paused'
         : this.state.workerStatus;
 
+    // A same-day manual retry may safely resume an existing paused queue, but must
+    // never bypass a live lock or start a second inventory scan.
+    const requestedSlotKey = getLondonDateSlotKey(params.now);
+    const hasPausedUnfinishedRun =
+      this.state.workerStatus === 'paused' &&
+      this.state.activeRun?.status === 'paused' &&
+      this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
+    const safeSameSlotResume =
+      hasPausedUnfinishedRun && this.state.lastScheduledSlotKey === requestedSlotKey;
+
     const evalResult = evaluateSchedulerTriggerRequest({
       providedSecret: params.providedSecret,
       expectedSecret: this.deps.getSchedulerSecret(),
@@ -465,7 +475,7 @@ export class AutomationWorker {
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
       workerStatus: effectiveStatusForEval,
-      forceSlot: params.forceSlot,
+      forceSlot: params.forceSlot || safeSameSlotResume,
     });
 
     if (!evalResult.accepted) {
