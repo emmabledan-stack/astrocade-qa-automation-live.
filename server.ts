@@ -1153,7 +1153,9 @@ async function startServer(): Promise<void> {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
       const result = await automationWorker.triggerScheduledRun({
         providedSecret,
-        forceSlot: false,
+        // Only an explicit manual workflow dispatch may resume a paused queue
+        // in the already-claimed daily slot. Scheduled triggers remain deduped.
+        forceSlot: req.body?.resumePausedQueue === true,
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({
