@@ -739,9 +739,15 @@ test('Cross-process controlSignal pause and maxRunMinutes time budget checkpoint
     assert.equal(first.state.remainingQueueCount, 2);
     assert.deepEqual(pulled, ['draft-1']);
 
-    // Resume completes remaining items only
-    const resumed = await worker.resumeWorker({ waitForCompletion: true });
-    assert.equal(resumed.resumed, true);
+    // A same-day workflow retry must resume this paused queue, not reject the
+    // already-claimed daily slot or repeat the completed first draft.
+    const resumed = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-07T13:05:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(resumed.accepted, true);
+    assert.equal(resumed.httpStatus, 202);
     assert.equal(resumed.state.workerStatus, 'idle');
     assert.equal(resumed.state.gamesTested, 3);
     assert.equal(resumed.state.readyToPublishCount, 3);
