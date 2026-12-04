@@ -169,7 +169,7 @@ jobs:
             http://127.0.0.1:3000/api/automation/scheduler/trigger)"
           if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
-            node -e "try { const x=require('/tmp/trigger.json'); console.log(JSON.stringify({error:x.error,message:x.message},null,2)); } catch { console.log('Trigger response was not valid JSON.'); }"
+            node -e "try { const x=require('/tmp/trigger.json'); const a=x.automation||{}; console.log(JSON.stringify({reason:x.reason,error:x.error,slotKey:x.slotKey,workerStatus:a.workerStatus,activeRunStatus:a.activeRun?.status,activeRunId:a.activeRun?.runId,lastScheduledSlotKey:a.lastScheduledSlotKey,remainingQueueCount:a.remainingQueueCount,publishingBlocked:a.publishingBlocked},null,2)); } catch { console.log('Trigger response was not valid JSON.'); }"
             exit 1
           fi
           node -e "console.log('QA worker accepted slot:',require('/tmp/trigger.json').slotKey)"
