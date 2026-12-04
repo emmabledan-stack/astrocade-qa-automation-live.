@@ -233,6 +233,75 @@ test('Worker filters unpublished private drafts strictly, preserves top-to-botto
   }
 });
 
+test('Startup recovery preserves a running worker when another process still owns the durable lease', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, isTestDir: true });
+    await store.saveState({
+      version: 1,
+      workerStatus: 'running',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-02@05:00-Europe/London',
+      activeRun: {
+        runId: 'run-live-1',
+        triggerSource: 'scheduler',
+        slotKey: '2026-08-02@05:00-Europe/London',
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'running',
+        totalGamesInInventory: 2,
+        privateDraftsDiscovered: 2,
+        gamesTested: 0,
+        gamesPassed: 0,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Live run owned by another process',
+      },
+      lastRunReport: null,
+      queue: [
+        {
+          gameId: 'g-live',
+          title: 'Live Draft',
+          orderIndex: 1,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'queued',
+          attempts: 0,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: false,
+        },
+      ],
+      auditHistory: [],
+      updatedAt: new Date().toISOString(),
+    });
+
+    await store.acquireLock('other-live-worker', 60_000);
+    const worker = new AutomationWorker(buildMockDeps({
+      dir,
+      bridge: {
+        ensureAuthenticatedAndListGames: async () => [],
+        pullGameForQa: async () => { throw new Error('Must not run during startup recovery'); },
+        saveDraftForQa: async () => { throw new Error('Must not save during startup recovery'); },
+      },
+    }));
+
+    const recovered = await worker.recoverOnStartup();
+    assert.equal(recovered.workerStatus, 'running');
+    assert.equal(recovered.remainingQueueCount, 1);
+    assert.equal(recovered.activeRun?.summary, 'Live run owned by another process');
+    assert.equal(recovered.auditHistory.some((entry) => entry.action === 'worker_recovered'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Crash/restart recovery restores orphaned running item to queued and resumes remaining queue without repeating completed items', async () => {
   const dir = createTempStoreDir();
   try {
