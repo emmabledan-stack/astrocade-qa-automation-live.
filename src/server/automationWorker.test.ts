@@ -744,6 +744,7 @@ test('Cross-process controlSignal pause and maxRunMinutes time budget checkpoint
     const resumed = await worker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
       now: new Date('2026-08-07T13:05:00.000Z'),
+      forceSlot: true,
       waitForCompletion: true,
     });
     assert.equal(resumed.accepted, true);
