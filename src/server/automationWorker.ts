@@ -227,6 +227,28 @@ export class AutomationWorker {
     await this.deps.store.saveState(this.state);
   }
 
+  private startLockHeartbeat(holderId: string, ttlMs: number): () => void {
+    let renewalInFlight = false;
+    const intervalMs = Math.max(1_000, Math.floor(ttlMs / 3));
+    const timer = setInterval(() => {
+      if (renewalInFlight) return;
+      renewalInFlight = true;
+      void this.deps.store
+        .renewLock(holderId, ttlMs)
+        .catch(() => false)
+        .then((renewed) => {
+          if (!renewed) {
+            this.pauseRequested = true;
+          }
+        })
+        .finally(() => {
+          renewalInFlight = false;
+        });
+    }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }
+
   private async withTransientRetry<T>(operationLabel: string, fn: () => Promise<T>): Promise<T> {
     const maxAttempts = Math.max(1, this.deps.maxTransientRetries ?? 3);
     const baseDelay = this.deps.retryBaseDelayMs ?? 600;
@@ -342,6 +364,13 @@ export class AutomationWorker {
   public async recoverOnStartup(): Promise<AutomationDashboardState> {
     this.state = await this.deps.store.loadState();
     this.initialized = true;
+
+    // Another process may own the durable lease while this app instance starts or restarts.
+    // Never reinterpret a live cross-process worker as an interrupted run.
+    const liveLockHolder = await this.deps.store.getLockHolder();
+    if (liveLockHolder) {
+      return this.getDashboardState();
+    }
 
     const { recovered: itemsRecovered, interruptedRepairIds } =
       this.normalizeInterruptedQueueItems();
@@ -559,8 +588,10 @@ export class AutomationWorker {
     await this.persist();
     await this.deps.store.setControlSignal?.('none');
 
+    const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
     const loopPromise = this.executeRunLoop({ isResume: hasUnfinishedQueue, holderId }).finally(
       async () => {
+        stopHeartbeat();
         await this.deps.store.releaseLock(holderId);
         if (this.lockHolderId === holderId) {
           this.lockHolderId = null;
@@ -632,7 +663,10 @@ export class AutomationWorker {
     await this.persist();
     await this.deps.store.setControlSignal?.('none');
 
+    const ttlMs = this.deps.lockTtlMs ?? 180_000;
+    const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
     const loopPromise = this.executeRunLoop({ isResume: true, holderId }).finally(async () => {
+      stopHeartbeat();
       await this.deps.store.releaseLock(holderId);
       if (this.lockHolderId === holderId) {
         this.lockHolderId = null;
@@ -876,7 +910,18 @@ export class AutomationWorker {
         break;
       }
 
-      await this.deps.store.renewLock(params.holderId, ttlMs);
+      const leaseRenewed = await this.deps.store.renewLock(params.holderId, ttlMs);
+      if (!leaseRenewed) {
+        this.pauseRequested = true;
+        queueItem.status = 'queued';
+        queueItem.lastError = 'Worker lease was lost before this draft started; safely queued for a later resume.';
+        this.state.workerStatus = 'paused';
+        run.status = 'paused';
+        run.updatedAt = new Date().toISOString();
+        run.summary = 'Paused safely because the exclusive worker lease was lost; remaining queue preserved.';
+        await this.persist();
+        break;
+      }
 
       queueItem.status = 'running';
       queueItem.startedAt = new Date().toISOString();
@@ -1048,6 +1093,24 @@ export class AutomationWorker {
           isPrivateDraftEligible: true,
           hasConfirmedBug: true,
         });
+
+        // Re-check the lease immediately before the only mutating Astrocade operation.
+        // If ownership was lost during gameplay/AI analysis, do not save a repair concurrently.
+        const saveLeaseRenewed = await this.deps.store.renewLock(params.holderId, ttlMs);
+        if (!saveLeaseRenewed) {
+          queueItem.status = 'needs_review';
+          queueItem.lastError = 'Worker lease was lost before save_draft; no repair was saved and the draft was held for review.';
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          await markNeedsReview(queueItem, queueItem.lastError, report);
+          this.pauseRequested = true;
+          this.state.workerStatus = 'paused';
+          run.status = 'paused';
+          run.updatedAt = new Date().toISOString();
+          run.summary = 'Paused safely after losing the worker lease; no unowned repair save was attempted.';
+          await this.persist();
+          break;
+        }
 
         const freshSyncToken = pulled.syncToken;
         await this.withTransientRetry(`save_draft:${queueItem.gameId}`, () =>
