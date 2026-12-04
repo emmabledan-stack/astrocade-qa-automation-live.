@@ -475,7 +475,7 @@ export class AutomationWorker {
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
       workerStatus: effectiveStatusForEval,
-      forceSlot: params.forceSlot || safeSameSlotResume,
+      forceSlot: params.forceSlot && safeSameSlotResume,
     });
 
     if (!evalResult.accepted) {
