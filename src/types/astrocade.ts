@@ -277,6 +277,10 @@ export interface TesterStateResponse {
   qaSummary: QaSummaryMetrics;
 }
 
+// Opaque, forward-compatible metadata describing an automation quota pause.
+// Keep provider-specific fields intact when persisting and restoring recovery state.
+export type AutomationQuotaPauseInfo = Record<string, unknown>;
+
 // --- Stage 4: Daily Scheduled Automation & Durable Worker Types ---
 
 export type AutomationWorkerStatus = 'idle' | 'running' | 'paused' | 'failed' | 'stopped';
