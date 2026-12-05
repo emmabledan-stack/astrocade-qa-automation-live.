@@ -439,6 +439,13 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   await store.releaseLock('worker-1');
   assert.equal(await store.getLockHolder(), null);
   assert.equal(await store.acquireLock('worker-2', 60_000), true);
+  const expiredLock = tables.locks.get('daily_worker');
+  assert.ok(expiredLock);
+  expiredLock.expires_at_ms = Date.now() - 1;
+  assert.equal(await store.renewLock('worker-2', 60_000), false);
+  assert.equal(await store.acquireLock('worker-3', 60_000), true);
+  await store.releaseLock('worker-3');
+  assert.equal(await store.acquireLock('worker-2', 60_000), true);
 
   // Cross-process control signal roundtrip
   await store.setControlSignal('pause');
@@ -449,6 +456,7 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   // State persistence including queue & repair_audit_records
   const empty = createEmptyPersistedAutomationState();
   empty.workerStatus = 'running';
+  empty.controlSignal = 'pause';
   empty.activeRun = {
     runId: 'run-neon-1',
     triggerSource: 'scheduler',
@@ -491,6 +499,7 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
     /no longer owns the live durable lock/i
   );
   await store.saveState(empty, 'worker-2');
+  assert.equal((await store.loadState()).controlSignal, 'pause');
 
   // Safety gate refuses unsafe READY_TO_PUBLISH promotion
   await assert.rejects(
