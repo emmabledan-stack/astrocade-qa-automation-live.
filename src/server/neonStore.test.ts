@@ -72,6 +72,10 @@ function createInMemoryMockPgExecutor(options?: {
 
       const norm = sql.replace(/\s+/g, ' ').trim();
 
+      if (norm === 'BEGIN' || norm === 'COMMIT' || norm === 'ROLLBACK') {
+        return { rows: [], rowCount: 0 };
+      }
+
       if (norm.startsWith('CREATE TABLE') || norm.includes('CREATE INDEX')) {
         return { rows: [], rowCount: 0 };
       }
@@ -234,6 +238,13 @@ function createInMemoryMockPgExecutor(options?: {
         return { rows: rows as Row[], rowCount: rows.length };
       }
 
+      if (norm.startsWith('INSERT INTO worker_locks') && norm.includes("VALUES ('daily_worker', '', 0, 0)")) {
+        if (!tables.locks.has('daily_worker')) {
+          tables.locks.set('daily_worker', { holder_id: '', acquired_at_ms: 0, expires_at_ms: 0 });
+        }
+        return { rows: [], rowCount: 1 };
+      }
+
       if (norm.startsWith('INSERT INTO worker_locks')) {
         const holderId = String(params[0]);
         const now = Number(params[1]);
@@ -253,21 +264,22 @@ function createInMemoryMockPgExecutor(options?: {
       if (norm.startsWith('UPDATE worker_locks SET expires_at_ms =')) {
         const holderId = String(params[0]);
         const expiresAt = Number(params[1]);
+        const now = Number(params[2]);
         const existing = tables.locks.get('daily_worker');
-        if (existing && existing.holder_id === holderId) {
+        if (existing && existing.holder_id === holderId && existing.expires_at_ms > now) {
           existing.expires_at_ms = expiresAt;
           return { rows: [{ holder_id: holderId } as Row], rowCount: 1 };
         }
         return { rows: [], rowCount: 0 };
       }
 
-      if (norm.startsWith('DELETE FROM worker_locks')) {
+      if (norm.startsWith("UPDATE worker_locks SET holder_id = '', acquired_at_ms = 0, expires_at_ms = 0")) {
         const holderId = String(params[0]);
         const existing = tables.locks.get('daily_worker');
         if (existing && existing.holder_id === holderId) {
-          tables.locks.delete('daily_worker');
+          tables.locks.set('daily_worker', { holder_id: '', acquired_at_ms: 0, expires_at_ms: 0 });
         }
-        return { rows: [], rowCount: 1 };
+        return { rows: [], rowCount: existing?.holder_id === holderId ? 1 : 0 };
       }
 
       if (norm.startsWith('SELECT holder_id, expires_at_ms FROM worker_locks')) {
@@ -399,7 +411,7 @@ test('NeonPostgresDurableStore encrypts OAuth credentials with AES-256-GCM and r
 });
 
 test('NeonPostgresDurableStore provides atomic worker locks, control signals, READY_TO_PUBLISH safety gates, and transient cold-start retries', async () => {
-  const { executor } = createInMemoryMockPgExecutor({
+  const { executor, tables } = createInMemoryMockPgExecutor({
     failFirstNQueries: 2,
     transientErrorCode: '57P01',
   });
@@ -427,6 +439,13 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   await store.releaseLock('worker-1');
   assert.equal(await store.getLockHolder(), null);
   assert.equal(await store.acquireLock('worker-2', 60_000), true);
+  const expiredLock = tables.locks.get('daily_worker');
+  assert.ok(expiredLock);
+  expiredLock.expires_at_ms = Date.now() - 1;
+  assert.equal(await store.renewLock('worker-2', 60_000), false);
+  assert.equal(await store.acquireLock('worker-3', 60_000), true);
+  await store.releaseLock('worker-3');
+  assert.equal(await store.acquireLock('worker-2', 60_000), true);
 
   // Cross-process control signal roundtrip
   await store.setControlSignal('pause');
@@ -437,6 +456,7 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   // State persistence including queue & repair_audit_records
   const empty = createEmptyPersistedAutomationState();
   empty.workerStatus = 'running';
+  empty.controlSignal = 'pause';
   empty.activeRun = {
     runId: 'run-neon-1',
     triggerSource: 'scheduler',
@@ -474,7 +494,12 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
       publishReadinessStatus: 'ready_to_publish',
     },
   ];
-  await store.saveState(empty);
+  await assert.rejects(
+    () => store.saveState(empty, 'worker-1'),
+    /no longer owns the live durable lock/i
+  );
+  await store.saveState(empty, 'worker-2');
+  assert.equal((await store.loadState()).controlSignal, 'pause');
 
   // Safety gate refuses unsafe READY_TO_PUBLISH promotion
   await assert.rejects(
