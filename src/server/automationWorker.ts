@@ -196,6 +196,7 @@ export class AutomationWorker {
   private activeLoopPromise: Promise<void> | null = null;
   private pauseRequested = false;
   private stopRequested = false;
+  private shutdownRequested = false;
 
   constructor(deps: AutomationDependencies) {
     this.deps = deps;
@@ -224,7 +225,19 @@ export class AutomationWorker {
   }
 
   private async persist(): Promise<void> {
-    await this.deps.store.saveState(this.state);
+    await this.deps.store.saveState(this.state, this.lockHolderId);
+  }
+
+  /**
+   * Signal a graceful stop at the next safe queue boundary. The current game
+   * operation is allowed to finish; the caller must keep shared resources open
+   * until the active loop settles and its finally block releases the lease.
+   */
+  public async requestGracefulShutdown(): Promise<void> {
+    this.shutdownRequested = true;
+    this.pauseRequested = true;
+    this.state.controlSignal = 'pause';
+    await this.deps.store.setControlSignal?.('pause');
   }
 
   private startLockHeartbeat(holderId: string, ttlMs: number): () => void {
@@ -541,12 +554,12 @@ export class AutomationWorker {
     const hasUnfinishedQueue = pendingQueueItems.length > 0;
 
     this.lockHolderId = holderId;
-    this.pauseRequested = false;
+    this.pauseRequested = this.shutdownRequested;
     this.stopRequested = false;
 
     const nowIso = new Date().toISOString();
     this.state.workerStatus = 'running';
-    this.state.controlSignal = 'none';
+    this.state.controlSignal = this.shutdownRequested ? 'pause' : 'none';
     this.state.oauthReconnectRequired = false;
     this.state.lastScheduledSlotKey = evalResult.slotKey;
 
@@ -596,7 +609,7 @@ export class AutomationWorker {
     }
 
     await this.persist();
-    await this.deps.store.setControlSignal?.('none');
+    await this.deps.store.setControlSignal?.(this.shutdownRequested ? 'pause' : 'none');
 
     const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
     const loopPromise = this.executeRunLoop({ isResume: hasUnfinishedQueue, holderId }).finally(
@@ -656,10 +669,10 @@ export class AutomationWorker {
     }
 
     this.lockHolderId = holderId;
-    this.pauseRequested = false;
+    this.pauseRequested = this.shutdownRequested;
     this.stopRequested = false;
     this.state.workerStatus = 'running';
-    this.state.controlSignal = 'none';
+    this.state.controlSignal = this.shutdownRequested ? 'pause' : 'none';
     this.state.oauthReconnectRequired = false;
     this.state.activeRun.status = 'running';
     this.state.activeRun.oauthReconnectRequired = false;
@@ -671,7 +684,7 @@ export class AutomationWorker {
       detail: 'Resumed unfinished queue without repeating previously completed games.',
     });
     await this.persist();
-    await this.deps.store.setControlSignal?.('none');
+    await this.deps.store.setControlSignal?.(this.shutdownRequested ? 'pause' : 'none');
 
     const ttlMs = this.deps.lockTtlMs ?? 180_000;
     const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
@@ -701,6 +714,10 @@ export class AutomationWorker {
     this.pauseRequested = true;
     this.state.controlSignal = 'pause';
     await this.deps.store.setControlSignal?.('pause');
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) {
+      return this.getDashboardState();
+    }
     if (this.state.workerStatus === 'running') {
       this.state.workerStatus = 'paused';
       if (this.state.activeRun) {
@@ -725,6 +742,10 @@ export class AutomationWorker {
     this.pauseRequested = false;
     this.state.controlSignal = 'stop';
     await this.deps.store.setControlSignal?.('stop');
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) {
+      return this.getDashboardState();
+    }
     this.state.workerStatus = 'stopped';
     if (this.state.activeRun) {
       this.state.activeRun.status = 'stopped';
