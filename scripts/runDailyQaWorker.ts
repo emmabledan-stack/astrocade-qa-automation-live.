@@ -105,8 +105,8 @@ async function main(): Promise<void> {
 
     // SIGTERM/SIGINT request a checkpoint; they never close the browser, sandbox,
     // or database while the active game operation is still running.
-    let shutdownSignal: NodeJS.Signals | null = null;
-    const handleShutdown = (signal: NodeJS.Signals) => {
+    let shutdownSignal: 'SIGTERM' | 'SIGINT' | null = null;
+    const handleShutdown = (signal: 'SIGTERM' | 'SIGINT') => {
       if (shutdownSignal) return;
       shutdownSignal = signal;
       console.warn(`[DailyWorker] ${signal} received; pausing at the next safe queue boundary.`);
