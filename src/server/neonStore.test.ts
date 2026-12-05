@@ -411,7 +411,7 @@ test('NeonPostgresDurableStore encrypts OAuth credentials with AES-256-GCM and r
 });
 
 test('NeonPostgresDurableStore provides atomic worker locks, control signals, READY_TO_PUBLISH safety gates, and transient cold-start retries', async () => {
-  const { executor } = createInMemoryMockPgExecutor({
+  const { executor, tables } = createInMemoryMockPgExecutor({
     failFirstNQueries: 2,
     transientErrorCode: '57P01',
   });
