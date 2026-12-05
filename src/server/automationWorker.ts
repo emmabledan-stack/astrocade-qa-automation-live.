@@ -236,7 +236,9 @@ export class AutomationWorker {
   public async requestGracefulShutdown(): Promise<void> {
     this.shutdownRequested = true;
     this.pauseRequested = true;
-    this.state.controlSignal = 'pause';
+    if (this.initialized) {
+      this.state.controlSignal = 'pause';
+    }
     await this.deps.store.setControlSignal?.('pause');
   }
 
