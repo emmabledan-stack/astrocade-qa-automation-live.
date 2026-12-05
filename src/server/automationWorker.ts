@@ -435,6 +435,8 @@ export class AutomationWorker {
 
   public async notifyOAuthReconnected(): Promise<void> {
     await this.ensureLoaded();
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) return;
     if (this.state.oauthReconnectRequired) {
       this.state.oauthReconnectRequired = false;
       if (this.state.activeRun) {
@@ -513,6 +515,8 @@ export class AutomationWorker {
       };
     }
 
+    // From this point onward, every durable state save must be fenced by this lease.
+    this.lockHolderId = holderId;
     const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
     for (const item of this.state.queue) {
       if (interruptedRepairIds.includes(item.gameId)) {
@@ -541,6 +545,7 @@ export class AutomationWorker {
       });
       await this.persist();
       await this.deps.store.releaseLock(holderId);
+      if (this.lockHolderId === holderId) this.lockHolderId = null;
       return {
         accepted: false,
         httpStatus: 409,
@@ -555,7 +560,6 @@ export class AutomationWorker {
     );
     const hasUnfinishedQueue = pendingQueueItems.length > 0;
 
-    this.lockHolderId = holderId;
     this.pauseRequested = this.shutdownRequested;
     this.stopRequested = false;
 
