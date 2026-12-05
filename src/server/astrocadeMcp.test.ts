@@ -35,6 +35,9 @@ function createOAuthTableMockExecutor(): PostgresQueryExecutor {
       if (norm.startsWith('INSERT INTO automation_state') && norm.includes('ON CONFLICT (id) DO NOTHING')) {
         return { rows: [], rowCount: 1 };
       }
+      if (norm.startsWith('INSERT INTO worker_locks') && norm.includes('ON CONFLICT (lock_name) DO NOTHING')) {
+        return { rows: [], rowCount: 1 };
+      }
       if (norm.startsWith('INSERT INTO oauth_credentials')) {
         oauthRows.set('astrocade_default', {
           alg: String(params[0]),
