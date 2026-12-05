@@ -56,7 +56,7 @@ export interface EncryptedCredentialEnvelope {
 export interface DurableAutomationStore {
   getStorageStatus(): AutomationStorageStatus;
   loadState(): Promise<PersistedAutomationState>;
-  saveState(state: PersistedAutomationState): Promise<void>;
+  saveState(state: PersistedAutomationState, expectedLockHolderId?: string | null): Promise<void>;
   acquireLock(holderId: string, ttlMs: number): Promise<boolean>;
   renewLock(holderId: string, ttlMs: number): Promise<boolean>;
   releaseLock(holderId: string): Promise<void>;
