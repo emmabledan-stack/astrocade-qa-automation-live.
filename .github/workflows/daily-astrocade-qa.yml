@@ -73,22 +73,18 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        if: steps.london-time.outputs.skip == 'false'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies and headless Chromium
         if: steps.london-time.outputs.skip == 'false'
         run: |
-          npm ci
-          npx playwright-core install --with-deps chromium
+          bun install --frozen-lockfile
+          bunx playwright-core install --with-deps chromium
 
       - name: Build existing dashboard
         if: steps.london-time.outputs.skip == 'false'
-        run: npm run build
+        run: bun run build
 
       - name: Start app on local runner
         if: steps.london-time.outputs.skip == 'false'
@@ -104,7 +100,7 @@ jobs:
           WORKER_MAX_MINUTES_PER_RUN: '45'
           DISABLE_HMR: 'true'
         run: |
-          nohup npx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
+          nohup bunx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
           echo $! > /tmp/astrocade-server.pid
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:3000/api/health > /tmp/astrocade-health.json; then
@@ -167,7 +163,7 @@ jobs:
             -H "x-scheduler-token: $SCHEDULER_SECRET" \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
-            --data "$(if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then printf '%s' '{"resumePausedQueue":true}'; else printf '%s' '{}'; fi)" \
+            --data "$(printf '%s' '{}')" \
             http://127.0.0.1:3000/api/automation/scheduler/trigger)"
           if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
