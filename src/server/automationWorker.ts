@@ -913,6 +913,7 @@ export class AutomationWorker {
         : 0;
 
     // Sequential processing: strict concurrency = 1
+    let timeBudgetCheckpointed = false;
     for (const queueItem of this.state.queue) {
       // Poll cross-process Pause / Stop signal from shared DB between games
       const remoteSignal = (await this.deps.store.getControlSignal?.()) ?? 'none';
@@ -937,6 +938,7 @@ export class AutomationWorker {
 
       // Soft time-budget checkpointing (protects monthly free GitHub Actions minute budget)
       if (maxRunMs > 0 && Date.now() - loopStartedMs >= maxRunMs) {
+        timeBudgetCheckpointed = true;
         this.pauseRequested = true;
         this.appendAudit({
           runId: run.runId,
@@ -1296,7 +1298,9 @@ export class AutomationWorker {
       this.state.controlSignal = 'none';
       run.status = 'paused';
       run.updatedAt = new Date().toISOString();
-      run.summary = `Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`;
+      run.summary = timeBudgetCheckpointed
+        ? `Reached WORKER_MAX_MINUTES_PER_RUN (${this.deps.maxRunMinutes}m); checkpointed queue cleanly as paused for next cycle. Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`
+        : `Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`;
       await this.persist();
       await this.deps.store.setControlSignal?.('none');
       return;

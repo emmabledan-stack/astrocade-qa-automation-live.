@@ -1151,11 +1151,10 @@ async function startServer(): Promise<void> {
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
+      // Both manual workflow_dispatch and automated 05:00 Europe/London schedules share
+      // identical daily-slot deduplication, exclusive lock, and controlled-batch rules.
       const result = await automationWorker.triggerScheduledRun({
         providedSecret,
-        // Only an explicit manual workflow dispatch may resume a paused queue
-        // in the already-claimed daily slot. Scheduled triggers remain deduped.
-        forceSlot: req.body?.resumePausedQueue === true,
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({
