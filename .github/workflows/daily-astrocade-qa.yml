@@ -173,26 +173,66 @@ jobs:
           fi
           node -e "console.log('QA worker accepted slot:',require('/tmp/trigger.json').slotKey)"
 
-      - name: Wait for worker and verify final state
+      - name: Wait for worker and verify completion or safe checkpoint
         if: steps.london-time.outputs.skip == 'false'
         run: |
           set -euo pipefail
           DEADLINE=$((SECONDS + 3000))
+          LAST_PROGRESS=""
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
             curl --silent --show-error --fail \
               http://127.0.0.1:3000/api/automation/status \
               -o /tmp/automation.json
             STATE="$(node -e "console.log(require('/tmp/automation.json').automation.workerStatus || 'unknown')")"
-            echo "Worker state: $STATE"
+            PROGRESS="$(node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({tested:x.gamesTested,passed:x.gamesPassed,repairsSaved:x.repairsSaved,needsReview:x.needsReviewCount,remaining:x.remainingQueueCount,current:x.currentGame?.title||null}))")"
+            if [ "$PROGRESS" != "$LAST_PROGRESS" ]; then
+              echo "Worker progress: $PROGRESS"
+              LAST_PROGRESS="$PROGRESS"
+            else
+              echo "Worker state: $STATE (no progress change since last poll)"
+            fi
             case "$STATE" in
               running)
                 sleep 20
                 ;;
               idle)
-                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2)); if(x.publishingBlocked!==true) process.exit(1)"
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2)); if(x.publishingBlocked!==true || x.remainingQueueCount!==0) process.exit(1)"
+                echo "All queued private drafts have reached a terminal QA state."
                 exit 0
                 ;;
-              paused|failed|stopped)
+              paused)
+                node <<'NODE'
+          const x = require('/tmp/automation.json').automation;
+          const summary = x.activeRun?.summary || '';
+          const safeBudgetCheckpoint =
+            x.oauthReconnectRequired !== true &&
+            x.activeRun?.status === 'paused' &&
+            summary.includes('Reached WORKER_MAX_MINUTES_PER_RUN') &&
+            x.publishingBlocked === true;
+          console.log(JSON.stringify({
+            workerStatus: x.workerStatus,
+            checkpointed: safeBudgetCheckpoint,
+            summary,
+            gamesTested: x.gamesTested,
+            gamesPassed: x.gamesPassed,
+            confirmedFailures: x.confirmedFailures,
+            repairsAttempted: x.repairsAttempted,
+            repairsSaved: x.repairsSaved,
+            successfulRetests: x.successfulRetests,
+            needsReviewCount: x.needsReviewCount,
+            remainingQueueCount: x.remainingQueueCount,
+            oauthReconnectRequired: x.oauthReconnectRequired,
+            publishingBlocked: x.publishingBlocked
+          }, null, 2));
+          if (!safeBudgetCheckpoint) {
+            console.error('::error::Worker paused for a reason other than the configured time-budget checkpoint.');
+            process.exit(1);
+          }
+          console.log('::notice::QA safely checkpointed at the configured time budget. Remaining private drafts are preserved for a later resume; this is not a full-queue completion.');
+          NODE
+                exit 0
+                ;;
+              failed|stopped)
                 node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,oauthReconnectRequired:x.oauthReconnectRequired,activeRun:x.activeRun,lastRunReport:x.lastRunReport,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2))"
                 echo "::error::Worker ended in $STATE; persisted queue has not been cleared."
                 exit 1
