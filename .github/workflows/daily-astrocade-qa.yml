@@ -6,6 +6,12 @@ name: Daily Astrocade Private-Draft QA
 
 on:
   workflow_dispatch:
+    inputs:
+      resume_stopped_queue:
+        description: "Confirm resuming the preserved stopped private-draft QA queue (publishing remains blocked)"
+        required: true
+        type: boolean
+        default: false
   # Daily schedule disabled by operator hold to prevent automatic QA queue restarts:
   # schedule:
   #   - cron: '0 4 * * *'
@@ -102,9 +108,9 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
-          # Permit only an explicitly clicked workflow_dispatch. The persisted operator stop-hold
-          # remains authoritative inside AutomationWorker; no cron trigger is enabled here.
-          AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          # The manual input must be checked to override the persisted operator stop-hold.
+          AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
+          AUTOMATION_MANUAL_STOP_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
           WORKER_MAX_BATCH_SIZE: '10'
           WORKER_MAX_MINUTES_PER_RUN: '45'
           DISABLE_HMR: 'true'
@@ -165,14 +171,19 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          RESUME_STOPPED_QUEUE: ${{ inputs.resume_stopped_queue }}
         run: |
           set -euo pipefail
+          if [ "$RESUME_STOPPED_QUEUE" != "true" ]; then
+            echo "::error::Manual dispatch requires checking the resume-stopped-queue confirmation input."
+            exit 1
+          fi
           CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' \
             -X POST \
             -H "x-scheduler-token: $SCHEDULER_SECRET" \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
-            --data '{}' \
+            --data '{"resumeStoppedQueue": true}' \
             http://127.0.0.1:3000/api/automation/scheduler/trigger)"
           if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
