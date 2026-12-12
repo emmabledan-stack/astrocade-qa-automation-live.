@@ -1605,9 +1605,12 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.equal(/^\s*schedule:/m.test(yml), false, 'Daily cron schedule must remain disabled while queue is held');
   assert.match(
     yml,
-    /AUTOMATION_SCHEDULER_ENABLED:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/,
+    /AUTOMATION_SCHEDULER_ENABLED:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.resume_stopped_queue\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/,
     'Only an explicitly clicked workflow_dispatch may enable this one-run worker process'
   );
+  assert.match(yml, /AUTOMATION_MANUAL_STOP_OVERRIDE:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.resume_stopped_queue\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/);
+  assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
+  assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
   assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
   assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
@@ -1750,6 +1753,29 @@ test('Stopped or scheduler-held queue rejects automatic restarts while preservin
     assert.equal(manualStillHeld.state.workerStatus, 'stopped');
     assert.equal(manualStillHeld.state.remainingQueueCount, 1);
     assert.equal(manualStillHeld.state.publishingBlocked, true);
+
+    // An explicit manual workflow confirmation can resume the preserved queue,
+    // but only when the server process has the one-run override enabled.
+    const manualApprovedWorker = new AutomationWorker({
+      ...defaultDeps,
+      isSchedulerDisabled: () => false,
+      isManualStopOverrideEnabled: () => true,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+    });
+    const manuallyResumed = await manualApprovedWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      resumeStoppedQueue: true,
+      now: new Date('2026-12-12T07:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(manuallyResumed.accepted, true);
+    assert.equal(manuallyResumed.state.workerStatus, 'idle');
+    assert.equal(manuallyResumed.state.gamesPassed, 2);
+    assert.equal(manuallyResumed.state.remainingQueueCount, 0);
+    assert.equal(manuallyResumed.state.publishingBlocked, true);
+    assert.equal(manuallyResumed.state.separatePublishingActive, false);
   } finally {
     if (prevEnabled === undefined) delete process.env.AUTOMATION_SCHEDULER_ENABLED;
     else process.env.AUTOMATION_SCHEDULER_ENABLED = prevEnabled;
