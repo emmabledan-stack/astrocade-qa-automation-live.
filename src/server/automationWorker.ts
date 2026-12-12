@@ -78,7 +78,7 @@ export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: num
 }
 
 const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 20_000;
-const WORKER_INVENTORY_TIMEOUT_MS = 60_000;
+const WORKER_INVENTORY_TIMEOUT_MS = 120_000;
 
 async function withWorkerOperationTimeout<T>(
   operation: Promise<T>,
