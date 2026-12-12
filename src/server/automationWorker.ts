@@ -79,6 +79,10 @@ export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: num
 
 const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 20_000;
 const WORKER_INVENTORY_TIMEOUT_MS = 120_000;
+const WORKER_PULL_TIMEOUT_MS = 60_000;
+const WORKER_GAMEPLAY_TIMEOUT_MS = 180_000;
+const WORKER_REPAIR_TIMEOUT_MS = 120_000;
+const WORKER_SAVE_TIMEOUT_MS = 60_000;
 
 async function withWorkerOperationTimeout<T>(
   operation: Promise<T>,
@@ -1222,7 +1226,7 @@ export class AutomationWorker {
 
       try {
         const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(bridge.pullGameForQa(queueItem.gameId), `pull_game ${queueItem.gameId}`, WORKER_PULL_TIMEOUT_MS)
         );
 
         const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
@@ -1251,12 +1255,12 @@ export class AutomationWorker {
 
         queueItem.syncTokenVerified = true;
         const filesMap = pulled.filesMap ?? {};
-        const report = await this.deps.runGameplayTest({
+        const report = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: latestInventoryItem,
           filesMap,
           playableUrl: pulled.draftPlayUrl ?? pulled.playableUrl ?? latestInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
-        });
+        }), `gameplay QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         run.gamesTested += 1;
         batchStats.tested += 1;
@@ -1435,13 +1439,13 @@ export class AutomationWorker {
         batchStats.repairsAttempted += 1;
         await this.persist();
 
-        const proposal = await this.deps.generateRepair({
+        const proposal = await withWorkerOperationTimeout(this.deps.generateRepair({
           game: preRepairInventoryItem,
           filesMap,
           bugs: report.bugsDiscovered,
           consoleErrors: report.consoleErrors,
           pageErrors: report.pageErrors,
-        });
+        }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
 
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
@@ -1512,12 +1516,12 @@ export class AutomationWorker {
 
         const freshSyncToken = pulled.syncToken;
         await this.withTransientRetry(`save_draft:${queueItem.gameId}`, () =>
-          bridge.saveDraftForQa({
+          withWorkerOperationTimeout(bridge.saveDraftForQa({
             game: preSaveInventoryItem,
             filesMap: proposal.patchedFilesMap,
             summary: proposal.summary,
             syncToken: freshSyncToken,
-          })
+          }), `save_draft ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
         );
 
         queueItem.repairSaved = true;
@@ -1527,7 +1531,7 @@ export class AutomationWorker {
 
         // Re-pull saved draft and independently retest in real browser
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(bridge.pullGameForQa(queueItem.gameId), `repull ${queueItem.gameId}`, WORKER_PULL_TIMEOUT_MS)
         );
         if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
           const failedRepullRecord: DraftRepairRecord = {
@@ -1569,13 +1573,13 @@ export class AutomationWorker {
           continue;
         }
 
-        const retestReport = await this.deps.runGameplayTest({
+        const retestReport = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: preSaveInventoryItem,
           filesMap: repulled.filesMap,
           playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl ?? preSaveInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
           labelPrefix: 'AutoRetest',
-        });
+        }), `repair retest QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         const retestPassed = retestReport.finalStatus === 'PASS';
         queueItem.retestPassed = retestPassed;
