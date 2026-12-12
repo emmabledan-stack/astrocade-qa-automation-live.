@@ -1032,7 +1032,11 @@ export async function connectAndDiscoverMcp(
       let rawTools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
 
       if (options?.connectTransport) {
-        const custom = await options.connectTransport(session);
+        const custom = await withMcpOperationTimeout(
+          options.connectTransport(session),
+          'custom_connect_transport',
+          MCP_CONNECT_TIMEOUT_MS
+        );
         client = custom.client;
         transport = custom.transport;
         mcpSessionId = custom.mcpSessionId ?? transport?.sessionId;
@@ -1092,6 +1096,7 @@ export async function connectAndDiscoverMcp(
 
       return discovered;
     } catch (err) {
+      await closeMcpConnection(session);
       if (isConfirmedOAuthExpirationError(err)) {
         await handleConfirmedOAuthExpiration(session, err);
         setCheck(
