@@ -589,6 +589,37 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     if (!resp.ok) throw new Error(`Firestore transactional state save failed (${resp.status}).`);
   }
 
+  private async commitLockTransaction(
+    transaction: string,
+    lock: DurableLockRecord | null
+  ): Promise<void> {
+    const token = await this.getAccessToken();
+    const name = `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/lock`;
+    const write = lock
+      ? {
+          update: {
+            name,
+            fields: {
+              jsonPayload: { stringValue: JSON.stringify(lock) },
+              updatedAt: { timestampValue: new Date().toISOString() },
+            },
+          },
+        }
+      : { delete: name };
+    const resp = await fetch(`${this.getDocumentsEndpoint()}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction, writes: [write] }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Firestore transactional lock update failed (${resp.status}).`);
+    }
+  }
+
   private async rollbackTransaction(transaction: string): Promise<void> {
     const token = await this.getAccessToken();
     await fetch(`${this.getDocumentsEndpoint()}:rollback`, {
@@ -635,48 +666,71 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
-    const now = Date.now();
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (existing && existing.data.expiresAtMs > now && existing.data.holderId !== holderId) {
-      return false;
-    }
+    const transaction = await this.beginTransaction();
     try {
-      await this.writeJsonDoc(
+      const now = Date.now();
+      const existing = await this.readJsonDoc<DurableLockRecord>(
         'astrocade_qa_automation/lock',
-        {
-          holderId,
-          acquiredAtMs: now,
-          expiresAtMs: now + ttlMs,
-        } satisfies DurableLockRecord,
-        existing?.updateTime
+        transaction
       );
+      if (existing && existing.data.expiresAtMs > now && existing.data.holderId !== holderId) {
+        await this.rollbackTransaction(transaction);
+        return false;
+      }
+      await this.commitLockTransaction(transaction, {
+        holderId,
+        acquiredAtMs: existing?.data.holderId === holderId ? existing.data.acquiredAtMs : now,
+        expiresAtMs: now + ttlMs,
+      });
       return true;
     } catch {
+      await this.rollbackTransaction(transaction);
       return false;
     }
   }
 
   public async renewLock(holderId: string, ttlMs: number): Promise<boolean> {
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (!existing || existing.data.holderId !== holderId) {
-      return false;
+    const transaction = await this.beginTransaction();
+    try {
+      const existing = await this.readJsonDoc<DurableLockRecord>(
+        'astrocade_qa_automation/lock',
+        transaction
+      );
+      if (
+        !existing ||
+        existing.data.holderId !== holderId ||
+        existing.data.expiresAtMs <= Date.now()
+      ) {
+        await this.rollbackTransaction(transaction);
+        return false;
+      }
+      await this.commitLockTransaction(transaction, {
+        holderId,
+        acquiredAtMs: existing.data.acquiredAtMs,
+        expiresAtMs: Date.now() + ttlMs,
+      });
+      return true;
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
     }
-    await this.writeJsonDoc('astrocade_qa_automation/lock', {
-      holderId,
-      acquiredAtMs: existing.data.acquiredAtMs,
-      expiresAtMs: Date.now() + ttlMs,
-    } satisfies DurableLockRecord);
-    return true;
   }
 
   public async releaseLock(holderId: string): Promise<void> {
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (!existing || existing.data.holderId === holderId) {
-      const token = await this.getAccessToken();
-      await fetch(this.getDocUrl('astrocade_qa_automation/lock'), {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => undefined);
+    const transaction = await this.beginTransaction();
+    try {
+      const existing = await this.readJsonDoc<DurableLockRecord>(
+        'astrocade_qa_automation/lock',
+        transaction
+      );
+      if (!existing || existing.data.holderId !== holderId) {
+        await this.rollbackTransaction(transaction);
+        return;
+      }
+      await this.commitLockTransaction(transaction, null);
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
     }
   }
 
