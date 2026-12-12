@@ -68,7 +68,7 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
 
     if (urlStr.endsWith(':beginTransaction')) {
       const txId = `tx-${++txCounter}`;
-      activeTransactions.set(txId, { docsAtStart: new Map(storedDocs) });
+      activeTransactions.set(txId, { docsAtStart: new Map(storedDocs), readPaths: new Set<string>() });
       return new Response(JSON.stringify({ transaction: txId }), { status: 200 });
     }
 
@@ -82,8 +82,15 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       const txId = body.transaction;
       const writes = body.writes || [];
-      if (!activeTransactions.has(txId)) {
+      const tx = activeTransactions.get(txId);
+      if (!tx) {
         return new Response(JSON.stringify({ error: 'Transaction not found' }), { status: 400 });
+      }
+      for (const readPath of tx.readPaths as Set<string>) {
+        if (JSON.stringify(tx.docsAtStart.get(readPath) ?? null) !== JSON.stringify(storedDocs.get(readPath) ?? null)) {
+          activeTransactions.delete(txId);
+          return new Response(JSON.stringify({ error: 'Transaction conflict' }), { status: 409 });
+        }
       }
       for (const w of writes) {
         if (w.update) {
@@ -120,7 +127,9 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
 
     // Transaction reads must observe the snapshot captured at beginTransaction.
     const txId = urlObj.searchParams.get('transaction');
-    const txSnapshot = txId ? activeTransactions.get(txId)?.docsAtStart : null;
+    const txState = txId ? activeTransactions.get(txId) : null;
+    if (txState) (txState.readPaths as Set<string>).add(docPath);
+    const txSnapshot = txState?.docsAtStart;
     const docsForRead = txSnapshot ?? storedDocs;
     if (!docPath || !docsForRead.has(docPath)) {
       return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
@@ -137,6 +146,16 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
     });
 
     const state = createEmptyPersistedAutomationState();
+
+    // Two simultaneous first-time acquisitions must not both own the missing lock document.
+    const competing = await Promise.all([
+      store.acquireLock('worker-race-alpha', 60_000),
+      store.acquireLock('worker-race-beta', 60_000),
+    ]);
+    assert.equal(competing.filter(Boolean).length, 1);
+    const raceHolder = await store.getLockHolder();
+    assert.ok(raceHolder === 'worker-race-alpha' || raceHolder === 'worker-race-beta');
+    await store.releaseLock(raceHolder);
 
     // 1. Acquire lock
     const acquired = await store.acquireLock('worker-alpha', 60_000);
