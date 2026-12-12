@@ -1603,7 +1603,11 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.equal(yml.includes('resumePausedQueue'), false);
   assert.equal(yml.includes('publish_game'), false);
   assert.equal(/^\s*schedule:/m.test(yml), false, 'Daily cron schedule must remain disabled while queue is held');
-  assert.match(yml, /AUTOMATION_SCHEDULER_ENABLED:\s*'false'/);
+  assert.match(
+    yml,
+    /AUTOMATION_SCHEDULER_ENABLED:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/,
+    'Only an explicitly clicked workflow_dispatch may enable this one-run worker process'
+  );
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
   assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
   assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
