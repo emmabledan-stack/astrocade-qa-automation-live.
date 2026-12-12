@@ -1231,7 +1231,11 @@ export class AutomationWorker {
 
       try {
         const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
-          withWorkerOperationTimeout(\n            bridge.pullGameForQa(queueItem.gameId),\n            `pull_game ${queueItem.gameId}`,\n            WORKER_PULL_TIMEOUT_MS\n          )
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `pull_game ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
 
         const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
@@ -1536,7 +1540,11 @@ export class AutomationWorker {
 
         // Re-pull saved draft and independently retest in real browser
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
-          withWorkerOperationTimeout(\n            bridge.pullGameForQa(queueItem.gameId),\n            `repull ${queueItem.gameId}`,\n            WORKER_PULL_TIMEOUT_MS\n          )
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `repull ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
         if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
           const failedRepullRecord: DraftRepairRecord = {
