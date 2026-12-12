@@ -44,7 +44,8 @@ import type {
 import { qaManager, type QaMcpBridge } from './qaManager.ts';
 
 const MCP_CONNECT_TIMEOUT_MS = 30_000;
-const MCP_TOOL_TIMEOUT_MS = 45_000;
+const MCP_TOOL_TIMEOUT_MS = 30_000;
+const MCP_INVENTORY_TOTAL_TIMEOUT_MS = 90_000;
 
 /** A bounded wait: a stalled MCP operation must fail rather than leave the worker running forever. */
 export async function withMcpOperationTimeout<T>(
@@ -1153,6 +1154,7 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
     const seenCursors = new Set<string>();
     let cursor: string | null = null;
     const maxPages = 50;
+    const inventoryStartedAt = Date.now();
 
     for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
       const args: Record<string, unknown> = {};
@@ -1163,10 +1165,15 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
         args.pagination_token = cursor;
       }
 
+      const inventoryRemainingMs = MCP_INVENTORY_TOTAL_TIMEOUT_MS - (Date.now() - inventoryStartedAt);
+      if (inventoryRemainingMs <= 0) {
+        await closeMcpConnection(session);
+        throw new Error(`MCP_TIMEOUT: list_my_games inventory exceeded ${MCP_INVENTORY_TOTAL_TIMEOUT_MS}ms.`);
+      }
       const rawResult = await withMcpOperationTimeout(
         client.callTool({ name: 'list_my_games', arguments: args }),
         `list_my_games page ${pageIndex + 1}`,
-        MCP_TOOL_TIMEOUT_MS
+        Math.min(MCP_TOOL_TIMEOUT_MS, inventoryRemainingMs)
       ).catch(async (error) => {
         if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
           await closeMcpConnection(session);
@@ -1422,9 +1429,16 @@ export async function saveDraftForQa(
     args.description = game.rawMetadata.description;
   }
 
-  const res = (await client.callTool({
-    name: 'save_draft',
-    arguments: args,
+  const res = (await withMcpOperationTimeout(
+    client.callTool({ name: 'save_draft', arguments: args }),
+    'save_draft',
+    MCP_TOOL_TIMEOUT_MS
+  ).catch(async (error) => {
+    if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+      await closeMcpConnection(session);
+      session.mcpStatus = 'error';
+    }
+    throw error;
   })) as { isError?: boolean; content?: Array<{ text?: string }> };
 
   if (res?.isError) {
