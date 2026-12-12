@@ -1155,6 +1155,9 @@ async function startServer(): Promise<void> {
       // The server environment flag is false for all scheduled events and ordinary API requests.
       const result = await automationWorker.triggerScheduledRun({
         providedSecret,
+        forceSlot:
+          process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
+          req.body?.resumeStoppedQueue === true,
         resumeStoppedQueue:
           process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
           req.body?.resumeStoppedQueue === true,
