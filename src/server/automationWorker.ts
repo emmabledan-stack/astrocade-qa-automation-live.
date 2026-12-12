@@ -77,6 +77,34 @@ export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: num
   return Math.min(MAX_WORKER_BATCH_SIZE, Math.max(1, Math.floor(raw)));
 }
 
+const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 20_000;
+const WORKER_INVENTORY_TIMEOUT_MS = 120_000;
+const WORKER_PULL_TIMEOUT_MS = 60_000;
+const WORKER_GAMEPLAY_TIMEOUT_MS = 180_000;
+const WORKER_REPAIR_TIMEOUT_MS = 120_000;
+const WORKER_SAVE_TIMEOUT_MS = 60_000;
+
+async function withWorkerOperationTimeout<T>(
+  operation: Promise<T>,
+  label: string,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`WORKER_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export interface AutomationExecutionBridge {
   ensureAuthenticatedAndListGames: () => Promise<GameInventoryItem[]>;
   pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
@@ -333,7 +361,12 @@ export class AutomationWorker {
         if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
           throw new OAuthExpiredError(msg);
         }
-        if (!isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
+        if (
+          msg.startsWith('WORKER_TIMEOUT:') ||
+          msg.startsWith('MCP_TIMEOUT:') ||
+          !isTransientNetworkMessage(msg) ||
+          attempt >= maxAttempts
+        ) {
           throw err;
         }
         const delayMs = baseDelay * Math.pow(2, attempt - 1);
@@ -933,9 +966,23 @@ export class AutomationWorker {
     let freshInventoryById = new Map<string, GameInventoryItem>();
 
     try {
-      bridge = await this.deps.resolveBridge();
+      run.summary = 'Connecting to the authenticated Astrocade MCP bridge (20-second limit).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
+      bridge = await withWorkerOperationTimeout(
+        this.deps.resolveBridge(),
+        'resolve Astrocade bridge',
+        WORKER_BRIDGE_RESOLVE_TIMEOUT_MS
+      );
+      run.summary = 'Retrieving Astrocade inventory (120-second limit; read-only).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
       const fullInventory = await this.withTransientRetry('list_my_games', () =>
-        bridge.ensureAuthenticatedAndListGames()
+        withWorkerOperationTimeout(
+          bridge.ensureAuthenticatedAndListGames(),
+          'list_my_games inventory',
+          WORKER_INVENTORY_TIMEOUT_MS
+        )
       );
       freshInventoryById = new Map(fullInventory.map((g) => [g.id, g]));
 
@@ -1184,7 +1231,11 @@ export class AutomationWorker {
 
       try {
         const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `pull_game ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
 
         const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
@@ -1213,12 +1264,12 @@ export class AutomationWorker {
 
         queueItem.syncTokenVerified = true;
         const filesMap = pulled.filesMap ?? {};
-        const report = await this.deps.runGameplayTest({
+        const report = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: latestInventoryItem,
           filesMap,
           playableUrl: pulled.draftPlayUrl ?? pulled.playableUrl ?? latestInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
-        });
+        }), `gameplay QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         run.gamesTested += 1;
         batchStats.tested += 1;
@@ -1397,13 +1448,13 @@ export class AutomationWorker {
         batchStats.repairsAttempted += 1;
         await this.persist();
 
-        const proposal = await this.deps.generateRepair({
+        const proposal = await withWorkerOperationTimeout(this.deps.generateRepair({
           game: preRepairInventoryItem,
           filesMap,
           bugs: report.bugsDiscovered,
           consoleErrors: report.consoleErrors,
           pageErrors: report.pageErrors,
-        });
+        }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
 
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
@@ -1474,12 +1525,12 @@ export class AutomationWorker {
 
         const freshSyncToken = pulled.syncToken;
         await this.withTransientRetry(`save_draft:${queueItem.gameId}`, () =>
-          bridge.saveDraftForQa({
+          withWorkerOperationTimeout(bridge.saveDraftForQa({
             game: preSaveInventoryItem,
             filesMap: proposal.patchedFilesMap,
             summary: proposal.summary,
             syncToken: freshSyncToken,
-          })
+          }), `save_draft ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
         );
 
         queueItem.repairSaved = true;
@@ -1489,7 +1540,11 @@ export class AutomationWorker {
 
         // Re-pull saved draft and independently retest in real browser
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `repull ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
         if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
           const failedRepullRecord: DraftRepairRecord = {
@@ -1531,13 +1586,13 @@ export class AutomationWorker {
           continue;
         }
 
-        const retestReport = await this.deps.runGameplayTest({
+        const retestReport = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: preSaveInventoryItem,
           filesMap: repulled.filesMap,
           playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl ?? preSaveInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
           labelPrefix: 'AutoRetest',
-        });
+        }), `repair retest QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         const retestPassed = retestReport.finalStatus === 'PASS';
         queueItem.retestPassed = retestPassed;

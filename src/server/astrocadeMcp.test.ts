@@ -13,6 +13,7 @@ import {
   restoreSessionOnStartup,
   serializeSessionState,
   setCredentialPersistenceHooks,
+  withMcpOperationTimeout,
 } from './astrocadeMcp.ts';
 import {
   NeonPostgresDurableStore,
@@ -457,3 +458,15 @@ test('temporary network and Astrocade outage errors preserve valid persisted OAu
   assert.equal(stillPersisted?.tokens?.refresh_token, 'good-refresh-token');
 });
 
+
+
+test('MCP operations reject on timeout instead of remaining pending indefinitely', async () => {
+  await assert.rejects(
+    withMcpOperationTimeout(new Promise<never>(() => undefined), 'test_stall', 5),
+    /MCP_TIMEOUT: test_stall exceeded 5ms/
+  );
+  assert.equal(
+    await withMcpOperationTimeout(Promise.resolve('ok'), 'test_success', 100),
+    'ok'
+  );
+});
