@@ -59,7 +59,6 @@ export async function withMcpOperationTimeout<T>(
       operation,
       new Promise<T>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`MCP_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)), timeoutMs);
-        timer.unref?.();
       }),
     ]);
   } finally {
