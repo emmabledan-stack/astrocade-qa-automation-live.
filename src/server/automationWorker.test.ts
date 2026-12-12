@@ -1766,8 +1766,9 @@ test('Stopped or scheduler-held queue rejects automatic restarts while preservin
     });
     const manuallyResumed = await manualApprovedWorker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
+      forceSlot: true,
       resumeStoppedQueue: true,
-      now: new Date('2026-12-12T07:00:00.000Z'),
+      now: new Date('2026-12-10T06:00:00.000Z'),
       waitForCompletion: true,
     });
     assert.equal(manuallyResumed.accepted, true);
