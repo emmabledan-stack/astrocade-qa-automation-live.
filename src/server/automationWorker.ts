@@ -77,6 +77,30 @@ export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: num
   return Math.min(MAX_WORKER_BATCH_SIZE, Math.max(1, Math.floor(raw)));
 }
 
+const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 20_000;
+const WORKER_INVENTORY_TIMEOUT_MS = 60_000;
+
+async function withWorkerOperationTimeout<T>(
+  operation: Promise<T>,
+  label: string,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`WORKER_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export interface AutomationExecutionBridge {
   ensureAuthenticatedAndListGames: () => Promise<GameInventoryItem[]>;
   pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
@@ -333,7 +357,7 @@ export class AutomationWorker {
         if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
           throw new OAuthExpiredError(msg);
         }
-        if (!isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
+        if (msg.startsWith('WORKER_TIMEOUT:') || msg.startsWith('MCP_TIMEOUT:') || !isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
           throw err;
         }
         const delayMs = baseDelay * Math.pow(2, attempt - 1);
@@ -933,9 +957,23 @@ export class AutomationWorker {
     let freshInventoryById = new Map<string, GameInventoryItem>();
 
     try {
-      bridge = await this.deps.resolveBridge();
+      run.summary = 'Connecting to the authenticated Astrocade MCP bridge (20-second limit).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
+      bridge = await withWorkerOperationTimeout(
+        this.deps.resolveBridge(),
+        'resolve Astrocade bridge',
+        WORKER_BRIDGE_RESOLVE_TIMEOUT_MS
+      );
+      run.summary = 'Retrieving Astrocade inventory (60-second limit; read-only).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
       const fullInventory = await this.withTransientRetry('list_my_games', () =>
-        bridge.ensureAuthenticatedAndListGames()
+        withWorkerOperationTimeout(
+          bridge.ensureAuthenticatedAndListGames(),
+          'list_my_games inventory',
+          WORKER_INVENTORY_TIMEOUT_MS
+        )
       );
       freshInventoryById = new Map(fullInventory.map((g) => [g.id, g]));
 
