@@ -109,6 +109,7 @@ export interface AutomationDependencies {
   getSchedulerSecret: () => string | undefined;
   isExternalSchedulerConfigured: () => boolean;
   isSchedulerDisabled?: () => boolean;
+  isManualStopOverrideEnabled?: () => boolean;
   maxTransientRetries?: number;
   retryBaseDelayMs?: number;
   lockTtlMs?: number;
@@ -213,6 +214,7 @@ export function createDefaultAutomationDependencies(
       return raw;
     },
     isSchedulerDisabled: () => process.env.AUTOMATION_SCHEDULER_ENABLED !== 'true',
+    isManualStopOverrideEnabled: () => process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true',
     isExternalSchedulerConfigured: () =>
       process.env.AUTOMATION_SCHEDULER_ENABLED === 'true' &&
       Boolean(
@@ -510,6 +512,7 @@ export class AutomationWorker {
     providedSecret: string | undefined;
     now?: Date;
     forceSlot?: boolean;
+    resumeStoppedQueue?: boolean;
     waitForCompletion?: boolean;
   }): Promise<{
     accepted: boolean;
@@ -540,7 +543,9 @@ export class AutomationWorker {
 
     const envSchedulerDisabled = this.deps.isSchedulerDisabled?.() === true;
     const stopHoldActive =
-      this.state.controlSignal === 'stop' && this.state.workerStatus === 'stopped';
+      this.state.controlSignal === 'stop' &&
+      this.state.workerStatus === 'stopped' &&
+      !(params.resumeStoppedQueue === true && this.deps.isManualStopOverrideEnabled?.() === true);
     const schedulerDisabled = envSchedulerDisabled || stopHoldActive;
     const schedulerDisabledReason = stopHoldActive
       ? 'Scheduler trigger blocked: QA queue was explicitly stopped by operator and remains held.'
