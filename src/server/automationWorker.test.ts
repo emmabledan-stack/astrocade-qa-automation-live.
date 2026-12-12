@@ -1729,6 +1729,27 @@ test('Stopped or scheduler-held queue rejects automatic restarts while preservin
     assert.equal(envBlocked.httpStatus, 409);
     assert.equal(envBlocked.state.schedule.externalSchedulerConfigured, false);
     assert.equal(envBlocked.state.remainingQueueCount, 1);
+
+    // A one-off workflow_dispatch may bypass only the environment scheduler flag.
+    // It must never override a persisted operator stop-hold.
+    const manualDispatchWorker = new AutomationWorker({
+      ...defaultDeps,
+      isSchedulerDisabled: () => false,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+    });
+    const manualStillHeld = await manualDispatchWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-12T06:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(manualStillHeld.accepted, false);
+    assert.equal(manualStillHeld.httpStatus, 409);
+    assert.match(manualStillHeld.reason, /explicitly stopped by operator/i);
+    assert.equal(manualStillHeld.state.workerStatus, 'stopped');
+    assert.equal(manualStillHeld.state.remainingQueueCount, 1);
+    assert.equal(manualStillHeld.state.publishingBlocked, true);
   } finally {
     if (prevEnabled === undefined) delete process.env.AUTOMATION_SCHEDULER_ENABLED;
     else process.env.AUTOMATION_SCHEDULER_ENABLED = prevEnabled;
