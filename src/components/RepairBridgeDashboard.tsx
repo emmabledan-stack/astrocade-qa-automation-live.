@@ -314,6 +314,12 @@ export function RepairBridgeDashboard() {
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
+                <dt>Batch Limit:</dt>
+                <dd className="font-mono text-slate-900">
+                  Max {automation?.maxBatchSize ?? 10} drafts / {automation?.maxRunMinutes ?? 45}m
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
                 <dt>External Scheduler:</dt>
                 <dd
                   className={`font-medium ${
@@ -324,10 +330,15 @@ export function RepairBridgeDashboard() {
                 >
                   {automation?.schedule.externalSchedulerConfigured
                     ? 'Active (05:00 UK)'
-                    : 'Not Yet Activated'}
+                    : 'Paused / Disabled'}
                 </dd>
               </div>
             </dl>
+            {automation?.schedule.externalSchedulerNote && !automation.schedule.externalSchedulerConfigured && (
+              <p className="text-[11px] leading-relaxed text-amber-900 bg-amber-50/80 border border-amber-200 rounded px-2.5 py-1.5">
+                {automation.schedule.externalSchedulerNote}
+              </p>
+            )}
           </div>
 
           {/* Storage Durability Card */}
@@ -428,7 +439,7 @@ export function RepairBridgeDashboard() {
           <h3 className="text-xs font-semibold text-slate-700">
             Daily Private-Draft Automation Progress
           </h3>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-9">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
             <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
               <div className="text-xs text-slate-500">Drafts Found</div>
               <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums">
@@ -475,6 +486,12 @@ export function RepairBridgeDashboard() {
               <div className="text-xs text-amber-700">NEEDS REVIEW</div>
               <div className="mt-1 font-mono text-xl font-semibold text-amber-700 tabular-nums">
                 {automation?.needsReviewCount ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
+              <div className="text-xs text-slate-500">Skipped</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-slate-700 tabular-nums">
+                {automation?.gamesSkipped ?? 0}
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">

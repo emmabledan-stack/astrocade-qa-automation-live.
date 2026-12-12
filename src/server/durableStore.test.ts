@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { LocalAtomicDurableStore, FirestoreDurableStore } from './durableStore';
+import { createEmptyPersistedAutomationState } from './storeShared';
+
+test('LocalAtomicDurableStore enforces lock ownership on saveState', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-store-test-'));
+  const store = new LocalAtomicDurableStore({ dir: tmpDir, isTestDir: true });
+
+  const state = createEmptyPersistedAutomationState();
+
+  // 1. Unlocked state save works without expectedLockHolderId
+  await store.saveState(state);
+
+  // 2. Acquire lock for worker-1
+  const acquired = await store.acquireLock('worker-1', 60_000);
+  assert.equal(acquired, true);
+
+  // 3. worker-1 saves state successfully with expectedLockHolderId
+  await store.saveState(state, 'worker-1');
+
+  // 4. worker-2 attempting to save state with its own ID or no ID fails because worker-1 holds live lock
+  await assert.rejects(
+    async () => store.saveState(state, 'worker-2'),
+    /State save rejected/
+  );
+
+  await assert.rejects(
+    async () => store.saveState(state),
+    /another worker owns the live durable lock/
+  );
+
+  // 5. Release lock, then test expired lease / missing lock scenario
+  await store.releaseLock('worker-1');
+
+  // Acquire lock with 1ms TTL so it expires immediately
+  await store.acquireLock('worker-1', 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  // worker-1 trying to save with expired lease fails safely
+  await assert.rejects(
+    async () => store.saveState(state, 'worker-1'),
+    /no longer owns the live durable lock/
+  );
+
+  // Cleanup
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
+});
+
+test('FirestoreDurableStore transactional lock and state save safety (mocked fetch)', async () => {
+  let storedDocs = new Map<string, any>();
+  let txCounter = 0;
+  let activeTransactions = new Map<string, any>();
+
+  const originalFetch = global.fetch;
+
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr = String(input);
+
+    if (urlStr.includes('/instance/service-accounts/default/token')) {
+      return new Response(JSON.stringify({ access_token: 'mock-token', expires_in: 3600 }), { status: 200 });
+    }
+
+    if (urlStr.endsWith(':beginTransaction')) {
+      const txId = `tx-${++txCounter}`;
+      activeTransactions.set(txId, { docsAtStart: new Map(storedDocs) });
+      return new Response(JSON.stringify({ transaction: txId }), { status: 200 });
+    }
+
+    if (urlStr.endsWith(':rollback')) {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      activeTransactions.delete(body.transaction);
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+
+    if (urlStr.endsWith(':commit')) {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const txId = body.transaction;
+      const writes = body.writes || [];
+      if (!activeTransactions.has(txId)) {
+        return new Response(JSON.stringify({ error: 'Transaction not found' }), { status: 400 });
+      }
+      for (const w of writes) {
+        if (w.update) {
+          const docName = w.update.name;
+          const docPath = docName.split('/documents/')[1];
+          storedDocs.set(docPath, {
+            fields: w.update.fields,
+            updateTime: new Date().toISOString(),
+          });
+        }
+        if (w.delete) {
+          const docPath = w.delete.split('/documents/')[1];
+          storedDocs.delete(docPath);
+        }
+      }
+      activeTransactions.delete(txId);
+      return new Response(JSON.stringify({ commitTime: new Date().toISOString() }), { status: 200 });
+    }
+
+    // Document read (with or without transaction query param)
+    const urlObj = new URL(urlStr);
+    const pathParts = urlObj.pathname.split('/documents/');
+    const docPath = pathParts[1];
+
+    if (!docPath || !storedDocs.has(docPath)) {
+      return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    }
+
+    const doc = storedDocs.get(docPath);
+    return new Response(JSON.stringify(doc), { status: 200 });
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: '(default)',
+    });
+
+    const state = createEmptyPersistedAutomationState();
+
+    // 1. Acquire lock
+    const acquired = await store.acquireLock('worker-alpha', 60_000);
+    assert.equal(acquired, true);
+
+    // 2. Another worker fails to acquire lock
+    const acquiredBeta = await store.acquireLock('worker-beta', 60_000);
+    assert.equal(acquiredBeta, false);
+
+    // 3. worker-alpha saves state successfully
+    await store.saveState(state, 'worker-alpha');
+
+    // 4. worker-beta fails to save state (does not own lock)
+    await assert.rejects(
+      async () => store.saveState(state, 'worker-beta'),
+      /State save rejected/
+    );
+
+    // 5. Renew lock works for worker-alpha
+    const renewed = await store.renewLock('worker-alpha', 60_000);
+    assert.equal(renewed, true);
+
+    // Release lock
+    await store.releaseLock('worker-alpha');
+    const holder = await store.getLockHolder();
+    assert.equal(holder, null);
+
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
