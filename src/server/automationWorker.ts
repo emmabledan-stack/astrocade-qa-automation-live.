@@ -542,10 +542,18 @@ export class AutomationWorker {
       hasPausedUnfinishedRun && this.state.lastScheduledSlotKey === requestedSlotKey;
 
     const envSchedulerDisabled = this.deps.isSchedulerDisabled?.() === true;
+    const manualStopOverride =
+      params.resumeStoppedQueue === true && this.deps.isManualStopOverrideEnabled?.() === true;
+    const hasStoppedUnfinishedQueue =
+      this.state.workerStatus === 'stopped' &&
+      this.state.activeRun?.status === 'stopped' &&
+      this.state.controlSignal === 'stop' &&
+      this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
+    const safeStoppedQueueResume = manualStopOverride && hasStoppedUnfinishedQueue;
     const stopHoldActive =
       this.state.controlSignal === 'stop' &&
       this.state.workerStatus === 'stopped' &&
-      !(params.resumeStoppedQueue === true && this.deps.isManualStopOverrideEnabled?.() === true);
+      !safeStoppedQueueResume;
     const schedulerDisabled = envSchedulerDisabled || stopHoldActive;
     const schedulerDisabledReason = stopHoldActive
       ? 'Scheduler trigger blocked: QA queue was explicitly stopped by operator and remains held.'
@@ -558,7 +566,7 @@ export class AutomationWorker {
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
       workerStatus: effectiveStatusForEval,
-      forceSlot: params.forceSlot && safeSameSlotResume,
+      forceSlot: params.forceSlot && (safeSameSlotResume || safeStoppedQueueResume),
       schedulerDisabled,
       schedulerDisabledReason,
     });
