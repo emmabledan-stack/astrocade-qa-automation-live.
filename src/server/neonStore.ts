@@ -278,6 +278,10 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       max: 5,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 12_000,
+      // Bound pool queries as well as connection acquisition so persistence cannot
+      // hold the automation worker in a permanent "running" state.
+      query_timeout: 20_000,
+      statement_timeout: 20_000,
     };
 
     const PoolCtor = pg.Pool;
