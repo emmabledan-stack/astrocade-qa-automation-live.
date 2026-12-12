@@ -1151,10 +1151,16 @@ async function startServer(): Promise<void> {
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
-      // Both manual workflow_dispatch and automated 05:00 Europe/London schedules share
-      // identical daily-slot deduplication, exclusive lock, and controlled-batch rules.
+      // Only the explicitly confirmed manual workflow_dispatch may resume an operator-stopped queue.
+      // The server environment flag is false for all scheduled events and ordinary API requests.
       const result = await automationWorker.triggerScheduledRun({
         providedSecret,
+        forceSlot:
+          process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
+          req.body?.resumeStoppedQueue === true,
+        resumeStoppedQueue:
+          process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
+          req.body?.resumeStoppedQueue === true,
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({

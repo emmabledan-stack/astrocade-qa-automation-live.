@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   AutomationWorker,
+  createDefaultAutomationDependencies,
+  DEFAULT_WORKER_MAX_BATCH_SIZE,
+  MAX_WORKER_BATCH_SIZE,
   OAuthExpiredError,
+  resolveWorkerMaxBatchSize,
+  resolveWorkerMaxRunMinutes,
   type AutomationDependencies,
   type AutomationExecutionBridge,
 } from './automationWorker';
@@ -1195,6 +1200,588 @@ test('Ambiguous persisted queue/run state pauses cleanly without discarding queu
     assert.equal(res.state.remainingQueueCount, 1);
     assert.equal(listCalled, 0);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Controlled batch limits bound processing per run, checkpoint cleanly as paused, and process all drafts across successive runs without duplicates', async () => {
+  const dir = createTempStoreDir();
+  try {
+    assert.equal(resolveWorkerMaxBatchSize(undefined), DEFAULT_WORKER_MAX_BATCH_SIZE);
+    assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
+    assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
+    assert.equal(resolveWorkerMaxBatchSize(999), MAX_WORKER_BATCH_SIZE);
+    assert.equal(resolveWorkerMaxBatchSize(3), 3);
+    assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
+    assert.equal(resolveWorkerMaxRunMinutes(999), 50);
+
+    const drafts: GameInventoryItem[] = Array.from({ length: 5 }, (_, idx) => ({
+      id: `batch-draft-${idx + 1}`,
+      title: `Batch Draft ${idx + 1}`,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    }));
+
+    const pulledOrder: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulledOrder.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      maxBatchSize: 2,
+    });
+
+    // Day 1: Batch #1 processes items 1-2, pauses cleanly with 3 remaining
+    const batch1 = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-01T04:00:00.000Z'), // 05:00 BST
+      waitForCompletion: true,
+    });
+    assert.equal(batch1.accepted, true);
+    assert.equal(batch1.state.workerStatus, 'paused');
+    assert.equal(batch1.state.maxBatchSize, 2);
+    assert.equal(batch1.state.gamesTested, 2);
+    assert.equal(batch1.state.gamesPassed, 2);
+    assert.equal(batch1.state.remainingQueueCount, 3);
+    assert.equal(batch1.state.lastBatch?.batchNumber, 1);
+    assert.equal(batch1.state.lastBatch?.processedInBatch, 2);
+    assert.equal(batch1.state.lastBatch?.stopReason, 'batch_limit_reached');
+    assert.deepEqual(pulledOrder, ['batch-draft-1', 'batch-draft-2']);
+
+    // Same-day duplicate scheduled trigger without forceSlot is rejected cleanly (409)
+    const sameDayDup = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-01T04:10:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(sameDayDup.accepted, false);
+    assert.equal(sameDayDup.httpStatus, 409);
+
+    // Day 2: Batch #2 processes items 3-4, pauses cleanly with 1 remaining
+    const batch2 = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-02T04:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(batch2.accepted, true);
+    assert.equal(batch2.state.workerStatus, 'paused');
+    assert.equal(batch2.state.gamesTested, 4);
+    assert.equal(batch2.state.remainingQueueCount, 1);
+    assert.equal(batch2.state.lastBatch?.batchNumber, 2);
+    assert.equal(batch2.state.lastBatch?.processedInBatch, 2);
+    assert.equal(batch2.state.lastBatch?.stopReason, 'batch_limit_reached');
+    assert.deepEqual(pulledOrder, [
+      'batch-draft-1',
+      'batch-draft-2',
+      'batch-draft-3',
+      'batch-draft-4',
+    ]);
+
+    // Manual resumeWorker also strictly honors maxBatchSize (processes item 5 and completes)
+    const batch3 = await worker.resumeWorker({ waitForCompletion: true });
+    assert.equal(batch3.resumed, true);
+    assert.equal(batch3.state.workerStatus, 'idle');
+    assert.equal(batch3.state.gamesTested, 5);
+    assert.equal(batch3.state.gamesPassed, 5);
+    assert.equal(batch3.state.remainingQueueCount, 0);
+    assert.equal(batch3.state.readyToPublishCount, 5);
+    assert.equal(batch3.state.lastRunReport?.status, 'completed');
+    assert.equal(batch3.state.lastBatch?.stopReason, 'completed');
+    assert.equal(batch3.state.publishingBlocked, true);
+    assert.equal(batch3.state.separatePublishingActive, false);
+    assert.deepEqual(pulledOrder, [
+      'batch-draft-1',
+      'batch-draft-2',
+      'batch-draft-3',
+      'batch-draft-4',
+      'batch-draft-5',
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Pre-repair & pre-save visibility checks protect games published mid-run, and lease loss before save_draft aborts mutation', async () => {
+  const dir = createTempStoreDir();
+  try {
+    let listCount = 0;
+    let saveCalls = 0;
+    const store = new LocalAtomicDurableStore({
+      dir,
+      encryptionSecret: 'unit-test-aes-key-material',
+      isTestDir: true,
+    });
+
+    const drafts: GameInventoryItem[] = [
+      {
+        id: 'day1-draft',
+        title: 'Day 1 Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      {
+        id: 'becomes-published-midrun',
+        title: 'Published Mid-Run',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      {
+        id: 'lease-lost-before-save',
+        title: 'Lease Lost Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+    ];
+
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => {
+        listCount++;
+        if (listCount === 1) {
+          return drafts;
+        }
+        // Day 2: second draft was published externally before Batch 2 ran!
+        return [
+          drafts[0],
+          {
+            id: 'becomes-published-midrun',
+            title: 'Published Mid-Run',
+            publishedStatus: 'Published',
+            draftStatus: 'Has Draft',
+            playCount: 12,
+            isPrivateDraft: false,
+            rawMetadata: { published: true, unpublished_edits: true },
+          },
+          drafts[2],
+        ];
+      },
+      pullGameForQa: async (gameId) => ({
+        id: gameId,
+        title: gameId,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<html>Broken</html>' },
+        syncToken: `tok-${gameId}`,
+      }),
+      saveDraftForQa: async () => {
+        saveCalls++;
+      },
+    };
+
+    // Day 1: process day1-draft cleanly with maxBatchSize=1
+    const batch1Worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+      maxBatchSize: 1,
+    });
+    const batch1Res = await batch1Worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-02T04:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(batch1Res.state.workerStatus, 'paused');
+    assert.equal(batch1Res.state.remainingQueueCount, 2);
+
+    // Day 2: skips becomes-published-midrun (now Published), then loses lock right before save_draft on lease-lost-before-save
+    const batch2Worker = new AutomationWorker({
+      ...buildMockDeps({
+        dir,
+        bridge,
+        runGameplayTest: async ({ game }) => makeFailReport(game),
+        generateRepair: async ({ filesMap }) => {
+          // Simulate lock stolen during slow AI analysis before save_draft
+          await store.releaseLock((await store.getLockHolder()) ?? '');
+          await store.acquireLock('competing-worker', 60_000);
+          return {
+            canSafelyRepair: true,
+            method: 'deterministic',
+            rootCause: 'Broken function',
+            summary: 'Fix',
+            patchedFilesMap: { ...filesMap, 'index.html': '<html>Fixed</html>' },
+            patchedFileRecords: [],
+          };
+        },
+      }),
+      store,
+      maxBatchSize: 10,
+    });
+
+    const res = await batch2Worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-03T04:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(saveCalls, 0);
+    assert.equal(res.state.gamesSkipped, 1);
+    assert.equal(res.state.lockHolderId, 'competing-worker');
+
+    // Once competing worker releases the lock, startup recovery safely finalizes the interrupted mid-repair item as NEEDS_REVIEW without calling save_draft
+    await store.releaseLock('competing-worker');
+    const recoveredAfterLeaseLoss = await batch2Worker.recoverOnStartup();
+    assert.equal(recoveredAfterLeaseLoss.workerStatus, 'paused');
+    assert.equal(recoveredAfterLeaseLoss.needsReviewItems[0]?.gameId, 'lease-lost-before-save');
+    assert.equal(saveCalls, 0);
+
+    // Also confirm a fresh run when list_my_games returns Published (even with unpublished_edits) skips without pull or save
+    const dir2 = createTempStoreDir();
+    try {
+      let pulledPublished = 0;
+      let savedPublished = 0;
+      const workerPub = new AutomationWorker(
+        buildMockDeps({
+          dir: dir2,
+          bridge: {
+            ensureAuthenticatedAndListGames: async () => [
+              {
+                id: 'pub-edits',
+                title: 'Published Original With Edits',
+                publishedStatus: 'Published',
+                draftStatus: 'Has Draft',
+                playCount: 99,
+                isPrivateDraft: true,
+                rawMetadata: { published: true, unpublished_edits: true },
+              },
+              {
+                id: 'priv-ok',
+                title: 'Private OK',
+                publishedStatus: 'Unpublished',
+                draftStatus: 'Has Draft',
+                playCount: 0,
+                isPrivateDraft: true,
+              },
+            ],
+            pullGameForQa: async (gameId) => {
+              if (gameId === 'pub-edits') pulledPublished++;
+              return {
+                id: gameId,
+                title: gameId,
+                retrievalStatus: 'retrieved',
+                fileNames: ['index.html'],
+                filesPreview: [],
+                filesMap: { 'index.html': '<html>OK</html>' },
+                syncToken: `tok-${gameId}`,
+              };
+            },
+            saveDraftForQa: async () => {
+              savedPublished++;
+            },
+          },
+        })
+      );
+      const resPub = await workerPub.triggerScheduledRun({
+        providedSecret: SCHEDULER_SECRET,
+        now: new Date('2026-09-04T04:00:00.000Z'),
+        waitForCompletion: true,
+      });
+      assert.equal(pulledPublished, 0);
+      assert.equal(savedPublished, 0);
+      assert.equal(resPub.state.totalPrivateDraftsDiscovered, 1);
+      assert.equal(resPub.state.gamesPassed, 1);
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Repair safety rejects speculative unexecuted gameplay failures, enforces per-batch repair limit, and records original+repaired evidence', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const drafts: GameInventoryItem[] = [
+      { id: 'speculative-fail', title: 'Speculative Fail', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'real-fix-1', title: 'Real Fix 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'real-fix-2-limit', title: 'Real Fix 2 Limit', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'after-limit-queued', title: 'After Limit Queued', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+
+    let saveCalls = 0;
+    let repairGenCalls = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => ({
+        id: gameId,
+        title: gameId,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<html>Initial</html>' },
+        syncToken: `tok-${gameId}`,
+      }),
+      saveDraftForQa: async () => {
+        saveCalls++;
+      },
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({
+        dir,
+        bridge,
+        runGameplayTest: async ({ game, labelPrefix }) => {
+          if (game.id === 'speculative-fail') {
+            return {
+              ...makeFailReport(game),
+              executionMode: 'failed_to_launch',
+              realGameplayExecuted: false,
+            };
+          }
+          if (labelPrefix === 'AutoRetest') {
+            return makePassReport(game);
+          }
+          return makeFailReport(game);
+        },
+        generateRepair: async ({ filesMap }) => {
+          repairGenCalls++;
+          return {
+            canSafelyRepair: true,
+            method: 'deterministic',
+            rootCause: 'Missing brokenFn',
+            summary: 'Patched brokenFn.',
+            patchedFilesMap: { ...filesMap, 'index.html': '<html>Patched</html>' },
+            patchedFileRecords: [{ name: 'index.html', summary: 'Patched brokenFn', originalBytes: 20, patchedBytes: 20 }],
+          };
+        },
+      }),
+      maxBatchSize: 10,
+      maxRepairsPerBatch: 1,
+    });
+
+    const res = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-09-05T04:00:00.000Z'),
+      waitForCompletion: true,
+    });
+
+    // Game 1 skipped repair because failed_to_launch / !realGameplayExecuted -> NEEDS_REVIEW
+    // Game 2 repaired + saved + retested -> READY_TO_PUBLISH (hits maxRepairsPerBatch=1)
+    // Game 3 hit per-batch repair limit -> NEEDS_REVIEW & pauses cleanly, leaving Game 4 queued!
+    assert.equal(repairGenCalls, 1);
+    assert.equal(saveCalls, 1);
+    assert.equal(res.state.workerStatus, 'paused');
+    assert.equal(res.state.lastBatch?.stopReason, 'repair_limit_reached');
+    assert.equal(res.state.remainingQueueCount, 1);
+    assert.equal(res.state.readyToPublishCount, 1);
+    assert.equal(res.state.readyToPublishQueue[0]?.gameId, 'real-fix-1');
+    assert.equal(res.state.readyToPublishQueue[0]?.finalQaStatus, 'REPAIRED_RETEST_PASSED');
+    assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.repairRecord?.savedToAstrocade, true);
+    assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.retestReport?.passed, true);
+    assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.bugsDiscovered.length, 1);
+    assert.deepEqual(
+      res.state.needsReviewItems.map((i) => i.gameId),
+      ['speculative-fail', 'real-fix-2-limit']
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GitHub Actions workflow enforces identical controlled-batch rules without resumePausedQueue override or publishing', () => {
+  const workflowPath = path.resolve(process.cwd(), '.github/workflows/daily-astrocade-qa.yml');
+  const yml = fs.readFileSync(workflowPath, 'utf8');
+  assert.equal(yml.includes('resumePausedQueue'), false);
+  assert.equal(yml.includes('publish_game'), false);
+  assert.equal(/^\s*schedule:/m.test(yml), false, 'Daily cron schedule must remain disabled while queue is held');
+  assert.match(
+    yml,
+    /AUTOMATION_SCHEDULER_ENABLED:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.resume_stopped_queue\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/,
+    'Only an explicitly clicked workflow_dispatch may enable this one-run worker process'
+  );
+  assert.match(yml, /AUTOMATION_MANUAL_STOP_OVERRIDE:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*&&\s*inputs\.resume_stopped_queue\s*&&\s*'true'\s*\|\|\s*'false'\s*\}\}/);
+  assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
+  assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
+  assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
+  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
+  assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
+  assert.match(yml, /TZ=Europe\/London date \+%H/);
+  assert.match(yml, /batch_limit_reached/);
+});
+
+test('Stopped or scheduler-held queue rejects automatic restarts while preserving completed and queued items', async () => {
+  const dir = createTempStoreDir();
+  const prevEnabled = process.env.AUTOMATION_SCHEDULER_ENABLED;
+  const prevExternal = process.env.EXTERNAL_SCHEDULER_CONFIGURED;
+  try {
+    delete process.env.AUTOMATION_SCHEDULER_ENABLED;
+    process.env.EXTERNAL_SCHEDULER_CONFIGURED = 'true';
+
+    const store = new LocalAtomicDurableStore({
+      dir,
+      encryptionSecret: 'unit-test-aes-key-material',
+      isTestDir: true,
+    });
+    const defaultDeps = createDefaultAutomationDependencies(store);
+    assert.equal(defaultDeps.isSchedulerDisabled?.(), true);
+    assert.equal(defaultDeps.isExternalSchedulerConfigured(), false);
+
+    // Seed a stopped queue with 1 passed and 2 remaining queued drafts
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => [
+        {
+          id: 'held-1',
+          title: 'Held Draft 1',
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          playCount: 0,
+          isPrivateDraft: true,
+          rawMetadata: { published: false, visibility: 'private', has_draft: true },
+        },
+        {
+          id: 'held-2',
+          title: 'Held Draft 2',
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          playCount: 0,
+          isPrivateDraft: true,
+          rawMetadata: { published: false, visibility: 'private', has_draft: true },
+        },
+      ],
+      pullGameForQa: async (id) => ({
+        id,
+        title: id,
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        visibility: 'private',
+        syncToken: `tok-${id}`,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html', 'game.js'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<!doctype html>', 'game.js': 'window.ok=true;' },
+      }),
+      saveDraftForQa: async () => {
+        throw new Error('save_draft should not run');
+      },
+    };
+
+    const worker = new AutomationWorker({
+      store,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      generateRepair: async () => {
+        throw new Error('No repairs expected');
+      },
+      getLocalBaseUrl: () => 'http://127.0.0.1:3000',
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+      isExternalSchedulerConfigured: () => true,
+      maxBatchSize: 1,
+      retryBaseDelayMs: 0,
+    });
+
+    const first = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-10T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(first.accepted, true);
+    assert.equal(first.state.remainingQueueCount, 1);
+
+    // Stop explicitly and confirm next-day scheduled trigger is blocked with all data preserved
+    const stopped = await worker.stopWorker();
+    assert.equal(stopped.workerStatus, 'stopped');
+    assert.equal(stopped.lockHolderId, null);
+
+    const nextDayBlocked = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-11T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(nextDayBlocked.accepted, false);
+    assert.equal(nextDayBlocked.httpStatus, 409);
+    assert.equal(nextDayBlocked.state.workerStatus, 'stopped');
+    assert.equal(nextDayBlocked.state.lockHolderId, null);
+    assert.equal(nextDayBlocked.state.gamesPassed, 1);
+    assert.equal(nextDayBlocked.state.remainingQueueCount, 1);
+    assert.equal(nextDayBlocked.state.publishingBlocked, true);
+    assert.equal(nextDayBlocked.state.separatePublishingActive, false);
+
+    // Even a worker using default config (AUTOMATION_SCHEDULER_ENABLED !== 'true') blocks triggers
+    const envHeldWorker = new AutomationWorker({
+      ...defaultDeps,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+    });
+    const envBlocked = await envHeldWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-12T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(envBlocked.accepted, false);
+    assert.equal(envBlocked.httpStatus, 409);
+    assert.equal(envBlocked.state.schedule.externalSchedulerConfigured, false);
+    assert.equal(envBlocked.state.remainingQueueCount, 1);
+
+    // A one-off workflow_dispatch may bypass only the environment scheduler flag.
+    // It must never override a persisted operator stop-hold.
+    const manualDispatchWorker = new AutomationWorker({
+      ...defaultDeps,
+      isSchedulerDisabled: () => false,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+    });
+    const manualStillHeld = await manualDispatchWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-12T06:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(manualStillHeld.accepted, false);
+    assert.equal(manualStillHeld.httpStatus, 409);
+    assert.match(manualStillHeld.reason, /explicitly stopped by operator/i);
+    assert.equal(manualStillHeld.state.workerStatus, 'stopped');
+    assert.equal(manualStillHeld.state.remainingQueueCount, 1);
+    assert.equal(manualStillHeld.state.publishingBlocked, true);
+
+    // An explicit manual workflow confirmation can resume the preserved queue,
+    // but only when the server process has the one-run override enabled.
+    const manualApprovedWorker = new AutomationWorker({
+      ...defaultDeps,
+      isSchedulerDisabled: () => false,
+      isManualStopOverrideEnabled: () => true,
+      resolveBridge: async () => bridge,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+      getSchedulerSecret: () => SCHEDULER_SECRET,
+    });
+    const manuallyResumed = await manualApprovedWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      forceSlot: true,
+      resumeStoppedQueue: true,
+      now: new Date('2026-12-10T06:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(manuallyResumed.accepted, true);
+    assert.equal(manuallyResumed.state.workerStatus, 'idle');
+    assert.equal(manuallyResumed.state.gamesPassed, 2);
+    assert.equal(manuallyResumed.state.remainingQueueCount, 0);
+    assert.equal(manuallyResumed.state.publishingBlocked, true);
+    assert.equal(manuallyResumed.state.separatePublishingActive, false);
+  } finally {
+    if (prevEnabled === undefined) delete process.env.AUTOMATION_SCHEDULER_ENABLED;
+    else process.env.AUTOMATION_SCHEDULER_ENABLED = prevEnabled;
+    if (prevExternal === undefined) delete process.env.EXTERNAL_SCHEDULER_CONFIGURED;
+    else process.env.EXTERNAL_SCHEDULER_CONFIGURED = prevExternal;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

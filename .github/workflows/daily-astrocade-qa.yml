@@ -6,9 +6,16 @@ name: Daily Astrocade Private-Draft QA
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 4 * * *'
-    - cron: '0 5 * * *'
+    inputs:
+      resume_stopped_queue:
+        description: "Confirm resuming the preserved stopped private-draft QA queue (publishing remains blocked)"
+        required: true
+        type: boolean
+        default: false
+  # Daily schedule disabled by operator hold to prevent automatic QA queue restarts:
+  # schedule:
+  #   - cron: '0 4 * * *'
+  #   - cron: '0 5 * * *'
 
 permissions:
   contents: read
@@ -73,18 +80,22 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Set up Node.js
+        if: steps.london-time.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
       - name: Install dependencies and headless Chromium
         if: steps.london-time.outputs.skip == 'false'
         run: |
-          bun install --frozen-lockfile
-          bunx playwright-core install --with-deps chromium
+          npm ci
+          npx playwright-core install --with-deps chromium
 
       - name: Build existing dashboard
         if: steps.london-time.outputs.skip == 'false'
-        run: bun run build
+        run: npm run build
 
       - name: Start app on local runner
         if: steps.london-time.outputs.skip == 'false'
@@ -96,12 +107,15 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          EXTERNAL_SCHEDULER_CONFIGURED: 'true'
+          EXTERNAL_SCHEDULER_CONFIGURED: 'false'
+          # The manual input must be checked to override the persisted operator stop-hold.
+          AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
+          AUTOMATION_MANUAL_STOP_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
+          WORKER_MAX_BATCH_SIZE: '10'
           WORKER_MAX_MINUTES_PER_RUN: '45'
           DISABLE_HMR: 'true'
         run: |
-          nohup bunx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
+          nohup npx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
           echo $! > /tmp/astrocade-server.pid
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:3000/api/health > /tmp/astrocade-health.json; then
@@ -157,83 +171,53 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          RESUME_STOPPED_QUEUE: ${{ inputs.resume_stopped_queue }}
         run: |
           set -euo pipefail
+          if [ "$RESUME_STOPPED_QUEUE" != "true" ]; then
+            echo "::error::Manual dispatch requires checking the resume-stopped-queue confirmation input."
+            exit 1
+          fi
           CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' \
             -X POST \
             -H "x-scheduler-token: $SCHEDULER_SECRET" \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
-            --data "$(printf '%s' '{}')" \
+            --data '{"resumeStoppedQueue": true}' \
             http://127.0.0.1:3000/api/automation/scheduler/trigger)"
           if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
-            node -e "try { const x=require('/tmp/trigger.json'); const a=x.automation||{}; console.log(JSON.stringify({reason:x.reason,error:x.error,slotKey:x.slotKey,workerStatus:a.workerStatus,activeRunStatus:a.activeRun?.status,activeRunId:a.activeRun?.runId,lastScheduledSlotKey:a.lastScheduledSlotKey,remainingQueueCount:a.remainingQueueCount,publishingBlocked:a.publishingBlocked},null,2)); } catch { console.log('Trigger response was not valid JSON.'); }"
+            node -e "try { const x=require('/tmp/trigger.json'); const a=x.automation||{}; console.log(JSON.stringify({reason:x.reason,error:x.error,slotKey:x.slotKey,workerStatus:a.workerStatus,activeRunStatus:a.activeRun?.status,activeRunId:a.activeRun?.runId,lastScheduledSlotKey:a.lastScheduledSlotKey,maxBatchSize:a.maxBatchSize,remainingQueueCount:a.remainingQueueCount,publishingBlocked:a.publishingBlocked,separatePublishingActive:a.separatePublishingActive},null,2)); } catch { console.log('Trigger response was not valid JSON.'); }"
             exit 1
           fi
-          node -e "console.log('QA worker accepted slot:',require('/tmp/trigger.json').slotKey)"
+          node -e "const x=require('/tmp/trigger.json'); console.log('Controlled QA batch accepted for slot:',x.slotKey,'maxBatchSize:',x.automation?.maxBatchSize)"
 
-      - name: Wait for worker and verify completion or safe checkpoint
+      - name: Wait for worker and verify final state
         if: steps.london-time.outputs.skip == 'false'
         run: |
           set -euo pipefail
           DEADLINE=$((SECONDS + 3000))
-          LAST_PROGRESS=""
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
             curl --silent --show-error --fail \
               http://127.0.0.1:3000/api/automation/status \
               -o /tmp/automation.json
             STATE="$(node -e "console.log(require('/tmp/automation.json').automation.workerStatus || 'unknown')")"
-            PROGRESS="$(node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({tested:x.gamesTested,passed:x.gamesPassed,repairsSaved:x.repairsSaved,needsReview:x.needsReviewCount,remaining:x.remainingQueueCount,current:x.currentGame?.title||null}))")"
-            if [ "$PROGRESS" != "$LAST_PROGRESS" ]; then
-              echo "Worker progress: $PROGRESS"
-              LAST_PROGRESS="$PROGRESS"
-            else
-              echo "Worker state: $STATE (no progress change since last poll)"
-            fi
+            echo "Worker state: $STATE"
             case "$STATE" in
               running)
                 sleep 20
                 ;;
               idle)
-                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2)); if(x.publishingBlocked!==true || x.remainingQueueCount!==0) process.exit(1)"
-                echo "All queued private drafts have reached a terminal QA state."
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({finalState:x.workerStatus,maxBatchSize:x.maxBatchSize,lastBatch:x.lastBatch,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive},null,2)); if(x.remainingQueueCount!==0 || x.publishingBlocked!==true || x.separatePublishingActive!==false) process.exit(1)"
                 exit 0
                 ;;
               paused)
-                node <<'NODE'
-          const x = require('/tmp/automation.json').automation;
-          const summary = x.activeRun?.summary || '';
-          const safeBudgetCheckpoint =
-            x.oauthReconnectRequired !== true &&
-            x.activeRun?.status === 'paused' &&
-            summary.includes('Reached WORKER_MAX_MINUTES_PER_RUN') &&
-            x.publishingBlocked === true;
-          console.log(JSON.stringify({
-            workerStatus: x.workerStatus,
-            checkpointed: safeBudgetCheckpoint,
-            summary,
-            gamesTested: x.gamesTested,
-            gamesPassed: x.gamesPassed,
-            confirmedFailures: x.confirmedFailures,
-            repairsAttempted: x.repairsAttempted,
-            repairsSaved: x.repairsSaved,
-            successfulRetests: x.successfulRetests,
-            needsReviewCount: x.needsReviewCount,
-            remainingQueueCount: x.remainingQueueCount,
-            oauthReconnectRequired: x.oauthReconnectRequired,
-            publishingBlocked: x.publishingBlocked
-          }, null, 2));
-          if (!safeBudgetCheckpoint) {
-            console.error('::error::Worker paused for a reason other than the configured time-budget checkpoint.');
-            process.exit(1);
-          }
-          console.log('::notice::QA safely checkpointed at the configured time budget. Remaining private drafts are preserved for a later resume; this is not a full-queue completion.');
-          NODE
+                node -e "const x=require('/tmp/automation.json').automation; const b=x.lastBatch||x.activeRun?.lastBatch; const cleanBatchPause = x.oauthReconnectRequired!==true && !x.activeRun?.errorMessage && b && (b.stopReason==='batch_limit_reached' || b.stopReason==='time_budget_reached' || b.stopReason==='repair_limit_reached'); console.log(JSON.stringify({finalState:x.workerStatus,cleanBatchPause,stopReason:b?.stopReason||null,oauthReconnectRequired:x.oauthReconnectRequired,maxBatchSize:x.maxBatchSize,lastBatch:b||null,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive,errorMessage:x.activeRun?.errorMessage||null},null,2)); if(x.remainingQueueCount<1 || x.publishingBlocked!==true || x.separatePublishingActive!==false || !cleanBatchPause) process.exit(1)"
+                echo "Controlled batch paused cleanly with remaining private drafts queued for the next scheduled run."
                 exit 0
                 ;;
               failed|stopped)
-                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,oauthReconnectRequired:x.oauthReconnectRequired,activeRun:x.activeRun,lastRunReport:x.lastRunReport,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked},null,2))"
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({workerStatus:x.workerStatus,oauthReconnectRequired:x.oauthReconnectRequired,lastBatch:x.lastBatch,activeRun:x.activeRun,lastRunReport:x.lastRunReport,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive},null,2))"
                 echo "::error::Worker ended in $STATE; persisted queue has not been cleared."
                 exit 1
                 ;;
