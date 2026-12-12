@@ -102,7 +102,9 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
-          AUTOMATION_SCHEDULER_ENABLED: 'false'
+          # Permit only an explicitly clicked workflow_dispatch. The persisted operator stop-hold
+          # remains authoritative inside AutomationWorker; no cron trigger is enabled here.
+          AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
           WORKER_MAX_BATCH_SIZE: '10'
           WORKER_MAX_MINUTES_PER_RUN: '45'
           DISABLE_HMR: 'true'
@@ -195,11 +197,11 @@ jobs:
                 sleep 20
                 ;;
               idle)
-                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({finalState:x.workerStatus,maxBatchSize:x.maxBatchSize,lastBatch:x.lastBatch,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive},null,2)); if(x.publishingBlocked!==true || x.separatePublishingActive!==false) process.exit(1)"
+                node -e "const x=require('/tmp/automation.json').automation; console.log(JSON.stringify({finalState:x.workerStatus,maxBatchSize:x.maxBatchSize,lastBatch:x.lastBatch,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive},null,2)); if(x.remainingQueueCount!==0 || x.publishingBlocked!==true || x.separatePublishingActive!==false) process.exit(1)"
                 exit 0
                 ;;
               paused)
-                node -e "const x=require('/tmp/automation.json').automation; const b=x.lastBatch||x.activeRun?.lastBatch; const cleanBatchPause = x.oauthReconnectRequired!==true && !x.activeRun?.errorMessage && b && (b.stopReason==='batch_limit_reached' || b.stopReason==='time_budget_reached' || b.stopReason==='repair_limit_reached'); console.log(JSON.stringify({finalState:x.workerStatus,cleanBatchPause,stopReason:b?.stopReason||null,oauthReconnectRequired:x.oauthReconnectRequired,maxBatchSize:x.maxBatchSize,lastBatch:b||null,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive,errorMessage:x.activeRun?.errorMessage||null},null,2)); if(x.publishingBlocked!==true || x.separatePublishingActive!==false || !cleanBatchPause) process.exit(1)"
+                node -e "const x=require('/tmp/automation.json').automation; const b=x.lastBatch||x.activeRun?.lastBatch; const cleanBatchPause = x.oauthReconnectRequired!==true && !x.activeRun?.errorMessage && b && (b.stopReason==='batch_limit_reached' || b.stopReason==='time_budget_reached' || b.stopReason==='repair_limit_reached'); console.log(JSON.stringify({finalState:x.workerStatus,cleanBatchPause,stopReason:b?.stopReason||null,oauthReconnectRequired:x.oauthReconnectRequired,maxBatchSize:x.maxBatchSize,lastBatch:b||null,gamesTested:x.gamesTested,gamesPassed:x.gamesPassed,confirmedFailures:x.confirmedFailures,gamesSkipped:x.gamesSkipped,repairsAttempted:x.repairsAttempted,repairsSaved:x.repairsSaved,successfulRetests:x.successfulRetests,needsReviewCount:x.needsReviewCount,remainingQueueCount:x.remainingQueueCount,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive,errorMessage:x.activeRun?.errorMessage||null},null,2)); if(x.remainingQueueCount<1 || x.publishingBlocked!==true || x.separatePublishingActive!==false || !cleanBatchPause) process.exit(1)"
                 echo "Controlled batch paused cleanly with remaining private drafts queued for the next scheduled run."
                 exit 0
                 ;;
