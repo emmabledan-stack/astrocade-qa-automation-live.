@@ -427,7 +427,7 @@ export interface AutomationRunReport {
   maxBatchSize?: number;
   maxRunMinutes?: number;
   batchCount?: number;
-  lastBatch?: AutomationBatchReport;
+  lastBatch?: AutomationBatchReport | null;
   readyToPublishCount?: number;
   oauthReconnectRequired: boolean;
   summary: string;
