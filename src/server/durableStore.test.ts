@@ -103,16 +103,30 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
       return new Response(JSON.stringify({ commitTime: new Date().toISOString() }), { status: 200 });
     }
 
-    // Document read (with or without transaction query param)
     const urlObj = new URL(urlStr);
     const pathParts = urlObj.pathname.split('/documents/');
     const docPath = pathParts[1];
 
-    if (!docPath || !storedDocs.has(docPath)) {
+    if (init?.method === 'PATCH' && docPath) {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      storedDocs.set(docPath, { fields: body.fields, updateTime: new Date().toISOString() });
+      return new Response(JSON.stringify(storedDocs.get(docPath)), { status: 200 });
+    }
+
+    if (init?.method === 'DELETE' && docPath) {
+      storedDocs.delete(docPath);
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+
+    // Transaction reads must observe the snapshot captured at beginTransaction.
+    const txId = urlObj.searchParams.get('transaction');
+    const txSnapshot = txId ? activeTransactions.get(txId)?.docsAtStart : null;
+    const docsForRead = txSnapshot ?? storedDocs;
+    if (!docPath || !docsForRead.has(docPath)) {
       return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
     }
 
-    const doc = storedDocs.get(docPath);
+    const doc = docsForRead.get(docPath);
     return new Response(JSON.stringify(doc), { status: 200 });
   };
 
