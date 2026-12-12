@@ -868,12 +868,12 @@ export async function completeOAuthCallback(params: {
 async function closeMcpConnection(session: ServerSession): Promise<void> {
   try {
     if (session.mcpClient) {
-      await session.mcpClient.close();
+      await withMcpOperationTimeout(session.mcpClient.close(), 'close_session', 5_000);
     } else if (session.mcpTransport) {
-      await session.mcpTransport.close();
+      await withMcpOperationTimeout(session.mcpTransport.close(), 'close_transport', 5_000);
     }
   } catch {
-    // Ignore close errors during cleanup
+    // Cleanup is best-effort and bounded; a stalled remote DELETE must not block the worker.
   } finally {
     session.mcpClient = undefined;
     session.mcpTransport = undefined;
