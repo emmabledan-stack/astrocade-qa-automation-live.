@@ -43,6 +43,29 @@ import type {
 } from '../types/astrocade.ts';
 import { qaManager, type QaMcpBridge } from './qaManager.ts';
 
+const MCP_CONNECT_TIMEOUT_MS = 30_000;
+const MCP_TOOL_TIMEOUT_MS = 45_000;
+
+/** A bounded wait: a stalled MCP operation must fail rather than leave the worker running forever. */
+export async function withMcpOperationTimeout<T>(
+  operation: Promise<T>,
+  label: string,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`MCP_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export interface ServerSession {
   id: string;
   createdAt: number;
