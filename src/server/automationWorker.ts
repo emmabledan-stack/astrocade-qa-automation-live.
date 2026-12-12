@@ -361,7 +361,12 @@ export class AutomationWorker {
         if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
           throw new OAuthExpiredError(msg);
         }
-        if (msg.startsWith('WORKER_TIMEOUT:') || msg.startsWith('MCP_TIMEOUT:') || !isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
+        if (
+          msg.startsWith('WORKER_TIMEOUT:') ||
+          msg.startsWith('MCP_TIMEOUT:') ||
+          !isTransientNetworkMessage(msg) ||
+          attempt >= maxAttempts
+        ) {
           throw err;
         }
         const delayMs = baseDelay * Math.pow(2, attempt - 1);
@@ -969,7 +974,7 @@ export class AutomationWorker {
         'resolve Astrocade bridge',
         WORKER_BRIDGE_RESOLVE_TIMEOUT_MS
       );
-      run.summary = 'Retrieving Astrocade inventory (60-second limit; read-only).';
+      run.summary = 'Retrieving Astrocade inventory (120-second limit; read-only).';
       run.updatedAt = new Date().toISOString();
       await this.persist();
       const fullInventory = await this.withTransientRetry('list_my_games', () =>
@@ -1226,7 +1231,7 @@ export class AutomationWorker {
 
       try {
         const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
-          withWorkerOperationTimeout(bridge.pullGameForQa(queueItem.gameId), `pull_game ${queueItem.gameId}`, WORKER_PULL_TIMEOUT_MS)
+          withWorkerOperationTimeout(\n            bridge.pullGameForQa(queueItem.gameId),\n            `pull_game ${queueItem.gameId}`,\n            WORKER_PULL_TIMEOUT_MS\n          )
         );
 
         const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
@@ -1531,7 +1536,7 @@ export class AutomationWorker {
 
         // Re-pull saved draft and independently retest in real browser
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
-          withWorkerOperationTimeout(bridge.pullGameForQa(queueItem.gameId), `repull ${queueItem.gameId}`, WORKER_PULL_TIMEOUT_MS)
+          withWorkerOperationTimeout(\n            bridge.pullGameForQa(queueItem.gameId),\n            `repull ${queueItem.gameId}`,\n            WORKER_PULL_TIMEOUT_MS\n          )
         );
         if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
           const failedRepullRecord: DraftRepairRecord = {
