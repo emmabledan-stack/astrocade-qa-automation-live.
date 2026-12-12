@@ -1303,11 +1303,16 @@ export async function pullGameForQa(
   const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
   const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
 
-  const rawResult = await client.callTool({
-    name: 'pull_game',
-    arguments: {
-      [idParamKey]: trimmedId,
-    },
+  const rawResult = await withMcpOperationTimeout(
+    client.callTool({ name: 'pull_game', arguments: { [idParamKey]: trimmedId } }),
+    'pull_game_for_qa',
+    MCP_TOOL_TIMEOUT_MS
+  ).catch(async (error) => {
+    if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+      await closeMcpConnection(session);
+      session.mcpStatus = 'error';
+    }
+    throw error;
   });
 
   const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
