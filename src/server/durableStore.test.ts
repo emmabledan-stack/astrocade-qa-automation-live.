@@ -56,6 +56,7 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
   let storedDocs = new Map<string, any>();
   let txCounter = 0;
   let activeTransactions = new Map<string, any>();
+  let replaceLockBeforeNextCommit = false;
 
   const originalFetch = global.fetch;
 
@@ -85,6 +86,21 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
       const tx = activeTransactions.get(txId);
       if (!tx) {
         return new Response(JSON.stringify({ error: 'Transaction not found' }), { status: 400 });
+      }
+      if (replaceLockBeforeNextCommit) {
+        replaceLockBeforeNextCommit = false;
+        storedDocs.set('astrocade_qa_automation/lock', {
+          fields: {
+            jsonPayload: {
+              stringValue: JSON.stringify({
+                holderId: 'worker-beta',
+                acquiredAtMs: Date.now(),
+                expiresAtMs: Date.now() + 60_000,
+              }),
+            },
+          },
+          updateTime: new Date().toISOString(),
+        });
       }
       for (const readPath of tx.readPaths as Set<string>) {
         if (JSON.stringify(tx.docsAtStart.get(readPath) ?? null) !== JSON.stringify(storedDocs.get(readPath) ?? null)) {
@@ -173,6 +189,16 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
       async () => store.saveState(state, 'worker-beta'),
       /State save rejected/
     );
+
+    // A lease replaced after the transaction read must invalidate the state commit.
+    replaceLockBeforeNextCommit = true;
+    await assert.rejects(
+      async () => store.saveState(state, 'worker-alpha'),
+      /Firestore transactional state save failed \(409\)/
+    );
+    assert.equal(await store.getLockHolder(), 'worker-beta');
+    await store.releaseLock('worker-beta');
+    assert.equal(await store.acquireLock('worker-alpha', 60_000), true);
 
     // 5. A non-owner cannot release the active worker's lease.
     await store.releaseLock('worker-beta');
