@@ -128,7 +128,19 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     }
   }
 
-  public async saveState(state: PersistedAutomationState): Promise<void> {
+  public async saveState(
+    state: PersistedAutomationState,
+    expectedLockHolderId?: string | null
+  ): Promise<void> {
+    const lock = this.readLock();
+    const lockIsLive = Boolean(lock && lock.expiresAtMs > Date.now());
+    if (expectedLockHolderId) {
+      if (!lockIsLive || lock?.holderId !== expectedLockHolderId) {
+        throw new Error('State save rejected: caller no longer owns the live durable lock.');
+      }
+    } else if (lockIsLive) {
+      throw new Error('State save rejected: another worker owns the live durable lock.');
+    }
     const next: PersistedAutomationState = {
       ...state,
       // Keep audit history bounded to latest 500 entries cleanly
@@ -521,7 +533,19 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return doc?.data ?? createEmptyPersistedAutomationState();
   }
 
-  public async saveState(state: PersistedAutomationState): Promise<void> {
+  public async saveState(
+    state: PersistedAutomationState,
+    expectedLockHolderId?: string | null
+  ): Promise<void> {
+    const lock = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
+    const lockIsLive = Boolean(lock && lock.data.expiresAtMs > Date.now());
+    if (expectedLockHolderId) {
+      if (!lockIsLive || lock?.data.holderId !== expectedLockHolderId) {
+        throw new Error('State save rejected: caller no longer owns the live durable lock.');
+      }
+    } else if (lockIsLive) {
+      throw new Error('State save rejected: another worker owns the live durable lock.');
+    }
     await this.writeJsonDoc('astrocade_qa_automation/state', {
       ...state,
       auditHistory: state.auditHistory.slice(-500),
