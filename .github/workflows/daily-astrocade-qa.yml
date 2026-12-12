@@ -203,6 +203,7 @@ jobs:
               -o /tmp/automation.json
             STATE="$(node -e "console.log(require('/tmp/automation.json').automation.workerStatus || 'unknown')")"
             echo "Worker state: $STATE"
+            node -e "const x=require('/tmp/automation.json').automation; const r=x.activeRun||{}; console.log('Worker phase:',r.summary||'No phase reported','| tested:',r.gamesTested??x.gamesTested??0,'| remaining:',x.remainingQueueCount??'unknown','| updated:',r.updatedAt||'unknown')"
             case "$STATE" in
               running)
                 sleep 20
