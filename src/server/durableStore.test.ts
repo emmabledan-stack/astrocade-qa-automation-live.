@@ -155,14 +155,26 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
       /State save rejected/
     );
 
-    // 5. Renew lock works for worker-alpha
+    // 5. A non-owner cannot release the active worker's lease.
+    await store.releaseLock('worker-beta');
+    assert.equal(await store.getLockHolder(), 'worker-alpha');
+
+    // 6. Renew lock works for worker-alpha.
     const renewed = await store.renewLock('worker-alpha', 60_000);
     assert.equal(renewed, true);
 
-    // Release lock
+    // 7. Release lock, then verify a stale owner cannot delete a replacement lease.
     await store.releaseLock('worker-alpha');
     const holder = await store.getLockHolder();
     assert.equal(holder, null);
+
+    assert.equal(await store.acquireLock('worker-alpha', 1), true);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(await store.renewLock('worker-alpha', 60_000), false);
+
+    assert.equal(await store.acquireLock('worker-beta', 60_000), true);
+    await store.releaseLock('worker-alpha');
+    assert.equal(await store.getLockHolder(), 'worker-beta');
 
   } finally {
     global.fetch = originalFetch;
