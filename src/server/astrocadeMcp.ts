@@ -1052,8 +1052,15 @@ export async function connectAndDiscoverMcp(
           }
         );
 
-        await client.connect(transport);
-        const toolsResult = await client.listTools();
+        // Retain the in-flight transport so timeout cleanup can close it.
+        session.mcpClient = client;
+        session.mcpTransport = transport;
+        await withMcpOperationTimeout(client.connect(transport), 'connect', MCP_CONNECT_TIMEOUT_MS);
+        const toolsResult = await withMcpOperationTimeout(
+          client.listTools(),
+          'list_tools',
+          MCP_TOOL_TIMEOUT_MS
+        );
         mcpSessionId = transport.sessionId;
         rawTools = toolsResult.tools ?? [];
       }
@@ -1151,9 +1158,16 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
         args.pagination_token = cursor;
       }
 
-      const rawResult = await client.callTool({
-        name: 'list_my_games',
-        arguments: args,
+      const rawResult = await withMcpOperationTimeout(
+        client.callTool({ name: 'list_my_games', arguments: args }),
+        `list_my_games page ${pageIndex + 1}`,
+        MCP_TOOL_TIMEOUT_MS
+      ).catch(async (error) => {
+        if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+          await closeMcpConnection(session);
+          session.mcpStatus = 'error';
+        }
+        throw error;
       });
 
       const parsed = parsePaginatedGamesInventoryResponse(rawResult);
@@ -1226,11 +1240,16 @@ export async function pullSelectedGame(
     const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
     const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
 
-    const rawResult = await client.callTool({
-      name: 'pull_game',
-      arguments: {
-        [idParamKey]: trimmedId,
-      },
+    const rawResult = await withMcpOperationTimeout(
+      client.callTool({ name: 'pull_game', arguments: { [idParamKey]: trimmedId } }),
+      'pull_game',
+      MCP_TOOL_TIMEOUT_MS
+    ).catch(async (error) => {
+      if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+        await closeMcpConnection(session);
+        session.mcpStatus = 'error';
+      }
+      throw error;
     });
 
     const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
