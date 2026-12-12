@@ -170,7 +170,7 @@ jobs:
             -H "x-scheduler-token: $SCHEDULER_SECRET" \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
-            --data '{}' \
+            --data '{"resumeSameSlot":true}' \
             http://127.0.0.1:3000/api/automation/scheduler/trigger)"
           if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
