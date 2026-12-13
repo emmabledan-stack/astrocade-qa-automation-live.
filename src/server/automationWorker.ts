@@ -48,7 +48,7 @@ import {
 export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
 export const MAX_WORKER_BATCH_SIZE = 25;
 export const DEFAULT_WORKER_MAX_RUN_MINUTES = 45;
-export const MAX_WORKER_RUN_MINUTES = 50;
+export const MAX_WORKER_RUN_MINUTES = 60;
 export const MAX_REPAIRS_PER_ITEM = 1;
 export const DEFAULT_WORKER_MAX_REPAIRS_PER_BATCH = 10;
 
@@ -77,7 +77,7 @@ export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: num
   return Math.min(MAX_WORKER_BATCH_SIZE, Math.max(1, Math.floor(raw)));
 }
 
-const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 20_000;
+export const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 75_000;
 const WORKER_INVENTORY_TIMEOUT_MS = 120_000;
 const WORKER_PULL_TIMEOUT_MS = 60_000;
 const WORKER_GAMEPLAY_TIMEOUT_MS = 180_000;
@@ -966,7 +966,7 @@ export class AutomationWorker {
     let freshInventoryById = new Map<string, GameInventoryItem>();
 
     try {
-      run.summary = 'Connecting to the authenticated Astrocade MCP bridge (20-second limit).';
+      run.summary = 'Connecting to the authenticated Astrocade MCP bridge (75-second limit).';
       run.updatedAt = new Date().toISOString();
       await this.persist();
       bridge = await withWorkerOperationTimeout(
