@@ -181,7 +181,7 @@ jobs:
           # A cancelled runner can leave its distributed worker lease alive until TTL expiry.
           # Retry only the explicit concurrency 409; never override a live lease or reset queue state.
           ACCEPTED=false
-          for attempt in $(seq 1 16); do
+          for attempt in $(seq 1 15); do
             CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' \
               -X POST \
               -H "x-scheduler-token: $SCHEDULER_SECRET" \
@@ -195,7 +195,7 @@ jobs:
             fi
             REASON="$(node -e "try { console.log(require('/tmp/trigger.json').reason || '') } catch { console.log('') }")"
             if [ "$CODE" = "409" ] && [[ "$REASON" == *"already active"* || "$REASON" == *"exclusive worker lock"* ]]; then
-              echo "Worker lease is still active; preserving the queue and retrying safely (attempt $attempt/16)."
+              echo "Worker lease is still active; preserving the queue and retrying safely (attempt $attempt/15)."
               sleep 20
               continue
             fi
