@@ -793,6 +793,7 @@ test('Cancelled-run orphan with expired lease safely resumes the same daily slot
     const firstWorker = new AutomationWorker({
       ...buildMockDeps({ dir, bridge }),
       store,
+      maxBatchSize: 1,
     });
     const first = await firstWorker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
