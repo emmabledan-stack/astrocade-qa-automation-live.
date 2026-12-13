@@ -464,6 +464,9 @@ export interface AutomationDashboardState {
     orderIndex: number;
     reason?: string;
     completedAt?: string;
+    repairSaved?: boolean;
+    retestPassed?: boolean | null;
+    repairAttempted?: boolean;
   }>;
   remainingQueueCount: number;
   remainingQueue: Array<{
