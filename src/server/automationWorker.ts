@@ -559,10 +559,11 @@ export class AutomationWorker {
 
     // Note: if workerStatus is 'running' in DB while lockHolder is null and activeLoopPromise is null,
     // an earlier run crashed without cleanup — allow recovery evaluation inside the lock below.
-    const effectiveStatusForEval: AutomationWorkerStatus =
-      this.state.workerStatus === 'running' && !lockHolder && !this.activeLoopPromise
-        ? 'paused'
-        : this.state.workerStatus;
+    const orphanedRun =
+      this.state.workerStatus === 'running' && !lockHolder && !this.activeLoopPromise;
+    const effectiveStatusForEval: AutomationWorkerStatus = orphanedRun
+      ? 'paused'
+      : this.state.workerStatus;
 
     // A same-day manual retry may safely resume an existing paused queue, but must
     // never bypass a live lock or start a second inventory scan.
@@ -572,7 +573,8 @@ export class AutomationWorker {
       this.state.activeRun?.status === 'paused' &&
       this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
     const safeSameSlotResume =
-      hasPausedUnfinishedRun && this.state.lastScheduledSlotKey === requestedSlotKey;
+      (hasPausedUnfinishedRun || orphanedRun) &&
+      this.state.lastScheduledSlotKey === requestedSlotKey;
 
     const envSchedulerDisabled = this.deps.isSchedulerDisabled?.() === true;
     const manualStopOverride =
