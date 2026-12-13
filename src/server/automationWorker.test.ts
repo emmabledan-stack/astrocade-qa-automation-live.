@@ -800,8 +800,9 @@ test('Cancelled-run orphan with expired lease safely resumes the same daily slot
       now: new Date('2026-12-13T05:00:00.000Z'),
       waitForCompletion: true,
     });
-    assert.equal(first.state.workerStatus, 'idle');
-    assert.deepEqual(pulled, ['orphan-1', 'orphan-2']);
+    assert.equal(first.state.workerStatus, 'paused');
+    assert.equal(first.state.remainingQueueCount, 1);
+    assert.deepEqual(pulled, ['orphan-1']);
 
     // Recreate the durable state left when the runner is killed after trigger acceptance:
     // completed work stays completed, but the run record still says running and has no live lease.
