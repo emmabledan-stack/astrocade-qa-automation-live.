@@ -46,7 +46,7 @@ import {
 } from './repairService.ts';
 
 export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
-export const MAX_WORKER_BATCH_SIZE = 25;
+export const MAX_WORKER_BATCH_SIZE = 10;
 export const DEFAULT_WORKER_MAX_RUN_MINUTES = 45;
 export const MAX_WORKER_RUN_MINUTES = 60;
 export const MAX_REPAIRS_PER_ITEM = 1;
