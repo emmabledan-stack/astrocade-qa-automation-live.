@@ -11,6 +11,8 @@ import {
   OAuthExpiredError,
   resolveWorkerMaxBatchSize,
   resolveWorkerMaxRunMinutes,
+  MAX_WORKER_RUN_MINUTES,
+  WORKER_BRIDGE_RESOLVE_TIMEOUT_MS,
   type AutomationDependencies,
   type AutomationExecutionBridge,
 } from './automationWorker';
@@ -1213,7 +1215,10 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(999), MAX_WORKER_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
-    assert.equal(resolveWorkerMaxRunMinutes(999), 50);
+    assert.equal(resolveWorkerMaxRunMinutes(60), 60);
+    assert.equal(resolveWorkerMaxRunMinutes(999), MAX_WORKER_RUN_MINUTES);
+    assert.equal(WORKER_BRIDGE_RESOLVE_TIMEOUT_MS, 75_000);
+    assert.ok(WORKER_BRIDGE_RESOLVE_TIMEOUT_MS > 30_000 + 30_000, 'worker bridge deadline must exceed the maximum sequential MCP connect and discovery deadlines');
 
     const drafts: GameInventoryItem[] = Array.from({ length: 5 }, (_, idx) => ({
       id: `batch-draft-${idx + 1}`,
@@ -1612,8 +1617,10 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
-  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
-  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'25'/);
+  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'60'/);
+  assert.match(yml, /timeout-minutes:\s*70/);
+  assert.match(yml, /DEADLINE=\$\(\(SECONDS \+ 3600\)\)/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /TZ=Europe\/London date \+%H/);
   assert.match(yml, /batch_limit_reached/);

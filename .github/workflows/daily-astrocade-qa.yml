@@ -27,7 +27,7 @@ concurrency:
 jobs:
   daily-private-draft-qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - name: Confirm London 05:00 slot
         id: london-time
@@ -111,8 +111,8 @@ jobs:
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
           AUTOMATION_MANUAL_STOP_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
-          WORKER_MAX_BATCH_SIZE: '10'
-          WORKER_MAX_MINUTES_PER_RUN: '45'
+          WORKER_MAX_BATCH_SIZE: '25'
+          WORKER_MAX_MINUTES_PER_RUN: '60'
           DISABLE_HMR: 'true'
         run: |
           nohup npx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
@@ -196,7 +196,7 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         run: |
           set -euo pipefail
-          DEADLINE=$((SECONDS + 3000))
+          DEADLINE=$((SECONDS + 3600))
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
             curl --silent --show-error --fail \
               http://127.0.0.1:3000/api/automation/status \
@@ -228,7 +228,7 @@ jobs:
                 ;;
             esac
           done
-          echo "::error::Worker exceeded the 50-minute observation window; persisted queue remains available."
+          echo "::error::Worker exceeded the 60-minute observation window; persisted queue remains available."
           exit 1
 
       - name: Show server diagnostics if the job fails
