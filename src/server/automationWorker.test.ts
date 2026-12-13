@@ -765,6 +765,73 @@ test('Cross-process controlSignal pause and maxRunMinutes time budget checkpoint
   }
 });
 
+test('Cancelled-run orphan with expired lease safely resumes the same daily slot without resetting queue', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const drafts: GameInventoryItem[] = [
+      { id: 'orphan-1', title: 'Orphan 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'orphan-2', title: 'Orphan 2', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+    const pulled: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+    const firstWorker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+      maxBatchSize: 1,
+    });
+    const first = await firstWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-13T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(first.state.workerStatus, 'paused');
+    assert.equal(first.state.remainingQueueCount, 1);
+    assert.deepEqual(pulled, ['orphan-1']);
+
+    // Recreate the durable state left when the runner is killed after trigger acceptance:
+    // completed work stays completed, but the run record still says running and has no live lease.
+    const persisted = await store.loadState();
+    persisted.workerStatus = 'running';
+    if (persisted.activeRun) persisted.activeRun.status = 'running';
+    await store.saveState(persisted);
+
+    const resumeWorker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      store,
+      maxBatchSize: 10,
+    });
+    const resumed = await resumeWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-13T05:05:00.000Z'),
+      forceSlot: true,
+      waitForCompletion: true,
+    });
+    assert.equal(resumed.accepted, true);
+    assert.equal(resumed.state.workerStatus, 'idle');
+    assert.equal(resumed.state.maxBatchSize, 10);
+    assert.equal(resumed.state.remainingQueueCount, 0);
+    assert.deepEqual(pulled, ['orphan-1', 'orphan-2']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WORKER_MAX_MINUTES_PER_RUN soft time-budget checkpoints queue as paused and resumes remaining items', async () => {
   const dir = createTempStoreDir();
   try {
@@ -1212,7 +1279,9 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(undefined), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
-    assert.equal(resolveWorkerMaxBatchSize(999), MAX_WORKER_BATCH_SIZE);
+    assert.equal(resolveWorkerMaxBatchSize(999), 10);
+    assert.equal(resolveWorkerMaxBatchSize(25), 10);
+    assert.equal(MAX_WORKER_BATCH_SIZE, 10);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
     assert.equal(resolveWorkerMaxRunMinutes(60), 60);
@@ -1617,7 +1686,10 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
-  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'25'/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
+  assert.match(yml, /x\.automation\?\.maxBatchSize===10/);
+  assert.match(yml, /Worker lease is still active/);
+  assert.match(yml, /for attempt in \$\(seq 1 15\)/);
   assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'60'/);
   assert.match(yml, /timeout-minutes:\s*70/);
   assert.match(yml, /DEADLINE=\$\(\(SECONDS \+ 3600\)\)/);
