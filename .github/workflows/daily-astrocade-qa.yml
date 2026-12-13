@@ -111,7 +111,7 @@ jobs:
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
           AUTOMATION_MANUAL_STOP_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
-          WORKER_MAX_BATCH_SIZE: '25'
+          WORKER_MAX_BATCH_SIZE: '10'
           WORKER_MAX_MINUTES_PER_RUN: '60'
           DISABLE_HMR: 'true'
         run: |
