@@ -1864,3 +1864,77 @@ test('Stopped or scheduler-held queue rejects automatic restarts while preservin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('Dashboard polling during an active worker preserves the in-memory run object and checkpoint counters', async () => {
+  const dir = createTempStoreDir();
+  let releaseGameplay!: () => void;
+  let signalGameplayStarted!: () => void;
+  const gameplayGate = new Promise<void>((resolve) => { releaseGameplay = resolve; });
+  const gameplayStarted = new Promise<void>((resolve) => { signalGameplayStarted = resolve; });
+  try {
+    const inventory: GameInventoryItem[] = [
+      { id: 'poll-first', title: 'Poll First', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'poll-second', title: 'Poll Second', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => inventory,
+      pullGameForQa: async (gameId) => ({
+        id: gameId,
+        title: gameId,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<!doctype html><html><body>OK</body></html>' },
+        syncToken: `sync-${gameId}`,
+      }),
+      saveDraftForQa: async () => { throw new Error('No repair expected for passing drafts'); },
+    };
+    const worker = new AutomationWorker({
+      ...buildMockDeps({
+        dir,
+        bridge,
+        runGameplayTest: async ({ game }) => {
+          if (game.id === 'poll-first') {
+            signalGameplayStarted();
+            await gameplayGate;
+          }
+          return makePassReport(game);
+        },
+      }),
+      maxBatchSize: 1,
+    });
+
+    const trigger = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-13T05:00:00.000Z'),
+      waitForCompletion: false,
+    });
+    assert.equal(trigger.accepted, true);
+    await gameplayStarted;
+
+    // This is the same read path used by /api/automation/status while the worker runs.
+    const live = await worker.getDashboardState();
+    assert.equal(live.workerStatus, 'running');
+    assert.equal(live.maxBatchSize, 1);
+    assert.equal(live.currentGame?.id, 'poll-first');
+
+    releaseGameplay();
+    let checkpoint = await worker.getDashboardState();
+    for (let attempt = 0; attempt < 100 && checkpoint.workerStatus === 'running'; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      checkpoint = await worker.getDashboardState();
+    }
+
+    assert.equal(checkpoint.workerStatus, 'paused');
+    assert.equal(checkpoint.remainingQueueCount, 1);
+    assert.equal(checkpoint.activeRun?.gamesTested, 1);
+    assert.equal(checkpoint.activeRun?.maxBatchSize, 1);
+    assert.equal(checkpoint.activeRun?.lastBatch?.processedInBatch, 1);
+    assert.equal(checkpoint.publishingBlocked, true);
+    assert.equal(checkpoint.separatePublishingActive, false);
+  } finally {
+    releaseGameplay?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
