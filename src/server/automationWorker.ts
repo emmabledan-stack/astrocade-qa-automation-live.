@@ -1782,7 +1782,12 @@ export class AutomationWorker {
   }
 
   public async getDashboardState(now: Date = new Date()): Promise<AutomationDashboardState> {
-    await this.ensureLoaded(true);
+    // A status poll must not replace the in-memory state object while this process
+    // owns the worker loop. executeRunLoop keeps a reference to activeRun; reloading
+    // here would detach that reference and cause progress/checkpoint writes to persist
+    // stale counters and summaries. Reload only when this instance is not executing.
+    const canReloadPersistedState = this.activeLoopPromise === null && this.lockHolderId === null;
+    await this.ensureLoaded(canReloadPersistedState);
     const lockHolderId = (await this.deps.store.getLockHolder()) ?? this.lockHolderId;
     const schedulerDisabled =
       this.deps.isSchedulerDisabled?.() === true ||
