@@ -1834,6 +1834,9 @@ export class AutomationWorker {
         orderIndex: q.orderIndex,
         reason: q.lastError,
         completedAt: q.completedAt,
+        repairAttempted: q.repairAttempted,
+        repairSaved: q.repairSaved,
+        retestPassed: q.retestPassed,
       }));
     const skippedCountFromQueue = this.state.queue.filter((q) => q.status === 'skipped').length;
 
