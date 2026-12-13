@@ -11,6 +11,8 @@ import {
   OAuthExpiredError,
   resolveWorkerMaxBatchSize,
   resolveWorkerMaxRunMinutes,
+  MAX_WORKER_RUN_MINUTES,
+  WORKER_BRIDGE_RESOLVE_TIMEOUT_MS,
   type AutomationDependencies,
   type AutomationExecutionBridge,
 } from './automationWorker';
@@ -1213,7 +1215,10 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(999), MAX_WORKER_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
-    assert.equal(resolveWorkerMaxRunMinutes(999), 50);
+    assert.equal(resolveWorkerMaxRunMinutes(60), 60);
+    assert.equal(resolveWorkerMaxRunMinutes(999), MAX_WORKER_RUN_MINUTES);
+    assert.equal(WORKER_BRIDGE_RESOLVE_TIMEOUT_MS, 75_000);
+    assert.ok(WORKER_BRIDGE_RESOLVE_TIMEOUT_MS > 30_000 + 30_000, 'worker bridge deadline must exceed the maximum sequential MCP connect and discovery deadlines');
 
     const drafts: GameInventoryItem[] = Array.from({ length: 5 }, (_, idx) => ({
       id: `batch-draft-${idx + 1}`,
