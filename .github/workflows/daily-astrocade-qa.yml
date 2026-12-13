@@ -178,16 +178,34 @@ jobs:
             echo "::error::Manual dispatch requires checking the resume-stopped-queue confirmation input."
             exit 1
           fi
-          CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' \
-            -X POST \
-            -H "x-scheduler-token: $SCHEDULER_SECRET" \
-            -H 'accept: application/json' \
-            -H 'content-type: application/json' \
-            --data '{"resumeStoppedQueue": true}' \
-            http://127.0.0.1:3000/api/automation/scheduler/trigger)"
-          if [ "$CODE" != "202" ] || ! node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' ? 0 : 1)"; then
+          # A cancelled runner can leave its distributed worker lease alive until TTL expiry.
+          # Retry only the explicit concurrency 409; never override a live lease or reset queue state.
+          ACCEPTED=false
+          for attempt in $(seq 1 16); do
+            CODE="$(curl --silent --show-error --output /tmp/trigger.json --write-out '%{http_code}' \
+              -X POST \
+              -H "x-scheduler-token: $SCHEDULER_SECRET" \
+              -H 'accept: application/json' \
+              -H 'content-type: application/json' \
+              --data '{"resumeStoppedQueue": true}' \
+              http://127.0.0.1:3000/api/automation/scheduler/trigger)"
+            if [ "$CODE" = "202" ] && node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' && x.automation?.maxBatchSize===10 ? 0 : 1)"; then
+              ACCEPTED=true
+              break
+            fi
+            REASON="$(node -e "try { console.log(require('/tmp/trigger.json').reason || '') } catch { console.log('') }")"
+            if [ "$CODE" = "409" ] && [[ "$REASON" == *"already active"* || "$REASON" == *"exclusive worker lock"* ]]; then
+              echo "Worker lease is still active; preserving the queue and retrying safely (attempt $attempt/16)."
+              sleep 20
+              continue
+            fi
             echo "::error::Authenticated QA trigger rejected (HTTP $CODE)."
             node -e "try { const x=require('/tmp/trigger.json'); const a=x.automation||{}; console.log(JSON.stringify({reason:x.reason,error:x.error,slotKey:x.slotKey,workerStatus:a.workerStatus,activeRunStatus:a.activeRun?.status,activeRunId:a.activeRun?.runId,lastScheduledSlotKey:a.lastScheduledSlotKey,maxBatchSize:a.maxBatchSize,remainingQueueCount:a.remainingQueueCount,publishingBlocked:a.publishingBlocked,separatePublishingActive:a.separatePublishingActive},null,2)); } catch { console.log('Trigger response was not valid JSON.'); }"
+            exit 1
+          done
+          if [ "$ACCEPTED" != "true" ]; then
+            echo "::error::Worker lease remained active for five minutes; no second worker was started."
+            node -e "try { const x=require('/tmp/trigger.json'); console.log(JSON.stringify({reason:x.reason,workerStatus:x.automation?.workerStatus,maxBatchSize:x.automation?.maxBatchSize,remainingQueueCount:x.automation?.remainingQueueCount},null,2)); } catch {}"
             exit 1
           fi
           node -e "const x=require('/tmp/trigger.json'); console.log('Controlled QA batch accepted for slot:',x.slotKey,'maxBatchSize:',x.automation?.maxBatchSize)"
