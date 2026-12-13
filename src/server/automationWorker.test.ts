@@ -1213,6 +1213,7 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(999), 10);
+    assert.equal(resolveWorkerMaxBatchSize(25), 10);
     assert.equal(MAX_WORKER_BATCH_SIZE, 10);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
