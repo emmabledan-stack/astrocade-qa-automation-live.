@@ -1617,8 +1617,10 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
-  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
-  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'25'/);
+  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'60'/);
+  assert.match(yml, /timeout-minutes:\s*70/);
+  assert.match(yml, /DEADLINE=\$\(\(SECONDS \+ 3600\)\)/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /TZ=Europe\/London date \+%H/);
   assert.match(yml, /batch_limit_reached/);
