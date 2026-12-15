@@ -356,6 +356,7 @@ export interface AutomationQueueItem {
   retestPassed: boolean | null;
   retestStatus?: 'PASS' | 'FAIL' | 'NEEDS_REVIEW';
   syncTokenVerified: boolean;
+  gameplayFingerprint?: string;
   publishReadinessStatus?: 'ready_to_publish' | 'needs_review' | 'skipped';
   qaReportSummary?: GameQaReport;
   lastError?: string;
