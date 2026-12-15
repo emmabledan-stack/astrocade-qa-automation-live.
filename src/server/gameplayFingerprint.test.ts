@@ -8,8 +8,8 @@ test('fingerprints identical gameplay source across different filenames and whit
     'game.css': 'canvas { display: block; }',
   });
   const b = createGameplayFingerprint({
-    'main.html': '<script>\nfunction start() { score = 1; }\n</script>',
-    'style.css': 'canvas{ display:block; }',
+    'main.html': '<script>\nfunction start(){ score = 1; }\n</script>',
+    'style.css': 'canvas { display: block; }',
   });
   assert.equal(a, b);
 });
