@@ -48,9 +48,10 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
-          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
@@ -107,6 +108,8 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          # Required by repairService.ts for confirmed-bug AI patch generation.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
