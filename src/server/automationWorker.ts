@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   assertQaToolAllowed,
+  isPrivateDraftEligible,
   PERMANENT_PUBLISHING_BANNER,
   sanitizeDiagnosticText,
   verifyStrictPrivateUnpublishedDraft,
@@ -12,10 +13,12 @@ import {
 } from '../lib/scheduler.ts';
 import type {
   AutomationAuditEntry,
+  AutomationBatchReport,
   AutomationDashboardState,
   AutomationQueueItem,
   AutomationRunReport,
   AutomationWorkerStatus,
+  DraftRepairRecord,
   GameBugReport,
   GameInventoryItem,
   GameQaReport,
@@ -41,6 +44,67 @@ import {
   generateTargetedPrivateDraftRepair,
   type ProposedDraftRepair,
 } from './repairService.ts';
+import { verifyPersistedRepairFiles } from './repairVerification.ts';
+
+export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
+export const MAX_WORKER_BATCH_SIZE = 10;
+export const DEFAULT_WORKER_MAX_RUN_MINUTES = 45;
+export const MAX_WORKER_RUN_MINUTES = 60;
+export const MAX_REPAIRS_PER_ITEM = 1;
+export const DEFAULT_WORKER_MAX_REPAIRS_PER_BATCH = 10;
+
+export function resolveWorkerMaxBatchSize(raw?: number): number {
+  if (raw === undefined || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_WORKER_MAX_BATCH_SIZE;
+  }
+  return Math.min(MAX_WORKER_BATCH_SIZE, Math.max(1, Math.floor(raw)));
+}
+
+export function resolveWorkerMaxRunMinutes(raw?: number): number {
+  if (raw === 0) {
+    return 0;
+  }
+  if (raw === undefined || !Number.isFinite(raw) || raw < 0) {
+    return DEFAULT_WORKER_MAX_RUN_MINUTES;
+  }
+  return Math.min(MAX_WORKER_RUN_MINUTES, raw);
+}
+
+export function resolveWorkerMaxRepairsPerBatch(raw?: number, maxBatchSize?: number): number {
+  const ceiling = maxBatchSize ?? DEFAULT_WORKER_MAX_REPAIRS_PER_BATCH;
+  if (raw === undefined || !Number.isFinite(raw) || raw <= 0) {
+    return Math.min(MAX_WORKER_BATCH_SIZE, ceiling);
+  }
+  return Math.min(MAX_WORKER_BATCH_SIZE, Math.max(1, Math.floor(raw)));
+}
+
+export const WORKER_BRIDGE_RESOLVE_TIMEOUT_MS = 75_000;
+const WORKER_INVENTORY_TIMEOUT_MS = 120_000;
+const WORKER_PULL_TIMEOUT_MS = 60_000;
+const WORKER_GAMEPLAY_TIMEOUT_MS = 180_000;
+const WORKER_REPAIR_TIMEOUT_MS = 120_000;
+const WORKER_SAVE_TIMEOUT_MS = 60_000;
+
+async function withWorkerOperationTimeout<T>(
+  operation: Promise<T>,
+  label: string,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`WORKER_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export interface AutomationExecutionBridge {
   ensureAuthenticatedAndListGames: () => Promise<GameInventoryItem[]>;
@@ -73,10 +137,15 @@ export interface AutomationDependencies {
   getLocalBaseUrl: () => string;
   getSchedulerSecret: () => string | undefined;
   isExternalSchedulerConfigured: () => boolean;
+  isSchedulerDisabled?: () => boolean;
+  isManualStopOverrideEnabled?: () => boolean;
   maxTransientRetries?: number;
   retryBaseDelayMs?: number;
   lockTtlMs?: number;
   maxRunMinutes?: number;
+  maxBatchSize?: number;
+  maxRepairsPerGame?: number;
+  maxRepairsPerBatch?: number;
 }
 
 export class OAuthExpiredError extends Error {
@@ -173,7 +242,10 @@ export function createDefaultAutomationDependencies(
       if (!raw || raw === 'CHANGE_ME_SCHEDULER_SECRET') return undefined;
       return raw;
     },
+    isSchedulerDisabled: () => process.env.AUTOMATION_SCHEDULER_ENABLED !== 'true',
+    isManualStopOverrideEnabled: () => process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true',
     isExternalSchedulerConfigured: () =>
+      process.env.AUTOMATION_SCHEDULER_ENABLED === 'true' &&
       Boolean(
         process.env.CLOUD_SCHEDULER_CONFIGURED === 'true' ||
           process.env.EXTERNAL_SCHEDULER_CONFIGURED === 'true'
@@ -181,10 +253,22 @@ export function createDefaultAutomationDependencies(
     maxTransientRetries: 3,
     retryBaseDelayMs: 600,
     lockTtlMs: 180_000,
-    maxRunMinutes: (() => {
-      const parsed = Number(process.env.WORKER_MAX_MINUTES_PER_RUN);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    })(),
+    maxBatchSize: resolveWorkerMaxBatchSize(
+      process.env.WORKER_MAX_BATCH_SIZE?.trim()
+        ? Number(process.env.WORKER_MAX_BATCH_SIZE.trim())
+        : undefined
+    ),
+    maxRunMinutes: resolveWorkerMaxRunMinutes(
+      process.env.WORKER_MAX_MINUTES_PER_RUN?.trim()
+        ? Number(process.env.WORKER_MAX_MINUTES_PER_RUN.trim())
+        : undefined
+    ),
+    maxRepairsPerGame: MAX_REPAIRS_PER_ITEM,
+    maxRepairsPerBatch: resolveWorkerMaxRepairsPerBatch(
+      process.env.WORKER_MAX_REPAIRS_PER_BATCH?.trim()
+        ? Number(process.env.WORKER_MAX_REPAIRS_PER_BATCH.trim())
+        : undefined
+    ),
   };
 }
 
@@ -196,6 +280,7 @@ export class AutomationWorker {
   private activeLoopPromise: Promise<void> | null = null;
   private pauseRequested = false;
   private stopRequested = false;
+  private shutdownRequested = false;
 
   constructor(deps: AutomationDependencies) {
     this.deps = deps;
@@ -224,7 +309,43 @@ export class AutomationWorker {
   }
 
   private async persist(): Promise<void> {
-    await this.deps.store.saveState(this.state);
+    await this.deps.store.saveState(this.state, this.lockHolderId);
+  }
+
+  /**
+   * Signal a graceful stop at the next safe queue boundary. The current game
+   * operation is allowed to finish; the caller must keep shared resources open
+   * until the active loop settles and its finally block releases the lease.
+   */
+  public async requestGracefulShutdown(): Promise<void> {
+    this.shutdownRequested = true;
+    this.pauseRequested = true;
+    if (this.initialized) {
+      this.state.controlSignal = 'pause';
+    }
+    await this.deps.store.setControlSignal?.('pause');
+  }
+
+  private startLockHeartbeat(holderId: string, ttlMs: number): () => void {
+    let renewalInFlight = false;
+    const intervalMs = Math.max(1_000, Math.floor(ttlMs / 3));
+    const timer = setInterval(() => {
+      if (renewalInFlight) return;
+      renewalInFlight = true;
+      void this.deps.store
+        .renewLock(holderId, ttlMs)
+        .catch(() => false)
+        .then((renewed) => {
+          if (!renewed) {
+            this.pauseRequested = true;
+          }
+        })
+        .finally(() => {
+          renewalInFlight = false;
+        });
+    }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
   }
 
   private async withTransientRetry<T>(operationLabel: string, fn: () => Promise<T>): Promise<T> {
@@ -241,7 +362,12 @@ export class AutomationWorker {
         if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
           throw new OAuthExpiredError(msg);
         }
-        if (!isTransientNetworkMessage(msg) || attempt >= maxAttempts) {
+        if (
+          msg.startsWith('WORKER_TIMEOUT:') ||
+          msg.startsWith('MCP_TIMEOUT:') ||
+          !isTransientNetworkMessage(msg) ||
+          attempt >= maxAttempts
+        ) {
           throw err;
         }
         const delayMs = baseDelay * Math.pow(2, attempt - 1);
@@ -343,6 +469,13 @@ export class AutomationWorker {
     this.state = await this.deps.store.loadState();
     this.initialized = true;
 
+    // Another process may own the durable lease while this app instance starts or restarts.
+    // Never reinterpret a live cross-process worker as an interrupted run.
+    const liveLockHolder = await this.deps.store.getLockHolder();
+    if (liveLockHolder) {
+      return this.getDashboardState();
+    }
+
     const { recovered: itemsRecovered, interruptedRepairIds } =
       this.normalizeInterruptedQueueItems();
 
@@ -391,6 +524,8 @@ export class AutomationWorker {
 
   public async notifyOAuthReconnected(): Promise<void> {
     await this.ensureLoaded();
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) return;
     if (this.state.oauthReconnectRequired) {
       this.state.oauthReconnectRequired = false;
       if (this.state.activeRun) {
@@ -411,6 +546,7 @@ export class AutomationWorker {
     providedSecret: string | undefined;
     now?: Date;
     forceSlot?: boolean;
+    resumeStoppedQueue?: boolean;
     waitForCompletion?: boolean;
   }): Promise<{
     accepted: boolean;
@@ -424,10 +560,40 @@ export class AutomationWorker {
 
     // Note: if workerStatus is 'running' in DB while lockHolder is null and activeLoopPromise is null,
     // an earlier run crashed without cleanup — allow recovery evaluation inside the lock below.
-    const effectiveStatusForEval: AutomationWorkerStatus =
-      this.state.workerStatus === 'running' && !lockHolder && !this.activeLoopPromise
-        ? 'paused'
-        : this.state.workerStatus;
+    const orphanedRun =
+      this.state.workerStatus === 'running' && !lockHolder && !this.activeLoopPromise;
+    const effectiveStatusForEval: AutomationWorkerStatus = orphanedRun
+      ? 'paused'
+      : this.state.workerStatus;
+
+    // A same-day manual retry may safely resume an existing paused queue, but must
+    // never bypass a live lock or start a second inventory scan.
+    const requestedSlotKey = getLondonDateSlotKey(params.now);
+    const hasPausedUnfinishedRun =
+      this.state.workerStatus === 'paused' &&
+      this.state.activeRun?.status === 'paused' &&
+      this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
+    const safeSameSlotResume =
+      (hasPausedUnfinishedRun || orphanedRun) &&
+      this.state.lastScheduledSlotKey === requestedSlotKey;
+
+    const envSchedulerDisabled = this.deps.isSchedulerDisabled?.() === true;
+    const manualStopOverride =
+      params.resumeStoppedQueue === true && this.deps.isManualStopOverrideEnabled?.() === true;
+    const hasStoppedUnfinishedQueue =
+      this.state.workerStatus === 'stopped' &&
+      this.state.activeRun?.status === 'stopped' &&
+      this.state.controlSignal === 'stop' &&
+      this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
+    const safeStoppedQueueResume = manualStopOverride && hasStoppedUnfinishedQueue;
+    const stopHoldActive =
+      this.state.controlSignal === 'stop' &&
+      this.state.workerStatus === 'stopped' &&
+      !safeStoppedQueueResume;
+    const schedulerDisabled = envSchedulerDisabled || stopHoldActive;
+    const schedulerDisabledReason = stopHoldActive
+      ? 'Scheduler trigger blocked: QA queue was explicitly stopped by operator and remains held.'
+      : 'Scheduler trigger disabled: AUTOMATION_SCHEDULER_ENABLED is not enabled, so the queue cannot restart automatically.';
 
     const evalResult = evaluateSchedulerTriggerRequest({
       providedSecret: params.providedSecret,
@@ -436,7 +602,9 @@ export class AutomationWorker {
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       lockActive: Boolean(lockHolder) || this.activeLoopPromise !== null,
       workerStatus: effectiveStatusForEval,
-      forceSlot: params.forceSlot,
+      forceSlot: params.forceSlot && (safeSameSlotResume || safeStoppedQueueResume),
+      schedulerDisabled,
+      schedulerDisabledReason,
     });
 
     if (!evalResult.accepted) {
@@ -459,6 +627,8 @@ export class AutomationWorker {
       };
     }
 
+    // From this point onward, every durable state save must be fenced by this lease.
+    this.lockHolderId = holderId;
     const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
     for (const item of this.state.queue) {
       if (interruptedRepairIds.includes(item.gameId)) {
@@ -487,6 +657,7 @@ export class AutomationWorker {
       });
       await this.persist();
       await this.deps.store.releaseLock(holderId);
+      if (this.lockHolderId === holderId) this.lockHolderId = null;
       return {
         accepted: false,
         httpStatus: 409,
@@ -501,33 +672,42 @@ export class AutomationWorker {
     );
     const hasUnfinishedQueue = pendingQueueItems.length > 0;
 
-    this.lockHolderId = holderId;
-    this.pauseRequested = false;
+    this.pauseRequested = this.shutdownRequested;
     this.stopRequested = false;
 
     const nowIso = new Date().toISOString();
     this.state.workerStatus = 'running';
-    this.state.controlSignal = 'none';
+    this.state.controlSignal = this.shutdownRequested ? 'pause' : 'none';
     this.state.oauthReconnectRequired = false;
     this.state.lastScheduledSlotKey = evalResult.slotKey;
+
+    const effectiveMaxBatchSize = resolveWorkerMaxBatchSize(this.deps.maxBatchSize);
+    const effectiveMaxRunMinutes = resolveWorkerMaxRunMinutes(this.deps.maxRunMinutes);
 
     if (hasUnfinishedQueue && this.state.activeRun) {
       // Resume unfinished queue items in top-to-bottom order without discarding progress or repeating completed games
       this.state.queue.sort((a, b) => a.orderIndex - b.orderIndex);
       this.state.activeRun.status = 'running';
       this.state.activeRun.oauthReconnectRequired = false;
+      this.state.activeRun.maxBatchSize = effectiveMaxBatchSize;
+      this.state.activeRun.maxRunMinutes = effectiveMaxRunMinutes;
       this.state.activeRun.updatedAt = nowIso;
       this.state.activeRun.errorMessage = undefined;
-      this.state.activeRun.summary = `Resuming ${pendingQueueItems.length} unfinished private draft(s) from prior run for slot ${evalResult.slotKey}.`;
+      this.state.activeRun.summary = `Resuming ${pendingQueueItems.length} unfinished private draft(s) in controlled batch of max ${effectiveMaxBatchSize} for slot ${evalResult.slotKey}.`;
       this.appendAudit({
         runId: this.state.activeRun.runId,
         action: 'scheduled_run_resumed_unfinished',
         status: 'running',
-        detail: `Scheduled slot ${evalResult.slotKey} resumed ${pendingQueueItems.length} remaining queued item(s) before starting a new inventory scan.`,
+        detail: `Scheduled slot ${evalResult.slotKey} resumed ${pendingQueueItems.length} remaining queued item(s) (batch limit: ${effectiveMaxBatchSize}) before starting a new inventory scan.`,
       });
     } else {
       const runId = `daily-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-      this.state.queue = [];
+      // Keep unresolved review cases across daily runs. They are terminal for the worker loop,
+      // but remain visible in the durable queue until an operator explicitly clears them.
+      this.state.queue = this.state.queue.filter(
+        (item) => item.status === 'needs_review' || item.status === 'fail' ||
+          item.status === 'failed_error' || item.publishReadinessStatus === 'needs_review'
+      );
       this.state.activeRun = {
         runId,
         triggerSource: 'scheduler',
@@ -544,23 +724,33 @@ export class AutomationWorker {
         repairsSaved: 0,
         retestsSucceeded: 0,
         needsReviewCount: 0,
+        gamesSkipped: 0,
         readyToPublishCount: 0,
+        maxBatchSize: effectiveMaxBatchSize,
+        maxRunMinutes: effectiveMaxRunMinutes,
+        batchCount: 0,
+        lastBatch: null,
         oauthReconnectRequired: false,
-        summary: `Started daily scheduled QA run for slot ${evalResult.slotKey}.`,
+        summary: `Started daily scheduled QA run for slot ${evalResult.slotKey} (batch limit: ${effectiveMaxBatchSize}, max ${effectiveMaxRunMinutes}m).`,
       };
       this.appendAudit({
         runId,
         action: 'scheduled_run_started',
         status: 'running',
-        detail: `Triggered daily 05:00 Europe/London QA run (${evalResult.slotKey}).`,
-      });
+
     }
 
     await this.persist();
-    await this.deps.store.setControlSignal?.('none');
+    await this.deps.store.setControlSignal?.(this.shutdownRequested ? 'pause' : 'none');
 
-    const loopPromise = this.executeRunLoop({ isResume: hasUnfinishedQueue, holderId }).finally(
+    const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
+    const loopPromise = this.executeRunLoop({
+      isResume: hasUnfinishedQueue,
+      holderId,
+      slotKey: evalResult.slotKey,
+    }).finally(
       async () => {
+        stopHeartbeat();
         await this.deps.store.releaseLock(holderId);
         if (this.lockHolderId === holderId) {
           this.lockHolderId = null;
@@ -614,25 +804,37 @@ export class AutomationWorker {
       };
     }
 
+    const effectiveMaxBatchSize = resolveWorkerMaxBatchSize(this.deps.maxBatchSize);
+    const effectiveMaxRunMinutes = resolveWorkerMaxRunMinutes(this.deps.maxRunMinutes);
     this.lockHolderId = holderId;
-    this.pauseRequested = false;
+    this.pauseRequested = this.shutdownRequested;
     this.stopRequested = false;
     this.state.workerStatus = 'running';
-    this.state.controlSignal = 'none';
+    this.state.controlSignal = this.shutdownRequested ? 'pause' : 'none';
     this.state.oauthReconnectRequired = false;
     this.state.activeRun.status = 'running';
     this.state.activeRun.oauthReconnectRequired = false;
+    this.state.activeRun.maxBatchSize = effectiveMaxBatchSize;
+    this.state.activeRun.maxRunMinutes = effectiveMaxRunMinutes;
+    this.state.activeRun.errorMessage = undefined;
     this.state.activeRun.updatedAt = new Date().toISOString();
     this.appendAudit({
       runId: this.state.activeRun.runId,
       action: 'worker_resumed',
       status: 'running',
-      detail: 'Resumed unfinished queue without repeating previously completed games.',
+      detail: `Resumed unfinished queue in controlled batch (max ${effectiveMaxBatchSize}) without repeating previously completed games.`,
     });
     await this.persist();
-    await this.deps.store.setControlSignal?.('none');
+    await this.deps.store.setControlSignal?.(this.shutdownRequested ? 'pause' : 'none');
 
-    const loopPromise = this.executeRunLoop({ isResume: true, holderId }).finally(async () => {
+    const ttlMs = this.deps.lockTtlMs ?? 180_000;
+    const stopHeartbeat = this.startLockHeartbeat(holderId, ttlMs);
+    const loopPromise = this.executeRunLoop({
+      isResume: true,
+      holderId,
+      slotKey: this.state.lastScheduledSlotKey ?? this.state.activeRun.slotKey,
+    }).finally(async () => {
+      stopHeartbeat();
       await this.deps.store.releaseLock(holderId);
       if (this.lockHolderId === holderId) {
         this.lockHolderId = null;
@@ -657,6 +859,10 @@ export class AutomationWorker {
     this.pauseRequested = true;
     this.state.controlSignal = 'pause';
     await this.deps.store.setControlSignal?.('pause');
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) {
+      return this.getDashboardState();
+    }
     if (this.state.workerStatus === 'running') {
       this.state.workerStatus = 'paused';
       if (this.state.activeRun) {
@@ -681,6 +887,10 @@ export class AutomationWorker {
     this.pauseRequested = false;
     this.state.controlSignal = 'stop';
     await this.deps.store.setControlSignal?.('stop');
+    const currentHolder = await this.deps.store.getLockHolder();
+    if (currentHolder && currentHolder !== this.lockHolderId) {
+      return this.getDashboardState();
+    }
     this.state.workerStatus = 'stopped';
     if (this.state.activeRun) {
       this.state.activeRun.status = 'stopped';
@@ -699,17 +909,87 @@ export class AutomationWorker {
     return this.getDashboardState();
   }
 
-  private async executeRunLoop(params: { isResume: boolean; holderId: string }): Promise<void> {
+  private async executeRunLoop(params: {
+    isResume: boolean;
+    holderId: string;
+    slotKey?: string;
+  }): Promise<void> {
     const run = this.state.activeRun!;
-    const ttlMs = this.deps.lockTtlMs ?? 120_000;
+    const ttlMs = this.deps.lockTtlMs ?? 180_000;
+    const effectiveMaxBatchSize = resolveWorkerMaxBatchSize(this.deps.maxBatchSize);
+    const effectiveMaxRunMinutes = resolveWorkerMaxRunMinutes(this.deps.maxRunMinutes);
+    const effectiveMaxRepairsPerGame = MAX_REPAIRS_PER_ITEM;
+    const effectiveMaxRepairsPerBatch = resolveWorkerMaxRepairsPerBatch(
+      this.deps.maxRepairsPerBatch,
+      effectiveMaxBatchSize
+    );
+    const batchStartedAt = new Date().toISOString();
+    const batchNumber = (run.batchCount ?? 0) + 1;
+    const batchSlotKey = params.slotKey ?? run.slotKey;
+
+    run.maxBatchSize = effectiveMaxBatchSize;
+    run.maxRunMinutes = effectiveMaxRunMinutes;
+    run.batchCount = batchNumber;
+
+    const batchStats = {
+      processed: 0,
+      tested: 0,
+      passed: 0,
+      confirmedFailures: 0,
+      repairsAttempted: 0,
+      repairsSaved: 0,
+      retestsSucceeded: 0,
+      needsReview: 0,
+      skipped: 0,
+      stopReason: 'completed' as AutomationBatchReport['stopReason'],
+    };
+
+    const buildBatchReport = (): AutomationBatchReport => {
+      const remainingQueueCount = this.state.queue.filter(
+        (q) => q.status === 'queued' || q.status === 'running'
+      ).length;
+      return {
+        batchNumber,
+        slotKey: batchSlotKey,
+        startedAt: batchStartedAt,
+        endedAt: new Date().toISOString(),
+        maxBatchSize: effectiveMaxBatchSize,
+        maxRunMinutes: effectiveMaxRunMinutes,
+        processedInBatch: batchStats.processed,
+        testedInBatch: batchStats.tested,
+        passedInBatch: batchStats.passed,
+        confirmedFailuresInBatch: batchStats.confirmedFailures,
+        repairsAttemptedInBatch: batchStats.repairsAttempted,
+        repairsSavedInBatch: batchStats.repairsSaved,
+        retestsSucceededInBatch: batchStats.retestsSucceeded,
+        needsReviewInBatch: batchStats.needsReview,
+        skippedInBatch: batchStats.skipped,
+        remainingQueueCount,
+        stopReason: batchStats.stopReason,
+      };
+    };
 
     let bridge: AutomationExecutionBridge;
     let freshInventoryById = new Map<string, GameInventoryItem>();
 
     try {
-      bridge = await this.deps.resolveBridge();
+      run.summary = 'Connecting to the authenticated Astrocade MCP bridge (75-second limit).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
+      bridge = await withWorkerOperationTimeout(
+        this.deps.resolveBridge(),
+        'resolve Astrocade bridge',
+        WORKER_BRIDGE_RESOLVE_TIMEOUT_MS
+      );
+      run.summary = 'Retrieving Astrocade inventory (120-second limit; read-only).';
+      run.updatedAt = new Date().toISOString();
+      await this.persist();
       const fullInventory = await this.withTransientRetry('list_my_games', () =>
-        bridge.ensureAuthenticatedAndListGames()
+        withWorkerOperationTimeout(
+          bridge.ensureAuthenticatedAndListGames(),
+          'list_my_games inventory',
+          WORKER_INVENTORY_TIMEOUT_MS
+        )
       );
       freshInventoryById = new Map(fullInventory.map((g) => [g.id, g]));
 
@@ -730,6 +1010,7 @@ export class AutomationWorker {
               status: 'queued',
               attempts: 0,
               repairAttempted: false,
+              repairAttempts: 0,
               repairSaved: false,
               retestPassed: null,
               syncTokenVerified: false,
@@ -737,9 +1018,20 @@ export class AutomationWorker {
           }
         }
 
-        this.state.queue = strictPrivateDrafts;
+        // Carry forward unresolved review items, and do not silently re-queue those same games
+        // as fresh work. This prevents daily inventory refreshes from erasing the review backlog
+        // or repeating a repair attempt that already reached NEEDS_REVIEW.
+        const retainedReviewItems = this.state.queue.filter(
+          (item) => item.status === 'needs_review' || item.status === 'fail' ||
+            item.status === 'failed_error' || item.publishReadinessStatus === 'needs_review'
+        );
+        const retainedReviewIds = new Set(retainedReviewItems.map((item) => item.gameId));
+        const newQueueItems = strictPrivateDrafts.filter((item) => !retainedReviewIds.has(item.gameId));
+        this.state.queue = [...newQueueItems, ...retainedReviewItems].sort(
+          (a, b) => a.orderIndex - b.orderIndex
+        );
         run.totalGamesInInventory = fullInventory.length;
-        run.privateDraftsDiscovered = strictPrivateDrafts.length;
+        run.privateDraftsDiscovered = newQueueItems.length;
         run.updatedAt = new Date().toISOString();
         this.appendAudit({
           runId: run.runId,
@@ -752,6 +1044,8 @@ export class AutomationWorker {
     } catch (err) {
       const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
       if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
+        batchStats.stopReason = 'oauth_expired';
+        run.lastBatch = buildBatchReport();
         this.state.workerStatus = 'paused';
         this.state.oauthReconnectRequired = true;
         run.status = 'paused';
@@ -769,6 +1063,8 @@ export class AutomationWorker {
         return;
       }
 
+      batchStats.stopReason = 'error';
+      run.lastBatch = buildBatchReport();
       this.state.workerStatus = 'failed';
       run.status = 'failed';
       run.errorMessage = msg;
@@ -795,7 +1091,10 @@ export class AutomationWorker {
       repairSummary?: string
     ) => {
       const check = verifyStrictPrivateUnpublishedDraft(invItem);
-      if (!check.eligible || report.finalStatus !== 'PASS') {
+      const isPassingFinalStatus =
+        report.finalStatus === 'PASS' ||
+        (report.finalStatus === 'REPAIRED_RETEST_PASSED' && report.retestReport?.passed === true);
+      if (!check.eligible || !isPassingFinalStatus) {
         await markNeedsReview(
           queueItem,
           'Refused READY_TO_PUBLISH promotion: private-draft verification or final QA PASS check failed.',
@@ -836,19 +1135,18 @@ export class AutomationWorker {
     };
 
     const loopStartedMs = Date.now();
-    const maxRunMs =
-      this.deps.maxRunMinutes && this.deps.maxRunMinutes > 0
-        ? this.deps.maxRunMinutes * 60_000
-        : 0;
+    const maxRunMs = effectiveMaxRunMinutes > 0 ? effectiveMaxRunMinutes * 60_000 : 0;
 
-    // Sequential processing: strict concurrency = 1
+    // Sequential processing: strict concurrency = 1, bounded per batch
     for (const queueItem of this.state.queue) {
       // Poll cross-process Pause / Stop signal from shared DB between games
       const remoteSignal = (await this.deps.store.getControlSignal?.()) ?? 'none';
       if (remoteSignal === 'stop') {
         this.stopRequested = true;
+        batchStats.stopReason = 'manual_stop';
       } else if (remoteSignal === 'pause') {
         this.pauseRequested = true;
+        batchStats.stopReason = 'manual_pause';
       }
 
       if (
@@ -856,27 +1154,62 @@ export class AutomationWorker {
         this.stopRequested ||
         (this.state.workerStatus as AutomationWorkerStatus) === 'stopped'
       ) {
+        if (this.stopRequested && batchStats.stopReason === 'completed') {
+          batchStats.stopReason = 'manual_stop';
+        } else if (this.pauseRequested && batchStats.stopReason === 'completed') {
+          batchStats.stopReason = 'manual_pause';
+        }
         break;
       }
 
-      // Skip already-finished items on resume without repeating them
+      // Skip already-finished items on resume without repeating or counting them against the current batch
       if (queueItem.status !== 'queued' && queueItem.status !== 'running') {
         continue;
+      }
+
+      // Controlled batch limit checkpoint: pause cleanly once maxBatchSize items have been processed
+      // and at least one queued item remains for subsequent scheduled batches.
+      if (batchStats.processed >= effectiveMaxBatchSize) {
+        this.pauseRequested = true;
+        batchStats.stopReason = 'batch_limit_reached';
+        const remainingCount = this.state.queue.filter(
+          (q) => q.status === 'queued' || q.status === 'running'
+        ).length;
+        this.appendAudit({
+          runId: run.runId,
+          action: 'batch_limit_checkpoint',
+          status: 'paused',
+          detail: `Batch #${batchNumber} reached max batch size (${effectiveMaxBatchSize}); tested ${batchStats.tested}, passed ${batchStats.passed}, failed ${batchStats.confirmedFailures}, repaired/saved ${batchStats.repairsSaved}, skipped ${batchStats.skipped}; ${remainingCount} draft(s) remain queued for next run.`,
+        });
+        break;
       }
 
       // Soft time-budget checkpointing (protects monthly free GitHub Actions minute budget)
       if (maxRunMs > 0 && Date.now() - loopStartedMs >= maxRunMs) {
         this.pauseRequested = true;
+        batchStats.stopReason = 'time_budget_reached';
         this.appendAudit({
           runId: run.runId,
           action: 'time_budget_checkpoint',
           status: 'paused',
-          detail: `Reached WORKER_MAX_MINUTES_PER_RUN (${this.deps.maxRunMinutes}m); checkpointed queue cleanly as paused for next cycle.`,
+          detail: `Reached WORKER_MAX_MINUTES_PER_RUN (${effectiveMaxRunMinutes}m); checkpointed queue cleanly as paused for next cycle.`,
         });
         break;
       }
 
-      await this.deps.store.renewLock(params.holderId, ttlMs);
+      const leaseRenewed = await this.deps.store.renewLock(params.holderId, ttlMs);
+      if (!leaseRenewed) {
+        this.pauseRequested = true;
+        batchStats.stopReason = 'lease_lost';
+        queueItem.status = 'queued';
+        queueItem.lastError = 'Worker lease was lost before this draft started; safely queued for a later resume.';
+        this.state.workerStatus = 'paused';
+        run.status = 'paused';
+        run.updatedAt = new Date().toISOString();
+        run.summary = 'Paused safely because the exclusive worker lease was lost; remaining queue preserved.';
+        run.lastBatch = buildBatchReport();
+        return;
+      }
 
       queueItem.status = 'running';
       queueItem.startedAt = new Date().toISOString();
@@ -898,6 +1231,9 @@ export class AutomationWorker {
         queueItem.publishReadinessStatus = 'skipped';
         queueItem.lastError = preCheck.reason;
         queueItem.completedAt = new Date().toISOString();
+        run.gamesSkipped = (run.gamesSkipped ?? 0) + 1;
+        batchStats.skipped += 1;
+        batchStats.processed += 1;
         await this.deps.store.holdFromReadyToPublish?.(queueItem.gameId, preCheck.reason);
         this.appendAudit({
           runId: run.runId,
@@ -913,7 +1249,11 @@ export class AutomationWorker {
 
       try {
         const pulled = await this.withTransientRetry(`pull_game:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `pull_game ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
 
         const pullCheck = verifyStrictPrivateUnpublishedDraft(latestInventoryItem, pulled);
@@ -924,6 +1264,9 @@ export class AutomationWorker {
           queueItem.completedAt = new Date().toISOString();
           run.gamesTested += 1;
           run.needsReviewCount += 1;
+          batchStats.tested += 1;
+          batchStats.needsReview += 1;
+          batchStats.processed += 1;
           await markNeedsReview(queueItem, pullCheck.reason);
           this.appendAudit({
             runId: run.runId,
@@ -939,19 +1282,22 @@ export class AutomationWorker {
 
         queueItem.syncTokenVerified = true;
         const filesMap = pulled.filesMap ?? {};
-        const report = await this.deps.runGameplayTest({
+        const report = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: latestInventoryItem,
           filesMap,
           playableUrl: pulled.draftPlayUrl ?? pulled.playableUrl ?? latestInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
-        });
+        }), `gameplay QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         run.gamesTested += 1;
+        batchStats.tested += 1;
+        batchStats.processed += 1;
 
         if (report.finalStatus === 'PASS') {
           queueItem.status = 'passed';
           queueItem.completedAt = new Date().toISOString();
           run.gamesPassed += 1;
+          batchStats.passed += 1;
           await markReadyToPublish(queueItem, latestInventoryItem, 'PASS', report, false);
           this.appendAudit({
             runId: run.runId,
@@ -970,9 +1316,11 @@ export class AutomationWorker {
           queueItem.status = 'needs_review';
           queueItem.completedAt = new Date().toISOString();
           run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
           const reviewReason =
             report.reviewReasons?.join(' ') ||
             'Inconclusive automated verification; flagged NEEDS_REVIEW without modifying draft.';
+          queueItem.lastError = reviewReason;
           await markNeedsReview(queueItem, reviewReason, report);
           this.appendAudit({
             runId: run.runId,
@@ -989,47 +1337,167 @@ export class AutomationWorker {
 
         // Confirmed reproducible bug in FAIL state
         run.confirmedFailures += 1;
+        batchStats.confirmedFailures += 1;
+        queueItem.originalBugSummary = report.bugsDiscovered
+          .map((b) => `[${b.category}] ${b.message}`)
+          .join('; ')
+          .slice(0, 400);
 
-        // Enforce strict 7-condition gate before any repair attempt + prevent duplicate saves per game
-        if (queueItem.repairAttempted || !pulled.syncToken || pulled.id !== queueItem.gameId) {
-          queueItem.status = 'fail';
+        // Refuse speculative repairs unless real Chromium gameplay/runtime QA actually executed
+        const hasObservedBrowserDefect =
+          report.executionMode !== 'failed_to_launch' &&
+          (report.realGameplayExecuted ||
+            report.bugsDiscovered.some(
+              (b) =>
+                b.category === 'load_failure' ||
+                b.category === 'runtime_error' ||
+                b.category === 'asset_failure'
+            ));
+
+        if (!hasObservedBrowserDefect) {
+          const reason =
+            'Repair skipped: real Chromium gameplay/runtime defect was not confirmed; speculative source-only repairs are prohibited.';
+          queueItem.status = 'needs_review';
+          queueItem.lastError = reason;
           queueItem.completedAt = new Date().toISOString();
-          await markNeedsReview(
-            queueItem,
-            'Repair skipped because repairAttempted was already set or syncToken/ID check failed.',
-            report
-          );
+          run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
+          await markNeedsReview(queueItem, reason, report);
           this.appendAudit({
             runId: run.runId,
             gameId: queueItem.gameId,
             gameTitle: queueItem.title,
-            action: 'repair_skipped',
-            status: 'FAIL',
-            detail: 'Repair skipped because repairAttempted was already set or syncToken/ID check failed.',
+            action: 'repair_skipped_unverified_gameplay',
+            status: 'NEEDS_REVIEW',
+            detail: reason,
             syncTokenGameId: pulled.id,
           });
           await this.persist();
           continue;
         }
 
+        // Enforce max 1 repair attempt per item + valid syncToken matching gameId
+        const priorRepairAttempts =
+          queueItem.repairAttempts ?? (queueItem.repairAttempted ? 1 : 0);
+        if (
+          queueItem.repairAttempted ||
+          priorRepairAttempts >= effectiveMaxRepairsPerGame ||
+          !pulled.syncToken ||
+          pulled.id !== queueItem.gameId
+        ) {
+          const reason =
+            'Repair skipped because per-item repair attempt limit (1) was already reached or syncToken/ID check failed.';
+          queueItem.status = 'needs_review';
+          queueItem.lastError = reason;
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
+          await markNeedsReview(queueItem, reason, report);
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_skipped',
+            status: 'NEEDS_REVIEW',
+            detail: reason,
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          continue;
+        }
+
+        // Enforce per-batch repair attempt limit
+        if (batchStats.repairsAttempted >= effectiveMaxRepairsPerBatch) {
+          const reason = `Per-batch repair attempt limit (${effectiveMaxRepairsPerBatch}) reached; holding draft NEEDS_REVIEW and pausing batch cleanly.`;
+          queueItem.status = 'needs_review';
+          queueItem.lastError = reason;
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
+          await markNeedsReview(queueItem, reason, report);
+          this.pauseRequested = true;
+          batchStats.stopReason = 'repair_limit_reached';
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_batch_limit_reached',
+            status: 'paused',
+            detail: reason,
+            syncTokenGameId: pulled.id,
+          });
+          await this.persist();
+          break;
+        }
+
+        // Verify strict private-draft eligibility immediately before repair generation
+        const preRepairInventoryItem =
+          freshInventoryById.get(queueItem.gameId) ?? latestInventoryItem;
+        const preRepairCheck = verifyStrictPrivateUnpublishedDraft(
+          preRepairInventoryItem,
+          pulled
+        );
+        if (!preRepairCheck.eligible || !isPrivateDraftEligible(preRepairInventoryItem)) {
+          queueItem.status = 'skipped';
+          queueItem.publishReadinessStatus = 'skipped';
+          queueItem.lastError = preRepairCheck.reason;
+          queueItem.completedAt = new Date().toISOString();
+          run.gamesSkipped = (run.gamesSkipped ?? 0) + 1;
+          batchStats.skipped += 1;
+          await this.deps.store.holdFromReadyToPublish?.(
+            queueItem.gameId,
+            preRepairCheck.reason
+          );
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'visibility_safety_skip_pre_repair',
+            status: 'skipped',
+            detail: preRepairCheck.reason,
+          });
+          await this.persist();
+          continue;
+        }
+
         queueItem.repairAttempted = true;
+        queueItem.repairAttempts = priorRepairAttempts + 1;
         run.repairsAttempted += 1;
+        batchStats.repairsAttempted += 1;
         await this.persist();
 
-        const proposal = await this.deps.generateRepair({
-          game: latestInventoryItem,
+        const proposal = await withWorkerOperationTimeout(this.deps.generateRepair({
+          game: preRepairInventoryItem,
           filesMap,
           bugs: report.bugsDiscovered,
           consoleErrors: report.consoleErrors,
           pageErrors: report.pageErrors,
-        });
+        }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
 
         if (!proposal.canSafelyRepair) {
+          const abortedRepairRecord: DraftRepairRecord = {
+            attempted: true,
+            eligiblePrivateDraft: true,
+            applied: false,
+            savedToAstrocade: false,
+            method: 'none',
+            rootCause: proposal.rootCause,
+            summary: proposal.summary,
+            patchedFiles: [],
+            reasonIfSkipped: proposal.reasonIfSkipped,
+            timestamp: new Date().toISOString(),
+          };
+          const abortedReport: GameQaReport = {
+            ...report,
+            repairRecord: abortedRepairRecord,
+            finalStatus: 'NEEDS_REVIEW',
+          };
           queueItem.status = 'needs_review';
           queueItem.lastError = proposal.reasonIfSkipped || proposal.summary;
           queueItem.completedAt = new Date().toISOString();
           run.needsReviewCount += 1;
-          await markNeedsReview(queueItem, proposal.summary, report);
+          batchStats.needsReview += 1;
+          await markNeedsReview(queueItem, proposal.summary, abortedReport);
           this.appendAudit({
             runId: run.runId,
             gameId: queueItem.gameId,
@@ -1043,83 +1511,184 @@ export class AutomationWorker {
           continue;
         }
 
-        // Backend safety enforcement (permanently blocks publish_game, allows private-draft save_draft)
+        // Verify strict private-draft eligibility & QA tool policy immediately before save_draft
+        const preSaveInventoryItem =
+          freshInventoryById.get(queueItem.gameId) ?? preRepairInventoryItem;
+        const preSaveCheck = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, pulled);
+        const preSaveEligible =
+          preSaveCheck.eligible && isPrivateDraftEligible(preSaveInventoryItem);
         assertQaToolAllowed('save_draft', {
-          isPrivateDraftEligible: true,
-          hasConfirmedBug: true,
+          isPrivateDraftEligible: preSaveEligible,
+          hasConfirmedBug: report.bugsDiscovered.length > 0,
         });
+
+        // Re-check the lease immediately before the only mutating Astrocade operation.
+        // If ownership was lost during gameplay/AI analysis, do not save a repair or overwrite fenced state.
+        const saveLeaseRenewed = await this.deps.store.renewLock(params.holderId, ttlMs);
+        if (!saveLeaseRenewed) {
+          batchStats.stopReason = 'lease_lost';
+          queueItem.status = 'needs_review';
+          queueItem.lastError = 'Worker lease was lost before save_draft; no repair was saved and the draft was held for review.';
+          queueItem.completedAt = new Date().toISOString();
+          run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
+          this.pauseRequested = true;
+          this.state.workerStatus = 'paused';
+          run.status = 'paused';
+          run.updatedAt = new Date().toISOString();
+          run.summary = 'Paused safely after losing the worker lease; no unowned repair save was attempted.';
+          run.lastBatch = buildBatchReport();
+          return;
+        }
 
         const freshSyncToken = pulled.syncToken;
         await this.withTransientRetry(`save_draft:${queueItem.gameId}`, () =>
-          bridge.saveDraftForQa({
-            game: latestInventoryItem,
+          withWorkerOperationTimeout(bridge.saveDraftForQa({
+            game: preSaveInventoryItem,
             filesMap: proposal.patchedFilesMap,
             summary: proposal.summary,
             syncToken: freshSyncToken,
-          })
+          }), `save_draft ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
         );
 
-        queueItem.repairSaved = true;
-        run.repairsSaved += 1;
-        await this.persist();
-
-        // Re-pull saved draft and independently retest in real browser
+        // Re-pull the exact draft before counting the repair as saved. A successful
+        // save_draft response alone is not proof that every patched file persisted.
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
-          bridge.pullGameForQa(queueItem.gameId)
+          withWorkerOperationTimeout(
+            bridge.pullGameForQa(queueItem.gameId),
+            `repull ${queueItem.gameId}`,
+            WORKER_PULL_TIMEOUT_MS
+          )
         );
-        if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
+        const repullEligibility = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, repulled);
+        const persistedPatchCheck = verifyPersistedRepairFiles(
+          proposal.patchedFilesMap,
+          repulled.id === queueItem.gameId ? repulled.filesMap : undefined
+        );
+        if (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) {
+          const mismatchDetails = [
+            !repullEligibility.eligible ? repullEligibility.reason : '',
+            persistedPatchCheck.missingFiles.length
+              ? `missing patched files: ${persistedPatchCheck.missingFiles.join(', ')}`
+              : '',
+            persistedPatchCheck.mismatchedFiles.length
+              ? `content mismatch: ${persistedPatchCheck.mismatchedFiles.join(', ')}`
+              : '',
+            repulled.id !== queueItem.gameId ? 're-pulled game ID did not match requested draft' : '',
+          ].filter(Boolean).join('; ');
+          const failedRepullRecord: DraftRepairRecord = {
+            attempted: true,
+            eligiblePrivateDraft: true,
+            applied: false,
+            savedToAstrocade: false,
+            method: proposal.method,
+            rootCause: proposal.rootCause,
+            summary: proposal.summary,
+            patchedFiles: proposal.patchedFileRecords,
+            reasonIfSkipped: `Persisted repair verification failed: ${mismatchDetails || 'unknown mismatch'}.`,
+            timestamp: new Date().toISOString(),
+          };
+          queueItem.repairSaved = false;
           queueItem.status = 'needs_review';
-          queueItem.retestPassed = false;
-          queueItem.lastError = 'Saved draft re-pull verification failed; marked NEEDS_REVIEW.';
+          queueItem.retestPassed = null;
+          queueItem.retestStatus = 'NEEDS_REVIEW';
+          queueItem.lastError = failedRepullRecord.reasonIfSkipped!;
           queueItem.completedAt = new Date().toISOString();
           run.needsReviewCount += 1;
-          await markNeedsReview(queueItem, queueItem.lastError, report);
+          batchStats.needsReview += 1;
+          await markNeedsReview(queueItem, queueItem.lastError, {
+            ...report,
+            repairRecord: failedRepullRecord,
+            finalStatus: 'NEEDS_REVIEW',
+          });
           this.appendAudit({
             runId: run.runId,
             gameId: queueItem.gameId,
             gameTitle: queueItem.title,
-            action: 'repair_repull_mismatch',
+            action: 'repair_persistence_verification_failed',
             status: 'NEEDS_REVIEW',
             detail: queueItem.lastError,
             syncTokenGameId: pulled.id,
             repairSummary: proposal.summary,
-            retestPassed: false,
           });
           await this.persist();
           continue;
         }
 
-        const retestReport = await this.deps.runGameplayTest({
-          game: latestInventoryItem,
+        // Only increment saved counters after exact re-pull verification succeeds.
+        queueItem.repairSaved = true;
+        run.repairsSaved += 1;
+        batchStats.repairsSaved += 1;
+        await this.persist();
+
+        const retestReport = await withWorkerOperationTimeout(this.deps.runGameplayTest({
+          game: preSaveInventoryItem,
           filesMap: repulled.filesMap,
-          playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl ?? latestInventoryItem.playableUrl,
+          playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl ?? preSaveInventoryItem.playableUrl,
           localBaseUrl: this.deps.getLocalBaseUrl(),
           labelPrefix: 'AutoRetest',
-        });
+        }), `repair retest QA ${queueItem.gameId}`, WORKER_GAMEPLAY_TIMEOUT_MS);
 
         const retestPassed = retestReport.finalStatus === 'PASS';
         queueItem.retestPassed = retestPassed;
+        queueItem.retestStatus =
+          retestReport.finalStatus === 'PASS'
+            ? 'PASS'
+            : retestReport.finalStatus === 'FAIL'
+              ? 'FAIL'
+              : 'NEEDS_REVIEW';
         queueItem.completedAt = new Date().toISOString();
+
+        const combinedRepairRecord: DraftRepairRecord = {
+          attempted: true,
+          eligiblePrivateDraft: true,
+          applied: true,
+          savedToAstrocade: true,
+          method: proposal.method,
+          rootCause: proposal.rootCause,
+          summary: proposal.summary,
+          patchedFiles: proposal.patchedFileRecords,
+          timestamp: queueItem.completedAt,
+        };
+        const combinedEvidenceReport: GameQaReport = {
+          ...retestReport,
+          screenshots: [...report.screenshots, ...retestReport.screenshots],
+          bugsDiscovered: report.bugsDiscovered,
+          repairRecord: combinedRepairRecord,
+          retestReport: {
+            ran: true,
+            passed: retestPassed,
+            summary: retestPassed
+              ? 'Saved private draft passed independent Chromium gameplay retest with zero confirmed errors.'
+              : `Post-save retest ended with ${retestReport.finalStatus}; kept in NEEDS_REVIEW.`,
+            testedAt: retestReport.testedAt,
+          },
+          finalStatus: retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
+        };
 
         if (retestPassed) {
           queueItem.status = 'repaired_retest_passed';
           run.retestsSucceeded += 1;
+          batchStats.retestsSucceeded += 1;
           run.gamesPassed += 1;
+          batchStats.passed += 1;
           await markReadyToPublish(
             queueItem,
-            latestInventoryItem,
+            preSaveInventoryItem,
             'REPAIRED_RETEST_PASSED',
-            retestReport,
+            combinedEvidenceReport,
             true,
             proposal.summary
           );
         } else {
           queueItem.status = 'needs_review';
+          queueItem.lastError = `Post-save retest ended with ${retestReport.finalStatus}; kept in NEEDS_REVIEW.`;
           run.needsReviewCount += 1;
+          batchStats.needsReview += 1;
           await markNeedsReview(
             queueItem,
-            `Post-save retest ended with ${retestReport.finalStatus}; kept in NEEDS_REVIEW.`,
-            retestReport
+            queueItem.lastError,
+            combinedEvidenceReport
           );
         }
 
@@ -1141,6 +1710,8 @@ export class AutomationWorker {
         const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
         if (err instanceof OAuthExpiredError || isOAuthExpiredMessage(msg)) {
           // Restore item to queued so resuming re-runs it cleanly after OAuth reconnection
+          batchStats.stopReason = 'oauth_expired';
+          run.lastBatch = buildBatchReport();
           queueItem.status = 'queued';
           queueItem.lastError = 'Paused due to expired OAuth session.';
           this.state.workerStatus = 'paused';
@@ -1165,6 +1736,9 @@ export class AutomationWorker {
         queueItem.status = 'failed_error';
         queueItem.lastError = msg;
         queueItem.completedAt = new Date().toISOString();
+        run.needsReviewCount += 1;
+        batchStats.needsReview += 1;
+        batchStats.processed += 1;
         await markNeedsReview(queueItem, msg);
         this.appendAudit({
           runId: run.runId,
@@ -1178,7 +1752,13 @@ export class AutomationWorker {
       }
     }
 
+    const batchReport = buildBatchReport();
+    run.lastBatch = batchReport;
+
     if (this.stopRequested || (this.state.workerStatus as AutomationWorkerStatus) === 'stopped') {
+      if (batchReport.stopReason === 'completed') {
+        batchReport.stopReason = 'manual_stop';
+      }
       this.state.workerStatus = 'stopped';
       this.state.controlSignal = 'none';
       run.status = 'stopped';
@@ -1192,23 +1772,37 @@ export class AutomationWorker {
     }
 
     if (this.pauseRequested || (this.state.workerStatus as AutomationWorkerStatus) === 'paused') {
+      if (batchReport.stopReason === 'lease_lost') {
+        return;
+      }
+      if (batchReport.stopReason === 'completed') {
+        batchReport.stopReason = 'manual_pause';
+      }
       this.state.workerStatus = 'paused';
       this.state.controlSignal = 'none';
       run.status = 'paused';
       run.updatedAt = new Date().toISOString();
-      run.summary = `Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s).`;
+      run.summary =
+        batchReport.stopReason === 'batch_limit_reached'
+          ? `Batch #${batchNumber} checkpoint complete (${batchStats.processed}/${effectiveMaxBatchSize} max batch limit): tested ${batchStats.tested}, passed ${batchStats.passed}, failed ${batchStats.confirmedFailures}, skipped ${batchStats.skipped}, repaired/saved ${batchStats.repairsSaved}, retest passed ${batchStats.retestsSucceeded}; ${batchReport.remainingQueueCount} remaining queued.`
+          : batchReport.stopReason === 'time_budget_reached'
+            ? `Batch #${batchNumber} reached ${effectiveMaxRunMinutes}m time budget: tested ${batchStats.tested} in batch (${run.gamesTested}/${run.privateDraftsDiscovered} total); ${batchReport.remainingQueueCount} remaining queued.`
+            : batchReport.stopReason === 'repair_limit_reached'
+              ? `Batch #${batchNumber} reached repair attempt limit (${effectiveMaxRepairsPerBatch}): paused cleanly with ${batchReport.remainingQueueCount} remaining queued.`
+              : `Paused after testing ${run.gamesTested} of ${run.privateDraftsDiscovered} private draft(s) (${batchReport.remainingQueueCount} remaining).`;
       await this.persist();
       await this.deps.store.setControlSignal?.('none');
       return;
     }
 
     // All queue items processed
+    batchReport.stopReason = 'completed';
     this.state.workerStatus = 'idle';
     this.state.controlSignal = 'none';
     run.status = 'completed';
     run.completedAt = new Date().toISOString();
     run.updatedAt = run.completedAt;
-    run.summary = `Completed daily run (${run.slotKey}): tested ${run.gamesTested}/${run.privateDraftsDiscovered} private drafts (${run.gamesPassed} passed, ${run.repairsSaved} repaired/saved, ${run.retestsSucceeded} retest passed, ${run.readyToPublishCount ?? run.gamesPassed} READY_TO_PUBLISH, ${run.needsReviewCount} NEEDS_REVIEW).`;
+    run.summary = `Completed daily run (${run.slotKey}): tested ${run.gamesTested}/${run.privateDraftsDiscovered} private drafts (${run.gamesPassed} passed, ${run.confirmedFailures} failed, ${run.gamesSkipped ?? 0} skipped, ${run.repairsSaved} repaired/saved, ${run.retestsSucceeded} retest passed, ${run.readyToPublishCount ?? run.gamesPassed} READY_TO_PUBLISH, ${run.needsReviewCount} NEEDS_REVIEW).`;
     this.state.lastRunReport = { ...run };
     this.state.activeRun = null;
     this.appendAudit({
@@ -1221,13 +1815,22 @@ export class AutomationWorker {
   }
 
   public async getDashboardState(now: Date = new Date()): Promise<AutomationDashboardState> {
-    await this.ensureLoaded(true);
+    // A status poll must not replace the in-memory state object while this process
+    // owns the worker loop. executeRunLoop keeps a reference to activeRun; reloading
+    // here would detach that reference and cause progress/checkpoint writes to persist
+    // stale counters and summaries. Reload only when this instance is not executing.
+    const canReloadPersistedState = this.activeLoopPromise === null && this.lockHolderId === null;
+    await this.ensureLoaded(canReloadPersistedState);
     const lockHolderId = (await this.deps.store.getLockHolder()) ?? this.lockHolderId;
+    const schedulerDisabled =
+      this.deps.isSchedulerDisabled?.() === true ||
+      (this.state.controlSignal === 'stop' && this.state.workerStatus === 'stopped');
     const schedule = getLondonScheduleInfo({
       now,
       lastScheduledSlotKey: this.state.lastScheduledSlotKey,
       schedulerSecretConfigured: Boolean(this.deps.getSchedulerSecret()),
       externalSchedulerConfigured: this.deps.isExternalSchedulerConfigured(),
+      schedulerDisabled,
     });
 
     const currentItem =
@@ -1248,11 +1851,17 @@ export class AutomationWorker {
         orderIndex: q.orderIndex,
         reason: q.lastError,
         completedAt: q.completedAt,
+        repairAttempted: q.repairAttempted,
+        repairSaved: q.repairSaved,
+        retestPassed: q.retestPassed,
       }));
+    const skippedCountFromQueue = this.state.queue.filter((q) => q.status === 'skipped').length;
 
     const active = this.state.activeRun;
     const last = this.state.lastRunReport;
     const statsSource = active ?? last;
+    const effectiveMaxBatchSize = resolveWorkerMaxBatchSize(this.deps.maxBatchSize);
+    const effectiveMaxRunMinutes = resolveWorkerMaxRunMinutes(this.deps.maxRunMinutes);
 
     return {
       schedule,
@@ -1266,6 +1875,8 @@ export class AutomationWorker {
           }
         : null,
       storageStatus: this.deps.store.getStorageStatus(),
+      maxBatchSize: statsSource?.maxBatchSize ?? effectiveMaxBatchSize,
+      maxRunMinutes: statsSource?.maxRunMinutes ?? effectiveMaxRunMinutes,
       totalPrivateDraftsDiscovered: statsSource?.privateDraftsDiscovered ?? this.state.queue.length,
       gamesTested: statsSource?.gamesTested ?? 0,
       gamesPassed: statsSource?.gamesPassed ?? 0,
@@ -1273,7 +1884,9 @@ export class AutomationWorker {
       repairsAttempted: statsSource?.repairsAttempted ?? 0,
       repairsSaved: statsSource?.repairsSaved ?? 0,
       successfulRetests: statsSource?.retestsSucceeded ?? 0,
-      needsReviewCount: statsSource?.needsReviewCount ?? needsReviewItems.length,
+      // This is the outstanding backlog, not just the count generated by the latest run.
+      needsReviewCount: needsReviewItems.length,
+      gamesSkipped: statsSource?.gamesSkipped ?? skippedCountFromQueue,
       readyToPublishCount: readyToPublishQueue.length,
       readyToPublishQueue,
       needsReviewItems,
@@ -1284,6 +1897,7 @@ export class AutomationWorker {
         orderIndex: q.orderIndex,
         status: q.status,
       })),
+      lastBatch: statsSource?.lastBatch ?? null,
       activeRun: active,
       lastRunReport: last,
       auditHistory: this.state.auditHistory.slice(-50).reverse(),

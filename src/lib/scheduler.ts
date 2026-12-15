@@ -148,10 +148,13 @@ export function getLondonScheduleInfo(params: {
   lastScheduledSlotKey: string | null;
   schedulerSecretConfigured: boolean;
   externalSchedulerConfigured: boolean;
+  schedulerDisabled?: boolean;
 }): AutomationScheduleInfo {
   const now = params.now ?? new Date();
   const londonNow = getLondonZonedParts(now);
   const nextRunUtc = getNextLondonRunUtc(now);
+  const disabled = Boolean(params.schedulerDisabled);
+  const effectiveExternalConfigured = !disabled && params.externalSchedulerConfigured;
 
   return {
     frequency: 'daily',
@@ -165,10 +168,7 @@ export function getLondonScheduleInfo(params: {
     lastScheduledSlotKey: params.lastScheduledSlotKey,
     schedulerEndpoint: '/api/automation/scheduler/trigger',
     schedulerSecretConfigured: params.schedulerSecretConfigured,
-    externalSchedulerConfigured: params.externalSchedulerConfigured,
-    externalSchedulerNote: params.externalSchedulerConfigured
-      ? 'External scheduler (cron-job.org -> GitHub Actions, 05:00 Europe/London GMT/BST) configured.'
-      : 'External scheduler not yet activated; configure cron-job.org (05:00 Europe/London) -> GitHub Actions workflow_dispatch (or /api/automation/scheduler/trigger) once Neon & GitHub secrets are ready.',
+
   };
 }
 
@@ -221,6 +221,8 @@ export function evaluateSchedulerTriggerRequest(input: {
   lockActive: boolean;
   workerStatus: AutomationWorkerStatus;
   forceSlot?: boolean;
+  schedulerDisabled?: boolean;
+  schedulerDisabledReason?: string;
 }): SchedulerTriggerEvaluation {
   const now = input.now ?? new Date();
   const slotKey = getLondonDateSlotKey(now);
@@ -239,6 +241,17 @@ export function evaluateSchedulerTriggerRequest(input: {
       accepted: false,
       httpStatus: 401,
       reason: 'Unauthorized: invalid or missing scheduler authentication token.',
+      slotKey,
+    };
+  }
+
+  if (input.schedulerDisabled) {
+    return {
+      accepted: false,
+      httpStatus: 409,
+      reason:
+        input.schedulerDisabledReason ??
+        'Scheduler trigger disabled: queue is held/stopped and cannot restart automatically.',
       slotKey,
     };
   }

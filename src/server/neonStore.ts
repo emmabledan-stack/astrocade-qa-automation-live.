@@ -1,6 +1,9 @@
 import pg, { type Pool, type PoolConfig } from 'pg';
 import { sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationAuditEntry,
   AutomationQueueItem,
   AutomationRunReport,
@@ -29,6 +32,7 @@ export interface PostgresQueryExecutor {
     sql: string,
     params?: unknown[]
   ): Promise<PostgresQueryResult<Row>>;
+  transaction?<T>(fn: (executor: PostgresQueryExecutor) => Promise<T>): Promise<T>;
   end?: () => Promise<void>;
 }
 
@@ -183,6 +187,27 @@ CREATE TABLE IF NOT EXISTS oauth_credentials (
   ciphertext TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS ai_brain_chat_conversations (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ai_brain_chat_messages (
+  id TEXT PRIMARY KEY,
+  seq BIGSERIAL,
+  conversation_id TEXT NOT NULL REFERENCES ai_brain_chat_conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+  content TEXT NOT NULL,
+  model_used TEXT,
+  used_fallback BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_brain_chat_messages_conv_seq
+  ON ai_brain_chat_messages (conversation_id, seq ASC);
 `;
 
 export function isConfiguredDatabaseUrl(rawUrl?: string): boolean {
@@ -253,6 +278,10 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       max: 5,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 12_000,
+      // Bound pool queries as well as connection acquisition so persistence cannot
+      // hold the automation worker in a permanent "running" state.
+      query_timeout: 20_000,
+      statement_timeout: 20_000,
     };
 
     const PoolCtor = pg.Pool;
@@ -267,6 +296,26 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
           rows: result.rows as Row[],
           rowCount: result.rowCount,
         };
+      },
+      transaction: async <T>(fn: (executor: PostgresQueryExecutor) => Promise<T>) => {
+        const client = await this.pool!.connect();
+        try {
+          await client.query('BEGIN');
+          const txExecutor: PostgresQueryExecutor = {
+            query: async <Row = Record<string, unknown>>(sql: string, params?: unknown[]) => {
+              const result = await client.query(sql, params);
+              return { rows: result.rows as Row[], rowCount: result.rowCount };
+            },
+          };
+          const result = await fn(txExecutor);
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally {
+          client.release();
+        }
       },
       end: () => this.pool!.end(),
     };
@@ -353,6 +402,11 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
           `INSERT INTO automation_state (id, version, worker_status, control_signal, oauth_reconnect_required)
            VALUES ('default', 1, 'idle', 'none', FALSE)
            ON CONFLICT (id) DO NOTHING`
+        );
+        await this.executor.query(
+          `INSERT INTO worker_locks (lock_name, holder_id, acquired_at_ms, expires_at_ms)
+           VALUES ('daily_worker', '', 0, 0)
+           ON CONFLICT (lock_name) DO NOTHING`
         );
       }).catch((err) => {
         this.schemaReadyPromise = null;
@@ -485,13 +539,38 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
     };
   }
 
-  public async saveState(state: PersistedAutomationState): Promise<void> {
+  private async withTransaction<T>(fn: (executor: PostgresQueryExecutor) => Promise<T>): Promise<T> {
+    if (this.executor.transaction) return this.executor.transaction(fn);
+    await this.executor.query('BEGIN');
+    try {
+      const result = await fn(this.executor);
+      await this.executor.query('COMMIT');
+      return result;
+    } catch (error) {
+      await this.executor.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+  }
+
+  public async saveState(state: PersistedAutomationState, expectedLockHolderId?: string | null): Promise<void> {
     await this.ensureSchema();
     const updatedAt = new Date().toISOString();
     const runRecord = state.activeRun ?? state.lastRunReport;
 
-    await this.runWithRetry(async () => {
-      await this.executor.query(
+    await this.runWithRetry(async () => this.withTransaction(async (tx) => {
+      const lockResult = await tx.query<{ holder_id: string; expires_at_ms: string | number }>(
+        `SELECT holder_id, expires_at_ms FROM worker_locks WHERE lock_name = 'daily_worker' FOR UPDATE`
+      );
+      const lock = lockResult.rows[0];
+      const lockIsLive = Boolean(lock && lock.holder_id && Number(lock.expires_at_ms) > Date.now());
+      if (expectedLockHolderId) {
+        if (!lockIsLive || lock?.holder_id !== expectedLockHolderId) {
+          throw new Error('State save rejected: worker no longer owns the live durable lock.');
+        }
+      } else if (lockIsLive) {
+        throw new Error('State save rejected: another worker owns the live durable lock.');
+      }
+      await tx.query(
         `INSERT INTO automation_state (
           id, version, worker_status, control_signal, oauth_reconnect_required,
           last_scheduled_slot_key, active_run, last_run_report, updated_at
@@ -499,6 +578,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
         ON CONFLICT (id) DO UPDATE SET
           version = EXCLUDED.version,
           worker_status = EXCLUDED.worker_status,
+          control_signal = EXCLUDED.control_signal,
           oauth_reconnect_required = EXCLUDED.oauth_reconnect_required,
           last_scheduled_slot_key = EXCLUDED.last_scheduled_slot_key,
           active_run = EXCLUDED.active_run,
@@ -517,7 +597,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       );
 
       if (runRecord) {
-        await this.executor.query(
+        await tx.query(
           `INSERT INTO automation_runs (
             run_id, trigger_source, slot_key, started_at, updated_at, completed_at,
             status, total_games_in_inventory, private_drafts_discovered, games_tested,
@@ -570,7 +650,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
         );
 
         for (const item of state.queue) {
-          await this.executor.query(
+          await tx.query(
             `INSERT INTO automation_queue_items (
               run_id, game_id, order_index, title, published_status, draft_status,
               visibility, status, attempts, repair_attempted, repair_saved,
@@ -625,7 +705,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
 
       const recentAudit = state.auditHistory.slice(-100);
       for (const entry of recentAudit) {
-        await this.executor.query(
+        await tx.query(
           `INSERT INTO automation_audit_history (
             id, timestamp, run_id, game_id, game_title, action,
             status, detail, sync_token_game_id, repair_summary, retest_passed
@@ -648,15 +728,14 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       }
 
       // Prune old audit history beyond latest 500 rows cleanly to keep storage minimal
-      await this.executor.query(
+      await tx.query(
         `DELETE FROM automation_audit_history
          WHERE id NOT IN (
            SELECT id FROM automation_audit_history ORDER BY timestamp DESC, seq DESC LIMIT 500
          )`
       );
-    });
+    }));
   }
-
   public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
     await this.ensureSchema();
     await this.runWithRetry(() =>
@@ -812,14 +891,15 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
 
   public async renewLock(holderId: string, ttlMs: number): Promise<boolean> {
     await this.ensureSchema();
-    const expiresAt = Date.now() + ttlMs;
+    const now = Date.now();
+    const expiresAt = now + ttlMs;
     const res = await this.runWithRetry(() =>
       this.executor.query<{ holder_id: string }>(
         `UPDATE worker_locks
          SET expires_at_ms = $2
-         WHERE lock_name = 'daily_worker' AND holder_id = $1
+         WHERE lock_name = 'daily_worker' AND holder_id = $1 AND expires_at_ms > $3
          RETURNING holder_id`,
-        [holderId, expiresAt]
+        [holderId, expiresAt, now]
       )
     );
     return (res.rowCount ?? res.rows.length) > 0;
@@ -829,7 +909,9 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
     await this.ensureSchema();
     await this.runWithRetry(() =>
       this.executor.query(
-        `DELETE FROM worker_locks WHERE lock_name = 'daily_worker' AND holder_id = $1`,
+        `UPDATE worker_locks
+         SET holder_id = '', acquired_at_ms = 0, expires_at_ms = 0
+         WHERE lock_name = 'daily_worker' AND holder_id = $1`,
         [holderId]
       )
     ).catch(() => undefined);
@@ -844,7 +926,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       )
     );
     const row = res.rows[0];
-    if (!row || Number(row.expires_at_ms) <= now) {
+    if (!row || !row.holder_id || Number(row.expires_at_ms) <= now) {
       return null;
     }
     return row.holder_id;
@@ -944,6 +1026,233 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       )
     );
     return res.rows.map((r) => r.payload_json);
+  }
+
+  public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
+    await this.ensureSchema();
+    const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        title: string;
+        created_at: string | Date;
+        updated_at: string | Date;
+        message_count: string | number;
+        last_message_preview: string | null;
+      }>(
+        `SELECT
+           c.id,
+           c.title,
+           c.created_at,
+           c.updated_at,
+           COUNT(m.id)::int AS message_count,
+           (
+             SELECT m2.content
+             FROM ai_brain_chat_messages m2
+             WHERE m2.conversation_id = c.id
+             ORDER BY m2.seq DESC
+             LIMIT 1
+           ) AS last_message_preview
+         FROM ai_brain_chat_conversations c
+         LEFT JOIN ai_brain_chat_messages m ON m.conversation_id = c.id
+         GROUP BY c.id, c.title, c.created_at, c.updated_at
+         ORDER BY c.updated_at DESC
+         LIMIT $1`,
+        [boundedLimit]
+      )
+    );
+
+    return res.rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      messageCount: Number(row.message_count) || 0,
+      lastMessagePreview: row.last_message_preview ? row.last_message_preview.slice(0, 140) : null,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString(),
+    }));
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+  }): Promise<AiBrainChatConversation> {
+    await this.ensureSchema();
+    const safeTitle = sanitizeDiagnosticText(params.title).slice(0, 120) || 'New QA Chat';
+    const now = new Date().toISOString();
+    await this.runWithRetry(() =>
+      this.executor.query(
+        `INSERT INTO ai_brain_chat_conversations (id, title, created_at, updated_at)
+         VALUES ($1, $2, $3, $3)
+         ON CONFLICT (id) DO NOTHING`,
+        [params.id, safeTitle, now]
+      )
+    );
+    const detail = await this.getChatConversation(params.id);
+    return (
+      detail ?? {
+        id: params.id,
+        title: safeTitle,
+        messageCount: 0,
+        lastMessagePreview: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+    );
+  }
+
+  public async getChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    await this.ensureSchema();
+    const convRes = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        title: string;
+        created_at: string | Date;
+        updated_at: string | Date;
+      }>(
+        `SELECT id, title, created_at, updated_at
+         FROM ai_brain_chat_conversations
+         WHERE id = $1
+         LIMIT 1`,
+        [conversationId]
+      )
+    );
+    const conv = convRes.rows[0];
+    if (!conv) return null;
+
+    const msgRes = await this.runWithRetry(() =>
+      this.executor.query<{
+        id: string;
+        conversation_id: string;
+        role: 'user' | 'assistant';
+        content: string;
+        model_used: string | null;
+        used_fallback: boolean;
+        created_at: string | Date;
+      }>(
+        `SELECT id, conversation_id, role, content, model_used, used_fallback, created_at
+         FROM ai_brain_chat_messages
+         WHERE conversation_id = $1
+         ORDER BY seq ASC
+         LIMIT 200`,
+        [conversationId]
+      )
+    );
+
+    const messages: AiBrainChatMessage[] = msgRes.rows.map((m) => ({
+      id: m.id,
+      conversationId: m.conversation_id,
+      role: m.role,
+      content: m.content,
+      modelUsed: m.model_used ?? null,
+      usedFallback: Boolean(m.used_fallback),
+      createdAt: new Date(m.created_at).toISOString(),
+    }));
+
+    const lastMsg = messages[messages.length - 1];
+    return {
+      id: conv.id,
+      title: conv.title,
+      messageCount: messages.length,
+      lastMessagePreview: lastMsg ? lastMsg.content.slice(0, 140) : null,
+      createdAt: new Date(conv.created_at).toISOString(),
+      updatedAt: new Date(conv.updated_at).toISOString(),
+      messages,
+    };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+  }): Promise<AiBrainChatConversationDetail> {
+    await this.ensureSchema();
+    const now = new Date().toISOString();
+    const safeTitle = params.title
+      ? sanitizeDiagnosticText(params.title).slice(0, 120)
+      : 'New QA Chat';
+
+    await this.runWithRetry(async () => {
+      await this.executor.query(
+        `INSERT INTO ai_brain_chat_conversations (id, title, created_at, updated_at)
+         VALUES ($1, $2, $3, $3)
+         ON CONFLICT (id) DO UPDATE SET
+           title = CASE
+             WHEN ai_brain_chat_conversations.title = 'New QA Chat' AND EXCLUDED.title <> 'New QA Chat'
+               THEN EXCLUDED.title
+             ELSE ai_brain_chat_conversations.title
+           END,
+           updated_at = EXCLUDED.updated_at`,
+        [params.conversationId, safeTitle, now]
+      );
+
+      for (const msg of params.messages) {
+        await this.executor.query(
+          `INSERT INTO ai_brain_chat_messages (
+             id, conversation_id, role, content, model_used, used_fallback, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            msg.id,
+            params.conversationId,
+            msg.role,
+            sanitizeDiagnosticText(msg.content),
+            msg.modelUsed ?? null,
+            Boolean(msg.usedFallback),
+            msg.createdAt,
+          ]
+        );
+      }
+    });
+
+    const detail = await this.getChatConversation(params.conversationId);
+    if (!detail) {
+      throw new Error('Failed to load AI Brain chat conversation after saving.');
+    }
+    return detail;
+  }
+
+  public async clearChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    await this.ensureSchema();
+    const existing = await this.getChatConversation(conversationId);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    await this.runWithRetry(async () => {
+      await this.executor.query(
+        `DELETE FROM ai_brain_chat_messages WHERE conversation_id = $1`,
+        [conversationId]
+      );
+      await this.executor.query(
+        `UPDATE ai_brain_chat_conversations
+         SET title = 'New QA Chat', updated_at = $2
+         WHERE id = $1`,
+        [conversationId, now]
+      );
+    });
+
+    return {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: now,
+      messages: [],
+    };
+  }
+
+  public async deleteChatConversation(conversationId: string): Promise<boolean> {
+    await this.ensureSchema();
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{ id: string }>(
+        `DELETE FROM ai_brain_chat_conversations WHERE id = $1 RETURNING id`,
+        [conversationId]
+      )
+    );
+    return (res.rowCount ?? res.rows.length) > 0;
   }
 
   public async close(): Promise<void> {

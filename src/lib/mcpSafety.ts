@@ -696,10 +696,22 @@ export function pickGameIdArgKey(inputProperties?: string[]): string {
 }
 
 export function sanitizeDiagnosticText(input: string): string {
-  return input
+  const withoutStack = input
+    .split(/\r?\n/)
+    .filter((line) => !/^\s+at\s+/.test(line))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return withoutStack
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, '[REDACTED_API_KEY]')
     .replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, 'postgresql://[REDACTED]')
-    .replace(/(access_token|refresh_token|client_secret|code_verifier|database_url|automation_token_key)=([^&\s]+)/gi, '$1=[REDACTED]');
+    .replace(
+      /(access_token|refresh_token|client_secret|code_verifier|database_url|automation_token_key|gemini_api_key|scheduler_secret|x-goog-api-key|api_key|apikey)\s*[:=]\s*([^\s"'`&,;]+)/gi,
+      '$1=[REDACTED]'
+    )
+    .replace(/\/(?:app|Users|home|var|tmp|srv)\/[^\s):]+/g, '[SERVER_PATH]');
 }
 
 export const SIMULATED_PREVIEW_GAMES: GameInventoryItem[] = [

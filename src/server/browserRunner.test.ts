@@ -191,6 +191,11 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
   assert.ok(health.browserVersion);
 
   const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     const match = (req.url || '').match(/^\/qa-sandbox\/([^/]+)\/(.*)$/);
     if (!match) {
       res.writeHead(404);
@@ -246,7 +251,18 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passReport.loadingResult, 'loaded');
     assert.equal(passReport.realGameplayExecuted, true);
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
-    assert.equal(passReport.finalStatus, 'PASS');
+    assert.equal(
+      passReport.finalStatus,
+      'PASS',
+      `Expected healthy fixture to pass; diagnostics: ${JSON.stringify({
+        pageErrors: passReport.pageErrors,
+        consoleErrors: passReport.consoleErrors,
+        networkErrors: passReport.networkErrors,
+        executionMode: passReport.executionMode,
+        loadingResult: passReport.loadingResult,
+        gameplay: passReport.realGameplayExecuted,
+      })}`
+    );
     assert.ok(passReport.screenshots.length >= 3);
     assert.ok(capturedBuffers.every((b) => b.length > 500));
     assert.ok(passReport.controlsTested.includes('touch'));
@@ -270,7 +286,19 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(privateDraftPass.finalStatus, 'PASS');
+    assert.equal(
+      privateDraftPass.finalStatus,
+      'PASS',
+      JSON.stringify({
+        finalStatus: privateDraftPass.finalStatus,
+        featuresTested: privateDraftPass.featuresTested.map(({ id, status, detail }) => ({ id, status, detail })),
+        pageErrors: privateDraftPass.pageErrors,
+        consoleErrors: privateDraftPass.consoleErrors,
+        networkErrors: privateDraftPass.networkErrors,
+        bugsDiscovered: privateDraftPass.bugsDiscovered,
+        reviewReasons: privateDraftPass.reviewReasons,
+      }, null, 2)
+    );
     assert.equal(privateDraftPass.bugsDiscovered.length, 0);
     assert.equal(
       privateDraftPass.featuresTested.find((s) => s.id === 'pause_resume')?.status,

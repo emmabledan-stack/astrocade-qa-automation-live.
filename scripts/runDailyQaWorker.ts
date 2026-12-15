@@ -103,6 +103,24 @@ async function main(): Promise<void> {
       getLocalBaseUrl: () => sandbox.baseUrl,
     });
 
+    // SIGTERM/SIGINT request a checkpoint; they never close the browser, sandbox,
+    // or database while the active game operation is still running.
+    let shutdownSignal: 'SIGTERM' | 'SIGINT' | null = null;
+    const handleShutdown = (signal: 'SIGTERM' | 'SIGINT') => {
+      if (shutdownSignal) return;
+      shutdownSignal = signal;
+      console.warn(`[DailyWorker] ${signal} received; pausing at the next safe queue boundary.`);
+      void worker.requestGracefulShutdown().catch((err) => {
+        process.exitCode = 1;
+        console.error(
+          '[DailyWorker] Unable to persist graceful-shutdown signal:',
+          sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+        );
+      });
+    };
+    process.once('SIGTERM', () => handleShutdown('SIGTERM'));
+    process.once('SIGINT', () => handleShutdown('SIGINT'));
+
     await worker.recoverOnStartup();
 
     if (mode === 'resume') {
@@ -116,6 +134,16 @@ async function main(): Promise<void> {
           gamesTested: result.state.gamesTested,
           readyToPublishCount: result.state.readyToPublishCount,
           needsReviewCount: result.state.needsReviewCount,
+          remainingQueueCount: result.state.remainingQueueCount,
+          oauthReconnectRequired: result.state.oauthReconnectRequired,
+          storageStatus: result.state.storageStatus,
+          activeRunStatus: result.state.activeRun?.status ?? null,
+          activeRunSummary: result.state.activeRun?.summary
+            ? sanitizeDiagnosticText(result.state.activeRun.summary)
+            : null,
+          activeRunError: result.state.activeRun?.errorMessage
+            ? sanitizeDiagnosticText(result.state.activeRun.errorMessage)
+            : null,
           publishingBlocked: result.state.publishingBlocked,
         })
       );

@@ -1,0 +1,24 @@
+name: Read-only OAuth Encryption Key Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Check whether GitHub key decrypts saved OAuth record (read-only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: bunx tsx scripts/checkOAuthKey.ts

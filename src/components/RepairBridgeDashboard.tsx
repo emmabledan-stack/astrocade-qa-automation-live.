@@ -14,6 +14,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react';
+import { parseApiJsonResponse } from '../lib/apiJson';
 import type { AutomationDashboardState } from '../types/astrocade';
 
 interface RepairAuditRecord {
@@ -97,15 +98,18 @@ export function RepairBridgeDashboard() {
         fetch('/api/qa/reports/audit'),
         fetch('/api/automation/status'),
       ]);
-      if (!auditResp.ok) throw new Error('Failed to load repair audit history.');
-      const auditData = (await auditResp.json()) as RepairAuditStore;
+      const auditData = await parseApiJsonResponse<RepairAuditStore>(
+        auditResp,
+        '/api/qa/reports/audit'
+      );
       setStore(auditData);
 
-      if (autoResp.ok) {
-        const autoData = (await autoResp.json()) as { automation?: AutomationDashboardState };
-        if (autoData.automation) {
-          setAutomation(autoData.automation);
-        }
+      const autoData = await parseApiJsonResponse<{ automation?: AutomationDashboardState }>(
+        autoResp,
+        '/api/automation/status'
+      );
+      if (autoData.automation) {
+        setAutomation(autoData.automation);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -132,17 +136,15 @@ export function RepairBridgeDashboard() {
     setControlFeedback(null);
     try {
       const resp = await fetch(`/api/automation/${action}`, { method: 'POST' });
-      const data = (await resp.json()) as {
+      const data = await parseApiJsonResponse<{
         automation?: AutomationDashboardState;
         reason?: string;
         error?: string;
-      };
+      }>(resp, `/api/automation/${action}`);
       if (data.automation) {
         setAutomation(data.automation);
       }
-      if (!resp.ok && data.reason) {
-        setControlFeedback(data.reason);
-      } else if (data.reason) {
+      if (data.reason) {
         setControlFeedback(data.reason);
       }
     } catch (err) {
@@ -156,13 +158,11 @@ export function RepairBridgeDashboard() {
     setIsVerifying(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch(`/api/qa/reports/${encodeURIComponent(reportId)}/verify-and-repair`, {
+      const url = `/api/qa/reports/${encodeURIComponent(reportId)}/verify-and-repair`;
+      const resp = await fetch(url, {
         method: 'POST',
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'Verification and repair failed.');
-      }
+      await parseApiJsonResponse(resp, url);
       await fetchDashboardData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -234,7 +234,7 @@ export function RepairBridgeDashboard() {
             </span>
           </div>
           <p className="mt-0.5 text-sm text-slate-600">
-            Daily 14:00 <code className="font-mono text-xs">Europe/London</code> persistent private-draft QA scheduler, concurrency-1 repair worker, and structured audit queue.
+            Daily 05:00 <code className="font-mono text-xs">Europe/London</code> persistent private-draft QA scheduler, concurrency-1 repair worker, and structured audit queue.
           </p>
         </div>
 
@@ -298,7 +298,7 @@ export function RepairBridgeDashboard() {
               </span>
             </div>
             <div className="text-sm font-semibold text-slate-900">
-              Every day at 14:00 (2:00 PM) Europe/London
+              Every day at 05:00 (5:00 AM) Europe/London
             </div>
             <dl className="space-y-1 text-xs text-slate-600">
               <div className="flex justify-between gap-2">
@@ -314,6 +314,12 @@ export function RepairBridgeDashboard() {
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
+                <dt>Batch Limit:</dt>
+                <dd className="font-mono text-slate-900">
+                  Max {automation?.maxBatchSize ?? 10} drafts / {automation?.maxRunMinutes ?? 45}m
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
                 <dt>External Scheduler:</dt>
                 <dd
                   className={`font-medium ${
@@ -323,11 +329,16 @@ export function RepairBridgeDashboard() {
                   }`}
                 >
                   {automation?.schedule.externalSchedulerConfigured
-                    ? 'Active (14:00 UK)'
-                    : 'Not Yet Activated'}
+                    ? 'Active (05:00 UK)'
+                    : 'Paused / Disabled'}
                 </dd>
               </div>
             </dl>
+            {automation?.schedule.externalSchedulerNote && !automation.schedule.externalSchedulerConfigured && (
+              <p className="text-[11px] leading-relaxed text-amber-900 bg-amber-50/80 border border-amber-200 rounded px-2.5 py-1.5">
+                {automation.schedule.externalSchedulerNote}
+              </p>
+            )}
           </div>
 
           {/* Storage Durability Card */}
@@ -428,7 +439,7 @@ export function RepairBridgeDashboard() {
           <h3 className="text-xs font-semibold text-slate-700">
             Daily Private-Draft Automation Progress
           </h3>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-9">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
             <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
               <div className="text-xs text-slate-500">Drafts Found</div>
               <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums">
@@ -478,6 +489,12 @@ export function RepairBridgeDashboard() {
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
+              <div className="text-xs text-slate-500">Skipped</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-slate-700 tabular-nums">
+                {automation?.gamesSkipped ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/50">
               <div className="text-xs text-slate-500">Queue Left</div>
               <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums">
                 {automation?.remainingQueueCount ?? 0}
@@ -511,7 +528,7 @@ export function RepairBridgeDashboard() {
               </div>
             ) : (
               <p className="text-xs text-slate-500">
-                No completed daily scheduled run recorded yet. Scheduled runs will appear here once cron-job.org / GitHub Actions triggers at 14:00 Europe/London.
+                No completed daily scheduled run recorded yet. Scheduled runs will appear here once cron-job.org / GitHub Actions triggers at 05:00 Europe/London.
               </p>
             )}
             <div className="flex justify-between gap-2 border-t border-slate-200/80 pt-2 text-xs font-mono text-slate-600">

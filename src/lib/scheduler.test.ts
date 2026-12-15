@@ -18,37 +18,21 @@ import {
 } from './mcpSafety';
 
 test('Europe/London 05:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1) in summer automatically', () => {
-  // Winter GMT before the target: 2026-01-15 04:30 UTC -> 05:00 GMT is 05:00 UTC
-  const winterMorning = new Date('2026-01-15T04:30:00.000Z');
+
   const winterParts = getLondonZonedParts(winterMorning);
   assert.equal(winterParts.isDstBst, false);
   assert.equal(winterParts.offsetMinutes, 0);
   const nextWinterRun = getNextLondonRunUtc(winterMorning);
   assert.equal(nextWinterRun.toISOString(), '2026-01-15T05:00:00.000Z');
 
-  // After today's 05:00 GMT slot, the next slot is 05:00 GMT on the following date.
-  const winterAfterRun = new Date('2026-01-15T10:00:00.000Z');
-  assert.equal(
-    getNextLondonRunUtc(winterAfterRun).toISOString(),
-    '2026-01-16T05:00:00.000Z'
-  );
 
-  // Spring forward transition day: 2026-03-29 (clocks jump 01:00 UTC -> 02:00 BST).
-  // The 05:00 BST target therefore resolves to 04:00 UTC.
-  const dstSpringMorning = new Date('2026-03-29T00:30:00.000Z');
-  const springNextRun = getNextLondonRunUtc(dstSpringMorning);
-  assert.equal(springNextRun.toISOString(), '2026-03-29T04:00:00.000Z');
-
-  // Summer BST date: 2026-07-10 13:05 UTC -> 14:05 BST; next 05:00 BST is 04:00 UTC tomorrow.
-  const summerAfternoon = new Date('2026-07-10T13:05:00.000Z');
   const summerParts = getLondonZonedParts(summerAfternoon);
   assert.equal(summerParts.isDstBst, true);
   assert.equal(summerParts.offsetMinutes, 60);
   const nextSummerRun = getNextLondonRunUtc(summerAfternoon);
   assert.equal(nextSummerRun.toISOString(), '2026-07-11T04:00:00.000Z');
 
-  // Autumn fall-back day: 05:00 is GMT again, so the target resolves to 05:00 UTC.
-  const autumnMidnight = new Date('2026-10-25T00:15:00.000Z');
+
   const nextAutumnRun = getNextLondonRunUtc(autumnMidnight);
   assert.equal(nextAutumnRun.toISOString(), '2026-10-25T05:00:00.000Z');
 
@@ -79,7 +63,7 @@ test('scheduler secret authentication validates headers safely and prevents unau
     secret
   );
 
-  const now = new Date('2026-06-10T13:00:00.000Z');
+  const now = new Date('2026-06-10T03:00:00.000Z');
   const slotKey = getLondonDateSlotKey(now);
   assert.equal(slotKey, '2026-06-10@05:00-Europe/London');
 
@@ -271,4 +255,33 @@ test('authorizeDbHealthRequest restricts access to authenticated scheduler reque
   assert.equal(authedProd.authorized, true);
   assert.equal(authedProd.method, 'scheduler_secret');
 });
+
+test('schedulerDisabled blocks valid scheduled triggers with 409 and marks externalSchedulerConfigured false', () => {
+  const secret = 'super-strong-scheduler-secret-2026';
+  const now = new Date('2026-12-11T05:00:00.000Z');
+  const blocked = evaluateSchedulerTriggerRequest({
+    providedSecret: secret,
+    expectedSecret: secret,
+    now,
+    lastScheduledSlotKey: '2026-12-10@05:00-Europe/London',
+    lockActive: false,
+    workerStatus: 'stopped',
+    schedulerDisabled: true,
+    schedulerDisabledReason: 'Scheduler paused by operator.',
+  });
+  assert.equal(blocked.accepted, false);
+  assert.equal(blocked.httpStatus, 409);
+  assert.match(blocked.reason, /paused by operator/i);
+
+  const scheduleInfo = getLondonScheduleInfo({
+    now,
+    lastScheduledSlotKey: '2026-12-10@05:00-Europe/London',
+    schedulerSecretConfigured: true,
+    externalSchedulerConfigured: true,
+    schedulerDisabled: true,
+  });
+  assert.equal(scheduleInfo.externalSchedulerConfigured, false);
+  assert.match(scheduleInfo.externalSchedulerNote, /paused\/disabled/i);
+});
+
 

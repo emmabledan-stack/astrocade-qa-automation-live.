@@ -5,8 +5,12 @@ import type {
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationAuditEntry,
   AutomationQueueItem,
+  AutomationQuotaPauseInfo,
   AutomationRunReport,
   AutomationStorageStatus,
   AutomationWorkerStatus,
@@ -15,12 +19,30 @@ import type {
 
 export type WorkerControlSignal = 'none' | 'pause' | 'stop';
 
+export interface AutomationRecoveryMetadata {
+  lastCheckpointAt?: string | null;
+  lastCheckpointGameId?: string | null;
+  lastCheckpointGameTitle?: string | null;
+  lastInterruptionReason?: string | null;
+  lastInterruptionAt?: string | null;
+  quotaPauseInfo?: AutomationQuotaPauseInfo | null;
+}
+
 export interface PersistedAutomationState {
   version: number;
   workerStatus: AutomationWorkerStatus;
   controlSignal?: WorkerControlSignal;
   oauthReconnectRequired: boolean;
   lastScheduledSlotKey: string | null;
+  lastVerifiedExternalTriggerAt?: string | null;
+  lastVerifiedExternalTriggerSlotKey?: string | null;
+  lastVerifiedExternalTriggerSource?: string | null;
+  lastCheckpointAt?: string | null;
+  lastCheckpointGameId?: string | null;
+  lastCheckpointGameTitle?: string | null;
+  lastInterruptionReason?: string | null;
+  lastInterruptionAt?: string | null;
+  quotaPauseInfo?: AutomationQuotaPauseInfo | null;
   activeRun: AutomationRunReport | null;
   lastRunReport: AutomationRunReport | null;
   queue: AutomationQueueItem[];
@@ -53,7 +75,7 @@ export interface EncryptedCredentialEnvelope {
 export interface DurableAutomationStore {
   getStorageStatus(): AutomationStorageStatus;
   loadState(): Promise<PersistedAutomationState>;
-  saveState(state: PersistedAutomationState): Promise<void>;
+  saveState(state: PersistedAutomationState, expectedLockHolderId?: string | null): Promise<void>;
   acquireLock(holderId: string, ttlMs: number): Promise<boolean>;
   renewLock(holderId: string, ttlMs: number): Promise<boolean>;
   releaseLock(holderId: string): Promise<void>;
@@ -65,7 +87,28 @@ export interface DurableAutomationStore {
   getControlSignal?(): Promise<WorkerControlSignal>;
   upsertReadyToPublishItem?(item: ReadyToPublishItem): Promise<void>;
   holdFromReadyToPublish?(gameId: string, reason: string): Promise<void>;
+  markReadyToPublishPublished?(gameId: string, detail?: string): Promise<void>;
   listReadyToPublishQueue?(): Promise<ReadyToPublishItem[]>;
+  listChatConversations?(limit?: number, ownerSessionId?: string): Promise<AiBrainChatConversation[]>;
+  createChatConversation?(params: {
+    id: string;
+    title: string;
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversation>;
+  getChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
+  appendChatMessages?(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversationDetail>;
+  clearChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
+  deleteChatConversation?(conversationId: string, ownerSessionId?: string): Promise<boolean>;
+  updateChatConfirmationStatus?(
+    conversationId: string,
+    confirmationId: string,
+    status: 'confirmed' | 'cancelled' | 'expired'
+  ): Promise<void>;
   close?(): Promise<void>;
 }
 
@@ -76,6 +119,15 @@ export function createEmptyPersistedAutomationState(): PersistedAutomationState 
     controlSignal: 'none',
     oauthReconnectRequired: false,
     lastScheduledSlotKey: null,
+    lastVerifiedExternalTriggerAt: null,
+    lastVerifiedExternalTriggerSlotKey: null,
+    lastVerifiedExternalTriggerSource: null,
+    lastCheckpointAt: null,
+    lastCheckpointGameId: null,
+    lastCheckpointGameTitle: null,
+    lastInterruptionReason: null,
+    lastInterruptionAt: null,
+    quotaPauseInfo: null,
     activeRun: null,
     lastRunReport: null,
     queue: [],

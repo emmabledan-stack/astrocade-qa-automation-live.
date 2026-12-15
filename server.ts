@@ -45,7 +45,19 @@ import {
   validateAndReceiveQaReport,
   type RepairAuditRecord,
 } from './src/server/repairBridge.ts';
-import { sanitizeDiagnosticText } from './src/lib/mcpSafety.ts';
+import {
+  isPrivateDraftEligible,
+  sanitizeDiagnosticText,
+  verifyStrictPrivateUnpublishedDraft,
+} from './src/lib/mcpSafety.ts';
+import { createStructuredApiError } from './src/lib/apiJson.ts';
+import { apiJsonErrorHandler, apiNotFoundHandler } from './src/server/apiMiddleware.ts';
+import { aiBrainService } from './src/server/aiBrainService.ts';
+import {
+  aiBrainChatService,
+  buildAiBrainChatGroundingContext,
+  validateConversationId,
+} from './src/server/aiBrainChat.ts';
 import {
   authorizeDbHealthRequest,
   extractSchedulerSecretFromHeaders,
@@ -184,11 +196,14 @@ async function startServer(): Promise<void> {
   app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
+    const aiBrain = aiBrainService.getState();
     res.json({
       ok: true,
       readOnlyEnforced: false,
       publishingBlocked: true,
       storageBackend: defaultDurableStore.getStorageStatus().backend,
+      geminiConfigured: aiBrain.geminiHealth.configured,
+      aiBrainStatus: aiBrain.status,
     });
   });
 
@@ -399,7 +414,13 @@ async function startServer(): Promise<void> {
   app.get('/api/qa/screenshots/:screenshotId', (req, res) => {
     const png = readScreenshotBuffer(req.params.screenshotId);
     if (!png) {
-      res.status(404).send('Screenshot not found');
+      res.status(404).json(
+        createStructuredApiError({
+          status: 404,
+          errorCode: 'SCREENSHOT_NOT_FOUND',
+          message: 'Screenshot not found.',
+        })
+      );
       return;
     }
     res.setHeader('Content-Type', 'image/png');
@@ -581,6 +602,539 @@ async function startServer(): Promise<void> {
     res.json({ state: serializeSessionState(session), sessionId: session.id });
   });
 
+  // --- Embedded AI Brain Routes ---
+  const buildSystemHealthPayload = (gamesCountSource?: number) => {
+    const qaSnap = qaManager.getSnapshot([]);
+    return aiBrainService.getHealthReport({
+      storageBackend: defaultDurableStore.getStorageStatus().backend,
+      browserConnected: qaSnap.browserRunner.connected,
+      reportsCount: gamesCountSource ?? Object.keys(qaSnap.qaReports).length,
+    });
+  };
+
+  app.get('/api/ai/brain/status', (_req, res) => {
+    try {
+      res.json({
+        ok: true,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_BRAIN_STATUS_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/health', (_req, res) => {
+    try {
+      res.json({
+        ok: true,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_BRAIN_HEALTH_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/models', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === 'true' || req.query.refresh === '1';
+      if (refresh) {
+        await aiBrainService.ensureDiscoveredCandidateModels({ forceRefresh: true });
+      }
+      const aiBrain = aiBrainService.getState();
+      res.json({
+        ok: true,
+        discoveryStatus: aiBrain.geminiHealth.discoveryStatus,
+        discoveredModelsCount: aiBrain.geminiHealth.discoveredModelsCount,
+        selectedModel: aiBrain.geminiHealth.selectedModel,
+        primaryModel: aiBrain.geminiHealth.primaryModel,
+        fallbackModel: aiBrain.geminiHealth.fallbackModel,
+        fallbackModels: aiBrain.geminiHealth.fallbackModels,
+        discoveredModels: aiBrain.geminiHealth.discoveredModels,
+        geminiHealth: aiBrain.geminiHealth,
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'GEMINI_MODELS_LIST_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/verify-connection', async (req, res) => {
+    try {
+      const forceDiscovery = req.body?.forceDiscovery !== false;
+      const geminiHealth = await aiBrainService.verifyGeminiConnection({
+        checkFallbackAvailability: true,
+        forceDiscovery,
+      });
+      const healthy =
+        geminiHealth.connectionStatus === 'connected' ||
+        geminiHealth.connectionStatus === 'degraded_fallback';
+      res.status(healthy ? 200 : 503).json({
+        ok: healthy,
+        geminiHealth,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        ...(healthy
+          ? {}
+          : {
+              error:
+                geminiHealth.quotaError ||
+                geminiHealth.lastError ||
+                'Gemini model discovery and verification failed.',
+              errorCode:
+                geminiHealth.connectionStatus === 'unconfigured'
+                  ? 'GEMINI_API_KEY_MISSING'
+                  : geminiHealth.connectionStatus === 'quota_limited'
+                    ? 'GEMINI_QUOTA_EXCEEDED'
+                    : 'GEMINI_CONNECTION_FAILED',
+            }),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'GEMINI_VERIFY_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/controlled-candidate', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const candidate = aiBrainService.selectControlledCandidate(session.games);
+      res.json({
+        ok: true,
+        candidate,
+        inventoryCount: session.games.length,
+        aiBrain: aiBrainService.getState(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CONTROLLED_CANDIDATE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/analyze/:gameId', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const gameId = req.params.gameId;
+      const game = session.games.find((g) => g.id === gameId);
+      const report = qaManager.getSnapshot(session.games).qaReports[gameId];
+      if (!game || !report) {
+        res.status(404).json(
+          createStructuredApiError({
+            status: 404,
+            errorCode: 'QA_REPORT_NOT_FOUND',
+            message: 'Game or QA report not found in current session.',
+          })
+        );
+        return;
+      }
+
+      const evaluation = await aiBrainService.evaluateGameEvidence({ game, report });
+      const status = evaluation.analysisSucceeded ? 200 : 502;
+      res.status(status).json({
+        ok: evaluation.analysisSucceeded,
+        evaluation,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        ...(evaluation.analysisSucceeded
+          ? {}
+          : {
+              error: evaluation.error || evaluation.diagnosis,
+              errorCode: 'GEMINI_ANALYSIS_FAILED',
+            }),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_ANALYZE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/run-autonomous', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const snapshot = qaManager.getSnapshot(session.games);
+      const reports = snapshot.qaReports;
+      const bridge = createQaBridge(session);
+      const localBaseUrl = `http://127.0.0.1:${port}`;
+
+      let evaluatedCount = 0;
+      let repairedCount = 0;
+
+      for (const game of session.games) {
+        if (!isPrivateDraftEligible(game) || !verifyStrictPrivateUnpublishedDraft(game).eligible) {
+          continue;
+        }
+        if (aiBrainService.hasAlreadyRepaired(game.id)) {
+          continue;
+        }
+        const report = reports[game.id];
+        if (!report || report.finalStatus !== 'FAIL' || report.bugsDiscovered.length === 0) {
+          continue;
+        }
+
+        evaluatedCount++;
+        const pulled = await bridge.pullGameForQa(game.id).catch(() => null);
+        const filesMap = pulled?.filesMap;
+
+        const evaluation = await aiBrainService.evaluateGameEvidence({ game, report, filesMap });
+        if (!evaluation.analysisSucceeded) {
+          res.status(502).json({
+            ok: false,
+            error: evaluation.error || 'Gemini analysis failed; autonomous cycle stopped safely.',
+            errorCode: 'GEMINI_ANALYSIS_FAILED',
+            evaluatedCount,
+            repairedCount,
+            aiBrain: aiBrainService.getState(),
+            systemHealth: buildSystemHealthPayload(),
+          });
+          return;
+        }
+
+        if (evaluation.recommendedAction === 'repair' && filesMap) {
+          const repairResult = await qaManager
+            .repairSingleGame({
+              game,
+              bridge,
+              localBaseUrl,
+            })
+            .catch(() => null);
+
+          if (
+            repairResult &&
+            (repairResult.finalStatus === 'REPAIRED_RETEST_PASSED' ||
+              repairResult.repairRecord?.savedToAstrocade)
+          ) {
+            repairedCount++;
+          }
+        } else if (evaluation.recommendedAction === 'review') {
+          aiBrainService.recordAwaitingInvestigation(game.id, game.title);
+        }
+      }
+
+      res.json({
+        ok: true,
+        success: true,
+        evaluatedCount,
+        repairedCount,
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ...createStructuredApiError({
+          status: 500,
+          errorCode: 'AUTONOMOUS_CYCLE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        aiBrain: aiBrainService.getState(),
+      });
+    }
+  });
+
+  // --- Embedded AI Brain Interactive Chat Routes (Strictly Read-Only) ---
+
+  const loadMergedAuditData = async () => {
+    const store = loadRepairAuditStore();
+    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+      try {
+        const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
+        for (const rec of dbRecords) {
+          const typed = rec as unknown as RepairAuditRecord;
+          if (typed.reportId && !store.reports[typed.reportId]) {
+            store.reports[typed.reportId] = typed;
+          }
+        }
+        recalculateStats(store);
+      } catch {
+        // Use local store view if Neon query temporarily unavailable
+      }
+    }
+    return {
+      stats: store.stats,
+      records: Object.values(store.reports).sort(
+        (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+      ),
+    };
+  };
+
+  app.get('/api/ai/brain/chat/conversations', async (_req, res) => {
+    try {
+      const conversations = await aiBrainChatService.listConversations();
+      res.json({
+        ok: true,
+        conversations,
+        storageBackend: aiBrainChatService.getStorageBackendLabel(),
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CHAT_CONVERSATIONS_LIST_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/chat/conversations', async (req, res) => {
+    try {
+      const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
+      const conversation = await aiBrainChatService.createConversation(title);
+      res.status(201).json({
+        ok: true,
+        conversation: {
+          ...conversation,
+          messages: [],
+        },
+        storageBackend: aiBrainChatService.getStorageBackendLabel(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CHAT_CONVERSATION_CREATE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.get('/api/ai/brain/chat/conversations/:conversationId', async (req, res) => {
+    try {
+      const validId = validateConversationId(req.params.conversationId);
+      if (!validId) {
+        res.status(400).json(
+          createStructuredApiError({
+            status: 400,
+            errorCode: 'INVALID_CONVERSATION_ID',
+            message: 'Invalid conversationId parameter.',
+          })
+        );
+        return;
+      }
+
+      const conversation = await aiBrainChatService.getConversation(validId);
+      if (!conversation) {
+        res.status(404).json(
+          createStructuredApiError({
+            status: 404,
+            errorCode: 'CHAT_CONVERSATION_NOT_FOUND',
+            message: 'Chat conversation not found.',
+          })
+        );
+        return;
+      }
+
+      res.json({
+        ok: true,
+        conversation,
+        storageBackend: aiBrainChatService.getStorageBackendLabel(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CHAT_CONVERSATION_LOAD_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/chat/conversations/:conversationId/clear', async (req, res) => {
+    try {
+      const validId = validateConversationId(req.params.conversationId);
+      if (!validId) {
+        res.status(400).json(
+          createStructuredApiError({
+            status: 400,
+            errorCode: 'INVALID_CONVERSATION_ID',
+            message: 'Invalid conversationId parameter.',
+          })
+        );
+        return;
+      }
+
+      const cleared = await aiBrainChatService.clearConversation(validId);
+      if (!cleared) {
+        res.status(404).json(
+          createStructuredApiError({
+            status: 404,
+            errorCode: 'CHAT_CONVERSATION_NOT_FOUND',
+            message: 'Chat conversation not found.',
+          })
+        );
+        return;
+      }
+
+      res.json({
+        ok: true,
+        conversation: cleared,
+        storageBackend: aiBrainChatService.getStorageBackendLabel(),
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CHAT_CONVERSATION_CLEAR_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.delete('/api/ai/brain/chat/conversations/:conversationId', async (req, res) => {
+    try {
+      const validId = validateConversationId(req.params.conversationId);
+      if (!validId) {
+        res.status(400).json(
+          createStructuredApiError({
+            status: 400,
+            errorCode: 'INVALID_CONVERSATION_ID',
+            message: 'Invalid conversationId parameter.',
+          })
+        );
+        return;
+      }
+
+      const deleted = await aiBrainChatService.deleteConversation(validId);
+      if (!deleted) {
+        res.status(404).json(
+          createStructuredApiError({
+            status: 404,
+            errorCode: 'CHAT_CONVERSATION_NOT_FOUND',
+            message: 'Chat conversation not found.',
+          })
+        );
+        return;
+      }
+
+      res.json({
+        ok: true,
+        deleted: true,
+        conversationId: validId,
+      });
+    } catch (err) {
+      res.status(500).json(
+        createStructuredApiError({
+          status: 500,
+          errorCode: 'CHAT_CONVERSATION_DELETE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  });
+
+  app.post('/api/ai/brain/chat/message', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      const serialized = serializeSessionState(session);
+      const qaSnapshot = qaManager.getSnapshot(session.games);
+      const [repairAudit, automation] = await Promise.all([
+        loadMergedAuditData(),
+        automationWorker.getDashboardState().catch(() => null),
+      ]);
+      const systemHealth = buildSystemHealthPayload(Object.keys(qaSnapshot.qaReports).length);
+
+      const groundingContextText = buildAiBrainChatGroundingContext({
+        connectionStatus: serialized.connectionStatus,
+        oauthStatus: serialized.oauthStatus,
+        mcpStatus: serialized.mcpStatus,
+        inventoryLoaded: Boolean(serialized.inventoryLoaded),
+        games: session.games,
+        qaSummary: qaSnapshot.qaSummary,
+        qaReports: qaSnapshot.qaReports,
+        repairAudit,
+        automation,
+        systemHealth,
+      });
+
+      const result = await aiBrainChatService.sendMessage({
+        conversationId: req.body?.conversationId,
+        message: req.body?.message,
+        clientMessageId: req.body?.clientMessageId,
+        groundingContextText,
+      });
+
+      const latestAiBrain = aiBrainService.getState();
+      const latestSystemHealth = buildSystemHealthPayload(
+        Object.keys(qaSnapshot.qaReports).length
+      );
+
+      if (!result.ok) {
+        res.status(result.httpStatus).json({
+          ...createStructuredApiError({
+            status: result.httpStatus,
+            errorCode: result.errorCode || 'GEMINI_CHAT_FAILED',
+            message: result.error || 'Failed to generate AI Brain chat reply.',
+          }),
+          aiBrain: latestAiBrain,
+          systemHealth: latestSystemHealth,
+        });
+        return;
+      }
+
+      const conversations = await aiBrainChatService.listConversations();
+      res.json({
+        ok: true,
+        conversation: result.conversation,
+        conversations,
+        userMessage: result.userMessage,
+        assistantMessage: result.assistantMessage,
+        deduplicated: Boolean(result.deduplicated),
+        storageBackend: aiBrainChatService.getStorageBackendLabel(),
+        aiBrain: latestAiBrain,
+        systemHealth: latestSystemHealth,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ...createStructuredApiError({
+          status: 500,
+          errorCode: 'AI_BRAIN_CHAT_ENDPOINT_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        aiBrain: aiBrainService.getState(),
+        systemHealth: buildSystemHealthPayload(),
+      });
+    }
+  });
+
   // --- Stage 4: Daily Scheduled Automation & Durable Worker Routes ---
 
   app.get('/api/automation/status', async (_req, res) => {
@@ -597,9 +1151,16 @@ async function startServer(): Promise<void> {
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
+      // Only the explicitly confirmed manual workflow_dispatch may resume an operator-stopped queue.
+      // The server environment flag is false for all scheduled events and ordinary API requests.
       const result = await automationWorker.triggerScheduledRun({
         providedSecret,
-        forceSlot: false,
+        forceSlot:
+          process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
+          req.body?.resumeStoppedQueue === true,
+        resumeStoppedQueue:
+          process.env.AUTOMATION_MANUAL_STOP_OVERRIDE === 'true' &&
+          req.body?.resumeStoppedQueue === true,
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({
@@ -630,8 +1191,10 @@ async function startServer(): Promise<void> {
     try {
       const result = await automationWorker.resumeWorker({ waitForCompletion: false });
       res.status(result.resumed ? 202 : 409).json({
+        ok: result.resumed,
         resumed: result.resumed,
         reason: result.reason,
+        ...(result.resumed ? {} : { error: result.reason, errorCode: 'AUTOMATION_RESUME_CONFLICT' }),
         automation: result.state,
       });
     } catch (err) {
@@ -760,6 +1323,11 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Guarantee every unmatched /api/* route returns structured JSON (never SPA HTML)
+  app.use('/api', apiNotFoundHandler);
+  // Guarantee Express / body-parser errors on /api/* return sanitized JSON (never HTML or stack traces)
+  app.use(apiJsonErrorHandler);
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
@@ -799,6 +1367,18 @@ async function startServer(): Promise<void> {
 
   httpServer.listen(port, host, () => {
     console.log(`Astrocade Connection Tester listening on http://${host}:${port}`);
+    // Non-blocking initial Gemini model discovery + health probe without touching any games
+    void aiBrainService
+      .verifyGeminiConnection({ checkFallbackAvailability: true, forceDiscovery: true })
+      .catch(() => undefined);
+
+    // Periodic cached model list refresh every 15 minutes (unref so CLI/process exits cleanly)
+    const refreshInterval = setInterval(() => {
+      void aiBrainService
+        .ensureDiscoveredCandidateModels({ forceRefresh: false })
+        .catch(() => undefined);
+    }, 15 * 60 * 1000);
+    refreshInterval.unref();
   });
 }
 

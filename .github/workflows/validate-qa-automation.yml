@@ -1,0 +1,33 @@
+name: Validate Astrocade QA Automation
+
+on:
+  pull_request:
+    branches: [main, "safe-qa-scheduler-staging"]
+  push:
+    branches: [main, "fix/worker-lock-shutdown-safety", "safe-qa-scheduler-staging"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type-check
+        run: bun run lint
+
+      - name: Build
+        run: bun run build
+
+      - name: Test Neon durable-store safety
+        run: bun run test:neon

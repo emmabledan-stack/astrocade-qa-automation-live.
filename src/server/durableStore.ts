@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AiBrainChatConversation,
+  AiBrainChatConversationDetail,
+  AiBrainChatMessage,
   AutomationStorageStatus,
   ReadyToPublishItem,
 } from '../types/astrocade.ts';
@@ -41,6 +44,7 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   private readonly oauthPath: string;
   private readonly signalPath: string;
   private readonly readyQueuePath: string;
+  private readonly chatHistoryPath: string;
   private readonly encryptionSecret?: string;
   private readonly isTestDir: boolean;
 
@@ -51,6 +55,7 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     this.oauthPath = path.join(this.dir, 'oauth-credentials.enc.json');
     this.signalPath = path.join(this.dir, 'control-signal.json');
     this.readyQueuePath = path.join(this.dir, 'ready-to-publish.json');
+    this.chatHistoryPath = path.join(this.dir, 'chat-history.json');
     this.encryptionSecret = options?.encryptionSecret;
     this.isTestDir = Boolean(options?.isTestDir);
   }
@@ -123,7 +128,19 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     }
   }
 
-  public async saveState(state: PersistedAutomationState): Promise<void> {
+  public async saveState(
+    state: PersistedAutomationState,
+    expectedLockHolderId?: string | null
+  ): Promise<void> {
+    const lock = this.readLock();
+    const lockIsLive = Boolean(lock && lock.expiresAtMs > Date.now());
+    if (expectedLockHolderId) {
+      if (!lockIsLive || lock?.holderId !== expectedLockHolderId) {
+        throw new Error('State save rejected: caller no longer owns the live durable lock.');
+      }
+    } else if (lockIsLive) {
+      throw new Error('State save rejected: another worker owns the live durable lock.');
+    }
     const next: PersistedAutomationState = {
       ...state,
       // Keep audit history bounded to latest 500 entries cleanly
@@ -274,6 +291,131 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
       // Ignore cleanup errors
     }
   }
+
+  private readChatMap(): Record<string, AiBrainChatConversationDetail> {
+    try {
+      if (!fs.existsSync(this.chatHistoryPath)) return {};
+      const raw = fs.readFileSync(this.chatHistoryPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, AiBrainChatConversationDetail>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
+    const map = this.readChatMap();
+    return Object.values(map)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map(({ messages: _messages, ...summary }) => summary);
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+  }): Promise<AiBrainChatConversation> {
+    const map = this.readChatMap();
+    if (!map[params.id]) {
+      const now = new Date().toISOString();
+      map[params.id] = {
+        id: params.id,
+        title: params.title.slice(0, 120) || 'New QA Chat',
+        messageCount: 0,
+        lastMessagePreview: null,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      this.writeAtomic(this.chatHistoryPath, map);
+    }
+    const { messages: _messages, ...summary } = map[params.id];
+    return summary;
+  }
+
+  public async getChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const map = this.readChatMap();
+    const conv = map[conversationId];
+    if (!conv) return null;
+    return {
+      ...conv,
+      messages: [...conv.messages],
+    };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+  }): Promise<AiBrainChatConversationDetail> {
+    const map = this.readChatMap();
+    const now = new Date().toISOString();
+    const existing = map[params.conversationId] ?? {
+      id: params.conversationId,
+      title: params.title?.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    const nextTitle =
+      existing.title === 'New QA Chat' && params.title && params.title !== 'New QA Chat'
+        ? params.title.slice(0, 120)
+        : existing.title;
+    const existingIds = new Set(existing.messages.map((m) => m.id));
+    const mergedMessages = [
+      ...existing.messages,
+      ...params.messages.filter((m) => !existingIds.has(m.id)),
+    ].slice(-200);
+    const last = mergedMessages[mergedMessages.length - 1];
+    const updated: AiBrainChatConversationDetail = {
+      ...existing,
+      title: nextTitle,
+      messageCount: mergedMessages.length,
+      lastMessagePreview: last ? last.content.slice(0, 140) : null,
+      updatedAt: now,
+      messages: mergedMessages,
+    };
+    map[params.conversationId] = updated;
+    this.writeAtomic(this.chatHistoryPath, map);
+    return {
+      ...updated,
+      messages: [...updated.messages],
+    };
+  }
+
+  public async clearChatConversation(
+    conversationId: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const map = this.readChatMap();
+    const existing = map[conversationId];
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const cleared: AiBrainChatConversationDetail = {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: now,
+      messages: [],
+    };
+    map[conversationId] = cleared;
+    this.writeAtomic(this.chatHistoryPath, map);
+    return { ...cleared, messages: [] };
+  }
+
+  public async deleteChatConversation(conversationId: string): Promise<boolean> {
+    const map = this.readChatMap();
+    if (!map[conversationId]) return false;
+    delete map[conversationId];
+    this.writeAtomic(this.chatHistoryPath, map);
+    return true;
+  }
 }
 
 /**
@@ -335,9 +477,14 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return this.cachedToken.token;
   }
 
-  private async readJsonDoc<T>(docPath: string): Promise<{ data: T; updateTime?: string } | null> {
+  private async readJsonDoc<T>(
+    docPath: string,
+    transaction?: string
+  ): Promise<{ data: T; updateTime?: string } | null> {
     const token = await this.getAccessToken();
-    const resp = await fetch(this.getDocUrl(docPath), {
+    const url = new URL(this.getDocUrl(docPath));
+    if (transaction) url.searchParams.set('transaction', transaction);
+    const resp = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
     });
@@ -386,62 +533,204 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     }
   }
 
+  private getDocumentsEndpoint(): string {
+    return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      this.projectId
+    )}/databases/${encodeURIComponent(this.databaseId)}/documents`;
+  }
+
+  private async beginTransaction(): Promise<string> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(`${this.getDocumentsEndpoint()}:beginTransaction`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ options: { readWrite: {} } }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) throw new Error(`Firestore transaction begin failed (${resp.status}).`);
+    const body = (await resp.json()) as { transaction?: string };
+    if (!body.transaction) throw new Error('Firestore did not return a transaction ID.');
+    return body.transaction;
+  }
+
+  private async commitStateTransaction(
+    transaction: string,
+    state: PersistedAutomationState
+  ): Promise<void> {
+    const token = await this.getAccessToken();
+    const name = `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/state`;
+    const resp = await fetch(`${this.getDocumentsEndpoint()}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        transaction,
+        writes: [{
+          update: {
+            name,
+            fields: {
+              jsonPayload: { stringValue: JSON.stringify({
+                ...state,
+                auditHistory: state.auditHistory.slice(-500),
+                updatedAt: new Date().toISOString(),
+              }) },
+              updatedAt: { timestampValue: new Date().toISOString() },
+            },
+          },
+        }],
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) throw new Error(`Firestore transactional state save failed (${resp.status}).`);
+  }
+
+  private async commitLockTransaction(
+    transaction: string,
+    lock: DurableLockRecord | null
+  ): Promise<void> {
+    const token = await this.getAccessToken();
+    const name = `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/lock`;
+    const write = lock
+      ? {
+          update: {
+            name,
+            fields: {
+              jsonPayload: { stringValue: JSON.stringify(lock) },
+              updatedAt: { timestampValue: new Date().toISOString() },
+            },
+          },
+        }
+      : { delete: name };
+    const resp = await fetch(`${this.getDocumentsEndpoint()}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction, writes: [write] }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Firestore transactional lock update failed (${resp.status}).`);
+    }
+  }
+
+  private async rollbackTransaction(transaction: string): Promise<void> {
+    const token = await this.getAccessToken();
+    await fetch(`${this.getDocumentsEndpoint()}:rollback`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction }),
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => undefined);
+  }
+
   public async loadState(): Promise<PersistedAutomationState> {
     const doc = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
     return doc?.data ?? createEmptyPersistedAutomationState();
   }
 
-  public async saveState(state: PersistedAutomationState): Promise<void> {
-    await this.writeJsonDoc('astrocade_qa_automation/state', {
-      ...state,
-      auditHistory: state.auditHistory.slice(-500),
-      updatedAt: new Date().toISOString(),
-    });
+  public async saveState(
+    state: PersistedAutomationState,
+    expectedLockHolderId?: string | null
+  ): Promise<void> {
+    const transaction = await this.beginTransaction();
+    try {
+      // Read the lease inside the same transaction that commits state. This prevents
+      // an expired/stale worker from overwriting state after another worker takes the lock.
+      const lock = await this.readJsonDoc<DurableLockRecord>(
+        'astrocade_qa_automation/lock',
+        transaction
+      );
+      const lockIsLive = Boolean(lock && lock.data.expiresAtMs > Date.now());
+      if (expectedLockHolderId) {
+        if (!lockIsLive || lock?.data.holderId !== expectedLockHolderId) {
+          throw new Error('State save rejected: caller no longer owns the live durable lock.');
+        }
+      } else if (lockIsLive) {
+        throw new Error('State save rejected: another worker owns the live durable lock.');
+      }
+      await this.commitStateTransaction(transaction, state);
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
+    }
   }
 
   public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
-    const now = Date.now();
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (existing && existing.data.expiresAtMs > now && existing.data.holderId !== holderId) {
-      return false;
-    }
+    const transaction = await this.beginTransaction();
     try {
-      await this.writeJsonDoc(
+      const now = Date.now();
+      const existing = await this.readJsonDoc<DurableLockRecord>(
         'astrocade_qa_automation/lock',
-        {
-          holderId,
-          acquiredAtMs: now,
-          expiresAtMs: now + ttlMs,
-        } satisfies DurableLockRecord,
-        existing?.updateTime
+        transaction
       );
+      if (existing && existing.data.expiresAtMs > now && existing.data.holderId !== holderId) {
+        await this.rollbackTransaction(transaction);
+        return false;
+      }
+      await this.commitLockTransaction(transaction, {
+        holderId,
+        acquiredAtMs: existing?.data.holderId === holderId ? existing.data.acquiredAtMs : now,
+        expiresAtMs: now + ttlMs,
+      });
       return true;
     } catch {
+      await this.rollbackTransaction(transaction);
       return false;
     }
   }
 
   public async renewLock(holderId: string, ttlMs: number): Promise<boolean> {
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (!existing || existing.data.holderId !== holderId) {
-      return false;
+    const transaction = await this.beginTransaction();
+    try {
+      const existing = await this.readJsonDoc<DurableLockRecord>(
+        'astrocade_qa_automation/lock',
+        transaction
+      );
+      if (
+        !existing ||
+        existing.data.holderId !== holderId ||
+        existing.data.expiresAtMs <= Date.now()
+      ) {
+        await this.rollbackTransaction(transaction);
+        return false;
+      }
+      await this.commitLockTransaction(transaction, {
+        holderId,
+        acquiredAtMs: existing.data.acquiredAtMs,
+        expiresAtMs: Date.now() + ttlMs,
+      });
+      return true;
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
     }
-    await this.writeJsonDoc('astrocade_qa_automation/lock', {
-      holderId,
-      acquiredAtMs: existing.data.acquiredAtMs,
-      expiresAtMs: Date.now() + ttlMs,
-    } satisfies DurableLockRecord);
-    return true;
   }
 
   public async releaseLock(holderId: string): Promise<void> {
-    const existing = await this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock');
-    if (!existing || existing.data.holderId === holderId) {
-      const token = await this.getAccessToken();
-      await fetch(this.getDocUrl('astrocade_qa_automation/lock'), {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => undefined);
+    const transaction = await this.beginTransaction();
+    try {
+      const existing = await this.readJsonDoc<DurableLockRecord>(
+        'astrocade_qa_automation/lock',
+        transaction
+      );
+      if (!existing || existing.data.holderId !== holderId) {
+        await this.rollbackTransaction(transaction);
+        return;
+      }
+      await this.commitLockTransaction(transaction, null);
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
     }
   }
 

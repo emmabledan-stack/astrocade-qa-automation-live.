@@ -43,6 +43,29 @@ import type {
 } from '../types/astrocade.ts';
 import { qaManager, type QaMcpBridge } from './qaManager.ts';
 
+const MCP_CONNECT_TIMEOUT_MS = 30_000;
+const MCP_TOOL_TIMEOUT_MS = 30_000;
+const MCP_INVENTORY_TOTAL_TIMEOUT_MS = 90_000;
+
+/** A bounded wait: a stalled MCP operation must fail rather than leave the worker running forever. */
+export async function withMcpOperationTimeout<T>(
+  operation: Promise<T>,
+  label: string,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`MCP_TIMEOUT: ${label} exceeded ${timeoutMs}ms.`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export interface ServerSession {
   id: string;
   createdAt: number;
@@ -845,12 +868,12 @@ export async function completeOAuthCallback(params: {
 async function closeMcpConnection(session: ServerSession): Promise<void> {
   try {
     if (session.mcpClient) {
-      await session.mcpClient.close();
+      await withMcpOperationTimeout(session.mcpClient.close(), 'close_session', 5_000);
     } else if (session.mcpTransport) {
-      await session.mcpTransport.close();
+      await withMcpOperationTimeout(session.mcpTransport.close(), 'close_transport', 5_000);
     }
   } catch {
-    // Ignore close errors during cleanup
+    // Cleanup is best-effort and bounded; a stalled remote DELETE must not block the worker.
   } finally {
     session.mcpClient = undefined;
     session.mcpTransport = undefined;
@@ -1009,7 +1032,11 @@ export async function connectAndDiscoverMcp(
       let rawTools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
 
       if (options?.connectTransport) {
-        const custom = await options.connectTransport(session);
+        const custom = await withMcpOperationTimeout(
+          options.connectTransport(session),
+          'custom_connect_transport',
+          MCP_CONNECT_TIMEOUT_MS
+        );
         client = custom.client;
         transport = custom.transport;
         mcpSessionId = custom.mcpSessionId ?? transport?.sessionId;
@@ -1029,8 +1056,15 @@ export async function connectAndDiscoverMcp(
           }
         );
 
-        await client.connect(transport);
-        const toolsResult = await client.listTools();
+        // Retain the in-flight transport so timeout cleanup can close it.
+        session.mcpClient = client;
+        session.mcpTransport = transport;
+        await withMcpOperationTimeout(client.connect(transport), 'connect', MCP_CONNECT_TIMEOUT_MS);
+        const toolsResult = await withMcpOperationTimeout(
+          client.listTools(),
+          'list_tools',
+          MCP_TOOL_TIMEOUT_MS
+        );
         mcpSessionId = transport.sessionId;
         rawTools = toolsResult.tools ?? [];
       }
@@ -1062,6 +1096,7 @@ export async function connectAndDiscoverMcp(
 
       return discovered;
     } catch (err) {
+      await closeMcpConnection(session);
       if (isConfirmedOAuthExpirationError(err)) {
         await handleConfirmedOAuthExpiration(session, err);
         setCheck(
@@ -1118,6 +1153,7 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
     const seenCursors = new Set<string>();
     let cursor: string | null = null;
     const maxPages = 50;
+    const inventoryStartedAt = Date.now();
 
     for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
       const args: Record<string, unknown> = {};
@@ -1128,9 +1164,21 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
         args.pagination_token = cursor;
       }
 
-      const rawResult = await client.callTool({
-        name: 'list_my_games',
-        arguments: args,
+      const inventoryRemainingMs = MCP_INVENTORY_TOTAL_TIMEOUT_MS - (Date.now() - inventoryStartedAt);
+      if (inventoryRemainingMs <= 0) {
+        await closeMcpConnection(session);
+        throw new Error(`MCP_TIMEOUT: list_my_games inventory exceeded ${MCP_INVENTORY_TOTAL_TIMEOUT_MS}ms.`);
+      }
+      const rawResult = await withMcpOperationTimeout(
+        client.callTool({ name: 'list_my_games', arguments: args }),
+        `list_my_games page ${pageIndex + 1}`,
+        Math.min(MCP_TOOL_TIMEOUT_MS, inventoryRemainingMs)
+      ).catch(async (error) => {
+        if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+          await closeMcpConnection(session);
+          session.mcpStatus = 'error';
+        }
+        throw error;
       });
 
       const parsed = parsePaginatedGamesInventoryResponse(rawResult);
@@ -1203,11 +1251,16 @@ export async function pullSelectedGame(
     const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
     const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
 
-    const rawResult = await client.callTool({
-      name: 'pull_game',
-      arguments: {
-        [idParamKey]: trimmedId,
-      },
+    const rawResult = await withMcpOperationTimeout(
+      client.callTool({ name: 'pull_game', arguments: { [idParamKey]: trimmedId } }),
+      'pull_game',
+      MCP_TOOL_TIMEOUT_MS
+    ).catch(async (error) => {
+      if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+        await closeMcpConnection(session);
+        session.mcpStatus = 'error';
+      }
+      throw error;
     });
 
     const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
@@ -1261,11 +1314,16 @@ export async function pullGameForQa(
   const pullToolMeta = session.discoveredTools.find((t) => t.name === 'pull_game');
   const idParamKey = pickGameIdArgKey(pullToolMeta?.inputProperties);
 
-  const rawResult = await client.callTool({
-    name: 'pull_game',
-    arguments: {
-      [idParamKey]: trimmedId,
-    },
+  const rawResult = await withMcpOperationTimeout(
+    client.callTool({ name: 'pull_game', arguments: { [idParamKey]: trimmedId } }),
+    'pull_game_for_qa',
+    MCP_TOOL_TIMEOUT_MS
+  ).catch(async (error) => {
+    if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+      await closeMcpConnection(session);
+      session.mcpStatus = 'error';
+    }
+    throw error;
   });
 
   const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
@@ -1300,6 +1358,24 @@ export async function saveDraftForQa(
     hasConfirmedBug: true,
   });
 
+  // Re-read the live inventory immediately before the write. The earlier QA
+  // scan/pull may be stale if the owner published, deleted, or changed visibility
+  // while the repair was being generated. Fail closed unless the same ID is still
+  // explicitly verified as an unpublished private draft right now.
+  const latestInventory = await fetchMyGames(session);
+  const latestGame = latestInventory.find((item) => item.id === game.id);
+  if (!latestGame) {
+    throw new Error(
+      `Safety violation: game "${game.id}" is no longer present in the latest Astrocade inventory; repair was not saved.`
+    );
+  }
+  const latestStrictCheck = verifyStrictPrivateUnpublishedDraft(latestGame);
+  if (!latestStrictCheck.eligible || !isPrivateDraftEligible(latestGame)) {
+    throw new Error(
+      `Safety violation: latest inventory no longer confirms "${game.id}" as an unpublished private draft; repair was not saved. ${latestStrictCheck.reason}`
+    );
+  }
+
   const client = await ensureConnectedClient(session);
   const saveToolMeta = session.discoveredTools.find((t) => t.name === 'save_draft');
   if (!saveToolMeta) {
@@ -1330,7 +1406,7 @@ export async function saveDraftForQa(
   }
 
   if (props.includes('title')) {
-    args.title = game.title;
+    args.title = latestGame.title;
   }
   if (props.includes('files')) {
     args.files = filesMap;
@@ -1352,9 +1428,16 @@ export async function saveDraftForQa(
     args.description = game.rawMetadata.description;
   }
 
-  const res = (await client.callTool({
-    name: 'save_draft',
-    arguments: args,
+  const res = (await withMcpOperationTimeout(
+    client.callTool({ name: 'save_draft', arguments: args }),
+    'save_draft',
+    MCP_TOOL_TIMEOUT_MS
+  ).catch(async (error) => {
+    if (error instanceof Error && error.message.startsWith('MCP_TIMEOUT:')) {
+      await closeMcpConnection(session);
+      session.mcpStatus = 'error';
+    }
+    throw error;
   })) as { isError?: boolean; content?: Array<{ text?: string }> };
 
   if (res?.isError) {

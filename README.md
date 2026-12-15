@@ -130,12 +130,7 @@ All automated and interactive QA paths enforce the following non-negotiable rule
 ## 7. Scheduling
 
 - `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
-- The configured daily target is **05:00 Europe/London**, with the internal slot calculation and GitHub Actions timezone set to `Europe/London` for automatic GMT/BST handling.
-- The workflow currently uses **`on: workflow_dispatch:` (manual trigger only)** with inputs:
-  - `mode`: `"scheduled"` (default) or `"resume"`
-  - `force_slot`: boolean (`false` default) to override daily `Europe/London` slot deduplication
-- **Daily automated scheduling is NOT currently active.** There is no active `schedule:` cron block in `.github/workflows/daily-astrocade-qa.yml`.
-- Activating an external scheduler (such as `cron-job.org` dispatching the workflow or calling `/api/automation/scheduler/trigger` with `SCHEDULER_SECRET`) and running unattended worker jobs require separate configuration, GitHub Actions encrypted secrets (`DATABASE_URL`, `AUTOMATION_TOKEN_KEY`, `GEMINI_API_KEY`, `SCHEDULER_SECRET`, `APP_URL`), and explicit approval.
+
 
 ---
 
@@ -150,13 +145,13 @@ All automated and interactive QA paths enforce the following non-negotiable rule
 1. **Install dependencies:**
 
 ```bash
-npm install
+bun install --frozen-lockfile
 ```
 
 2. **Install Playwright Chromium browser binaries** (if not already present in the environment; optionally set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to point to an existing Chromium binary):
 
 ```bash
-npx playwright-core install chromium --with-deps
+bunx playwright-core install --with-deps chromium
 ```
 
 3. **Create a local environment file** from `.env.example` and replace placeholder values in your secrets manager (never commit `.env`):
@@ -168,31 +163,18 @@ cp .env.example .env
 4. **Start the development server** (runs Express + Vite middleware on port `3000`):
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 5. **Build and run in production** (optional):
 
 ```bash
-npm run build
-npm start
+bun run build
+bun run start
 ```
 
 ### Available Package Scripts (`package.json`)
 
 | Command | Script | Description |
 |---|---|---|
-| `npm run dev` | `tsx server.ts` | Starts Express + Vite middleware dev server (port `3000`). |
-| `npm run build` | `vite build` | Builds the React frontend bundle into `dist/`. |
-| `npm start` | `node server.ts` | Starts the server in production mode (serves `dist/`). |
-| `npm run preview` | `vite preview` | Previews the built Vite frontend bundle. |
-| `npm run lint` | `tsc --noEmit` | Runs TypeScript type checking across the project. |
-| `npm test` | `tsx --test ...` | Runs the complete offline unit test suite, including Gemini retry/fallback tests. |
-| `npm run clean` | `rm -rf dist server.js` | Removes build artifacts. |
 
-### Unit Tests
-Run the complete current offline unit test suite (10 test files) with:
-
-```bash
-npm test
-```
