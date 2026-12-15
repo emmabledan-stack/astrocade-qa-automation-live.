@@ -44,6 +44,7 @@ import {
   generateTargetedPrivateDraftRepair,
   type ProposedDraftRepair,
 } from './repairService.ts';
+import { verifyPersistedRepairFiles } from './repairVerification.ts';
 
 export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
 export const MAX_WORKER_BATCH_SIZE = 10;
@@ -1551,12 +1552,8 @@ export class AutomationWorker {
           }), `save_draft ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
         );
 
-        queueItem.repairSaved = true;
-        run.repairsSaved += 1;
-        batchStats.repairsSaved += 1;
-        await this.persist();
-
-        // Re-pull saved draft and independently retest in real browser
+        // Re-pull the exact draft before counting the repair as saved. A successful
+        // save_draft response alone is not proof that every patched file persisted.
         const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
           withWorkerOperationTimeout(
             bridge.pullGameForQa(queueItem.gameId),
@@ -1564,23 +1561,39 @@ export class AutomationWorker {
             WORKER_PULL_TIMEOUT_MS
           )
         );
-        if (repulled.id !== queueItem.gameId || !repulled.filesMap || Object.keys(repulled.filesMap).length === 0) {
+        const repullEligibility = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, repulled);
+        const persistedPatchCheck = verifyPersistedRepairFiles(
+          proposal.patchedFilesMap,
+          repulled.id === queueItem.gameId ? repulled.filesMap : undefined
+        );
+        if (!repullEligibility.eligible || !persistedPatchCheck.verified) {
+          const mismatchDetails = [
+            !repullEligibility.eligible ? repullEligibility.reason : '',
+            persistedPatchCheck.missingFiles.length
+              ? `missing patched files: ${persistedPatchCheck.missingFiles.join(', ')}`
+              : '',
+            persistedPatchCheck.mismatchedFiles.length
+              ? `content mismatch: ${persistedPatchCheck.mismatchedFiles.join(', ')}`
+              : '',
+            repulled.id !== queueItem.gameId ? 're-pulled game ID did not match requested draft' : '',
+          ].filter(Boolean).join('; ');
           const failedRepullRecord: DraftRepairRecord = {
             attempted: true,
             eligiblePrivateDraft: true,
-            applied: true,
-            savedToAstrocade: true,
+            applied: false,
+            savedToAstrocade: false,
             method: proposal.method,
             rootCause: proposal.rootCause,
             summary: proposal.summary,
             patchedFiles: proposal.patchedFileRecords,
-            reasonIfSkipped: 'Saved draft re-pull verification failed.',
+            reasonIfSkipped: `Persisted repair verification failed: ${mismatchDetails || 'unknown mismatch'}.`,
             timestamp: new Date().toISOString(),
           };
+          queueItem.repairSaved = false;
           queueItem.status = 'needs_review';
-          queueItem.retestPassed = false;
+          queueItem.retestPassed = null;
           queueItem.retestStatus = 'NEEDS_REVIEW';
-          queueItem.lastError = 'Saved draft re-pull verification failed; marked NEEDS_REVIEW.';
+          queueItem.lastError = failedRepullRecord.reasonIfSkipped!;
           queueItem.completedAt = new Date().toISOString();
           run.needsReviewCount += 1;
           batchStats.needsReview += 1;
@@ -1593,16 +1606,21 @@ export class AutomationWorker {
             runId: run.runId,
             gameId: queueItem.gameId,
             gameTitle: queueItem.title,
-            action: 'repair_repull_mismatch',
+            action: 'repair_persistence_verification_failed',
             status: 'NEEDS_REVIEW',
             detail: queueItem.lastError,
             syncTokenGameId: pulled.id,
             repairSummary: proposal.summary,
-            retestPassed: false,
           });
           await this.persist();
           continue;
         }
+
+        // Only increment saved counters after exact re-pull verification succeeds.
+        queueItem.repairSaved = true;
+        run.repairsSaved += 1;
+        batchStats.repairsSaved += 1;
+        await this.persist();
 
         const retestReport = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: preSaveInventoryItem,
