@@ -1604,7 +1604,7 @@ export class AutomationWorker {
           proposal.patchedFilesMap,
           repulled.id === queueItem.gameId ? repulled.filesMap : undefined
         );
-        if (!repullEligibility.eligible || !persistedPatchCheck.verified) {
+        if (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) {
           const mismatchDetails = [
             !repullEligibility.eligible ? repullEligibility.reason : '',
             persistedPatchCheck.missingFiles.length
