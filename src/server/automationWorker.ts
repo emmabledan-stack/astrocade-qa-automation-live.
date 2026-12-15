@@ -1478,7 +1478,7 @@ export class AutomationWorker {
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
             attempted: true,
-            eligiblePrivateDraft: repullEligibility.eligible,
+            eligiblePrivateDraft: true,
             applied: false,
             savedToAstrocade: false,
             method: 'none',
@@ -1579,7 +1579,7 @@ export class AutomationWorker {
           ].filter(Boolean).join('; ');
           const failedRepullRecord: DraftRepairRecord = {
             attempted: true,
-            eligiblePrivateDraft: true,
+            eligiblePrivateDraft: repullEligibility.eligible,
             applied: false,
             savedToAstrocade: false,
             method: proposal.method,
