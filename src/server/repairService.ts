@@ -1,4 +1,4 @@
-import vm from 'node:vm';
+import { transformSync } from 'esbuild';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   isPrivateDraftEligible,
@@ -23,15 +23,20 @@ export interface ProposedDraftRepair {
   reasonIfSkipped?: string;
 }
 
-function validateJavaScriptSyntax(fileName: string, code: string): boolean {
+export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
   if (!/\.(js|mjs)$/i.test(fileName)) return true;
+
+  // esbuild parses JavaScript modules (including ESM imports/exports)
+  // synchronously without executing them, and throws on malformed syntax.
   try {
-    // Validate parseable JS syntax without executing any code
-    new vm.Script(code, { filename: fileName });
+    transformSync(code, {
+      loader: 'js',
+      sourcefile: fileName,
+      format: 'esm',
+    });
     return true;
   } catch {
-    // Allow ESM import/export syntax if vm.Script complains strictly about module syntax
-    return /\b(import|export)\b/.test(code);
+    return false;
   }
 }
 
