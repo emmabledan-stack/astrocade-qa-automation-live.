@@ -1,4 +1,4 @@
-import * as ts from 'typescript';
+import { transformSync } from 'esbuild';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   isPrivateDraftEligible,
@@ -26,18 +26,18 @@ export interface ProposedDraftRepair {
 export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
   if (!/\.(js|mjs)$/i.test(fileName)) return true;
 
-  // Parse as JavaScript with module syntax supported. Unlike vm.Script's
-  // script-only parser, this validates ESM imports/exports without executing
-  // code or treating any syntax error containing the words "import"/"export"
-  // as valid.
-  const sourceFile = ts.createSourceFile(
-    fileName,
-    code,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS
-  );
-  return sourceFile.parseDiagnostics.length === 0;
+  // esbuild parses JavaScript modules (including ESM imports/exports)
+  // synchronously without executing them, and throws on malformed syntax.
+  try {
+    transformSync(code, {
+      loader: 'js',
+      sourcefile: fileName,
+      format: 'esm',
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function generateTargetedPrivateDraftRepair(input: {
