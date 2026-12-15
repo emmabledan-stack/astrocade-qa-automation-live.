@@ -1151,7 +1151,8 @@ async function startServer(): Promise<void> {
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
-
+      const result = await automationWorker.triggerScheduledRun({
+        providedSecret,
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({
