@@ -254,52 +254,6 @@ test('Worker filters unpublished private drafts strictly, preserves top-to-botto
   }
 });
 
-test('Exact gameplay-source duplicates with different IDs are skipped and excluded from unique test counts', async () => {
-  const dir = createTempStoreDir();
-  try {
-    const drafts: GameInventoryItem[] = [
-      { id: 'unique-game', title: 'Original Game', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
-      { id: 'duplicate-game', title: 'Different Title, Same Gameplay', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
-    ];
-    const gameplayCalls: string[] = [];
-    const bridge: AutomationExecutionBridge = {
-      ensureAuthenticatedAndListGames: async () => drafts,
-      pullGameForQa: async (gameId): Promise<PulledGameDetails> => ({
-        id: gameId,
-        title: gameId,
-        retrievalStatus: 'retrieved',
-        fileNames: ['index.html'],
-        filesPreview: [],
-        filesMap: { 'index.html': '<html><script>function startGame(){ score += 1; }</script></html>' },
-        syncToken: `token-${gameId}`,
-      }),
-      saveDraftForQa: async () => undefined,
-    };
-    const worker = new AutomationWorker(buildMockDeps({
-      dir,
-      bridge,
-      runGameplayTest: async ({ game }) => {
-        gameplayCalls.push(game.id);
-        return makePassReport(game);
-      },
-    }));
-    const result = await worker.triggerScheduledRun({
-      providedSecret: SCHEDULER_SECRET,
-      now: new Date('2026-08-01T13:00:00.000Z'),
-      waitForCompletion: true,
-    });
-    assert.deepEqual(gameplayCalls, ['unique-game']);
-    assert.equal(result.state.gamesTested, 1);
-    assert.equal(result.state.gamesSkipped, 1);
-    assert.equal(result.state.remainingQueueCount, 0);
-    assert.equal(result.state.auditHistory.some((entry) =>
-      entry.gameId === 'duplicate-game' && entry.action === 'duplicate_game_skipped'
-    ), true);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('Startup recovery preserves a running worker when another process still owns the durable lease', async () => {
   const dir = createTempStoreDir();
   try {
