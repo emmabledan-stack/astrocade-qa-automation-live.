@@ -1579,7 +1579,7 @@ export class AutomationWorker {
           ].filter(Boolean).join('; ');
           const failedRepullRecord: DraftRepairRecord = {
             attempted: true,
-            eligiblePrivateDraft: true,
+            eligiblePrivateDraft: repullEligibility.eligible,
             applied: false,
             savedToAstrocade: false,
             method: proposal.method,

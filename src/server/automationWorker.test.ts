@@ -75,6 +75,7 @@ function buildMockDeps(params: {
   bridge: AutomationExecutionBridge;
   runGameplayTest?: AutomationDependencies['runGameplayTest'];
   generateRepair?: AutomationDependencies['generateRepair'];
+  persistedSaveTransform?: (filesMap: Record<string, string>) => Record<string, string>;
 }): AutomationDependencies {
   const store = new LocalAtomicDurableStore({
     dir: params.dir,
@@ -92,7 +93,12 @@ function buildMockDeps(params: {
     },
     saveDraftForQa: async (saveParams) => {
       await params.bridge.saveDraftForQa(saveParams);
-      persistedDraftFiles.set(saveParams.game.id, { ...saveParams.filesMap });
+      persistedDraftFiles.set(
+        saveParams.game.id,
+        params.persistedSaveTransform
+          ? { ...params.persistedSaveTransform(saveParams.filesMap) }
+          : { ...saveParams.filesMap }
+      );
     },
   };
 
@@ -491,6 +497,82 @@ test('Failed retest marks game NEEDS_REVIEW (never REPAIRED_RETEST_PASSED) and p
     assert.equal(res.state.lastRunReport?.needsReviewCount, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('No-op and partial save_draft results are not counted as saved repairs', async () => {
+  const scenarios = [
+    {
+      name: 'no-op save',
+      persisted: { 'index.html': '<html>Still Broken</html>' },
+    },
+    {
+      name: 'partial save',
+      persisted: { 'index.html': '<html>Fixed</html>' },
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const dir = createTempStoreDir();
+    try {
+      const draft: GameInventoryItem = {
+        id: `draft-${scenario.name.replace(/\s+/g, '-')}`,
+        title: scenario.name,
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      };
+      let saveCalls = 0;
+      let gameplayCalls = 0;
+      const bridge: AutomationExecutionBridge = {
+        ensureAuthenticatedAndListGames: async () => [draft],
+        pullGameForQa: async (gameId) => ({
+          id: gameId,
+          title: draft.title,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html', 'game.js'],
+          filesPreview: [],
+          filesMap: {
+            'index.html': '<html>Still Broken</html>',
+            'game.js': 'function start(){ throw new Error("broken"); }',
+          },
+          syncToken: `fresh-${gameId}`,
+        }),
+        saveDraftForQa: async () => {
+          saveCalls += 1;
+        },
+      };
+      const deps = buildMockDeps({
+        dir,
+        bridge,
+        runGameplayTest: async ({ game }) => {
+          gameplayCalls += 1;
+          return makeFailReport(game);
+        },
+        persistedSaveTransform: () => scenario.persisted,
+      });
+      const worker = new AutomationWorker(deps);
+
+      const result = await worker.triggerScheduledRun({
+        providedSecret: SCHEDULER_SECRET,
+        now: new Date('2026-08-04T13:00:00.000Z'),
+        waitForCompletion: true,
+      });
+
+      assert.equal(saveCalls, 1, `${scenario.name}: one save attempt`);
+      assert.equal(gameplayCalls, 1, `${scenario.name}: must not retest an unverified save`);
+      assert.equal(result.state.repairsAttempted, 1);
+      assert.equal(result.state.repairsSaved, 0, `${scenario.name}: must not count as saved`);
+      assert.equal(result.state.successfulRetests, 0);
+      assert.equal(result.state.needsReviewCount, 1);
+      const persistedState = await deps.store.loadState();
+      assert.equal(persistedState?.queue[0].status, 'needs_review');
+      assert.equal(persistedState?.queue[0].repairSaved, false);
+      assert.match(persistedState?.queue[0].lastError ?? '', /Persisted repair verification failed/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
