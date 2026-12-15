@@ -82,9 +82,23 @@ function buildMockDeps(params: {
     isTestDir: true,
   });
 
+  const persistedDraftFiles = new Map<string, Record<string, string>>();
+  const testBridge: AutomationExecutionBridge = {
+    ...params.bridge,
+    pullGameForQa: async (gameId) => {
+      const pulled = await params.bridge.pullGameForQa(gameId);
+      const persisted = persistedDraftFiles.get(gameId);
+      return persisted ? { ...pulled, filesMap: { ...persisted } } : pulled;
+    },
+    saveDraftForQa: async (saveParams) => {
+      await params.bridge.saveDraftForQa(saveParams);
+      persistedDraftFiles.set(saveParams.game.id, { ...saveParams.filesMap });
+    },
+  };
+
   return {
     store,
-    resolveBridge: async () => params.bridge,
+    resolveBridge: async () => testBridge,
     runGameplayTest:
       params.runGameplayTest ??
       (async ({ game }) => makePassReport(game)),
