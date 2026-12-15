@@ -45,6 +45,7 @@ import {
   type ProposedDraftRepair,
 } from './repairService.ts';
 import { verifyPersistedRepairFiles } from './repairVerification.ts';
+import { createGameplayFingerprint } from './gameplayFingerprint.ts';
 
 export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
 export const MAX_WORKER_BATCH_SIZE = 10;
@@ -1138,6 +1139,15 @@ export class AutomationWorker {
     const loopStartedMs = Date.now();
     const maxRunMs = effectiveMaxRunMinutes > 0 ? effectiveMaxRunMinutes * 60_000 : 0;
 
+    // Carry fingerprints across controlled batch resumes so a duplicate later
+    // in the persisted queue is not counted as a unique game.
+    const seenGameplayFingerprints = new Map<string, string>();
+    for (const existing of this.state.queue) {
+      if (existing.gameplayFingerprint && existing.status !== 'queued' && existing.status !== 'running') {
+        seenGameplayFingerprints.set(existing.gameplayFingerprint, existing.gameId);
+      }
+    }
+
     // Sequential processing: strict concurrency = 1, bounded per batch
     for (const queueItem of this.state.queue) {
       // Poll cross-process Pause / Stop signal from shared DB between games
@@ -1283,6 +1293,34 @@ export class AutomationWorker {
 
         queueItem.syncTokenVerified = true;
         const filesMap = pulled.filesMap ?? {};
+        const gameplayFingerprint = createGameplayFingerprint(filesMap);
+        if (gameplayFingerprint) {
+          const matchingGameId = seenGameplayFingerprints.get(gameplayFingerprint);
+          queueItem.gameplayFingerprint = gameplayFingerprint;
+          if (matchingGameId && matchingGameId !== queueItem.gameId) {
+            queueItem.status = 'skipped';
+            queueItem.publishReadinessStatus = 'skipped';
+            queueItem.lastError = `Exact gameplay-source duplicate of game ${matchingGameId}; excluded from unique test counts.`;
+            queueItem.completedAt = new Date().toISOString();
+            run.gamesSkipped = (run.gamesSkipped ?? 0) + 1;
+            batchStats.skipped += 1;
+            batchStats.processed += 1;
+            await this.deps.store.holdFromReadyToPublish?.(queueItem.gameId, queueItem.lastError);
+            this.appendAudit({
+              runId: run.runId,
+              gameId: queueItem.gameId,
+              gameTitle: queueItem.title,
+              action: 'duplicate_game_skipped',
+              status: 'skipped',
+              detail: queueItem.lastError,
+              syncTokenGameId: pulled.id,
+            });
+            await this.persist();
+            continue;
+          }
+          seenGameplayFingerprints.set(gameplayFingerprint, queueItem.gameId);
+          await this.persist();
+        }
         const report = await withWorkerOperationTimeout(this.deps.runGameplayTest({
           game: latestInventoryItem,
           filesMap,
