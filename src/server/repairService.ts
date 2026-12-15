@@ -1,4 +1,4 @@
-import vm from 'node:vm';
+import * as ts from 'typescript';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   isPrivateDraftEligible,
@@ -23,16 +23,21 @@ export interface ProposedDraftRepair {
   reasonIfSkipped?: string;
 }
 
-function validateJavaScriptSyntax(fileName: string, code: string): boolean {
+export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
   if (!/\.(js|mjs)$/i.test(fileName)) return true;
-  try {
-    // Validate parseable JS syntax without executing any code
-    new vm.Script(code, { filename: fileName });
-    return true;
-  } catch {
-    // Allow ESM import/export syntax if vm.Script complains strictly about module syntax
-    return /\b(import|export)\b/.test(code);
-  }
+
+  // Parse as JavaScript with module syntax supported. Unlike vm.Script's
+  // script-only parser, this validates ESM imports/exports without executing
+  // code or treating any syntax error containing the words "import"/"export"
+  // as valid.
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS
+  );
+  return sourceFile.parseDiagnostics.length === 0;
 }
 
 export async function generateTargetedPrivateDraftRepair(input: {
