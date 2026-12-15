@@ -543,7 +543,7 @@ test('No-op and partial save_draft results are not counted as saved repairs', as
           saveCalls += 1;
         },
       };
-      const worker = new AutomationWorker(buildMockDeps({
+      const deps = buildMockDeps({
         dir,
         bridge,
         runGameplayTest: async ({ game }) => {
@@ -551,7 +551,8 @@ test('No-op and partial save_draft results are not counted as saved repairs', as
           return makeFailReport(game);
         },
         persistedSaveTransform: () => scenario.persisted,
-      }));
+      });
+      const worker = new AutomationWorker(deps);
 
       const result = await worker.triggerScheduledRun({
         providedSecret: SCHEDULER_SECRET,
@@ -565,9 +566,10 @@ test('No-op and partial save_draft results are not counted as saved repairs', as
       assert.equal(result.state.repairsSaved, 0, `${scenario.name}: must not count as saved`);
       assert.equal(result.state.successfulRetests, 0);
       assert.equal(result.state.needsReviewCount, 1);
-      assert.equal(result.state.queue[0].status, 'needs_review');
-      assert.equal(result.state.queue[0].repairSaved, false);
-      assert.match(result.state.queue[0].lastError ?? '', /Persisted repair verification failed/);
+      const persistedState = await deps.store.loadState();
+      assert.equal(persistedState?.queue[0].status, 'needs_review');
+      assert.equal(persistedState?.queue[0].repairSaved, false);
+      assert.match(persistedState?.queue[0].lastError ?? '', /Persisted repair verification failed/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
