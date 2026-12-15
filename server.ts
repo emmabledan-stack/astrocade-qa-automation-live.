@@ -1151,11 +1151,7 @@ async function startServer(): Promise<void> {
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
-      // Same-slot resume is opt-in and accepted by the worker only when an unfinished
-      // paused queue exists for today's slot and no live lock/loop is active.
-      const result = await automationWorker.triggerScheduledRun({
-        providedSecret,
-        forceSlot: req.body?.resumeSameSlot === true,
+
         waitForCompletion: false,
       });
       res.status(result.httpStatus).json({

@@ -350,8 +350,11 @@ export interface AutomationQueueItem {
   status: AutomationQueueItemStatus;
   attempts: number;
   repairAttempted: boolean;
+  repairAttempts?: number;
+  originalBugSummary?: string;
   repairSaved: boolean;
   retestPassed: boolean | null;
+  retestStatus?: 'PASS' | 'FAIL' | 'NEEDS_REVIEW';
   syncTokenVerified: boolean;
   publishReadinessStatus?: 'ready_to_publish' | 'needs_review' | 'skipped';
   qaReportSummary?: GameQaReport;
@@ -374,6 +377,35 @@ export interface AutomationAuditEntry {
   retestPassed?: boolean;
 }
 
+export interface AutomationBatchReport {
+  batchNumber: number;
+  slotKey: string;
+  startedAt: string;
+  endedAt: string;
+  maxBatchSize: number;
+  maxRunMinutes: number;
+  processedInBatch: number;
+  testedInBatch: number;
+  passedInBatch: number;
+  confirmedFailuresInBatch: number;
+  repairsAttemptedInBatch: number;
+  repairsSavedInBatch: number;
+  retestsSucceededInBatch: number;
+  needsReviewInBatch: number;
+  skippedInBatch: number;
+  remainingQueueCount: number;
+  stopReason:
+    | 'completed'
+    | 'oauth_expired'
+    | 'error'
+    | 'manual_stop'
+    | 'manual_pause'
+    | 'batch_limit_reached'
+    | 'time_budget_reached'
+    | 'lease_lost'
+    | 'repair_limit_reached';
+}
+
 export interface AutomationRunReport {
   runId: string;
   triggerSource: 'scheduler' | 'manual_resume';
@@ -391,6 +423,11 @@ export interface AutomationRunReport {
   repairsSaved: number;
   retestsSucceeded: number;
   needsReviewCount: number;
+  gamesSkipped?: number;
+  maxBatchSize?: number;
+  maxRunMinutes?: number;
+  batchCount?: number;
+  lastBatch?: AutomationBatchReport | null;
   readyToPublishCount?: number;
   oauthReconnectRequired: boolean;
   summary: string;
@@ -407,6 +444,8 @@ export interface AutomationDashboardState {
     orderIndex: number;
   } | null;
   storageStatus: AutomationStorageStatus;
+  maxBatchSize: number;
+  maxRunMinutes: number;
   totalPrivateDraftsDiscovered: number;
   gamesTested: number;
   gamesPassed: number;
@@ -415,6 +454,8 @@ export interface AutomationDashboardState {
   repairsSaved: number;
   successfulRetests: number;
   needsReviewCount: number;
+  gamesSkipped: number;
+  lastBatch: AutomationBatchReport | null;
   readyToPublishCount: number;
   readyToPublishQueue: ReadyToPublishItem[];
   needsReviewItems: Array<{
@@ -423,6 +464,9 @@ export interface AutomationDashboardState {
     orderIndex: number;
     reason?: string;
     completedAt?: string;
+    repairSaved?: boolean;
+    retestPassed?: boolean | null;
+    repairAttempted?: boolean;
   }>;
   remainingQueueCount: number;
   remainingQueue: Array<{

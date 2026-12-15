@@ -266,3 +266,32 @@ test('authorizeDbHealthRequest restricts access to authenticated scheduler reque
   assert.equal(authedProd.method, 'scheduler_secret');
 });
 
+test('schedulerDisabled blocks valid scheduled triggers with 409 and marks externalSchedulerConfigured false', () => {
+  const secret = 'super-strong-scheduler-secret-2026';
+  const now = new Date('2026-12-11T05:00:00.000Z');
+  const blocked = evaluateSchedulerTriggerRequest({
+    providedSecret: secret,
+    expectedSecret: secret,
+    now,
+    lastScheduledSlotKey: '2026-12-10@05:00-Europe/London',
+    lockActive: false,
+    workerStatus: 'stopped',
+    schedulerDisabled: true,
+    schedulerDisabledReason: 'Scheduler paused by operator.',
+  });
+  assert.equal(blocked.accepted, false);
+  assert.equal(blocked.httpStatus, 409);
+  assert.match(blocked.reason, /paused by operator/i);
+
+  const scheduleInfo = getLondonScheduleInfo({
+    now,
+    lastScheduledSlotKey: '2026-12-10@05:00-Europe/London',
+    schedulerSecretConfigured: true,
+    externalSchedulerConfigured: true,
+    schedulerDisabled: true,
+  });
+  assert.equal(scheduleInfo.externalSchedulerConfigured, false);
+  assert.match(scheduleInfo.externalSchedulerNote, /paused\/disabled/i);
+});
+
+

@@ -5,6 +5,7 @@ import { GameInspectorPanel } from './components/GameInspectorPanel';
 import { GameQaReportPanel } from './components/GameQaReportPanel';
 import { GamesInventoryTable } from './components/GamesInventoryTable';
 import { QaControlCenter } from './components/QaControlCenter';
+import { NeedsReviewBacklog } from './components/NeedsReviewBacklog';
 import { AiBrainDashboard } from './components/AiBrainDashboard';
 import { RepairBridgeDashboard } from './components/RepairBridgeDashboard';
 import { StatusCards } from './components/StatusCards';
@@ -593,6 +594,9 @@ export default function App() {
           onResetProgress={handleResetBatch}
           onTestSeaside={(game) => handleRunSingleGameQa(game)}
         />
+
+        {/* Persistent review cases survive later daily queue refreshes */}
+        <NeedsReviewBacklog apiFetch={apiFetch} />
 
         {/* Game Inventory + Source File Inspector */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
