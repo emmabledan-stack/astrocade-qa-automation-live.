@@ -129,7 +129,28 @@ async function testOne(params: {
   });
 
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
-  const repulled = await bridge.pullGameForQa(game.id);
+  let repulled: PulledGameDetails;
+  try {
+    repulled = await bridge.pullGameForQa(game.id);
+  } catch (error) {
+    return {
+      ...report,
+      finalStatus: 'NEEDS_REVIEW',
+      repairRecord: {
+        attempted: true,
+        eligiblePrivateDraft: true,
+        applied: false,
+        savedToAstrocade: true,
+        method: proposal.method,
+        rootCause: proposal.rootCause,
+        summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair could not be verified and gameplay retest was withheld.',
+        patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+        timestamp: new Date().toISOString(),
+      },
+    };
+  }
+
   const persistedFiles = repulled.filesMap ?? {};
   if (!fileMapsExactlyMatch(proposal.patchedFilesMap, persistedFiles)) {
     return {
@@ -150,39 +171,64 @@ async function testOne(params: {
     };
   }
 
-  const retest = await runRealGameplayTest({
-    game,
-    filesMap: persistedFiles,
-    playableUrl: repulled.playableUrl ?? report.playableUrl ?? game.playableUrl,
-    localBaseUrl,
-    saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory retest ' + label, buffer),
-  });
-  const passed = retest.finalStatus === 'PASS';
+  try {
+    const retest = await runRealGameplayTest({
+      game,
+      filesMap: persistedFiles,
+      playableUrl: repulled.playableUrl ?? report.playableUrl ?? game.playableUrl,
+      localBaseUrl,
+      saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory retest ' + label, buffer),
+    });
+    const passed = retest.finalStatus === 'PASS';
 
-  return {
-    ...retest,
-    bugsDiscovered: report.bugsDiscovered,
-    repairRecord: {
-      attempted: true,
-      eligiblePrivateDraft: true,
-      applied: true,
-      savedToAstrocade: true,
-      method: proposal.method,
-      rootCause: proposal.rootCause,
-      summary: proposal.summary,
-      patchedFiles: proposal.patchedFileRecords,
-      timestamp: new Date().toISOString(),
-    },
-    retestReport: {
-      ran: true,
-      passed,
-      summary: passed
-        ? 'Persisted files matched exactly and passed real Chromium gameplay retest.'
-        : 'Persisted files matched, but real Chromium gameplay retest still found issues.',
-      testedAt: retest.testedAt,
-    },
-    finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
-  };
+    return {
+      ...retest,
+      bugsDiscovered: report.bugsDiscovered,
+      repairRecord: {
+        attempted: true,
+        eligiblePrivateDraft: true,
+        applied: true,
+        savedToAstrocade: true,
+        method: proposal.method,
+        rootCause: proposal.rootCause,
+        summary: proposal.summary,
+        patchedFiles: proposal.patchedFileRecords,
+        timestamp: new Date().toISOString(),
+      },
+      retestReport: {
+        ran: true,
+        passed,
+        summary: passed
+          ? 'Persisted files matched exactly and passed real Chromium gameplay retest.'
+          : 'Persisted files matched, but real Chromium gameplay retest still found issues.',
+        testedAt: retest.testedAt,
+      },
+      finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
+    };
+  } catch (error) {
+    return {
+      ...report,
+      finalStatus: 'NEEDS_REVIEW',
+      repairRecord: {
+        attempted: true,
+        eligiblePrivateDraft: true,
+        applied: true,
+        savedToAstrocade: true,
+        method: proposal.method,
+        rootCause: proposal.rootCause,
+        summary: 'Persisted files matched the proposed repair, but the post-save gameplay retest could not complete.',
+        patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+        timestamp: new Date().toISOString(),
+      },
+      retestReport: {
+        ran: false,
+        passed: false,
+        summary: 'Retest could not complete after exact persisted-file verification.',
+        testedAt: new Date().toISOString(),
+      },
+    };
+  }
 }
 
 export function getDirectInventoryReports(): Record<string, GameQaReport> {
