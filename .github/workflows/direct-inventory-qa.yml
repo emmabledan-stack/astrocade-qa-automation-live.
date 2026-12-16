@@ -147,7 +147,7 @@ jobs:
       - name: Run queue-independent Direct Inventory Test & Repair
         if: steps.london-time.outputs.skip == 'false'
         env:
-          AUTO_REPAIR: ${{ github.event_name == 'workflow_dispatch' && inputs.auto_repair || 'true' }}
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '10' }}
         run: |
           set -euo pipefail
