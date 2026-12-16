@@ -127,7 +127,27 @@ All automated and interactive QA paths enforce the following non-negotiable rule
 
 ---
 
-## 7. Scheduling
+## 7. Direct Inventory Test & Repair (Queue-Independent)
+
+The dashboard includes a separate **Direct Inventory Test & Repair** action. It refreshes the live Astrocade inventory using `list_my_games` with queue synchronization explicitly disabled, then tests eligible private unpublished drafts directly with `pull_game` and real Playwright/Chromium gameplay.
+
+- It does not call `resumePausedQueue`, `startOrResumeBatch`, or mutate the legacy QA batch queue, queue checkpoints, or queue history.
+- Direct-run reports are stored separately in `.qa-data/direct-inventory-reports.json`.
+- Only strict private unpublished drafts are eligible. Published games and ambiguous visibility records are skipped.
+- Repairs require actual gameplay execution, `FAIL`, and concrete bug evidence.
+- After `save_draft`, the service re-pulls the game and compares every persisted file byte-for-byte with the proposed patch. A mismatch prevents retesting and is marked `NEEDS_REVIEW`.
+- Only the re-pulled persisted files are used for the post-save Chromium retest.
+- Publishing and all unrelated MCP mutation tools remain blocked.
+
+API:
+- `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 10 }` (maximum 25 drafts per request).
+- `GET /api/qa/direct-inventory/reports` returns the independent report store.
+
+The feature does not start automatically and does not alter the existing scheduler or the separate game-creation/publishing schedule.
+
+---
+
+## 8. Scheduling
 
 - `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
 - **The daily GitHub Actions schedule is defined but is not active until this workflow is present on the repository default branch and its required GitHub Actions secrets are configured.** The workflow includes two UTC cron entries plus a `Europe/London` hour guard so the intended run slot is 05:00 UK time in both GMT and BST. GitHub may delay scheduled workflow starts.
@@ -198,5 +218,6 @@ bunx tsx --test \
   src/server/automationWorker.test.ts \
   src/server/browserRunner.test.ts \
   src/server/neonStore.test.ts \
-  src/server/repairBridge.test.ts
+  src/server/repairBridge.test.ts \
+  src/server/directInventoryQa.test.ts
 ```
