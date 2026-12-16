@@ -168,12 +168,7 @@ export function getLondonScheduleInfo(params: {
     lastScheduledSlotKey: params.lastScheduledSlotKey,
     schedulerEndpoint: '/api/automation/scheduler/trigger',
     schedulerSecretConfigured: params.schedulerSecretConfigured,
-    externalSchedulerConfigured: effectiveExternalConfigured,
-    externalSchedulerNote: disabled
-      ? 'Daily QA scheduler trigger is paused/disabled by operator hold; the queue cannot restart automatically.'
-      : effectiveExternalConfigured
-        ? 'External scheduler (cron-job.org -> GitHub Actions, 05:00 Europe/London GMT/BST) configured.'
-        : 'External scheduler not yet activated; configure cron-job.org (05:00 Europe/London) -> GitHub Actions workflow_dispatch (or /api/automation/scheduler/trigger) once Neon & GitHub secrets are ready.',
+
   };
 }
 

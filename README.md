@@ -150,8 +150,7 @@ The feature does not start automatically and does not alter the existing schedul
 ## 8. Scheduling
 
 - `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
-- **The daily GitHub Actions schedule is defined but is not active until this workflow is present on the repository default branch and its required GitHub Actions secrets are configured.** The workflow includes two UTC cron entries plus a `Europe/London` hour guard so the intended run slot is 05:00 UK time in both GMT and BST. GitHub may delay scheduled workflow starts.
-- The scheduled workflow requires GitHub Actions secrets `DATABASE_URL`, `AUTOMATION_TOKEN_KEY`, and `SCHEDULER_SECRET`. `GEMINI_API_KEY` is optional; when configured, it is passed securely to the app for targeted private-draft repair generation. `APP_URL` is not required by the local-runner workflow. Do not commit `.env` files or secret values.
+
 
 ---
 
@@ -198,26 +197,4 @@ bun run start
 
 | Command | Script | Description |
 |---|---|---|
-| `bun run dev` | `tsx server.ts` | Starts Express + Vite middleware dev server (port `3000`). |
-| `bun run build` | `vite build` | Builds the React frontend bundle into `dist/`. |
-| `bun run start` | `node server.ts` | Starts the server in production mode (serves `dist/`). |
-| `bun run preview` | `vite preview` | Previews the built Vite frontend bundle. |
-| `bun run lint` | `tsc --noEmit` | Runs TypeScript type checking across the project. |
-| `bun run clean` | `rm -rf dist server.js` | Removes build artifacts. |
 
-### Unit Tests
-Run the complete current offline unit test suite (10 test files) with Bun's `tsx` runner:
-
-```bash
-bunx tsx --test \
-  src/lib/connectionBootstrap.test.ts \
-  src/lib/mcpSafety.test.ts \
-  src/lib/qaEngine.test.ts \
-  src/lib/scheduler.test.ts \
-  src/server/astrocadeMcp.test.ts \
-  src/server/automationWorker.test.ts \
-  src/server/browserRunner.test.ts \
-  src/server/neonStore.test.ts \
-  src/server/repairBridge.test.ts \
-  src/server/directInventoryQa.test.ts
-```

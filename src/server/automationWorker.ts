@@ -737,8 +737,7 @@ export class AutomationWorker {
         runId,
         action: 'scheduled_run_started',
         status: 'running',
-        detail: `Triggered daily 05:00 Europe/London QA run (${evalResult.slotKey}, batch limit: ${effectiveMaxBatchSize}, time budget: ${effectiveMaxRunMinutes}m).`,
-      });
+
     }
 
     await this.persist();

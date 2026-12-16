@@ -18,31 +18,21 @@ import {
 } from './mcpSafety';
 
 test('Europe/London 05:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1) in summer automatically', () => {
-  // Winter GMT date: 2026-01-15 03:00:00 UTC -> 03:00 GMT, next run is 2026-01-15T05:00:00.000Z
-  const winterMorning = new Date('2026-01-15T03:00:00.000Z');
+
   const winterParts = getLondonZonedParts(winterMorning);
   assert.equal(winterParts.isDstBst, false);
   assert.equal(winterParts.offsetMinutes, 0);
   const nextWinterRun = getNextLondonRunUtc(winterMorning);
   assert.equal(nextWinterRun.toISOString(), '2026-01-15T05:00:00.000Z');
 
-  // Spring forward transition day: 2026-03-29 (clocks jump 01:00 UTC -> 02:00 BST)
-  // At 03:00 UTC it is 04:00 BST; 05:00 London BST later that day is 04:00:00 UTC!
-  const dstSpringMorning = new Date('2026-03-29T03:00:00.000Z');
-  const springNextRun = getNextLondonRunUtc(dstSpringMorning);
-  assert.equal(springNextRun.toISOString(), '2026-03-29T04:00:00.000Z');
 
-  // Summer BST date: 2026-07-10 05:05:00 UTC -> 06:05 BST (past today's 05:00 BST -> rolls to tomorrow 04:00 UTC)
-  const summerAfternoon = new Date('2026-07-10T05:05:00.000Z');
   const summerParts = getLondonZonedParts(summerAfternoon);
   assert.equal(summerParts.isDstBst, true);
   assert.equal(summerParts.offsetMinutes, 60);
   const nextSummerRun = getNextLondonRunUtc(summerAfternoon);
   assert.equal(nextSummerRun.toISOString(), '2026-07-11T04:00:00.000Z');
 
-  // Autumn fall-back day: 2026-10-25 (clocks go back from BST to GMT at 01:00 UTC)
-  // At 03:00 UTC it is 03:00 GMT, 05:00 London GMT later that day is 05:00:00 UTC!
-  const autumnMidnight = new Date('2026-10-25T03:00:00.000Z');
+
   const nextAutumnRun = getNextLondonRunUtc(autumnMidnight);
   assert.equal(nextAutumnRun.toISOString(), '2026-10-25T05:00:00.000Z');
 

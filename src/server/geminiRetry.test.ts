@@ -4,8 +4,7 @@ import {
   classifyGeminiError,
   GeminiFailoverExhaustedError,
   generateWithGeminiModelFallback,
-  InvalidGeminiResponseError,
-  isRetryableGeminiError,
+<
 } from "./geminiRetry.ts";
 
 function providerError(status: number, message: string): Error & { status: number } {
@@ -137,6 +136,33 @@ test("stops immediately without rotating models on project-wide quota exhaustion
   );
 
   assert.deepEqual(calls, ["model-a"]);
+});
+
+test("falls through to the next model when the preferred model is unavailable", async () => {
+  const calls: string[] = [];
+
+  const result = await generateWithGeminiModelFallback(
+    async (model) => {
+      calls.push(model);
+      if (model === "primary") {
+        throw providerError(404, "Model gemini-primary is not found for this API version.");
+      }
+      return "fallback-generated";
+    },
+    {
+      models: ["primary", "fallback"],
+      retryDelaysMs: [0, 0],
+      wait: async () => undefined,
+    }
+  );
+
+  assert.equal(result.model, "fallback");
+  assert.equal(result.result, "fallback-generated");
+  assert.deepEqual(calls, ["primary", "fallback"]);
+  assert.equal(
+    isGeminiModelUnavailableError(providerError(404, "Model xyz is not supported.")),
+    true
+  );
 });
 
 test("does not retry or change models for non-retryable authentication errors", async () => {
