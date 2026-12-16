@@ -60,11 +60,12 @@ export function fileMapsExactlyMatch(
     expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
 }
 
-function needsConfirmedGameplayFailure(report: GameQaReport): boolean {
+function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
+  // Investigate both confirmed failures and inconclusive gameplay. Saving still
+  // requires a concrete source-supported defect and all existing safety checks.
   return report.realGameplayExecuted === true &&
-    report.finalStatus === 'FAIL' &&
-    Array.isArray(report.bugsDiscovered) &&
-    report.bugsDiscovered.length > 0;
+    (report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW') &&
+    ((report.bugsDiscovered?.length ?? 0) > 0 || (report.reviewReasons?.length ?? 0) > 0);
 }
 
 async function testOne(params: {
@@ -89,7 +90,7 @@ async function testOne(params: {
     saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
   });
 
-  if (!autoRepair || !needsConfirmedGameplayFailure(report) || !isPrivateDraftEligible(game)) {
+  if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
     return report;
   }
 
@@ -99,6 +100,8 @@ async function testOne(params: {
     bugs: report.bugsDiscovered,
     consoleErrors: report.consoleErrors,
     pageErrors: report.pageErrors,
+    reviewReasons: report.reviewReasons ?? [],
+    gameplaySteps: report.featuresTested ?? [],
   });
 
   if (!proposal.canSafelyRepair) {
