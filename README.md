@@ -206,7 +206,7 @@ bun run start
 | `bun run clean` | `rm -rf dist server.js` | Removes build artifacts. |
 
 ### Unit Tests
-Run the complete current offline unit test suite (9 test files) with Bun's `tsx` runner:
+Run the complete current offline unit test suite (10 test files) with Bun's `tsx` runner:
 
 ```bash
 bunx tsx --test \
