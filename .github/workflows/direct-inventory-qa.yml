@@ -1,0 +1,204 @@
+name: Direct Inventory Test & Repair
+
+# Independent of the legacy resumable queue. Google Apps Script dispatches this
+# workflow at 05:00 and 14:00 Europe/London. It never calls the legacy scheduler
+# trigger and publishing remains blocked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_games:
+        description: "Maximum private drafts to test in this run"
+        required: true
+        type: choice
+        options: ["5", "10", "15", "20", "25"]
+        default: "10"
+      auto_repair:
+        description: "Diagnose inconclusive tests and repair only source-confirmed private-draft bugs"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: astrocade-direct-inventory-qa
+  cancel-in-progress: false
+
+jobs:
+  direct-inventory-test-repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate required secrets without displaying values
+        shell: bash
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret: $name"
+              exit 1
+            fi
+          done
+          [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
+            echo "::error::DATABASE_URL format invalid"
+            exit 1
+          }
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
+            echo "::error::AUTOMATION_TOKEN_KEY too short"
+            exit 1
+          }
+          [ "${#SCHEDULER_SECRET}" -ge 8 ] || {
+            echo "::error::SCHEDULER_SECRET too short"
+            exit 1
+          }
+          echo "Required secret names and basic formats verified; values hidden."
+
+      - name: Check out app
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and headless Chromium
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+
+      - name: Build app
+        run: npm run build
+
+      - name: Start app with legacy queue scheduler disabled
+        env:
+          NODE_ENV: production
+          HOST: 127.0.0.1
+          PORT: "3000"
+          APP_URL: http://127.0.0.1:3000
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EXTERNAL_SCHEDULER_CONFIGURED: "false"
+          AUTOMATION_SCHEDULER_ENABLED: "false"
+          AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
+          DISABLE_HMR: "true"
+        run: |
+          nohup npx tsx server.ts > /tmp/astrocade-server.log 2>&1 &
+          echo $! > /tmp/astrocade-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:3000/api/health > /tmp/astrocade-health.json; then
+              echo "Application health check passed."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::App failed to start"
+          tail -n 100 /tmp/astrocade-server.log
+          exit 1
+
+      - name: Verify Neon database and saved Astrocade OAuth session
+        env:
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          CODE="$(curl --silent --show-error --output /tmp/db-health.json --write-out '%{http_code}' \
+            --header "x-scheduler-token: $SCHEDULER_SECRET" \
+            http://127.0.0.1:3000/api/automation/db-health)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Neon database health check returned HTTP $CODE"
+            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); } catch { console.log('Non-JSON database health response'); }"
+            exit 1
+          fi
+          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); process.exit(1); } console.log('Neon connection and schema verified.');"
+          curl --silent --show-error --fail http://127.0.0.1:3000/api/status -o /tmp/astrocade-status.json
+          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus,'MCP status:',x.mcpStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
+
+      - name: Run queue-independent Direct Inventory Test & Repair
+        env:
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
+          MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '10' }}
+        run: |
+          set -euo pipefail
+          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
+          CODE="$(curl --silent --show-error --max-time 7200 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
+            -X POST \
+            -H 'accept: application/json' \
+            -H 'content-type: application/json' \
+            --data "$BODY" \
+            http://127.0.0.1:3000/api/qa/direct-inventory/run)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Direct Inventory endpoint returned HTTP $CODE"
+            node -e "try { const x=require('/tmp/direct-inventory-result.json'); console.log(JSON.stringify({error:x.error,queueIndependent:x.queueIndependent,publishingBlocked:x.publishingBlocked,oauthStatus:x.state?.oauthStatus,mcpStatus:x.state?.mcpStatus},null,2)); } catch { console.log('Non-JSON Direct Inventory response'); }"
+            exit 1
+          fi
+          node <<'NODE'
+          const fs = require('node:fs');
+          const payload = JSON.parse(fs.readFileSync('/tmp/direct-inventory-result.json', 'utf8'));
+          const r = payload.result || {};
+          const summary = {
+            runId: r.runId,
+            status: r.status,
+            inventoryCount: r.inventoryCount,
+            eligibleDraftCount: r.eligibleDraftCount,
+            testedCount: r.testedCount,
+            passedCount: r.passedCount,
+            failedCount: r.failedCount,
+            repairedCount: r.repairedCount,
+            needsReviewCount: r.needsReviewCount,
+            skippedCount: r.skippedCount,
+            errors: r.errors || [],
+            queueIndependent: r.queueIndependent,
+            publishingBlocked: r.publishingBlocked,
+          };
+          console.log(JSON.stringify(summary, null, 2));
+          const lines = [
+            '# Direct Inventory Test & Repair',
+            '',
+            '| Metric | Result |',
+            '|---|---:|',
+            ...Object.entries(summary).filter(([k]) => k !== 'errors').map(([k,v]) => `| ${k} | ${String(v)} |`),
+            '',
+            '## Errors',
+            ...(summary.errors.length ? summary.errors.map(e => `- ${e}`) : ['- None']),
+          ];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+          if (summary.queueIndependent !== true || summary.publishingBlocked !== true) {
+            console.error('Safety invariant failed: expected queueIndependent=true and publishingBlocked=true.');
+            process.exit(1);
+          }
+          if (summary.status === 'failed' || summary.status === 'partial' || summary.errors.length > 0) {
+            console.error('Direct Inventory run was incomplete; inspect the uploaded report artifact.');
+            process.exit(1);
+          }
+          if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
+            console.error('Eligible drafts existed, but no real gameplay tests completed.');
+            process.exit(1);
+          }
+          NODE
+
+      - name: Upload Direct Inventory reports and gameplay screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-inventory-qa-${{ github.run_id }}
+          path: |
+            .qa-data/direct-inventory-reports.json
+            .qa-data/screenshots/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Show server diagnostics if the job fails
+        if: failure()
+        run: |
+          if [ -f /tmp/astrocade-server.log ]; then
+            tail -n 120 /tmp/astrocade-server.log
+          fi
