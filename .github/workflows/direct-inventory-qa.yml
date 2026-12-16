@@ -31,20 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Confirm London 14:00 slot
-        id: london-time
-        shell: bash
-        run: |
-          HOUR="$(TZ=Europe/London date +%H)"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$HOUR" = "14" ]; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Skipping alternate UTC cron; the other entry covers 14:00 London."
-          fi
-
       - name: Validate required secrets without displaying values
-        if: steps.london-time.outputs.skip == 'false'
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -74,28 +61,23 @@ jobs:
           echo "Required secret names and basic formats verified; values hidden."
 
       - name: Check out app
-        if: steps.london-time.outputs.skip == 'false'
         uses: actions/checkout@v4
 
       - name: Set up Node.js
-        if: steps.london-time.outputs.skip == 'false'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies and headless Chromium
-        if: steps.london-time.outputs.skip == 'false'
         run: |
           npm ci
           npx playwright-core install --with-deps chromium
 
       - name: Build app
-        if: steps.london-time.outputs.skip == 'false'
         run: npm run build
 
       - name: Start app with legacy queue scheduler disabled
-        if: steps.london-time.outputs.skip == 'false'
         env:
           NODE_ENV: production
           HOST: 127.0.0.1
@@ -124,7 +106,6 @@ jobs:
           exit 1
 
       - name: Verify Neon database and saved Astrocade OAuth session
-        if: steps.london-time.outputs.skip == 'false'
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
@@ -142,7 +123,6 @@ jobs:
           node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus,'MCP status:',x.mcpStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
 
       - name: Run queue-independent Direct Inventory Test & Repair
-        if: steps.london-time.outputs.skip == 'false'
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '10' }}
@@ -206,7 +186,7 @@ jobs:
           NODE
 
       - name: Upload Direct Inventory reports and gameplay screenshots
-        if: always() && steps.london-time.outputs.skip == 'false'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: direct-inventory-qa-${{ github.run_id }}
@@ -217,7 +197,7 @@ jobs:
           retention-days: 14
 
       - name: Show server diagnostics if the job fails
-        if: failure() && steps.london-time.outputs.skip == 'false'
+        if: failure()
         run: |
           if [ -f /tmp/astrocade-server.log ]; then
             tail -n 120 /tmp/astrocade-server.log
