@@ -1,4 +1,37 @@
+import { sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
 
+export type GeminiErrorCategory =
+  | 'auth'
+  | 'model_not_found'
+  | 'project_quota_exhausted'
+  | 'quota_rate_limit'
+  | 'service_unavailable'
+  | 'timeout'
+  | 'invalid_response'
+  | 'bad_request'
+  | 'network'
+  | 'unknown';
+
+export interface ClassifiedGeminiError {
+  category: GeminiErrorCategory;
+  status?: number;
+  message: string;
+  retrySameModel: boolean;
+  tryFallbackModel: boolean;
+  isQuotaError: boolean;
+  isUnentitledModelQuota: boolean;
+  isModelUnavailable: boolean;
+  isAuthError: boolean;
+}
+
+export interface GeminiAttemptRecord {
+  model: string;
+  attempt: number;
+  ok: boolean;
+  category?: GeminiErrorCategory;
+  status?: number;
+  message?: string;
+}
 
 export interface GeminiRetryOptions {
   models: readonly string[];
@@ -89,7 +122,128 @@ function extractErrorDetails(error: unknown): {
   };
 }
 
+export function classifyGeminiError(error: unknown): ClassifiedGeminiError {
+  if (error instanceof InvalidGeminiResponseError) {
+    return {
+      category: 'invalid_response',
+      status: 502,
+      message: sanitizeDiagnosticText(error.message),
+      retrySameModel: false,
+      tryFallbackModel: true,
+      isQuotaError: false,
+      isUnentitledModelQuota: false,
+      isModelUnavailable: false,
+      isAuthError: false,
+    };
+  }
 
+  const { status, message, rawMessage } = extractErrorDetails(error);
+
+  // Authentication / credential / permission errors: never retry or switch models
+  if (
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|API key not valid|Invalid API key|PERMISSION_DENIED|UNAUTHENTICATED|API key should be set/i.test(
+      rawMessage
+    )
+  ) {
+    return {
+      category: 'auth',
+      status,
+      message,
+      retrySameModel: false,
+      tryFallbackModel: false,
+      isQuotaError: false,
+      isUnentitledModelQuota: false,
+      isModelUnavailable: false,
+      isAuthError: true,
+    };
+  }
+
+  // Model not found / deprecated / unsupported endpoint
+  if (
+    status === 404 ||
+    /NOT_FOUND|model[^\n]{0,40}not found|is not supported for generateContent|deprecated model/i.test(
+      rawMessage
+    )
+  ) {
+    return {
+      category: 'model_not_found',
+      status: status ?? 404,
+      message,
+      retrySameModel: false,
+      tryFallbackModel: true,
+      isQuotaError: false,
+      isUnentitledModelQuota: false,
+      isModelUnavailable: true,
+      isAuthError: false,
+    };
+  }
+
+  // Quota / rate-limit errors: distinguish project-wide/billing exhaustion from per-model quota / FreeTier limit:0
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(rawMessage)) {
+    const isPerModelFreeTierLimitZero =
+      /limit:\s*0/i.test(rawMessage) &&
+      (/PerModel|FreeTier|model:/i.test(rawMessage));
+
+    const isExplicitProjectQuota =
+      !isPerModelFreeTierLimitZero &&
+      (/spend.?cap|spending.?cap|billing|insufficient credits|account.?quota|project.?quota|GenerateRequestsPerDayPerProject(?!PerModel)|RequestsPerDayPerProject(?!PerModel)|per.?project(?!.*per.?model)/i.test(
+        rawMessage
+      ));
+
+    if (isExplicitProjectQuota) {
+      return {
+        category: 'project_quota_exhausted',
+        status: status ?? 429,
+        message,
+        retrySameModel: false,
+        tryFallbackModel: false,
+        isQuotaError: true,
+        isUnentitledModelQuota: false,
+        isModelUnavailable: false,
+        isAuthError: false,
+      };
+    }
+
+    const isDailyModelQuota =
+      isPerModelFreeTierLimitZero ||
+      /daily|per day|quota.{0,30}(exceeded|exhausted)|(?:exceeded|exhausted).{0,30}quota/i.test(
+        rawMessage
+      );
+    return {
+      category: 'quota_rate_limit',
+      status: status ?? 429,
+      message,
+      retrySameModel: !isDailyModelQuota,
+      tryFallbackModel: true,
+      isQuotaError: true,
+      isUnentitledModelQuota: isPerModelFreeTierLimitZero,
+      isModelUnavailable: isPerModelFreeTierLimitZero,
+      isAuthError: false,
+    };
+  }
+
+  // Timeout errors
+  if (
+    status === 504 ||
+    /timed out|timeout|DEADLINE_EXCEEDED|ETIMEDOUT|AbortError/i.test(rawMessage)
+  ) {
+    return {
+      category: 'timeout',
+      status: status ?? 504,
+      message,
+      retrySameModel: false,
+      tryFallbackModel: true,
+      isQuotaError: false,
+      isUnentitledModelQuota: false,
+      isModelUnavailable: true,
+      isAuthError: false,
+    };
+  }
+
+  // Service unavailable / transient 5xx
+  if (
     status === 500 ||
     status === 502 ||
     status === 503 ||
@@ -261,7 +415,8 @@ export async function generateWithGeminiModelFallback<T>(
           throw error;
         }
 
-
+        if (!classified.tryFallbackModel && !classified.retrySameModel) {
+          throw error;
         }
 
         if (classified.category === 'model_not_found' && options.onModelNotFound) {
