@@ -56,7 +56,7 @@ export function fileMapsExactlyMatch(
 ): boolean {
   const expectedKeys = Object.keys(expected).sort();
   const actualKeys = Object.keys(actual).sort();
-  return expectedKeys.length === actualKeys.length &&
+  return expectedKeys.length > 0 && expectedKeys.length === actualKeys.length &&
     expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
 }
 
@@ -210,7 +210,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const selected = eligible.slice(0, limit);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
-    let skippedCount = Math.max(0, eligible.length - selected.length);
+    let skippedCount = Math.max(0, params.games.length - selected.length);
 
     for (const game of selected) {
       try {
