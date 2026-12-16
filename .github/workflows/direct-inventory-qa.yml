@@ -14,7 +14,7 @@ on:
         options: ["5", "10", "15", "20", "25"]
         default: "10"
       auto_repair:
-        description: "Repair only confirmed gameplay failures"
+        description: "Diagnose inconclusive tests and repair only source-confirmed private-draft bugs"
         required: true
         type: boolean
         default: true
