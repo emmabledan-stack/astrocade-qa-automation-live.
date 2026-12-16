@@ -111,6 +111,10 @@ export default function App() {
   const [batchSize, setBatchSize] = useState<number>(10);
   const [localError, setLocalError] = useState<string | null>(null);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
+  const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
+  const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
+  const [directInventoryMaxGames, setDirectInventoryMaxGames] = useState<number>(10);
+  const [directInventoryResult, setDirectInventoryResult] = useState<any>(null);
 
   const [selectedCandidate, setSelectedCandidate] = useState<GameInventoryItem | null>(null);
   const [isSimulated, setIsSimulated] = useState<boolean>(false);
@@ -432,6 +436,26 @@ export default function App() {
     }
   };
 
+  const handleDirectInventoryRun = async () => {
+    setDirectInventoryBusy(true);
+    setLocalError(null);
+    try {
+      const data = await apiFetch('/api/qa/direct-inventory/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          autoRepair: directInventoryAutoRepair,
+          maxGames: directInventoryMaxGames,
+        }),
+      });
+      setDirectInventoryResult(data?.result ?? null);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDirectInventoryBusy(false);
+    }
+  };
+
   const handlePauseBatch = async () => {
     try {
       await apiFetch('/api/qa/batch/pause', { method: 'POST' });
@@ -573,6 +597,73 @@ export default function App() {
             isBusy={authBusy || inventoryLoading}
             onReconnect={handleConnect}
           />
+        </section>
+
+        {/* Independent inventory workflow: never resumes or writes the legacy QA queue. */}
+        <section id="direct-inventory-qa" className="space-y-4 rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">Direct Inventory Test &amp; Repair</h2>
+              <p className="mt-1 max-w-3xl text-sm text-slate-600">
+                Reads a fresh Astrocade inventory and tests private unpublished drafts directly. This run has separate reports and does not resume, reset, or update the old QA queue.
+              </p>
+            </div>
+            <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-800">
+              Publishing blocked
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={directInventoryAutoRepair}
+                onChange={(event) => setDirectInventoryAutoRepair(event.target.checked)}
+                disabled={directInventoryBusy}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Fix confirmed gameplay errors automatically
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              Max drafts this run
+              <select
+                value={directInventoryMaxGames}
+                onChange={(event) => setDirectInventoryMaxGames(Number(event.target.value))}
+                disabled={directInventoryBusy}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1.5"
+              >
+                {[1, 5, 10, 15, 20, 25].map((count) => <option key={count} value={count}>{count}</option>)}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleDirectInventoryRun}
+              disabled={directInventoryBusy || state.mcpStatus !== 'connected' || isSimulated}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {directInventoryBusy ? 'Testing inventory…' : 'Test & Repair from Inventory'}
+            </button>
+          </div>
+          {directInventoryResult && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <p className="text-sm font-semibold text-slate-900">
+                Run {directInventoryResult.status} · {directInventoryResult.testedCount} tested
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                <div><span className="block text-xs text-slate-500">Eligible drafts</span><strong>{directInventoryResult.eligibleDraftCount}</strong></div>
+                <div><span className="block text-xs text-slate-500">Passed</span><strong>{directInventoryResult.passedCount}</strong></div>
+                <div><span className="block text-xs text-slate-500">Repaired &amp; retested</span><strong>{directInventoryResult.repairedCount}</strong></div>
+                <div><span className="block text-xs text-slate-500">Needs review</span><strong>{directInventoryResult.needsReviewCount}</strong></div>
+              </div>
+              <p className="mt-3 text-xs text-slate-600">
+                Queue independent: {String(directInventoryResult.queueIndependent)} · Publishing blocked: {String(directInventoryResult.publishingBlocked)}
+              </p>
+              {Array.isArray(directInventoryResult.errors) && directInventoryResult.errors.length > 0 && (
+                <ul className="mt-2 list-disc pl-5 text-xs text-amber-800">
+                  {directInventoryResult.errors.map((error: string, index: number) => <li key={index}>{error}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Phase 2 Automated Gameplay QA Control Center */}

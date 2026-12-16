@@ -37,6 +37,7 @@ import {
 } from './src/server/neonStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
+import { getDirectInventoryReports, runDirectInventoryTestAndRepair } from './src/server/directInventoryQa.ts';
 import { readScreenshotBuffer } from './src/server/qaStore.ts';
 import {
   loadRepairAuditStore,
@@ -435,6 +436,51 @@ async function startServer(): Promise<void> {
       browserRunner: runner,
       state: serializeSessionState(session),
       sessionId: session.id,
+    });
+  });
+
+  // Direct inventory QA is deliberately separate from qaManager's resumable batch queue.
+  app.post('/api/qa/direct-inventory/run', async (req, res) => {
+    const session = await resolveOrRestoreSession(req, res);
+    try {
+      if (session.mcpStatus !== 'connected') {
+        await connectAndDiscoverMcp(session);
+      }
+      // Fresh read-only inventory, explicitly bypassing qaManager.syncInventory and its queue state.
+      const games = await fetchMyGames(session, { syncQueue: false });
+      await flushPendingCredentialSaves({ throwOnError: true });
+      const result = await runDirectInventoryTestAndRepair({
+        games,
+        bridge: createQaBridge(session),
+        localBaseUrl: 'http://127.0.0.1:' + port,
+        autoRepair: req.body?.autoRepair === true,
+        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 10,
+      });
+      res.json({
+        result,
+        reports: getDirectInventoryReports(),
+        queueIndependent: true,
+        publishingBlocked: true,
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    } catch (err) {
+      await flushPendingCredentialSaves({ throwOnError: false });
+      res.status(session.oauthExpired ? 401 : 502).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+        queueIndependent: true,
+        publishingBlocked: true,
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
+  });
+
+  app.get('/api/qa/direct-inventory/reports', (_req, res) => {
+    res.json({
+      reports: getDirectInventoryReports(),
+      queueIndependent: true,
+      publishingBlocked: true,
     });
   });
 

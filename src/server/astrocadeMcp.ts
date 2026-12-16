@@ -1140,7 +1140,10 @@ async function ensureConnectedClient(session: ServerSession): Promise<Client> {
   return session.mcpClient;
 }
 
-export async function fetchMyGames(session: ServerSession): Promise<GameInventoryItem[]> {
+export async function fetchMyGames(
+  session: ServerSession,
+  options: { syncQueue?: boolean } = {}
+): Promise<GameInventoryItem[]> {
   assertReadOnlyTool('list_my_games');
 
   try {
@@ -1201,7 +1204,9 @@ export async function fetchMyGames(session: ServerSession): Promise<GameInventor
     session.lastError = null;
     session.connectionStatus = 'connected';
     session.mcpStatus = 'connected';
-    qaManager.syncInventory(allGames);
+    if (options.syncQueue !== false) {
+      qaManager.syncInventory(allGames);
+    }
 
     setCheck(
       session,
@@ -1362,7 +1367,7 @@ export async function saveDraftForQa(
   // scan/pull may be stale if the owner published, deleted, or changed visibility
   // while the repair was being generated. Fail closed unless the same ID is still
   // explicitly verified as an unpublished private draft right now.
-  const latestInventory = await fetchMyGames(session);
+  const latestInventory = await fetchMyGames(session, { syncQueue: false });
   const latestGame = latestInventory.find((item) => item.id === game.id);
   if (!latestGame) {
     throw new Error(
