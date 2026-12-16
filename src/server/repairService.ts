@@ -46,8 +46,10 @@ export async function generateTargetedPrivateDraftRepair(input: {
   bugs: GameBugReport[];
   consoleErrors: string[];
   pageErrors: string[];
+  reviewReasons?: string[];
+  gameplaySteps?: Array<{ id: string; name: string; status?: string; detail: string; evidence?: string }>;
 }): Promise<ProposedDraftRepair> {
-  const { game, filesMap, bugs, consoleErrors, pageErrors } = input;
+  const { game, filesMap, bugs, consoleErrors, pageErrors, reviewReasons = [], gameplaySteps = [] } = input;
 
   const strictCheck = verifyStrictPrivateUnpublishedDraft(game);
   if (!isPrivateDraftEligible(game) || !strictCheck.eligible) {
@@ -62,15 +64,15 @@ export async function generateTargetedPrivateDraftRepair(input: {
     };
   }
 
-  if (bugs.length === 0) {
+  if (bugs.length === 0 && reviewReasons.length === 0) {
     return {
       canSafelyRepair: false,
       method: 'none',
-      rootCause: 'No confirmed bugs discovered.',
-      summary: 'No repair needed.',
+      rootCause: 'No diagnostic findings supplied.',
+      summary: 'Repair analysis could not run because no gameplay findings were supplied.',
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: 'Zero confirmed bugs.',
+      reasonIfSkipped: 'No diagnostic findings.',
     };
   }
 
@@ -132,25 +134,31 @@ export async function generateTargetedPrivateDraftRepair(input: {
       .join('\n\n');
 
     const errorContext = [
-      ...bugs.map((b) => `[${b.severity.toUpperCase()} / ${b.category}] ${b.message}`),
+      ...bugs.map((b) => `[${b.severity.toUpperCase()} / ${b.category}] ${b.message} | Evidence: ${b.evidence}`),
+      ...reviewReasons.map((reason) => `[INCONCLUSIVE DIAGNOSTIC - NOT A CONFIRMED BUG] ${reason}`),
+      ...gameplaySteps.filter((step) => step.status === 'failed' || step.status === 'inconclusive')
+        .map((step) => `[TEST ${step.status?.toUpperCase()}] ${step.id}: ${step.name} — ${step.detail}${step.evidence ? ` | Evidence: ${step.evidence}` : ''}`),
       ...pageErrors.map((e) => `[pageerror] ${e}`),
       ...consoleErrors.map((e) => `[console.error] ${e}`),
     ].join('\n');
 
-    const prompt = `You are repairing a confirmed bug in an Astrocade private-draft HTML5 game ("${game.title}", ID: ${game.id}).
+    const prompt = `You are performing evidence-led diagnosis and, only when justified, repairing an Astrocade private-draft HTML5 game ("${game.title}", ID: ${game.id}).
 
-Observed errors and failed checks from real Chromium gameplay testing:
+The first Chromium run may contain inconclusive observations. Those observations are NOT proof of a bug. Inspect the supplied source and test evidence to determine whether a concrete defect exists.
+
+Observed errors, inconclusive findings, and failed checks from real Chromium gameplay testing:
 ${errorContext}
 
 Source files:
 ${sourceContext}
 
 Rules:
-1. Only propose a repair if the root cause is clear and the fix is minimal and safe.
-2. Repair ONLY the confirmed bug(s) listed above (such as LIVES / LEVEL HUD overlap or title subtitle/sprite collision). Do not change unrelated gameplay, controls, scoring, or files.
-3. For HUD/canvas text overlap or subtitle/sprite collision bugs, minimally adjust text coordinates, horizontal spacing, alignment, font size, or draw order so labels render cleanly without colliding with each other, HUD buttons (like RESTART/PAUSE), or character sprites on desktop or portrait mobile viewports (for example, keep SCORE/LIVES/LEVEL well inside the center gap between RESTART and PAUSE buttons, and on menu screens draw overlay text cleanly clear of character sprites or in a dedicated legible card/band after sprites).
-4. If the cause is ambiguous or repairing it could break unrelated functionality, set canSafelyRepair to false.
-5. For every modified file, return the COMPLETE updated file content (not a diff snippet) so it can be saved directly to the private draft.`;
+1. Inconclusive observations are leads for investigation, NOT confirmed bugs. Do not invent a defect from missing DOM score text, canvas-only HUD, passive animation, or an action that may not match the game's rules.
+2. Only propose a repair when the supplied source proves a concrete defect (such as a start handler that never starts gameplay, a broken event binding, an unreachable scoring condition, a runtime exception path, or overlapping HUD coordinates).
+3. If the source appears valid or evidence is insufficient, set canSafelyRepair to false and explain what game-specific interaction/evidence is missing.
+4. Repair only the identified defect with the smallest safe change. Preserve the game's concept, visuals, controls, progression, scoring, sounds, and unrelated features.
+5. Never replace or regenerate the whole game, simplify it, or add features to mask a failed test.
+6. For every modified file, return the COMPLETE updated file content so it can be saved directly to the private draft.`;
 
     interface ParsedRepairPayload {
       canSafelyRepair?: boolean;
