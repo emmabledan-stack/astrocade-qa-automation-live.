@@ -1,8 +1,8 @@
 name: Direct Inventory Test & Repair
 
-# Independent of the legacy resumable queue. Runs the live-inventory workflow at
-# 14:00 Europe/London (two UTC cron entries plus a London-time guard for DST).
-# It never calls the legacy scheduler trigger and publishing remains blocked.
+# Independent of the legacy resumable queue. Google Apps Script dispatches this
+# workflow at 05:00 and 14:00 Europe/London. It never calls the legacy scheduler
+# trigger and publishing remains blocked.
 
 on:
   workflow_dispatch:
@@ -18,9 +18,6 @@ on:
         required: true
         type: boolean
         default: true
-  schedule:
-    - cron: "0 13 * * *"
-    - cron: "0 14 * * *"
 
 permissions:
   contents: read
