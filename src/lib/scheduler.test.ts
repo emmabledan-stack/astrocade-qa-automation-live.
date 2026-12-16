@@ -18,12 +18,6 @@ import {
 } from './mcpSafety';
 
 test('Europe/London 05:00 schedule computes GMT (UTC+0) in winter and BST (UTC+1) in summer automatically', () => {
-  const winterMorning = new Date('2026-01-15T03:00:00.000Z');
-  const dstSpringMorning = new Date('2026-03-29T03:00:00.000Z');
-  const summerAfternoon = new Date('2026-07-10T05:05:00.000Z');
-  const autumnMidnight = new Date('2026-10-25T03:00:00.000Z');
-  const springNextRun = getNextLondonRunUtc(dstSpringMorning);
-  assert.equal(springNextRun.toISOString(), '2026-03-29T04:00:00.000Z');
   // Winter GMT date: 2026-01-15 03:00:00 UTC -> 03:00 GMT, next run is 2026-01-15T05:00:00.000Z
   const winterMorning = new Date('2026-01-15T03:00:00.000Z');
   const winterParts = getLondonZonedParts(winterMorning);
