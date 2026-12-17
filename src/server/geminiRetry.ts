@@ -180,7 +180,7 @@ export function classifyGeminiError(error: unknown): ClassifiedGeminiError {
     };
   }
 
-  // Quota / rate-limit errors: distinguish project-wide/billing exhaustion from per-model quota / FreeTier limit:0
+  // Quota / rate-limit errors: only treat explicit project-wide limits as global. Generic provider text mentioning billing instructions is not proof of project-wide exhaustion.
   if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(rawMessage)) {
     const isPerModelFreeTierLimitZero =
       /limit:\s*0/i.test(rawMessage) &&
@@ -188,7 +188,7 @@ export function classifyGeminiError(error: unknown): ClassifiedGeminiError {
 
     const isExplicitProjectQuota =
       !isPerModelFreeTierLimitZero &&
-      (/spend.?cap|spending.?cap|billing|insufficient credits|account.?quota|project.?quota|GenerateRequestsPerDayPerProject(?!PerModel)|RequestsPerDayPerProject(?!PerModel)|per.?project(?!.*per.?model)/i.test(
+      (/spend.?cap|spending.?cap|insufficient credits|account.?quota|project.?quota|GenerateRequestsPerDayPerProject(?!PerModel)|RequestsPerDayPerProject(?!PerModel)|per.?project(?!.*per.?model)/i.test(
         rawMessage
       ));
 
