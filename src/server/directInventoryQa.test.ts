@@ -60,6 +60,20 @@ test('deterministic source diagnostics catch malformed JavaScript and JSON witho
   ]);
 });
 
+test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
+  const { countQuotaDeferredReports } = await import('./directInventoryQa');
+  const deferred = {
+    repairRecord: {
+      rootCause: 'Gemini repair service unavailable (project_quota_exhausted).',
+      summary: 'Stopped safely without saving.',
+      reasonIfSkipped: 'Gemini quota/rate-limit reached; diagnosis deferred.',
+    },
+  } as any;
+  const noDeferral = { repairRecord: null } as any;
+  assert.equal(countQuotaDeferredReports([deferred, noDeferral]), 1);
+  assert.equal(countQuotaDeferredReports([noDeferral]), 0);
+});
+
 test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reason', async () => {
   const { getGeminiQuotaDeferralReason } = await import('./directInventoryQa');
   const report = {

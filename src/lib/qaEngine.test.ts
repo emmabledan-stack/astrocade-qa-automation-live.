@@ -10,6 +10,7 @@ import {
   createInitialBatchState,
   discoverControlsFromSource,
   evaluateGameQaOutcome,
+  extractNumericMetricsFromText,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
@@ -97,6 +98,13 @@ test('discoverControlsFromSource identifies actual controls without assuming pau
     'board.js': 'const grid = [[0,1]];',
   });
   assert.equal(puzzle.category, 'puzzle_turn');
+});
+
+test('extractNumericMetricsFromText reads canvas HUD labels and values emitted as separate draw calls', () => {
+  assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
+  assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
+  assert.equal(extractNumericMetricsFromText('Level: 4').score, 4);
+  assert.equal(extractNumericMetricsFromText('No score shown').score, null);
 });
 
 test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {
