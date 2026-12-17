@@ -1486,7 +1486,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             .catch(() => undefined);
           await mobilePage.waitForTimeout(500);
 
-          const mobileTarget = await findGameTargetFrame(mobilePage);
+          let mobileTarget = await findGameTargetFrame(mobilePage);
+          await tryClickFirstSelector(mobileTarget.frame, plan.startSelectors);
+          await mobilePage.waitForTimeout(300);
+          mobileTarget = await findGameTargetFrame(mobilePage);
           const mobileBaselineState = await captureSurfaceState(mobilePage, mobileTarget.frame);
           await mobilePage.waitForTimeout(250);
           const mobileBeforeState = await captureSurfaceState(mobilePage, mobileTarget.frame);
