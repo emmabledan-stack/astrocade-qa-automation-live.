@@ -170,7 +170,7 @@ async function testOne(params: {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
       repairRecord: {
-        attempted: true,
+        attempted: false,
         eligiblePrivateDraft: true,
         applied: false,
         savedToAstrocade: false,
