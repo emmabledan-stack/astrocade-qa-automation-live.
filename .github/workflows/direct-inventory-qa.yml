@@ -120,7 +120,15 @@ jobs:
           fi
           node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); process.exit(1); } console.log('Neon connection and schema verified.');"
           curl --silent --show-error --fail http://127.0.0.1:3000/api/status -o /tmp/astrocade-status.json
-          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus,'MCP status before direct-inventory handshake:',x.mcpStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); } console.log('The direct-inventory endpoint performs the authenticated MCP handshake before requesting list_my_games.');"
+          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
+          # OAuth restoration alone is not an MCP connection: establish and verify the live session explicitly.
+          MCP_CODE="$(curl --silent --show-error --output /tmp/astrocade-mcp-connect.json --write-out '%{http_code}' -X POST http://127.0.0.1:3000/api/mcp/connect)"
+          if [ "$MCP_CODE" != "200" ]; then
+            echo "::error::Astrocade MCP handshake failed (HTTP $MCP_CODE)."
+            node -e "try { const x=require('/tmp/astrocade-mcp-connect.json'); console.log(JSON.stringify({error:x.error,mcpStatus:x.state?.mcpStatus,lastError:x.state?.lastError,checks:x.state?.checks?.filter(c=>c.id==='mcp_connect')},null,2)); } catch { console.log('Non-JSON MCP connection response'); }"
+            exit 1
+          fi
+          node -e "const x=require('/tmp/astrocade-mcp-connect.json').state||{}; const names=(x.discoveredTools||[]).map(t=>t.name); const required=['list_my_games','pull_game','save_draft']; console.log('Astrocade MCP status after handshake:',x.mcpStatus,'tools discovered:',names.length); const missing=required.filter(n=>!names.includes(n)); if(x.mcpStatus!=='connected'||missing.length){ console.error('MCP handshake incomplete. Missing required tools:',missing.join(', ')||'none'); process.exit(1); } console.log('MCP handshake and required QA tool discovery verified.');"
 
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
