@@ -163,6 +163,7 @@ jobs:
             repairedCount: r.repairedCount,
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
+            deferredCount: r.deferredCount ?? 0,
             errors: r.errors || [],
             oauthStatus: payload.state?.oauthStatus,
             mcpStatus: payload.state?.mcpStatus,
