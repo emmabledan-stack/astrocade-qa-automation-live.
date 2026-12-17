@@ -1501,7 +1501,7 @@ export class AutomationWorker {
 
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
-            attempted: true,
+            attempted: !geminiQuotaDeferredReason,
             eligiblePrivateDraft: true,
             applied: false,
             savedToAstrocade: false,
