@@ -385,6 +385,18 @@ function hasVisualDiff(a: CapturedState, b: CapturedState): boolean {
   );
 }
 
+function hasSemanticStateChange(a: CapturedState, b: CapturedState): boolean {
+  if (a.probe.domText !== b.probe.domText || a.probe.canvasText !== b.probe.canvasText) {
+    return true;
+  }
+  const before = extractNumericMetricsFromText(`${a.probe.domText}\n${a.probe.canvasText}`);
+  const after = extractNumericMetricsFromText(`${b.probe.domText}\n${b.probe.canvasText}`);
+  return before.score !== after.score ||
+    before.hasPauseLabel !== after.hasPauseLabel ||
+    before.hasRestartLabel !== after.hasRestartLabel ||
+    before.hasGameOverLabel !== after.hasGameOverLabel;
+}
+
 async function findGameTargetFrame(page: Page): Promise<{ frame: Frame; probe: VisualProbe }> {
   const mainFrame = page.mainFrame();
   let bestFrame = mainFrame;
@@ -834,7 +846,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       screenshots.push(saveScreenshot('02 After Start', postStartState.screenshotBuf));
 
       const errsDuringStart = pageErrors.length + consoleErrors.length > errsBeforeStart;
-      const startTransitionObserved = hasVisualDiff(initialState, postStartState);
+      const startTransitionObserved = hasSemanticStateChange(initialState, postStartState);
       steps.push({
         id: 'start',
         name: 'Start interaction',
@@ -1013,7 +1025,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(pane.x, pane.y);
           await page.waitForTimeout(260);
           const nextState = await captureSurfaceState(page, gameFrame);
-          if (hasVisualDiff(lastState, nextState)) {
+          if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
             pointerChanged = true;
             hadVisualChange = true;
           }
@@ -1089,7 +1101,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
       }
 
-      realGameplayExecuted = hadVisualChange || controlsTested.size > 0;
+      realGameplayExecuted = startTransitionObserved || pointerChanged || keyboardChanged;
       if (!pointerChanged && !pointerErrored && lastState.probe.canvasRect) {
         const box = lastState.probe.canvasRect;
         const zoneProbes: Array<[number, number]> = [
@@ -1105,7 +1117,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(px, py);
           await page.waitForTimeout(250);
           const probedState = await captureSurfaceState(page, gameFrame);
-          if (hasVisualDiff(lastState, probedState)) {
+          if (hasSemanticStateChange(lastState, probedState) || (!motionObserved && hasVisualDiff(lastState, probedState))) {
             pointerChanged = true;
             hadVisualChange = true;
             lastState = probedState;
@@ -1450,7 +1462,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await mobilePage.waitForTimeout(500);
 
           const mobileTarget = await findGameTargetFrame(mobilePage);
+          const mobileBaselineState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+          await mobilePage.waitForTimeout(250);
           const mobileBeforeState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+          const mobileMotionObserved = hasVisualDiff(mobileBaselineState, mobileBeforeState);
           if (mobileTarget.probe.canvasRect) {
             const mb = mobileTarget.probe.canvasRect;
             await mobilePage.touchscreen.tap(
@@ -1465,7 +1480,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await mobilePage.waitForTimeout(350);
           }
           const mobileAfterState = await captureSurfaceState(mobilePage, mobileTarget.frame);
-          const mobileInputObserved = hasVisualDiff(mobileBeforeState, mobileAfterState);
+          const mobileInputObserved = hasSemanticStateChange(mobileBeforeState, mobileAfterState) || (!mobileMotionObserved && hasVisualDiff(mobileBeforeState, mobileAfterState));
           const mobileAfterShot = await mobilePage.screenshot({ type: 'png' });
           screenshots.push(saveScreenshot('05 Mobile Portrait', mobileAfterShot));
           const mobileOverflow = await mobilePage
