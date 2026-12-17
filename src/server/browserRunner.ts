@@ -529,6 +529,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const proto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
       if (!proto || (proto as unknown as { __qaPatched?: boolean }).__qaPatched) return;
       const origFillText = proto.fillText;
+      const origStrokeText = proto.strokeText;
       const origFillRect = proto.fillRect;
       const origClearRect = proto.clearRect;
       const store = new Map<
@@ -565,54 +566,61 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         return origClearRect.call(this, rx, ry, rw, rh);
       };
 
-      proto.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
+      const recordCanvasText = (
+        ctx: CanvasRenderingContext2D,
+        text: string,
+        x: number,
+        y: number,
+        maxWidth?: number
+      ) => {
         try {
           const str = String(text ?? '').trim();
-          if (str) {
-            const metrics = this.measureText(str);
-            const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
-            const align = this.textAlign || 'start';
-            let left = x;
-            if (align === 'center') left = x - width / 2;
-            else if (align === 'right' || align === 'end') left = x - width;
-            const right = left + width;
-            const sizeMatch = String(this.font || '').match(/(\d+(?:\.\d+)?)px/);
-            const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
-            const cw = this.canvas?.width || 0;
-            const ch = this.canvas?.height || 0;
-            const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-            const entry = {
-              text: str,
-              left,
-              right,
-              y,
-              sizePx,
-              canvasW: cw,
-              canvasH: ch,
-              ts: Date.now(),
-            };
-            store.set(key, entry);
-            frameTexts.set(key, entry);
-            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
-              for (const box of frameBoxes) {
-                if (box.canvasW !== cw) continue;
-                if (y >= box.top && y - sizePx <= box.bottom) {
-                  const ox = Math.min(right, box.right) - Math.max(left, box.left);
-                  if (ox > -2) {
-                    const hit = { text: str, y, ts: Date.now() };
-                    currentFrameOcclusions.set(str, hit);
-                    occlusions.set(str, hit);
-                  }
+          if (!str) return;
+          const metrics = ctx.measureText(str);
+          const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
+          const align = ctx.textAlign || 'start';
+          let left = x;
+          if (align === 'center') left = x - width / 2;
+          else if (align === 'right' || align === 'end') left = x - width;
+          const right = left + width;
+          const sizeMatch = String(ctx.font || '').match(/(\\d+(?:\\.\\d+)?)px/);
+          const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
+          const cw = ctx.canvas?.width || 0;
+          const ch = ctx.canvas?.height || 0;
+          const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+          const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+          store.set(key, entry);
+          frameTexts.set(key, entry);
+          if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\\b/i.test(str)) {
+            for (const box of frameBoxes) {
+              if (box.canvasW !== cw) continue;
+              if (y >= box.top && y - sizePx <= box.bottom) {
+                const ox = Math.min(right, box.right) - Math.max(left, box.left);
+                if (ox > -2) {
+                  const hit = { text: str, y, ts: Date.now() };
+                  currentFrameOcclusions.set(str, hit);
+                  occlusions.set(str, hit);
                 }
               }
             }
           }
         } catch {
-          // Never interfere with game rendering
+          // Instrumentation must never interfere with game rendering.
         }
+      };
+
+      proto.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
+        recordCanvasText(this, text, x, y, maxWidth);
         return maxWidth !== undefined
           ? origFillText.call(this, text, x, y, maxWidth)
           : origFillText.call(this, text, x, y);
+      };
+
+      proto.strokeText = function (text: string, x: number, y: number, maxWidth?: number) {
+        recordCanvasText(this, text, x, y, maxWidth);
+        return maxWidth !== undefined
+          ? origStrokeText.call(this, text, x, y, maxWidth)
+          : origStrokeText.call(this, text, x, y);
       };
 
       proto.fillRect = function (rx: number, ry: number, rw: number, rh: number) {
@@ -826,14 +834,19 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       screenshots.push(saveScreenshot('02 After Start', postStartState.screenshotBuf));
 
       const errsDuringStart = pageErrors.length + consoleErrors.length > errsBeforeStart;
+      const startTransitionObserved = hasVisualDiff(initialState, postStartState);
       steps.push({
         id: 'start',
         name: 'Start interaction',
-        passed: !errsDuringStart,
-        status: errsDuringStart ? 'failed' : 'passed',
-        detail: clickedStart
-          ? `Triggered identified start control (${clickedStart}).`
-          : 'Dispatched initial stage/canvas start click.',
+        passed: !errsDuringStart && startTransitionObserved,
+        status: errsDuringStart ? 'failed' : startTransitionObserved ? 'passed' : 'inconclusive',
+        detail: errsDuringStart
+          ? 'Start interaction triggered a runtime error.'
+          : startTransitionObserved
+            ? clickedStart
+              ? `Triggered identified start control (${clickedStart}) and observed a rendered state transition.`
+              : 'Canvas start input produced an observable rendered state transition.'
+            : 'Start input was dispatched, but no observable state transition was isolated; manual review is required.',
         durationMs: Date.now() - tStartClick,
       });
 
@@ -1280,7 +1293,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           if (pauseLabelSeen) pauseMethod = plan.pauseKeys[0];
         }
 
-        const pauseDetected = Boolean(pauseBtn) || pauseLabelSeen || hasVisualDiff(lastState, pausedState);
+        const pauseDetected = pauseLabelSeen || hasVisualDiff(lastState, pausedState);
 
         const resumeBtn = await tryClickFirstSelector(gameFrame, plan.resumeSelectors);
         let resumeMethod = resumeBtn || '';
@@ -1353,7 +1366,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         screenshots.push(saveScreenshot('04 Post Controls', postRestartState.screenshotBuf));
 
         const errsAfterRestart = pageErrors.length + consoleErrors.length > errsBeforeRestart;
-        const restartObserved = Boolean(restartBtn) || hasVisualDiff(preRestartState, postRestartState);
+        const restartObserved = hasVisualDiff(preRestartState, postRestartState);
         if (restartObserved) {
           controlsTested.add('restart');
         }
@@ -1436,9 +1449,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             .catch(() => undefined);
           await mobilePage.waitForTimeout(500);
 
-          const mobileBefore = await inspectSurface(mobilePage);
-          if (mobileBefore.canvasRect) {
-            const mb = mobileBefore.canvasRect;
+          const mobileTarget = await findGameTargetFrame(mobilePage);
+          const mobileBeforeState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+          if (mobileTarget.probe.canvasRect) {
+            const mb = mobileTarget.probe.canvasRect;
             await mobilePage.touchscreen.tap(
               Math.round(mb.left + mb.width * 0.5),
               Math.round(mb.top + mb.height * 0.69)
@@ -1450,6 +1464,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             );
             await mobilePage.waitForTimeout(350);
           }
+          const mobileAfterState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+          const mobileInputObserved = hasVisualDiff(mobileBeforeState, mobileAfterState);
           const mobileAfterShot = await mobilePage.screenshot({ type: 'png' });
           screenshots.push(saveScreenshot('05 Mobile Portrait', mobileAfterShot));
           const mobileOverflow = await mobilePage
@@ -1459,16 +1475,20 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           for (const me of mobileErrors) {
             pageErrors.push(`Mobile viewport error: ${me}`);
           }
-          const mobileOk =
-            mobileErrors.length === 0 && (mobileBefore.hasCanvas || mobileBefore.interactiveCount > 0);
+          const mobileHasSurface = mobileTarget.probe.hasCanvas || mobileTarget.probe.interactiveCount > 0;
+          const mobileOk = mobileErrors.length === 0 && mobileHasSurface && mobileInputObserved;
           steps.push({
             id: 'mobile_controls',
             name: 'Mobile portrait viewport & touch controls',
             passed: mobileOk,
-            status: mobileOk ? 'passed' : 'failed',
-            detail: mobileOk
-              ? `Verified 390x844 mobile portrait render and touch taps${mobileOverflow ? ' (minor horizontal overflow noted)' : ' with zero overflow'} and zero runtime errors.`
-              : `Mobile viewport check encountered errors: ${mobileErrors.join('; ') || 'missing render surface'}.`,
+            status: mobileErrors.length > 0 || !mobileHasSurface ? 'failed' : mobileInputObserved ? 'passed' : 'inconclusive',
+            detail: mobileErrors.length > 0
+              ? `Mobile viewport runtime errors: ${mobileErrors.join('; ')}.`
+              : !mobileHasSurface
+                ? 'Mobile viewport has no rendered game surface.'
+                : mobileInputObserved
+                  ? `390x844 touch input produced an observable game-state/render change${mobileOverflow ? ' (minor horizontal overflow noted)' : ' with no horizontal overflow'}.`
+                  : 'Touch taps were dispatched, but no observable game-state/render change was isolated; manual review is required.',
             durationMs: Date.now() - tMobile,
           });
         }
