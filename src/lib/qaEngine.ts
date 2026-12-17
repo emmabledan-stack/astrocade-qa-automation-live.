@@ -318,8 +318,11 @@ export function extractNumericMetricsFromText(text: string): {
   hasRestartLabel: boolean;
   hasGameOverLabel: boolean;
 } {
-  const scoreMatch = text.match(/(?:score|points|pts|height|blocks|level)\s*[:#-]?\s*(\d+)/i);
-  const score = scoreMatch ? Number(scoreMatch[1]) : null;
+  // Canvas text instrumentation often captures a HUD label and its numeric value
+  // as separate draw calls (for example, "SCORE | 120"). Allow bounded visual
+  // separators/newlines between the label and value instead of requiring DOM text.
+  const scoreMatch = text.match(/(?:score|points|pts|height|blocks|level)\\b[\\s:|#=\\-]{0,40}(-?\\d[\\d,]*(?:\\.\\d+)?)/i);
+  const score = scoreMatch ? Number(scoreMatch[1].replace(/,/g, '')) : null;
   const lower = text.toLowerCase();
   return {
     score: Number.isFinite(score) ? score : null,
