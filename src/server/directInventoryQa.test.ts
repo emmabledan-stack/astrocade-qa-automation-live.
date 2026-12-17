@@ -18,11 +18,31 @@ test('empty source maps cannot be treated as proof of a persisted repair', () =>
 });
 
 
-test('direct inventory rejects a persisted snapshot whose game identity does not match the requested draft', () => {
-  const expected = { 'index.html': '<main>fixed</main>' };
-  const pulled = { id: 'other-game', filesMap: { 'index.html': '<main>fixed</main>' } };
-  assert.notEqual(pulled.id, 'requested-game');
-  assert.equal(fileMapsExactlyMatch(expected, pulled.filesMap), true);
+test('direct inventory verifies exact private-draft identity, sync token and persisted files', async () => {
+  const { verifyDirectInventorySnapshot } = await import('./directInventoryQa');
+  const game = {
+    id: 'requested-game',
+    title: 'Private draft',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  };
+  const expected = { 'index.html': '<main>fixed</main>', 'game.js': 'start()' };
+  const exactPull = {
+    id: 'requested-game',
+    title: 'Private draft',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: ['index.html', 'game.js'],
+    filesPreview: [],
+    filesMap: expected,
+    syncToken: 'fresh-token',
+  };
+  assert.equal(verifyDirectInventorySnapshot(game, exactPull, expected).verified, true);
+  assert.equal(verifyDirectInventorySnapshot(game, { ...exactPull, id: 'other-game' }, expected).verified, false);
+  assert.equal(verifyDirectInventorySnapshot(game, { ...exactPull, syncToken: undefined }, expected).verified, false);
+  assert.equal(verifyDirectInventorySnapshot(game, { ...exactPull, filesMap: { ...expected, 'game.js': 'old()' } }, expected).verified, false);
+  assert.equal(verifyDirectInventorySnapshot(game, { ...exactPull, filesMap: { 'index.html': expected['index.html'] } }, expected).verified, false);
 });
 
 
