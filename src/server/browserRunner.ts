@@ -578,40 +578,35 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         return origClearRect.call(this, rx, ry, rw, rh);
       };
 
-      const recordCanvasText = (
-        ctx: CanvasRenderingContext2D,
-        text: string,
-        x: number,
-        y: number,
-        maxWidth?: number
-      ) => {
+      proto.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
         try {
           const str = String(text ?? '').trim();
-          if (!str) return;
-          const metrics = ctx.measureText(str);
-          const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
-          const align = ctx.textAlign || 'start';
-          let left = x;
-          if (align === 'center') left = x - width / 2;
-          else if (align === 'right' || align === 'end') left = x - width;
-          const right = left + width;
-          const sizeMatch = String(ctx.font || '').match(/(\d+(?:\.\d+)?)px/);
-          const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
-          const cw = ctx.canvas?.width || 0;
-          const ch = ctx.canvas?.height || 0;
-          const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-          const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
-          store.set(key, entry);
-          frameTexts.set(key, entry);
-          if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
-            for (const box of frameBoxes) {
-              if (box.canvasW !== cw) continue;
-              if (y >= box.top && y - sizePx <= box.bottom) {
-                const ox = Math.min(right, box.right) - Math.max(left, box.left);
-                if (ox > -2) {
-                  const hit = { text: str, y, ts: Date.now() };
-                  currentFrameOcclusions.set(str, hit);
-                  occlusions.set(str, hit);
+          if (str) {
+            const metrics = this.measureText(str);
+            const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
+            const align = this.textAlign || 'start';
+            let left = x;
+            if (align === 'center') left = x - width / 2;
+            else if (align === 'right' || align === 'end') left = x - width;
+            const right = left + width;
+            const sizeMatch = String(this.font || '').match(/(\\d+(?:\\.\\d+)?)px/);
+            const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
+            const cw = this.canvas?.width || 0;
+            const ch = this.canvas?.height || 0;
+            const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+            const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            store.set(key, entry);
+            frameTexts.set(key, entry);
+            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\\b/i.test(str)) {
+              for (const box of frameBoxes) {
+                if (box.canvasW !== cw) continue;
+                if (y >= box.top && y - sizePx <= box.bottom) {
+                  const ox = Math.min(right, box.right) - Math.max(left, box.left);
+                  if (ox > -2) {
+                    const hit = { text: str, y, ts: Date.now() };
+                    currentFrameOcclusions.set(str, hit);
+                    occlusions.set(str, hit);
+                  }
                 }
               }
             }
@@ -619,17 +614,47 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         } catch {
           // Instrumentation must never interfere with game rendering.
         }
-      };
-
-      proto.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
-        recordCanvasText(this, text, x, y, maxWidth);
         return maxWidth !== undefined
           ? origFillText.call(this, text, x, y, maxWidth)
           : origFillText.call(this, text, x, y);
       };
 
       proto.strokeText = function (text: string, x: number, y: number, maxWidth?: number) {
-        recordCanvasText(this, text, x, y, maxWidth);
+        try {
+          const str = String(text ?? '').trim();
+          if (str) {
+            const metrics = this.measureText(str);
+            const width = maxWidth !== undefined ? Math.min(metrics.width, maxWidth) : metrics.width;
+            const align = this.textAlign || 'start';
+            let left = x;
+            if (align === 'center') left = x - width / 2;
+            else if (align === 'right' || align === 'end') left = x - width;
+            const right = left + width;
+            const sizeMatch = String(this.font || '').match(/(\\d+(?:\\.\\d+)?)px/);
+            const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
+            const cw = this.canvas?.width || 0;
+            const ch = this.canvas?.height || 0;
+            const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+            const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            store.set(key, entry);
+            frameTexts.set(key, entry);
+            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\\b/i.test(str)) {
+              for (const box of frameBoxes) {
+                if (box.canvasW !== cw) continue;
+                if (y >= box.top && y - sizePx <= box.bottom) {
+                  const ox = Math.min(right, box.right) - Math.max(left, box.left);
+                  if (ox > -2) {
+                    const hit = { text: str, y, ts: Date.now() };
+                    currentFrameOcclusions.set(str, hit);
+                    occlusions.set(str, hit);
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // Instrumentation must never interfere with game rendering.
+        }
         return maxWidth !== undefined
           ? origStrokeText.call(this, text, x, y, maxWidth)
           : origStrokeText.call(this, text, x, y);
