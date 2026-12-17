@@ -46,6 +46,14 @@ import {
 } from './repairService.ts';
 import { verifyPersistedRepairFiles } from './repairVerification.ts';
 
+export function getWorkerGeminiQuotaDeferralReason(proposal: ProposedDraftRepair): string | null {
+  const evidence = [proposal.rootCause, proposal.summary, proposal.reasonIfSkipped ?? ''].join(' | ');
+  if (!/project_quota_exhausted|quota_rate_limit|RESOURCE_EXHAUSTED|quota.{0,30}(exhausted|exceeded)|rate.?limit/i.test(evidence)) {
+    return null;
+  }
+  return sanitizeDiagnosticText(proposal.reasonIfSkipped || proposal.summary || proposal.rootCause);
+}
+
 export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
 export const MAX_WORKER_BATCH_SIZE = 10;
 export const DEFAULT_WORKER_MAX_RUN_MINUTES = 45;
@@ -1488,12 +1496,7 @@ export class AutomationWorker {
             pageErrors: report.pageErrors,
           }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
 
-          const quotaEvidence = [proposal.rootCause, proposal.summary, proposal.reasonIfSkipped ?? ''].join(' | ');
-          if (/project_quota_exhausted|quota_rate_limit|RESOURCE_EXHAUSTED|quota.{0,30}(exhausted|exceeded)|rate.?limit/i.test(quotaEvidence)) {
-            geminiQuotaDeferredReason = sanitizeDiagnosticText(
-              proposal.reasonIfSkipped || proposal.summary || proposal.rootCause
-            );
-          }
+          geminiQuotaDeferredReason = getWorkerGeminiQuotaDeferralReason(proposal);
         }
 
         if (!proposal.canSafelyRepair) {
