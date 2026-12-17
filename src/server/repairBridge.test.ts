@@ -197,3 +197,30 @@ test('post-save verification refuses to count a failed or partial re-pull as sav
   assert.equal(verifyPersistedRepairFiles(expected, { 'index.html': '<main>old</main>', 'game.js': 'startGame();' }).verified, false);
   assert.equal(verifyPersistedRepairFiles(expected, { 'index.html': '<main>fixed</main>' }).verified, false);
 });
+
+
+test('independent bridge verifies exact re-pulled game identity, fresh sync token and patched files', async () => {
+  const { verifyIndependentRepairSnapshot } = await import('./repairBridge');
+  const game = {
+    id: 'private-game-1',
+    title: 'Private Draft',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  };
+  const exactPull = {
+    id: 'private-game-1',
+    title: 'Private Draft',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: ['index.html'],
+    filesPreview: [],
+    filesMap: { 'index.html': '<main>fixed</main>' },
+    syncToken: 'fresh-sync-token',
+  };
+  assert.equal(verifyIndependentRepairSnapshot(game, exactPull, exactPull.filesMap).verified, true);
+  assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, id: 'different-game' }, exactPull.filesMap).verified, false);
+  assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, syncToken: undefined }, exactPull.filesMap).verified, false);
+  assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, filesMap: { 'index.html': '<main>old</main>' } }, exactPull.filesMap).verified, false);
+  assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, filesMap: {} }, exactPull.filesMap).verified, false);
+});
