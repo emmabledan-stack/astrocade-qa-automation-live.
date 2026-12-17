@@ -64,6 +64,25 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getGeminiQuotaDeferralReason(report) !== null).length;
 }
 
+/**
+ * Select a deterministic rotating window so repeated scheduled runs do not
+ * retest only the first page of drafts. The 05:00 and 14:00 London slots fall
+ * in separate 12-hour UTC buckets in both GMT and BST.
+ */
+export function selectRotatingEligibleGames(
+  games: GameInventoryItem[],
+  limit: number,
+  nowMs = Date.now()
+): GameInventoryItem[] {
+  if (games.length === 0) return [];
+  const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
+  const boundedLimit = Math.max(1, Math.min(25, Math.floor(limit)));
+  const slot = Math.floor(nowMs / (12 * 60 * 60 * 1000));
+  const start = (slot * boundedLimit) % ordered.length;
+  const count = Math.min(boundedLimit, ordered.length);
+  return Array.from({ length: count }, (_, index) => ordered[(start + index) % ordered.length]);
+}
+
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
 const REPORT_FILE = path.join(DATA_DIR, 'direct-inventory-reports.json');
 let activeRun: Promise<DirectInventoryRun> | null = null;
@@ -352,7 +371,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 10)));
-    const selected = eligible.slice(0, limit);
+    const selected = selectRotatingEligibleGames(eligible, limit);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
     let geminiQuotaDeferredReason: string | null = null;
