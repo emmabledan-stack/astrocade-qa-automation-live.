@@ -60,6 +60,42 @@ test('deterministic source diagnostics catch malformed JavaScript and JSON witho
   ]);
 });
 
+test('direct inventory selection rotates across the eligible private-draft catalogue', async () => {
+  const { selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const games = Array.from({ length: 26 }, (_, index) => ({
+    id: `game-${String(index).padStart(2, '0')}`,
+    title: `Game ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  })).reverse();
+  const halfDayMs = 12 * 60 * 60 * 1000;
+  const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
+  const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
+  const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
+  assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
+  assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
+  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25','game-00','game-01','game-02','game-03']);
+  assert.equal(new Set([...first, ...second]).size, 20);
+  const largeCatalogue = Array.from({ length: 426 }, (_, index) => ({
+    id: `catalogue-${String(index).padStart(3, '0')}`,
+    title: `Catalogue ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  const covered = new Set<string>();
+  for (let slot = 0; slot < 43; slot++) {
+    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, slot * halfDayMs)) {
+      covered.add(game.id);
+    }
+  }
+  assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
+  assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
+});
+
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
   const { countQuotaDeferredReports } = await import('./directInventoryQa');
   const deferred = {
