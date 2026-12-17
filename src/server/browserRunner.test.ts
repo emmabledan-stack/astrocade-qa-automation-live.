@@ -292,6 +292,8 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
         executionMode: passReport.executionMode,
         loadingResult: passReport.loadingResult,
         gameplay: passReport.realGameplayExecuted,
+        featuresTested: passReport.featuresTested.map(({ id, status, detail }) => ({ id, status, detail })),
+        reviewReasons: passReport.reviewReasons,
       })}`
     );
     assert.ok(passReport.screenshots.length >= 3);
