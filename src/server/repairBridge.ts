@@ -5,6 +5,7 @@ import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../type
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+import { verifyPersistedRepairFiles } from './repairVerification.ts';
 
 const QA_DATA_DIR = path.resolve(process.cwd(), '.qa-data');
 const AUDIT_FILE = path.join(QA_DATA_DIR, 'repair-audit.json');
@@ -464,7 +465,83 @@ export async function processReportIndependentVerificationAndRepair(params: {
     return record;
   }
 
+  // Re-pull the exact same game after save_draft. A successful acknowledgement is not proof of persistence.
+  let repulled: PulledGameDetails;
+  try {
+    repulled = await bridge.pullGameForQa(record.gameId);
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    record.status = 'needs_review';
+    record.repairRecord = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: false,
+      savedToAstrocade: false,
+      method: proposal.method,
+      rootCause: proposal.rootCause,
+      summary: 'save_draft returned, but the exact draft could not be re-pulled. Persistence is unverified and retest was withheld.',
+      patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: msg,
+      timestamp: new Date().toISOString(),
+    };
+    record.independentVerificationResult = {
+      verified: false,
+      draftIdentityConfirmed: false,
+      detail: 'Post-save pull_game failed; the repair is not counted as saved.',
+      inspectedFiles: [],
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  const repullEligibility = verifyStrictPrivateUnpublishedDraft(mockGame, repulled);
+  const persistedCheck = verifyPersistedRepairFiles(
+    proposal.patchedFilesMap,
+    repulled.id === record.gameId ? repulled.filesMap : undefined
+  );
+  const persistedIdentityConfirmed = repulled.id === record.gameId && repullEligibility.eligible;
+  if (!persistedIdentityConfirmed || !persistedCheck.verified) {
+    const mismatchDetails = [
+      !persistedIdentityConfirmed ? repullEligibility.reason : '',
+      persistedCheck.missingFiles.length ? `missing patched files: ${persistedCheck.missingFiles.join(', ')}` : '',
+      persistedCheck.mismatchedFiles.length ? `content mismatch: ${persistedCheck.mismatchedFiles.join(', ')}` : '',
+      repulled.id !== record.gameId ? `re-pulled game ID "${repulled.id}" did not match "${record.gameId}"` : '',
+    ].filter(Boolean).join('; ');
+    record.status = 'needs_review';
+    record.repairRecord = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: false,
+      savedToAstrocade: false,
+      method: proposal.method,
+      rootCause: proposal.rootCause,
+      summary: 'save_draft returned, but exact persisted-file verification failed. The repair is not counted as saved and retest was withheld.',
+      patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: mismatchDetails || 'Persisted-file verification failed.',
+      timestamp: new Date().toISOString(),
+    };
+    record.independentVerificationResult = {
+      verified: false,
+      draftIdentityConfirmed: persistedIdentityConfirmed,
+      detail: mismatchDetails || 'Persisted patched files did not match the proposal.',
+      inspectedFiles: Object.keys(repulled.filesMap ?? {}),
+    };
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
+
+  // Only now is the save verified. Retest the exact re-pulled saved version, never the proposal.
   record.status = 'saved';
+  record.independentVerificationResult = {
+    verified: true,
+    draftIdentityConfirmed: true,
+    detail: `Re-pulled exact private draft "${record.gameId}" and verified ${Object.keys(repulled.filesMap ?? {}).length} persisted file(s).`,
+    inspectedFiles: Object.keys(repulled.filesMap ?? {}),
+  };
   record.repairRecord = {
     attempted: true,
     eligiblePrivateDraft: true,
@@ -478,20 +555,10 @@ export async function processReportIndependentVerificationAndRepair(params: {
   };
   persistRepairAuditStore(store);
 
-  // 4. Retest after saving in Chromium
-  let retestFiles = proposal.patchedFilesMap;
-  try {
-    const repulled = await bridge.pullGameForQa(record.gameId);
-    if (repulled.filesMap && Object.keys(repulled.filesMap).length > 0) {
-      retestFiles = repulled.filesMap;
-    }
-  } catch {
-    // Fallback to patched map
-  }
-
   const retestRun = await runRealGameplayTest({
     game: mockGame,
-    filesMap: retestFiles,
+    filesMap: repulled.filesMap ?? {},
+    playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl,
     localBaseUrl,
     saveScreenshot: (label, buf) => saveScreenshotBuffer(record.gameId, `Bridge Retest ${label}`, buf),
   });
@@ -501,8 +568,8 @@ export async function processReportIndependentVerificationAndRepair(params: {
     ran: true,
     passed: retestPassed,
     summary: retestPassed
-      ? 'Repaired private draft passed Chromium gameplay retest.'
-      : `Retest after repair observed ${retestRun.bugsDiscovered.length} issue(s).`,
+      ? 'Exact re-pulled saved private draft passed Chromium gameplay retest.'
+      : `Exact re-pulled saved version retest returned ${retestRun.finalStatus} with ${retestRun.bugsDiscovered.length} issue(s).`,
     testedAt: retestRun.testedAt,
   };
   record.status = retestPassed ? 'retested_passed' : 'retested_failed';
