@@ -143,10 +143,10 @@ async function testOne(params: {
         attempted: true,
         eligiblePrivateDraft: true,
         applied: false,
-        savedToAstrocade: true,
+        savedToAstrocade: false,
         method: proposal.method,
         rootCause: proposal.rootCause,
-        summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair could not be verified and gameplay retest was withheld.',
+        summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair is unverified and gameplay retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
         reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         timestamp: new Date().toISOString(),
@@ -155,7 +155,12 @@ async function testOne(params: {
   }
 
   const persistedFiles = repulled.filesMap ?? {};
-  if (!fileMapsExactlyMatch(proposal.patchedFilesMap, persistedFiles)) {
+  const repullEligibility = verifyStrictPrivateUnpublishedDraft(game, repulled);
+  if (
+    repulled.id !== game.id ||
+    !repullEligibility.eligible ||
+    !fileMapsExactlyMatch(proposal.patchedFilesMap, persistedFiles)
+  ) {
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
@@ -163,12 +168,12 @@ async function testOne(params: {
         attempted: true,
         eligiblePrivateDraft: true,
         applied: false,
-        savedToAstrocade: true,
+        savedToAstrocade: false,
         method: proposal.method,
         rootCause: proposal.rootCause,
-        summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Retest withheld.',
+        summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Persistence is unverified and retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
-        reasonIfSkipped: 'Persisted-file verification failed.',
+        reasonIfSkipped: !repullEligibility.eligible ? repullEligibility.reason : repulled.id !== game.id ? 'Re-pulled game ID did not match the requested draft.' : 'Persisted-file verification failed.',
         timestamp: new Date().toISOString(),
       },
     };
