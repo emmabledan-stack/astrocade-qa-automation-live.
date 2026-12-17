@@ -78,6 +78,21 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
   assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25','game-00','game-01','game-02','game-03']);
   assert.equal(new Set([...first, ...second]).size, 20);
+  const largeCatalogue = Array.from({ length: 426 }, (_, index) => ({
+    id: `catalogue-${String(index).padStart(3, '0')}`,
+    title: `Catalogue ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  const covered = new Set<string>();
+  for (let slot = 0; slot < 43; slot++) {
+    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, slot * halfDayMs)) {
+      covered.add(game.id);
+    }
+  }
+  assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-00','game-01','game-02']);
 });
 
