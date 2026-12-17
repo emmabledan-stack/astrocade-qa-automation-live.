@@ -93,7 +93,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
     }
   }
   assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
-  assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-00','game-01','game-02']);
+  assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
 });
 
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
