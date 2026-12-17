@@ -189,3 +189,11 @@ test('11 & 12. Draft identity and token redaction in sanitization tests', () => 
   assert.ok(!sanitized.includes('secret_token_12345'));
   assert.ok(sanitized.includes('[REDACTED]'));
 });
+
+
+test('post-save verification refuses to count a failed or partial re-pull as saved', async () => {
+  const { verifyPersistedRepairFiles } = await import('./repairVerification');
+  const expected = { 'index.html': '<main>fixed</main>', 'game.js': 'startGame();' };
+  assert.equal(verifyPersistedRepairFiles(expected, { 'index.html': '<main>old</main>', 'game.js': 'startGame();' }).verified, false);
+  assert.equal(verifyPersistedRepairFiles(expected, { 'index.html': '<main>fixed</main>' }).verified, false);
+});
