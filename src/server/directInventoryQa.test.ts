@@ -76,7 +76,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
-  assert.deepEqual(third, ['game-10','game-11','game-12','game-13','game-14','game-15','game-16','game-17','game-18','game-19']);
+  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25','game-00','game-01','game-02','game-03']);
   assert.equal(new Set([...first, ...second]).size, 20);
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-00','game-01','game-02']);
 });
