@@ -89,6 +89,27 @@ export function fileMapsExactlyMatch(
     expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
 }
 
+export function verifyDirectInventorySnapshot(
+  game: GameInventoryItem,
+  pulled: PulledGameDetails,
+  expectedFiles: Record<string, string>
+): { verified: boolean; detail: string } {
+  const eligibility = verifyStrictPrivateUnpublishedDraft(game, pulled);
+  const identityMatches = pulled.id === game.id && eligibility.eligible;
+  const filesMatch = fileMapsExactlyMatch(
+    expectedFiles,
+    pulled.id === game.id ? pulled.filesMap ?? {} : {}
+  );
+  return {
+    verified: identityMatches && filesMatch,
+    detail: [
+      !identityMatches ? eligibility.reason : '',
+      pulled.id !== game.id ? `Re-pulled game ID "${pulled.id}" did not match "${game.id}".` : '',
+      !filesMatch ? 'Persisted files did not exactly match the proposed patched files.' : '',
+    ].filter(Boolean).join(' ') || 'Exact private-draft identity and persisted files verified.',
+  };
+}
+
 function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   // Investigate both confirmed failures and inconclusive gameplay. Saving still
   // requires a concrete source-supported defect and all existing safety checks.
@@ -224,12 +245,8 @@ async function testOne(params: {
   }
 
   const persistedFiles = repulled.filesMap ?? {};
-  const repullEligibility = verifyStrictPrivateUnpublishedDraft(game, repulled);
-  if (
-    repulled.id !== game.id ||
-    !repullEligibility.eligible ||
-    !fileMapsExactlyMatch(proposal.patchedFilesMap, persistedFiles)
-  ) {
+  const persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
+  if (!persistedSnapshot.verified) {
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
@@ -242,7 +259,7 @@ async function testOne(params: {
         rootCause: proposal.rootCause,
         summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Persistence is unverified and retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
-        reasonIfSkipped: !repullEligibility.eligible ? repullEligibility.reason : repulled.id !== game.id ? 'Re-pulled game ID did not match the requested draft.' : 'Persisted-file verification failed.',
+        reasonIfSkipped: persistedSnapshot.detail,
         timestamp: new Date().toISOString(),
       },
     };
