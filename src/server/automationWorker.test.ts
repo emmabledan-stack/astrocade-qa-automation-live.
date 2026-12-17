@@ -10,6 +10,7 @@ import {
   MAX_WORKER_BATCH_SIZE,
   OAuthExpiredError,
   resolveWorkerMaxBatchSize,
+  getWorkerGeminiQuotaDeferralReason,
   resolveWorkerMaxRunMinutes,
   MAX_WORKER_RUN_MINUTES,
   WORKER_BRIDGE_RESOLVE_TIMEOUT_MS,
@@ -2033,4 +2034,26 @@ test('Dashboard polling during an active worker preserves the in-memory run obje
     releaseGameplay?.();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('worker defers further Gemini diagnosis after explicit quota exhaustion and preserves exact reason', () => {
+  const reason = 'Gemini quota/rate-limit reached; stopped safely without saving.';
+  assert.equal(getWorkerGeminiQuotaDeferralReason({
+    canSafelyRepair: false,
+    method: 'none',
+    rootCause: 'Gemini repair service unavailable (project_quota_exhausted).',
+    summary: 'RESOURCE_EXHAUSTED: project quota exceeded.',
+    patchedFilesMap: {},
+    patchedFileRecords: [],
+    reasonIfSkipped: reason,
+  }), reason);
+  assert.equal(getWorkerGeminiQuotaDeferralReason({
+    canSafelyRepair: false,
+    method: 'none',
+    rootCause: 'No source defect found.',
+    summary: 'Review required.',
+    patchedFilesMap: {},
+    patchedFileRecords: [],
+  }), null);
 });
