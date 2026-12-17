@@ -24,6 +24,7 @@ export interface DirectInventoryRun {
   repairedCount: number;
   needsReviewCount: number;
   skippedCount: number;
+  deferredCount: number;
   queueIndependent: true;
   publishingBlocked: true;
   reports: GameQaReport[];
@@ -57,6 +58,10 @@ export function getGeminiQuotaDeferralReason(report: GameQaReport): string | nul
     return null;
   }
   return sanitizeDiagnosticText(reason || summary || rootCause || 'Gemini quota/rate limit exhausted; diagnosis deferred for this run.');
+}
+
+export function countQuotaDeferredReports(reports: GameQaReport[]): number {
+  return reports.filter((report) => getGeminiQuotaDeferralReason(report) !== null).length;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -379,13 +384,17 @@ export async function runDirectInventoryTestAndRepair(params: {
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
+    const deferredCount = countQuotaDeferredReports(runReports);
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      status: errors.length === 0 ? 'completed' : runReports.length > 0 ? 'partial' : 'failed',
+      // Chromium may finish while AI diagnosis is blocked by a hard quota. Do not label that run complete.
+      status: errors.length > 0 || deferredCount > 0
+        ? runReports.length > 0 ? 'partial' : 'failed'
+        : 'completed',
       inventoryCount: params.games.length,
       eligibleDraftCount: eligible.length,
-      testedCount, passedCount, failedCount, repairedCount, needsReviewCount, skippedCount,
+      testedCount, passedCount, failedCount, repairedCount, needsReviewCount, skippedCount, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };
