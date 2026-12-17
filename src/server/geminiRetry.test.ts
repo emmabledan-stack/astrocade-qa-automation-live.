@@ -115,6 +115,35 @@ test("skips short waits after a model daily quota error and stops safely if mult
   assert.deepEqual(calls, ["model-a", "model-b"]);
 });
 
+test("treats generic quota guidance mentioning billing as ambiguous and tries a discovered fallback model", async () => {
+  const calls: string[] = [];
+  const genericQuotaMessage =
+    "You exceeded your current quota, please check your plan and billing details. For more information, see rate limits.";
+
+  const classified = classifyGeminiError(providerError(429, genericQuotaMessage));
+  assert.equal(classified.category, "quota_rate_limit");
+  assert.equal(classified.tryFallbackModel, true);
+
+  const result = await generateWithGeminiModelFallback(
+    async (model) => {
+      calls.push(model);
+      if (model === "gemini-4-hydrogen") {
+        throw providerError(429, genericQuotaMessage);
+      }
+      return "fallback-generated";
+    },
+    {
+      models: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
+      retryDelaysMs: [],
+    }
+  );
+
+  assert.equal(result.model, "gemini-3.8-flash");
+  assert.equal(result.result, "fallback-generated");
+  assert.equal(result.usedFallback, true);
+  assert.deepEqual(calls, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
+});
+
 test("stops immediately without rotating models on project-wide quota exhaustion", async () => {
   const calls: string[] = [];
 
