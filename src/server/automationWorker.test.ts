@@ -577,6 +577,78 @@ test('No-op and partial save_draft results are not counted as saved repairs', as
   }
 });
 
+test('Chromium retest receives the exact re-pulled persisted file set, not the in-memory proposal', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const draft: GameInventoryItem = {
+      id: 'draft-exact-retest',
+      title: 'Exact Persisted Retest Draft',
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    };
+    const proposedFiles = { 'index.html': '<html>Fixed proposal</html>' };
+    const persistedFiles = {
+      ...proposedFiles,
+      'persisted-revision.txt': 'revision-from-post-save-pull',
+    };
+    const gameplaySnapshots: Array<Record<string, string>> = [];
+    let gameplayCalls = 0;
+    let saveCalls = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => [draft],
+      pullGameForQa: async (gameId) => ({
+        id: gameId,
+        title: draft.title,
+        retrievalStatus: 'retrieved',
+        fileNames: ['index.html'],
+        filesPreview: [],
+        filesMap: { 'index.html': '<html>Broken original</html>' },
+        syncToken: `fresh-${gameId}`,
+      }),
+      saveDraftForQa: async () => {
+        saveCalls += 1;
+      },
+    };
+    const worker = new AutomationWorker(buildMockDeps({
+      dir,
+      bridge,
+      persistedSaveTransform: () => persistedFiles,
+      runGameplayTest: async ({ game, filesMap }) => {
+        gameplayCalls += 1;
+        gameplaySnapshots.push({ ...filesMap });
+        return gameplayCalls === 1 ? makeFailReport(game) : makePassReport(game);
+      },
+      generateRepair: async () => ({
+        canSafelyRepair: true,
+        method: 'deterministic',
+        rootCause: 'Confirmed broken original markup.',
+        summary: 'Replace broken markup with the repaired private-draft version.',
+        patchedFilesMap: proposedFiles,
+        patchedFileRecords: [
+          { name: 'index.html', summary: 'Fixed markup', originalBytes: 28, patchedBytes: 29 },
+        ],
+      }),
+    }));
+
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-08-05T13:00:00.000Z'),
+      waitForCompletion: true,
+    });
+
+    assert.equal(saveCalls, 1);
+    assert.equal(gameplayCalls, 2);
+    assert.deepEqual(gameplaySnapshots[0], { 'index.html': '<html>Broken original</html>' });
+    assert.deepEqual(gameplaySnapshots[1], persistedFiles);
+    assert.equal(result.state.repairsSaved, 1);
+    assert.equal(result.state.successfulRetests, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Transient network error retries with backoff, and expired OAuth pauses safely requesting reconnection & encrypted snapshot persists', async () => {
   const dir = createTempStoreDir();
   try {
