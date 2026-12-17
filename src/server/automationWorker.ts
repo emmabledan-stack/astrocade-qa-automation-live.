@@ -1471,7 +1471,8 @@ export class AutomationWorker {
         }
 
         let proposal: ProposedDraftRepair;
-        if (geminiQuotaDeferredReason) {
+        const diagnosisDeferredForThisGame = Boolean(geminiQuotaDeferredReason);
+        if (diagnosisDeferredForThisGame) {
           proposal = {
             canSafelyRepair: false,
             method: 'none',
@@ -1501,7 +1502,7 @@ export class AutomationWorker {
 
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
-            attempted: !geminiQuotaDeferredReason,
+            attempted: !diagnosisDeferredForThisGame,
             eligiblePrivateDraft: true,
             applied: false,
             savedToAstrocade: false,
