@@ -1480,7 +1480,7 @@ export class AutomationWorker {
             summary: 'AI diagnosis was not retried for this game. Gameplay testing and deterministic worker checks continued.',
             patchedFilesMap: filesMap,
             patchedFileRecords: [],
-            reasonIfSkipped: geminiQuotaDeferredReason,
+            reasonIfSkipped: geminiQuotaDeferredReason ?? undefined,
           };
         } else {
           queueItem.repairAttempted = true;
