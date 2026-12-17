@@ -1137,6 +1137,7 @@ export class AutomationWorker {
 
     const loopStartedMs = Date.now();
     const maxRunMs = effectiveMaxRunMinutes > 0 ? effectiveMaxRunMinutes * 60_000 : 0;
+    let geminiQuotaDeferredReason: string | null = null;
 
     // Sequential processing: strict concurrency = 1, bounded per batch
     for (const queueItem of this.state.queue) {
@@ -1461,19 +1462,39 @@ export class AutomationWorker {
           continue;
         }
 
-        queueItem.repairAttempted = true;
-        queueItem.repairAttempts = priorRepairAttempts + 1;
-        run.repairsAttempted += 1;
-        batchStats.repairsAttempted += 1;
-        await this.persist();
+        let proposal: ProposedDraftRepair;
+        if (geminiQuotaDeferredReason) {
+          proposal = {
+            canSafelyRepair: false,
+            method: 'none',
+            rootCause: 'Gemini diagnosis deferred after quota exhaustion earlier in this run.',
+            summary: 'AI diagnosis was not retried for this game. Gameplay testing and deterministic worker checks continued.',
+            patchedFilesMap: filesMap,
+            patchedFileRecords: [],
+            reasonIfSkipped: geminiQuotaDeferredReason,
+          };
+        } else {
+          queueItem.repairAttempted = true;
+          queueItem.repairAttempts = priorRepairAttempts + 1;
+          run.repairsAttempted += 1;
+          batchStats.repairsAttempted += 1;
+          await this.persist();
 
-        const proposal = await withWorkerOperationTimeout(this.deps.generateRepair({
-          game: preRepairInventoryItem,
-          filesMap,
-          bugs: report.bugsDiscovered,
-          consoleErrors: report.consoleErrors,
-          pageErrors: report.pageErrors,
-        }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
+          proposal = await withWorkerOperationTimeout(this.deps.generateRepair({
+            game: preRepairInventoryItem,
+            filesMap,
+            bugs: report.bugsDiscovered,
+            consoleErrors: report.consoleErrors,
+            pageErrors: report.pageErrors,
+          }), `repair proposal ${queueItem.gameId}`, WORKER_REPAIR_TIMEOUT_MS);
+
+          const quotaEvidence = [proposal.rootCause, proposal.summary, proposal.reasonIfSkipped ?? ''].join(' | ');
+          if (/project_quota_exhausted|quota_rate_limit|RESOURCE_EXHAUSTED|quota.{0,30}(exhausted|exceeded)|rate.?limit/i.test(quotaEvidence)) {
+            geminiQuotaDeferredReason = sanitizeDiagnosticText(
+              proposal.reasonIfSkipped || proposal.summary || proposal.rootCause
+            );
+          }
+        }
 
         if (!proposal.canSafelyRepair) {
           const abortedRepairRecord: DraftRepairRecord = {
