@@ -4,7 +4,7 @@ import { isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpu
 import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
-import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+import { generateTargetedPrivateDraftRepair, validateJavaScriptSyntax } from './repairService.ts';
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -28,6 +28,35 @@ export interface DirectInventoryRun {
   publishingBlocked: true;
   reports: GameQaReport[];
   errors: string[];
+}
+
+
+export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
+  const issues: string[] = [];
+  for (const [fileName, content] of Object.entries(filesMap)) {
+    if (/\.(js|mjs)$/i.test(fileName) && !validateJavaScriptSyntax(fileName, content)) {
+      issues.push(`JavaScript syntax validation failed for ${fileName}.`);
+    } else if (/\.json$/i.test(fileName)) {
+      try {
+        JSON.parse(content);
+      } catch {
+        issues.push(`JSON parsing failed for ${fileName}.`);
+      }
+    }
+  }
+  return { passed: issues.length === 0, issues };
+}
+
+export function getGeminiQuotaDeferralReason(report: GameQaReport): string | null {
+  const repair = (report.repairRecord ?? {}) as Record<string, unknown>;
+  const rootCause = String(repair.rootCause ?? '');
+  const summary = String(repair.summary ?? '');
+  const reason = String(repair.reasonIfSkipped ?? '');
+  const evidence = [rootCause, summary, reason].filter(Boolean).join(' | ');
+  if (!/project_quota_exhausted|quota_rate_limit|RESOURCE_EXHAUSTED|quota.{0,30}(exhausted|exceeded)|rate.?limit/i.test(evidence)) {
+    return null;
+  }
+  return sanitizeDiagnosticText(reason || summary || rootCause || 'Gemini quota/rate limit exhausted; diagnosis deferred for this run.');
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -60,6 +89,27 @@ export function fileMapsExactlyMatch(
     expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
 }
 
+export function verifyDirectInventorySnapshot(
+  game: GameInventoryItem,
+  pulled: PulledGameDetails,
+  expectedFiles: Record<string, string>
+): { verified: boolean; detail: string } {
+  const eligibility = verifyStrictPrivateUnpublishedDraft(game, pulled);
+  const identityMatches = pulled.id === game.id && eligibility.eligible;
+  const filesMatch = fileMapsExactlyMatch(
+    expectedFiles,
+    pulled.id === game.id ? pulled.filesMap ?? {} : {}
+  );
+  return {
+    verified: identityMatches && filesMatch,
+    detail: [
+      !identityMatches ? eligibility.reason : '',
+      pulled.id !== game.id ? `Re-pulled game ID "${pulled.id}" did not match "${game.id}".` : '',
+      !filesMatch ? 'Persisted files did not exactly match the proposed patched files.' : '',
+    ].filter(Boolean).join(' ') || 'Exact private-draft identity and persisted files verified.',
+  };
+}
+
 function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   // Investigate both confirmed failures and inconclusive gameplay. Saving still
   // requires a concrete source-supported defect and all existing safety checks.
@@ -73,8 +123,9 @@ async function testOne(params: {
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair: boolean;
+  quotaDeferredReason?: string | null;
 }): Promise<GameQaReport> {
-  const { game, bridge, localBaseUrl, autoRepair } = params;
+  const { game, bridge, localBaseUrl, autoRepair, quotaDeferredReason } = params;
   const pulled = await bridge.pullGameForQa(game.id);
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
@@ -90,8 +141,47 @@ async function testOne(params: {
     saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
   });
 
+  const sourceDiagnostics = inspectSourceDeterministically(originalFiles);
+  report.featuresTested = [
+    ...(report.featuresTested ?? []),
+    {
+      id: 'source_diagnostics',
+      name: 'Deterministic source / configuration diagnostics',
+      passed: sourceDiagnostics.passed,
+      status: sourceDiagnostics.passed ? 'passed' : 'failed',
+      detail: sourceDiagnostics.passed
+        ? 'JavaScript and JSON source files passed deterministic syntax checks.'
+        : sourceDiagnostics.issues.join(' '),
+      evidence: sourceDiagnostics.issues.join(' | ') || undefined,
+      durationMs: 0,
+    },
+  ];
+  if (!sourceDiagnostics.passed) {
+    report.reviewReasons = [...(report.reviewReasons ?? []), ...sourceDiagnostics.issues];
+    if (report.finalStatus === 'PASS') report.finalStatus = 'NEEDS_REVIEW';
+  }
+
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
     return report;
+  }
+
+  if (quotaDeferredReason) {
+    return {
+      ...report,
+      finalStatus: 'NEEDS_REVIEW',
+      repairRecord: {
+        attempted: false,
+        eligiblePrivateDraft: true,
+        applied: false,
+        savedToAstrocade: false,
+        method: 'none',
+        rootCause: 'Gemini diagnosis deferred after quota exhaustion earlier in this run.',
+        summary: 'AI diagnosis was not retried for this game. Deterministic source diagnostics and Chromium checks continued.',
+        patchedFiles: [],
+        reasonIfSkipped: quotaDeferredReason,
+        timestamp: new Date().toISOString(),
+      },
+    };
   }
 
   const proposal = await generateTargetedPrivateDraftRepair({
@@ -143,10 +233,10 @@ async function testOne(params: {
         attempted: true,
         eligiblePrivateDraft: true,
         applied: false,
-        savedToAstrocade: true,
+        savedToAstrocade: false,
         method: proposal.method,
         rootCause: proposal.rootCause,
-        summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair could not be verified and gameplay retest was withheld.',
+        summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair is unverified and gameplay retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
         reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         timestamp: new Date().toISOString(),
@@ -155,7 +245,8 @@ async function testOne(params: {
   }
 
   const persistedFiles = repulled.filesMap ?? {};
-  if (!fileMapsExactlyMatch(proposal.patchedFilesMap, persistedFiles)) {
+  const persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
+  if (!persistedSnapshot.verified) {
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
@@ -163,12 +254,12 @@ async function testOne(params: {
         attempted: true,
         eligiblePrivateDraft: true,
         applied: false,
-        savedToAstrocade: true,
+        savedToAstrocade: false,
         method: proposal.method,
         rootCause: proposal.rootCause,
-        summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Retest withheld.',
+        summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Persistence is unverified and retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
-        reasonIfSkipped: 'Persisted-file verification failed.',
+        reasonIfSkipped: persistedSnapshot.detail,
         timestamp: new Date().toISOString(),
       },
     };
@@ -259,6 +350,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const selected = eligible.slice(0, limit);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
+    let geminiQuotaDeferredReason: string | null = null;
     let skippedCount = Math.max(0, params.games.length - selected.length);
 
     for (const game of selected) {
@@ -268,7 +360,11 @@ export async function runDirectInventoryTestAndRepair(params: {
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
           autoRepair: params.autoRepair === true,
+          quotaDeferredReason: geminiQuotaDeferredReason,
         });
+        if (!geminiQuotaDeferredReason) {
+          geminiQuotaDeferredReason = getGeminiQuotaDeferralReason(report);
+        }
         reports[game.id] = report;
         runReports.push(report);
         persistReports(reports);

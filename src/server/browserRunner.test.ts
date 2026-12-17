@@ -177,6 +177,37 @@ const INCONCLUSIVE_ZERO_ERROR_HTML = `<!doctype html>
   </body>
 </html>`;
 
+
+const STROKE_TEXT_SCORE_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#111827;color:#fff;text-align:center;">
+    <button id="start-btn">Start</button>
+    <canvas id="game" width="420" height="300"></canvas>
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      let score = 0;
+      let started = false;
+      function render() {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#facc15';
+        ctx.font = '24px sans-serif';
+        ctx.strokeText('SCORE: ' + score, 18, 34);
+        ctx.fillStyle = started ? '#22c55e' : '#64748b';
+        ctx.fillRect(70 + score, 110, 55, 55);
+        requestAnimationFrame(render);
+      }
+      document.getElementById('start-btn').addEventListener('click', () => { started = true; });
+      window.addEventListener('keydown', (event) => {
+        if (started && event.code === 'Space') score += 5;
+      });
+      canvas.addEventListener('pointerdown', () => { if (started) score += 5; });
+      render();
+    </script>
+  </body>
+</html>`;
+
 const MISSING_ASSET_HTML = `<!doctype html>
 <html>
   <body>
@@ -261,6 +292,8 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
         executionMode: passReport.executionMode,
         loadingResult: passReport.loadingResult,
         gameplay: passReport.realGameplayExecuted,
+        featuresTested: passReport.featuresTested.map(({ id, status, detail }) => ({ id, status, detail })),
+        reviewReasons: passReport.reviewReasons,
       })}`
     );
     assert.ok(passReport.screenshots.length >= 3);
@@ -309,6 +342,25 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       'not_applicable'
     );
     assert.ok(privateDraftPass.featuresTested.some((s) => s.id === 'scoring' && s.passed));
+
+    // 3. Canvas HUD rendered with strokeText: score progression must be read from canvas text, not DOM.
+    const strokeTextScoreReport = await runRealGameplayTest({
+      game: {
+        id: 'stroke-text-score',
+        title: 'Canvas Score Test',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': STROKE_TEXT_SCORE_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.ok(
+      strokeTextScoreReport.featuresTested.some((step) => step.id === 'scoring' && step.passed),
+      JSON.stringify(strokeTextScoreReport.featuresTested.filter((step) => step.id === 'scoring'), null, 2)
+    );
 
     // 3. Inconclusive / Zero-Error Game -> must be NEEDS_REVIEW (never FAIL)
     const reviewReport = await runRealGameplayTest({

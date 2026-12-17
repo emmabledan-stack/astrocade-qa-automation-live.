@@ -120,7 +120,7 @@ jobs:
           fi
           node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); process.exit(1); } console.log('Neon connection and schema verified.');"
           curl --silent --show-error --fail http://127.0.0.1:3000/api/status -o /tmp/astrocade-status.json
-          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus,'MCP status:',x.mcpStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
+          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus,'MCP status before direct-inventory handshake:',x.mcpStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); } console.log('The direct-inventory endpoint performs the authenticated MCP handshake before requesting list_my_games.');"
 
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
@@ -156,6 +156,8 @@ jobs:
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
             errors: r.errors || [],
+            oauthStatus: payload.state?.oauthStatus,
+            mcpStatus: payload.state?.mcpStatus,
             queueIndependent: r.queueIndependent,
             publishingBlocked: r.publishingBlocked,
           };
@@ -173,6 +175,10 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           if (summary.queueIndependent !== true || summary.publishingBlocked !== true) {
             console.error('Safety invariant failed: expected queueIndependent=true and publishingBlocked=true.');
+            process.exit(1);
+          }
+          if (summary.oauthStatus !== 'authenticated' || summary.mcpStatus !== 'connected') {
+            console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
           if (summary.status === 'failed' || summary.status === 'partial' || summary.errors.length > 0) {
