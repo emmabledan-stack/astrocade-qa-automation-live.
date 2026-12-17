@@ -589,7 +589,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (align === 'center') left = x - width / 2;
             else if (align === 'right' || align === 'end') left = x - width;
             const right = left + width;
-            const sizeMatch = String(this.font || '').match(/(\\d+(?:\\.\\d+)?)px/);
+            const sizeMatch = String(this.font || '').match(/(\d+(?:\.\d+)?)px/);
             const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
@@ -597,7 +597,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
             store.set(key, entry);
             frameTexts.set(key, entry);
-            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\\b/i.test(str)) {
+            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
               for (const box of frameBoxes) {
                 if (box.canvasW !== cw) continue;
                 if (y >= box.top && y - sizePx <= box.bottom) {
@@ -630,7 +630,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (align === 'center') left = x - width / 2;
             else if (align === 'right' || align === 'end') left = x - width;
             const right = left + width;
-            const sizeMatch = String(this.font || '').match(/(\\d+(?:\\.\\d+)?)px/);
+            const sizeMatch = String(this.font || '').match(/(\d+(?:\.\d+)?)px/);
             const sizePx = sizeMatch ? Number(sizeMatch[1]) : 16;
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
@@ -638,7 +638,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
             store.set(key, entry);
             frameTexts.set(key, entry);
-            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\\b/i.test(str)) {
+            if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
               for (const box of frameBoxes) {
                 if (box.canvasW !== cw) continue;
                 if (y >= box.top && y - sizePx <= box.bottom) {
