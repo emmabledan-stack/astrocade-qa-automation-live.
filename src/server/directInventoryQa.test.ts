@@ -60,6 +60,27 @@ test('deterministic source diagnostics catch malformed JavaScript and JSON witho
   ]);
 });
 
+test('direct inventory selection rotates across the eligible private-draft catalogue', async () => {
+  const { selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const games = Array.from({ length: 26 }, (_, index) => ({
+    id: `game-${String(index).padStart(2, '0')}`,
+    title: `Game ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  })).reverse();
+  const halfDayMs = 12 * 60 * 60 * 1000;
+  const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
+  const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
+  const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
+  assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
+  assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
+  assert.deepEqual(third, ['game-10','game-11','game-12','game-13','game-14','game-15','game-16','game-17','game-18','game-19']);
+  assert.equal(new Set([...first, ...second]).size, 20);
+  assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-00','game-01','game-02']);
+});
+
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
   const { countQuotaDeferredReports } = await import('./directInventoryQa');
   const deferred = {
