@@ -24,3 +24,31 @@ test('direct inventory rejects a persisted snapshot whose game identity does not
   assert.notEqual(pulled.id, 'requested-game');
   assert.equal(fileMapsExactlyMatch(expected, pulled.filesMap), true);
 });
+
+
+test('deterministic source diagnostics catch malformed JavaScript and JSON without invoking Gemini', async () => {
+  const { inspectSourceDeterministically } = await import('./directInventoryQa');
+  const result = inspectSourceDeterministically({
+    'game.js': 'function broken( {',
+    'game_config.json': '{ invalid json',
+    'index.html': '<main>ok</main>',
+  });
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.issues, [
+    'JavaScript syntax validation failed for game.js.',
+    'JSON parsing failed for game_config.json.',
+  ]);
+});
+
+test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reason', async () => {
+  const { getGeminiQuotaDeferralReason } = await import('./directInventoryQa');
+  const report = {
+    repairRecord: {
+      rootCause: 'Gemini repair service unavailable (project_quota_exhausted).',
+      summary: 'RESOURCE_EXHAUSTED: quota exceeded.',
+      reasonIfSkipped: 'Gemini quota/rate-limit reached; stopped safely.',
+    },
+  } as any;
+  assert.equal(getGeminiQuotaDeferralReason(report), 'Gemini quota/rate-limit reached; stopped safely.');
+  assert.equal(getGeminiQuotaDeferralReason({ repairRecord: null } as any), null);
+});
