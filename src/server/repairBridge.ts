@@ -73,6 +73,41 @@ export interface RepairAuditRecord {
   updatedAt: string;
 }
 
+export function verifyIndependentRepairSnapshot(
+  game: GameInventoryItem,
+  pulled: PulledGameDetails,
+  expectedFiles: Record<string, string>
+): {
+  verified: boolean;
+  draftIdentityConfirmed: boolean;
+  detail: string;
+  inspectedFiles: string[];
+  missingFiles: string[];
+  mismatchedFiles: string[];
+} {
+  const eligibility = verifyStrictPrivateUnpublishedDraft(game, pulled);
+  const identityConfirmed = pulled.id === game.id && eligibility.eligible;
+  const files = verifyPersistedRepairFiles(
+    expectedFiles,
+    pulled.id === game.id ? pulled.filesMap : undefined
+  );
+  const inspectedFiles = Object.keys(pulled.filesMap ?? {});
+  const detail = [
+    !identityConfirmed ? eligibility.reason : '',
+    files.missingFiles.length ? `missing patched files: ${files.missingFiles.join(', ')}` : '',
+    files.mismatchedFiles.length ? `content mismatch: ${files.mismatchedFiles.join(', ')}` : '',
+    pulled.id !== game.id ? `re-pulled game ID "${pulled.id}" did not match "${game.id}"` : '',
+  ].filter(Boolean).join('; ');
+  return {
+    verified: identityConfirmed && files.verified,
+    draftIdentityConfirmed: identityConfirmed,
+    detail: detail || 'Exact private-draft identity, fresh sync token, and patched file contents verified.',
+    inspectedFiles,
+    missingFiles: files.missingFiles,
+    mismatchedFiles: files.mismatchedFiles,
+  };
+}
+
 interface RepairAuditStore {
   reports: Record<string, RepairAuditRecord>;
   stats: {
@@ -369,7 +404,8 @@ export async function processReportIndependentVerificationAndRepair(params: {
     return record;
   }
 
-  const draftIdentityConfirmed = pulled.id === record.gameId && isPrivateDraftEligible(mockGame);
+  const initialDraftCheck = verifyStrictPrivateUnpublishedDraft(mockGame, pulled);
+  const draftIdentityConfirmed = pulled.id === record.gameId && initialDraftCheck.eligible;
   const filesMap = pulled.filesMap ?? {};
   const inspectedFiles = Object.keys(filesMap);
 
@@ -496,19 +532,10 @@ export async function processReportIndependentVerificationAndRepair(params: {
     return record;
   }
 
-  const repullEligibility = verifyStrictPrivateUnpublishedDraft(mockGame, repulled);
-  const persistedCheck = verifyPersistedRepairFiles(
-    proposal.patchedFilesMap,
-    repulled.id === record.gameId ? repulled.filesMap : undefined
-  );
-  const persistedIdentityConfirmed = repulled.id === record.gameId && repullEligibility.eligible;
-  if (!persistedIdentityConfirmed || !persistedCheck.verified) {
-    const mismatchDetails = [
-      !persistedIdentityConfirmed ? repullEligibility.reason : '',
-      persistedCheck.missingFiles.length ? `missing patched files: ${persistedCheck.missingFiles.join(', ')}` : '',
-      persistedCheck.mismatchedFiles.length ? `content mismatch: ${persistedCheck.mismatchedFiles.join(', ')}` : '',
-      repulled.id !== record.gameId ? `re-pulled game ID "${repulled.id}" did not match "${record.gameId}"` : '',
-    ].filter(Boolean).join('; ');
+  const persistedSnapshot = verifyIndependentRepairSnapshot(mockGame, repulled, proposal.patchedFilesMap);
+  if (!persistedSnapshot.verified) {
+    const mismatchDetails = persistedSnapshot.detail;
+    const persistedIdentityConfirmed = persistedSnapshot.draftIdentityConfirmed;
     record.status = 'needs_review';
     record.repairRecord = {
       attempted: true,
@@ -524,9 +551,9 @@ export async function processReportIndependentVerificationAndRepair(params: {
     };
     record.independentVerificationResult = {
       verified: false,
-      draftIdentityConfirmed: persistedIdentityConfirmed,
-      detail: mismatchDetails || 'Persisted patched files did not match the proposal.',
-      inspectedFiles: Object.keys(repulled.filesMap ?? {}),
+      draftIdentityConfirmed: persistedSnapshot.draftIdentityConfirmed,
+      detail: mismatchDetails,
+      inspectedFiles: persistedSnapshot.inspectedFiles,
     };
     record.updatedAt = new Date().toISOString();
     recalculateStats(store);
@@ -539,8 +566,8 @@ export async function processReportIndependentVerificationAndRepair(params: {
   record.independentVerificationResult = {
     verified: true,
     draftIdentityConfirmed: true,
-    detail: `Re-pulled exact private draft "${record.gameId}" and verified ${Object.keys(repulled.filesMap ?? {}).length} persisted file(s).`,
-    inspectedFiles: Object.keys(repulled.filesMap ?? {}),
+    detail: persistedSnapshot.detail,
+    inspectedFiles: persistedSnapshot.inspectedFiles,
   };
   record.repairRecord = {
     attempted: true,
@@ -555,25 +582,41 @@ export async function processReportIndependentVerificationAndRepair(params: {
   };
   persistRepairAuditStore(store);
 
-  const retestRun = await runRealGameplayTest({
-    game: mockGame,
-    filesMap: repulled.filesMap ?? {},
-    playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl,
-    localBaseUrl,
-    saveScreenshot: (label, buf) => saveScreenshotBuffer(record.gameId, `Bridge Retest ${label}`, buf),
-  });
-
-  const retestPassed = retestRun.finalStatus === 'PASS';
-  record.retestReport = {
-    ran: true,
-    passed: retestPassed,
-    summary: retestPassed
-      ? 'Exact re-pulled saved private draft passed Chromium gameplay retest.'
-      : `Exact re-pulled saved version retest returned ${retestRun.finalStatus} with ${retestRun.bugsDiscovered.length} issue(s).`,
-    testedAt: retestRun.testedAt,
-  };
-  record.status = retestPassed ? 'retested_passed' : 'retested_failed';
-  record.finalStatus = retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW';
+  try {
+    const retestRun = await runRealGameplayTest({
+      game: mockGame,
+      filesMap: repulled.filesMap ?? {},
+      playableUrl: repulled.draftPlayUrl ?? repulled.playableUrl,
+      localBaseUrl,
+      saveScreenshot: (label, buf) => saveScreenshotBuffer(record.gameId, `Bridge Retest ${label}`, buf),
+    });
+    const retestPassed = retestRun.finalStatus === 'PASS';
+    record.retestReport = {
+      ran: true,
+      passed: retestPassed,
+      summary: retestPassed
+        ? 'Exact re-pulled saved private draft passed Chromium gameplay retest.'
+        : `Exact re-pulled saved version retest returned ${retestRun.finalStatus} with ${retestRun.bugsDiscovered.length} issue(s).`,
+      testedAt: retestRun.testedAt,
+    };
+    record.status = retestPassed ? 'retested_passed' : 'retested_failed';
+    record.finalStatus = retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW';
+  } catch (err) {
+    const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    record.retestReport = {
+      ran: false,
+      passed: false,
+      summary: 'Exact persisted draft was verified and counted saved, but Chromium retest could not complete.',
+      testedAt: new Date().toISOString(),
+    };
+    record.status = 'needs_review';
+    record.finalStatus = 'NEEDS_REVIEW';
+    record.repairRecord = {
+      ...record.repairRecord,
+      savedToAstrocade: true,
+      reasonIfSkipped: `Persisted files verified; exact-version retest failed: ${msg}`,
+    };
+  }
   record.updatedAt = new Date().toISOString();
   recalculateStats(store);
   persistRepairAuditStore(store);
