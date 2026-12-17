@@ -202,6 +202,7 @@ const STROKE_TEXT_SCORE_HTML = `<!doctype html>
       window.addEventListener('keydown', (event) => {
         if (started && event.code === 'Space') score += 5;
       });
+      canvas.addEventListener('pointerdown', () => { if (started) score += 5; });
       render();
     </script>
   </body>
