@@ -105,7 +105,7 @@ export interface AiProviderFallbackResult<T = string> {
 export interface AiFallbackAdapters {
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
-  openrouter: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
+  openrouter?: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
 }
 
 /**
@@ -153,7 +153,8 @@ export async function generateWithAiFallback<T = string>(
 
   if (process.env.OPENROUTER_API_KEY?.trim()) {
     try {
-      const result = await adapters.openrouter<T>(request);
+      const openRouterAdapter = adapters.openrouter ?? generateWithOpenRouterFallback;
+      const result = await openRouterAdapter<T>(request);
       return { provider: 'openrouter', ...result };
     } catch (error) {
       failures.push({ provider: 'openrouter', error });
