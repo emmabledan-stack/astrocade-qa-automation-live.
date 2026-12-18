@@ -538,6 +538,44 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       isMobile: false,
     });
     await context.addInitScript(() => {
+      // Record controls actually registered by the running game. Static source scanning
+      // misses computed event names and handlers attached after initialization.
+      const qaWindow = window as unknown as {
+        __qaEventBindings?: Array<{
+          type: string;
+          target: { tagName: string; id: string; className: string; left: number; top: number; width: number; height: number; text: string };
+        }>;
+      };
+      if (!qaWindow.__qaEventBindings) {
+        const bindings: NonNullable<typeof qaWindow.__qaEventBindings> = [];
+        qaWindow.__qaEventBindings = bindings;
+        const originalAdd = EventTarget.prototype.addEventListener;
+        (EventTarget.prototype as unknown as { addEventListener: (...args: any[]) => void }).addEventListener =
+          function (type: string, listener: any, options?: any) {
+            const normalized = String(type).toLowerCase();
+            if (/^(pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click|touchstart|touchend|touchmove|keydown|keyup)$/.test(normalized)) {
+              const target = this as unknown;
+              const element = target instanceof Element ? target : null;
+              const rect = element?.getBoundingClientRect();
+              bindings.push({
+                type: normalized,
+                target: {
+                  tagName: element?.tagName ?? (target === window ? 'WINDOW' : target === document ? 'DOCUMENT' : 'OTHER'),
+                  id: element?.id ?? '',
+                  className: typeof element?.className === 'string' ? element.className : '',
+                  left: rect ? Math.round(rect.left) : 0,
+                  top: rect ? Math.round(rect.top) : 0,
+                  width: rect ? Math.round(rect.width) : 0,
+                  height: rect ? Math.round(rect.height) : 0,
+                  text: (element?.textContent ?? '').trim().slice(0, 100),
+                },
+              });
+              if (bindings.length > 250) bindings.splice(0, bindings.length - 250);
+            }
+            return originalAdd.call(this, type, listener, options);
+          };
+      }
+
       const proto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
       if (!proto || (proto as unknown as { __qaPatched?: boolean }).__qaPatched) return;
       const origFillText = proto.fillText;
@@ -820,6 +858,24 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         initialProbe = refreshed.probe;
       }
 
+      const runtimeControlBindings = await gameFrame.evaluate(() => {
+        const win = window as unknown as {
+          __qaEventBindings?: Array<{
+            type: string;
+            target: { tagName: string; id: string; className: string; left: number; top: number; width: number; height: number; text: string };
+          }>;
+        };
+        return (win.__qaEventBindings ?? []).slice(-250);
+      }).catch(() => [] as Array<{ type: string; target: { tagName: string; id: string; className: string; left: number; top: number; width: number; height: number; text: string } }>);
+      const runtimePointerBindings = runtimeControlBindings.filter((binding) =>
+        /^(pointerdown|pointerup|mousedown|mouseup|click|touchstart|touchend)$/.test(binding.type) &&
+        binding.target.width > 10 && binding.target.height > 10
+      );
+      const runtimePointerSupported = runtimePointerBindings.length > 0;
+      const runtimeKeyboardSupported = runtimeControlBindings.some((binding) =>
+        binding.type === 'keydown' || binding.type === 'keyup'
+      );
+
       const initialState = await captureSurfaceState(page, gameFrame);
       screenshots.push(saveScreenshot('01 Initial Load', initialState.screenshotBuf));
 
@@ -848,7 +904,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const clickedStart = await tryClickFirstSelector(gameFrame, plan.startSelectors);
       // Canvas-only games draw their start affordance instead of exposing a DOM button.
       // Use the instrumented drawText coordinates when the source shows pointer/touch support.
-      const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)
+      const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || runtimePointerSupported)
         ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\s*\/\s*RESTART|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
         : null;
       if (!clickedStart && canvasStartPoint) {
@@ -1005,7 +1061,16 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       const watchPhaseActive =
         postStartWatching || /WATCH THE GLOWING PANES/i.test(lastState.probe.canvasText);
-      const targetPoint = lastState.probe.canvasCenter ?? { x: 640, y: 360 };
+      const runtimePointerTarget = [...runtimePointerBindings].sort((a, b) =>
+        (b.target.width * b.target.height) - (a.target.width * a.target.height)
+      )[0]?.target;
+      const targetPoint = runtimePointerTarget
+        ? { x: Math.round(runtimePointerTarget.left + runtimePointerTarget.width / 2), y: Math.round(runtimePointerTarget.top + runtimePointerTarget.height / 2) }
+        : lastState.probe.canvasCenter ?? { x: 640, y: 360 };
+      const gameplayInputs = [...plan.gameplayInputs];
+      if (runtimePointerSupported && !gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click' || action.type === 'drag')) {
+        gameplayInputs.push({ type: 'click', label: 'Runtime-registered pointer control', delayMs: 420 });
+      }
       const tInputs = Date.now();
 
       if (watchPhaseActive) {
@@ -1066,7 +1131,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         await page.waitForTimeout(350);
         lastState = await captureSurfaceState(page, gameFrame);
       } else {
-        for (const action of plan.gameplayInputs) {
+        for (const action of gameplayInputs) {
           if (action.type === 'wait') {
             await page.waitForTimeout(action.delayMs);
           } else if (action.type === 'tap') {
@@ -1157,7 +1222,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
       }
 
-      realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
+      realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || runtimePointerSupported || runtimeKeyboardSupported || plan.discoveredControls.actionKeys.length > 0));
       if (!pointerChanged && !pointerErrored && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported) && lastState.probe.canvasRect) {
         const box = lastState.probe.canvasRect;
         const zoneProbes: Array<[number, number]> = [
