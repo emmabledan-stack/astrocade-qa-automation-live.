@@ -847,7 +847,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       screenshots.push(saveScreenshot('01 Initial Load', initialState.screenshotBuf));
 
       const hasRenderSurface =
-        initialProbe.hasCanvas ||
+        initialProbe.canvasHasVisuals ||
         initialProbe.interactiveCount > 0 ||
         initialProbe.domText.length > 0;
       blankRender = !hasRenderSurface;
@@ -857,9 +857,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         name: 'Game loads in Chromium runtime',
         passed: hasRenderSurface,
         status: hasRenderSurface ? 'passed' : 'failed',
-        detail: initialProbe.hasCanvas
-          ? `Loaded ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_hosted' ? 'hosted URL' : 'pulled game bundle'}).`
-          : hasRenderSurface
+        detail: initialProbe.hasCanvas && initialProbe.canvasHasVisuals
+          ? `Rendered ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_hosted' ? 'hosted URL' : 'pulled game bundle'}).`
+          : initialProbe.hasCanvas && !initialProbe.canvasHasVisuals && !hasRenderSurface
+            ? 'Canvas element exists but sampled pixels are blank or uniform; refusing to count it as a rendered game.'
+            : hasRenderSurface
             ? `Loaded DOM game surface with ${initialProbe.interactiveCount} interactive element(s).`
             : 'Viewport rendered blank with no canvas, DOM text, or interactive controls.',
         durationMs: Date.now() - tLoadStart,
