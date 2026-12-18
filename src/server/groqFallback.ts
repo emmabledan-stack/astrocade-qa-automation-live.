@@ -25,7 +25,7 @@ export class GroqProviderError extends Error {
     super(sanitizeDiagnosticText(message));
     this.name = 'GroqProviderError';
     this.status = status;
-    this.quotaLimited = status === 429;
+    this.quotaLimited = status === 402 || status === 429 || /insufficient credits|credits exhausted|payment required|billing|spend.?cap/i.test(message);
     this.authError = status === 401 || status === 403;
   }
 }

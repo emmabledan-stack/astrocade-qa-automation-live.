@@ -23,7 +23,7 @@ export class ThetaProviderError extends Error {
     super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'ThetaProviderError';
     this.status = status;
-    this.quotaLimited = status === 429;
+    this.quotaLimited = status === 402 || status === 429 || /insufficient credits|credits exhausted|payment required|billing|spend.?cap/i.test(message);
     this.authError = status === 401 || status === 403;
   }
 }
@@ -74,7 +74,8 @@ function resultText(value: unknown): string {
 }
 
 function statusFromError(message: string): number {
-  if (/429|rate.?limit|quota|credits? exhausted|insufficient credits/i.test(message)) return 429;
+  if (/402|payment required|billing|insufficient credits|credits? exhausted|spend.?cap/i.test(message)) return 402;
+  if (/429|rate.?limit|quota/i.test(message)) return 429;
   if (/401|unauthori[sz]ed|invalid api key/i.test(message)) return 401;
   if (/403|forbidden|permission/i.test(message)) return 403;
   return 502;
