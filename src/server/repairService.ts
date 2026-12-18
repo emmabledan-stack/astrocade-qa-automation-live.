@@ -362,7 +362,7 @@ Rules:
     };
   } catch (err) {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : err instanceof OpenRouterProviderError ? 'OpenRouter fallback' : 'Gemini';
+    const providerLabel = err instanceof AggregateError ? 'Secondary AI fallback chain' : err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : err instanceof OpenRouterProviderError ? 'OpenRouter fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||
