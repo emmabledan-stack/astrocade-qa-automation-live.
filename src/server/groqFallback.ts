@@ -70,6 +70,10 @@ function toChatMessages(contents: unknown, systemInstruction: string): Array<{ r
   if (messages.length === 1) {
     messages.push({ role: 'user', content: 'Respond to the system instruction.' });
   }
+  if (JSON.stringify(contents).includes('"inlineData"')) {
+    messages[messages.length - 1].content +=
+      '\\n[Image attachments were not forwarded to this text-only fallback. Base the diagnosis only on the textual QA evidence; do not claim to have inspected screenshots.]';
+  }
   return messages;
 }
 
