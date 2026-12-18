@@ -94,30 +94,32 @@ export async function generateWithThetaFallback(
     { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }
   );
   const timeoutMs = request.timeoutMs ?? 45_000;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const withTimeout = async <T>(promise: Promise<T>, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new ThetaProviderError(504, `Theta ${label} timed out after ${timeoutMs}ms.`)), timeoutMs);
+        }),
+      ]);
+    } finally {
+      }
+  };
   try {
-    await Promise.race([
-      client.connect(transport),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ThetaProviderError(504, `Theta connection timed out after ${timeoutMs}ms.`)), timeoutMs);
-      }),
-    ]);
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => undefined, timeoutMs);
+    await withTimeout(client.connect(transport), 'connection');
 
     const tools = await client.listTools();
     const inferTool = tools.tools.find((tool) => tool.name === 'infer');
     if (!inferTool) throw new ThetaProviderError(502, 'Theta MCP server did not expose the documented infer tool.');
 
-    const inference = await Promise.race([
+    const inference = await withTimeout(
       client.callTool({
         name: 'infer',
-        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction) }, wait: 60 },
+        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction) }, wait: 30 },
       }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ThetaProviderError(504, `Theta inference timed out after ${timeoutMs}ms.`)), timeoutMs);
-      }),
-    ]);
+      'inference'
+    );
     const text = resultText(inference).trim();
     if ((inference as { isError?: boolean }).isError) {
       throw new ThetaProviderError(statusFromError(text), text || 'Theta inference failed.');
