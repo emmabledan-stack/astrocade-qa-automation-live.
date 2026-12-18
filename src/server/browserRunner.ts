@@ -855,6 +855,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         initialProbe.interactiveCount > 0 ||
         initialProbe.domText.length > 0;
       blankRender = !hasRenderSurface;
+      if (!hasRenderSurface) loadingResult = 'failed';
 
       steps.push({
         id: 'load',
