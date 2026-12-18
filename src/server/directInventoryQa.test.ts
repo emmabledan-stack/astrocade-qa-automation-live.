@@ -134,3 +134,34 @@ test('canvas coordinates are translated from iframe space into page space', asyn
     { x: 120, y: 240 }
   );
 });
+
+test('title-screen passive animation does not block a retest after verified gameplay input', async () => {
+  const { normalizeTitleScreenMotionRetest } = await import('./directInventoryQa');
+  const detail = 'No passive frame change detected across repeated captures prior to input (may wait on title screen or specific gesture).';
+  const report = {
+    realGameplayExecuted: true, finalStatus: 'NEEDS_REVIEW', bugsDiscovered: [],
+    consoleErrors: [], pageErrors: [], networkErrors: [],
+    reviewReasons: [`Active game loop / animation: ${detail}`],
+    featuresTested: [
+      { id: 'motion_animation', name: 'Active game loop / animation', passed: false, status: 'inconclusive', detail },
+      { id: 'pointer_controls', name: 'Pointer & touch controls', passed: true, status: 'passed', detail: 'Verified input change.' },
+      { id: 'scoring', name: 'Scoring progression', passed: true, status: 'passed', detail: 'Score advanced.' },
+    ],
+  } as any;
+  const normalized = normalizeTitleScreenMotionRetest(report);
+  assert.equal(normalized.finalStatus, 'PASS');
+  assert.equal(normalized.reviewReasons.length, 0);
+  assert.equal(normalized.featuresTested[0].status, 'passed');
+});
+
+test('passive animation remains review-required if active gameplay was not confirmed', async () => {
+  const { normalizeTitleScreenMotionRetest } = await import('./directInventoryQa');
+  const detail = 'No passive frame change detected across repeated captures prior to input.';
+  const report = {
+    realGameplayExecuted: false, finalStatus: 'NEEDS_REVIEW', bugsDiscovered: [],
+    consoleErrors: [], pageErrors: [], networkErrors: [],
+    reviewReasons: [`Active game loop / animation: ${detail}`],
+    featuresTested: [{ id: 'motion_animation', name: 'Active game loop / animation', passed: false, status: 'inconclusive', detail }],
+  } as any;
+  assert.equal(normalizeTitleScreenMotionRetest(report).finalStatus, 'NEEDS_REVIEW');
+});
