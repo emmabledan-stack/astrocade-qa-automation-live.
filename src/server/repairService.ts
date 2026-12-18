@@ -106,10 +106,24 @@ export async function generateTargetedPrivateDraftRepair(input: {
   }
 
   try {
-    const candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
-      capability: 'text_json',
-    });
-    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+    const secondaryProviderConfigured =
+      Boolean(process.env.GROQ_API_KEY?.trim()) ||
+      (process.env.THETA_ENABLE_FALLBACK === 'true' &&
+        Boolean(process.env.THETA_API_KEY?.trim()) &&
+        Boolean(process.env.THETA_MODEL?.trim()));
+
+    // Gemini model discovery can itself fail (for example, a temporary API
+    // outage or invalid Gemini credential). Keep secondary providers available
+    // instead of returning early before Groq/Theta gets a chance.
+    let candidateModels: string[] = [];
+    try {
+      candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
+        capability: 'text_json',
+      });
+    } catch (discoveryError) {
+      if (!secondaryProviderConfigured) throw discoveryError;
+    }
+    if (candidateModels.length === 0 && !secondaryProviderConfigured) {
       return {
         canSafelyRepair: false,
         method: 'none',
