@@ -20,7 +20,7 @@ export async function generateWithAiFallback<T = string>(
     }
   }
 
-  if (process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) {
+  if (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) {
     try {
       const result = await generateWithThetaFallback({
         systemInstruction: request.systemInstruction,
