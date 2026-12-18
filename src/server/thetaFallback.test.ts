@@ -27,3 +27,17 @@ test('Theta refuses to call the service without an explicit model alias', async 
     (error: unknown) => error instanceof ThetaProviderError && error.status === 400
   );
 });
+
+test('Theta stays disabled until explicit opt-in is enabled', async () => {
+  const previous = process.env.THETA_ENABLE_FALLBACK;
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  try {
+    await assert.rejects(
+      generateWithThetaFallback({ apiKey: 'test-key-not-used', model: 'llama-3-1-8b', systemInstruction: 'test', contents: 'test' }),
+      (error: unknown) => error instanceof ThetaProviderError && error.status === 403
+    );
+  } finally {
+    if (previous === undefined) delete process.env.THETA_ENABLE_FALLBACK;
+    else process.env.THETA_ENABLE_FALLBACK = previous;
+  }
+});
