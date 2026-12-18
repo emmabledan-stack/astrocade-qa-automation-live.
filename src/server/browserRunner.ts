@@ -255,9 +255,27 @@ function hashPngBuffer(buf: Buffer): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+async function getFramePageOffset(frame: Frame): Promise<{ x: number; y: number }> {
+  if (!frame.parentFrame()) return { x: 0, y: 0 };
+  try {
+    const frameElement = await frame.frameElement();
+    const bounds = await frameElement.boundingBox();
+    return bounds ? { x: bounds.x, y: bounds.y } : { x: 0, y: 0 };
+  } catch {
+    return { x: 0, y: 0 };
+  }
+}
+
+export function addFrameOffsetToPoint(
+  point: { x: number; y: number },
+  offset: { x: number; y: number }
+): { x: number; y: number } {
+  return { x: point.x + offset.x, y: point.y + offset.y };
+}
+
 async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
   try {
-    return await frame.evaluate(() => {
+    const probe = await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
       let sig = '';
       let canvasHasVisuals = false;
@@ -372,6 +390,15 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
         canvasRect: box,
       };
     });
+    if (frame instanceof Page) return probe;
+    const offset = await getFramePageOffset(frame);
+    return {
+      ...probe,
+      canvasCenter: probe.canvasCenter ? addFrameOffsetToPoint(probe.canvasCenter, offset) : null,
+      canvasRect: probe.canvasRect
+        ? { ...probe.canvasRect, left: probe.canvasRect.left + offset.x, top: probe.canvasRect.top + offset.y }
+        : null,
+    };
   } catch {
     return {
       hasCanvas: false,
@@ -468,7 +495,7 @@ async function findCanvasLabelPoint(
   options?: { minYRatio?: number; maxYRatio?: number; preferBottom?: boolean }
 ): Promise<{ text: string; x: number; y: number } | null> {
   try {
-    return await frame.evaluate(
+    const point = await frame.evaluate(
       ({ patternStr, isRegex, minYRatio, maxYRatio, preferBottom }) => {
         const canvases = Array.from(document.querySelectorAll('canvas'));
         const canvas = canvases.find((c) => {
@@ -517,6 +544,9 @@ async function findCanvasLabelPoint(
         preferBottom: Boolean(options?.preferBottom),
       }
     );
+    if (!point) return null;
+    const offset = await getFramePageOffset(frame);
+    return addFrameOffsetToPoint(point, offset) as { text: string; x: number; y: number };
   } catch {
     return null;
   }
