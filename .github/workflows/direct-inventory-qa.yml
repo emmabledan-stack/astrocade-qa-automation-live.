@@ -39,6 +39,9 @@ jobs:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
+          THETA_FREE_INFERENCE_CONFIRMED: ${{ vars.THETA_FREE_INFERENCE_CONFIRMED }}
+          THETA_SERVICE_ALIAS: ${{ vars.THETA_SERVICE_ALIAS }}
         run: |
           set -euo pipefail
           for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
