@@ -27,7 +27,7 @@ import {
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
 import { readScreenshotBuffer } from './qaStore.ts';
-import { generateWithGroqFallback } from './groqFallback.ts';
+import { generateWithGroqFallback, GroqProviderError } from './groqFallback.ts';
 
 export type AiBrainStatus = 'online' | 'idle' | 'analysing' | 'repairing' | 'error';
 
@@ -604,6 +604,7 @@ export class AiBrainService {
 
   private applyAllModelsFailedState(err: unknown, contextLabel: string): string {
     const classified = classifyGeminiError(err);
+    const providerLabel = err instanceof GroqProviderError ? 'Groq' : 'Gemini';
     const safeErr = sanitizeDiagnosticText(
       err instanceof Error ? err.message : classified.message
     );
@@ -621,7 +622,7 @@ export class AiBrainService {
       this.state.geminiHealth.connectionStatus = 'error';
       this.state.geminiHealth.quotaError = null;
       this.state.recoveryStatus =
-        'Gemini API authentication/permission error. Verify GEMINI_API_KEY in Settings > Secrets.';
+        \`${providerLabel} API authentication/permission error. Verify the configured provider API key in repository secrets.\`;
     } else if (classified.isQuotaError) {
       this.state.geminiHealth.connectionStatus = 'quota_limited';
       this.state.geminiHealth.quotaError = safeErr;
@@ -632,7 +633,7 @@ export class AiBrainService {
         this.state.geminiHealth.fallbackModelStatus = 'quota_limited';
       }
       this.state.recoveryStatus =
-        'Gemini quota or rate limit reached. Stopped safely without bypassing quota or crashing QA results.';
+        \`${providerLabel} quota or rate limit reached. Stopped safely without retries or paid-call escalation; QA results are preserved.\`;
     } else {
       this.state.geminiHealth.connectionStatus = 'unavailable';
       this.state.geminiHealth.quotaError = null;
@@ -643,7 +644,7 @@ export class AiBrainService {
         this.state.geminiHealth.fallbackModelStatus = 'unavailable';
       }
       this.state.recoveryStatus =
-        `All discovered compatible Gemini models unavailable (${contextLabel}). Existing QA results preserved.`;
+        `All configured AI providers unavailable (${contextLabel}). Existing QA results preserved.`;
     }
 
     this.syncDiscoveryFieldsIntoSnapshot();
