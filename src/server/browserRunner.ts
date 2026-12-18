@@ -313,7 +313,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
       }
 
       const interactiveCount = document.querySelectorAll(
-        'button, [role="button"], a, input, canvas, svg'
+        'button, [role="button"], a, input, select, textarea, [tabindex]:not([tabindex="-1"])'
       ).length;
       const domText = (document.body?.innerText || '').trim().slice(0, 1200);
 
