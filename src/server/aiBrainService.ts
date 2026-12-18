@@ -373,7 +373,7 @@ export class AiBrainService {
     const configured = isValidApiKeyValue(this.getApiKey());
     this.state.geminiHealth.configured = configured;
     if (!configured && (process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()))) {
-      // Gemini remains marked unconfigured, but a verified Groq fallback is a healthy degraded state.
+      // Gemini remains marked unconfigured, but a configured secondary fallback is available for a degraded state.
       if (
         this.state.geminiHealth.connectionStatus !== 'degraded_fallback' ||
         !this.state.geminiHealth.activeModel?.startsWith('groq:') && !this.state.geminiHealth.activeModel?.startsWith('theta:')
@@ -656,7 +656,7 @@ export class AiBrainService {
     return safeErr;
   }
 
-  private async activateGroqFallback(contextLabel: string, primaryError?: unknown): Promise<boolean> {
+  private async activateSecondaryFallback(contextLabel: string, primaryError?: unknown): Promise<boolean> {
     if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) return false;
     try {
       const fallback = await generateWithAiFallback<string>({
@@ -715,7 +715,7 @@ export class AiBrainService {
     const now = new Date().toISOString();
 
     if (!this.state.geminiHealth.configured) {
-      if (await this.activateGroqFallback('Gemini credential check')) {
+      if (await this.activateSecondaryFallback('Gemini credential check')) {
         return { ...this.state.geminiHealth };
       }
       this.state.status = 'error';
@@ -856,7 +856,7 @@ export class AiBrainService {
       this.persist();
       return { ...this.state.geminiHealth };
     } catch (err) {
-      if (await this.activateGroqFallback('Gemini health verification', err)) {
+      if (await this.activateSecondaryFallback('Gemini health verification', err)) {
         return { ...this.state.geminiHealth };
       }
       const safeErr = this.applyAllModelsFailedState(err, 'health verification');
@@ -1188,12 +1188,12 @@ Return strict JSON matching the schema.`;
           contents: { parts },
           jsonMode: true,
         });
-        const groqPayload = JSON.parse(fallback.result) as ParsedAnalysisPayload;
-        if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
-          throw new Error('Groq returned a non-object JSON QA analysis payload.');
+        const fallbackPayload = JSON.parse(fallback.result) as ParsedAnalysisPayload;
+        if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
+          throw new Error('Secondary provider returned a non-object JSON QA analysis payload.');
         }
         modelUsed = `${fallback.provider}:${fallback.model}`;
-        parsed = groqPayload;
+        parsed = fallbackPayload;
         usedFallback = true;
         this.log('warning', `Gemini unavailable for "${game.title}"; ${fallback.provider} fallback completed the text-based QA diagnosis.`, game.id, game.title);
       }
