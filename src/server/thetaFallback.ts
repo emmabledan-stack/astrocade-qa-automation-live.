@@ -26,7 +26,7 @@ export async function generateWithThetaFallback<T=string>(request: { systemInstr
     const messages=[{role:'system',content:request.systemInstruction},{role:'user',content:userText}];
     const input=msgKey?{[msgKey]:messages}:promptKey?{[promptKey]:messages.map(m=>m.content).join('\n\n')}:null;
     if(!input) throw new ThetaProviderError(422,'Theta model input schema has no supported messages or prompt field.');
-    const result=await read(await fetcher(`${base}/infer_request/${encodeURIComponent(String(svc.alias))}?wait=60`,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({input,prediction:svc.default_prediction})}));
+    const result=await read(await fetcher(`${base}/infer_request/${encodeURIComponent(String(svc.alias))}?wait=60`,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({input})}));
     const rb=result.body as Record<string,unknown>; const jobs=Array.isArray(rb?.infer_requests)?rb.infer_requests:[]; const job=jobs[0] as Record<string,unknown>|undefined;
     if(job?.state==='error') throw new ThetaProviderError(402,String(job.error||'Theta inference failed or credits are unavailable.'));
     if(job?.state!=='success') throw new ThetaProviderError(504,'Theta inference did not complete within 60 seconds.');
