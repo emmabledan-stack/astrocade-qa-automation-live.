@@ -376,6 +376,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
+    assert.equal(reviewReport.realGameplayExecuted, true, 'The source-derived KeyZ action changes a stable canvas state; event dispatch alone is not sufficient.');
     assert.equal(reviewReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(reviewReport.bugsDiscovered.length, 0);
     assert.ok((reviewReport.reviewReasons ?? []).length > 0);
