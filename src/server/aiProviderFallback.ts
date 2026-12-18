@@ -1,8 +1,103 @@
 import { generateWithGroqFallback, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
+
+export class OpenRouterProviderError extends Error {
+  readonly status: number;
+  readonly quotaLimited: boolean;
+  readonly authError: boolean;
+  constructor(status: number, message: string) {
+    super(message.replace(/(?:Bearer\\s+)[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500));
+    this.name = 'OpenRouterProviderError';
+    this.status = status;
+    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required/i.test(message);
+    this.authError = status === 401 || status === 403;
+  }
+}
+
+function collectOpenRouterText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(collectOpenRouterText).filter(Boolean).join('\\n');
+  if (!value || typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  if (typeof record.text === 'string') return record.text;
+  if (Array.isArray(record.parts)) return record.parts.map(collectOpenRouterText).filter(Boolean).join('\\n');
+  return '';
+}
+
+function toOpenRouterMessages(contents: unknown, systemInstruction: string): Array<{ role: string; content: string }> {
+  const messages: Array<{ role: string; content: string }> = [{ role: 'system', content: systemInstruction }];
+  const items = Array.isArray(contents) ? contents : [contents];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      const content = collectOpenRouterText(item);
+      if (content) messages.push({ role: 'user', content });
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const role = record.role === 'model' || record.role === 'assistant' ? 'assistant' : 'user';
+    const content = collectOpenRouterText(record.parts ?? record.content ?? record);
+    if (content) messages.push({ role, content });
+  }
+  if (messages.length === 1) messages.push({ role: 'user', content: 'Respond to the system instruction.' });
+  if (JSON.stringify(contents ?? '').includes('"inlineData"')) {
+    messages[messages.length - 1].content += '\\n[Image attachments were not forwarded to this text-only fallback. Do not claim to have inspected screenshots.]';
+  }
+  return messages;
+}
+
+export async function generateWithOpenRouterFallback<T = string>(
+  request: GroqFallbackRequest
+): Promise<GroqFallbackResult<T>> {
+  const apiKey = (request.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
+  if (!apiKey) throw new OpenRouterProviderError(401, 'OPENROUTER_API_KEY is not configured.');
+  const fetchImpl = request.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = request.timeoutMs ?? 30_000;
+  const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Title': 'Astrocade QA Automation',
+      },
+      body: JSON.stringify({
+        model,
+        messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+        temperature: 0.1,
+        max_tokens: request.maxTokens ?? 8192,
+      }),
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let payload: Record<string, unknown>;
+    try { payload = JSON.parse(raw) as Record<string, unknown>; }
+    catch { throw new OpenRouterProviderError(response.status || 502, 'OpenRouter returned a non-JSON response.'); }
+    if (!response.ok) {
+      const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
+      throw new OpenRouterProviderError(response.status, typeof err.message === 'string' ? err.message : `OpenRouter request failed (HTTP ${response.status}).`);
+    }
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
+    const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!text) throw new OpenRouterProviderError(502, 'OpenRouter returned an empty chat-completions response.');
+    return { model: typeof payload.model === 'string' ? payload.model : model, result: text as T };
+  } catch (error) {
+    if (error instanceof OpenRouterProviderError) throw error;
+    if (controller.signal.aborted) throw new OpenRouterProviderError(504, `OpenRouter timed out after ${timeoutMs}ms.`);
+    throw new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'groq' | 'theta';
+  provider: 'groq' | 'theta' | 'openrouter';
   model: string;
   result: T;
 }
@@ -10,6 +105,7 @@ export interface AiProviderFallbackResult<T = string> {
 export interface AiFallbackAdapters {
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
+  openrouter: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
 }
 
 /**
@@ -22,9 +118,10 @@ export async function generateWithAiFallback<T = string>(
   adapters: AiFallbackAdapters = {
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
+    openrouter: generateWithOpenRouterFallback,
   }
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'groq' | 'theta'; error: unknown }> = [];
+  const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
 
   if (process.env.GROQ_API_KEY?.trim()) {
     try {
@@ -54,6 +151,15 @@ export async function generateWithAiFallback<T = string>(
     }
   }
 
+  if (process.env.OPENROUTER_API_KEY?.trim()) {
+    try {
+      const result = await adapters.openrouter<T>(request);
+      return { provider: 'openrouter', ...result };
+    } catch (error) {
+      failures.push({ provider: 'openrouter', error });
+    }
+  }
+
   if (failures.length === 1) throw failures[0].error;
   if (failures.length > 1) {
     const summary = failures.map(({ provider, error }) =>
@@ -65,5 +171,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set GROQ_API_KEY or enable Theta with THETA_API_KEY and THETA_MODEL.');
+  throw new Error('No secondary AI provider is configured. Set GROQ_API_KEY, enable Theta, or configure OPENROUTER_API_KEY.');
 }
