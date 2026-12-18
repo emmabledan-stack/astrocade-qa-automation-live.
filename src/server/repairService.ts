@@ -354,9 +354,9 @@ Rules:
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
       reasonIfSkipped: classified.isQuotaError
-        ? 'Gemini quota/rate-limit reached; stopped safely without saving unverified patch.'
+        ? `${providerLabel} quota/rate-limit reached; stopped safely without saving unverified patch.`
         : isCapacityOrQuota
-          ? 'Gemini service temporarily unavailable; stopped safely without saving unverified patch.'
+          ? `${providerLabel} service temporarily unavailable; stopped safely without saving unverified patch.`
           : 'Repair service error.',
     };
   }
