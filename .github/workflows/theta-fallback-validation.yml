@@ -1,0 +1,42 @@
+name: Theta Fallback Validation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/server/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/theta-fallback-validation.yml"
+  push:
+    branches:
+      - feat/theta-tertiary-fallback
+    paths:
+      - "src/server/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/theta-fallback-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript validation
+        run: npm run lint
+      - name: Theta fallback unit tests
+        run: npx tsx --test src/server/thetaFallback.test.ts src/server/groqFallback.test.ts
+      - name: Production build
+        run: npm run build

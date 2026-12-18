@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
+
+test('Theta quota errors are marked as quota-limited', () => {
+  const error = new ThetaProviderError(429, 'Rate limit reached');
+  assert.equal(error.quotaLimited, true);
+  assert.equal(error.authError, false);
+});
+
+test('Theta authentication errors are marked as auth errors', () => {
+  const error = new ThetaProviderError(401, 'Invalid API key');
+  assert.equal(error.authError, true);
+  assert.equal(error.quotaLimited, false);
+});
+
+test('Theta refuses to call the service without an API key', async () => {
+  await assert.rejects(
+    generateWithThetaFallback({ apiKey: '', model: 'llama-3-1-8b', systemInstruction: 'test', contents: 'test' }),
+    (error: unknown) => error instanceof ThetaProviderError && error.status === 401
+  );
+});
+
+test('Theta refuses to call the service without an explicit model alias', async () => {
+  await assert.rejects(
+    generateWithThetaFallback({ apiKey: 'test-key-not-used', model: '', systemInstruction: 'test', contents: 'test' }),
+    (error: unknown) => error instanceof ThetaProviderError && error.status === 400
+  );
+});
+
+test('Theta stays disabled until explicit opt-in is enabled', async () => {
+  const previous = process.env.THETA_ENABLE_FALLBACK;
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  try {
+    await assert.rejects(
+      generateWithThetaFallback({ apiKey: 'test-key-not-used', model: 'llama-3-1-8b', systemInstruction: 'test', contents: 'test' }),
+      (error: unknown) => error instanceof ThetaProviderError && error.status === 403
+    );
+  } finally {
+    if (previous === undefined) delete process.env.THETA_ENABLE_FALLBACK;
+    else process.env.THETA_ENABLE_FALLBACK = previous;
+  }
+});
