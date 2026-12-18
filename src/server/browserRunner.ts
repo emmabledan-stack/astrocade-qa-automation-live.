@@ -294,7 +294,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
                 const alpha = pixels[offset + 3];
                 if (alpha > 8) visible++;
                 colors.add(`${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${alpha}`);
-                if (colors.size > 3 && visible > 3) {
+                if (colors.size > 1 && visible > 3) {
                   canvasHasVisuals = true;
                   break;
                 }
