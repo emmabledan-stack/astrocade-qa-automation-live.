@@ -1339,7 +1339,7 @@ async function hydrateDownloadedGameFiles(
     if (url.protocol !== 'https:' || !ASTROCADE_DOWNLOAD_HOSTS.has(url.hostname)) {
       throw new Error(`Blocked untrusted download host for Astrocade source file "${fileName}".`);
     }
-    const response = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
+    const response = await fetcher(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
     if (!response.ok) {
       throw new Error(`Astrocade source download failed for "${fileName}" (HTTP ${response.status}).`);
     }
