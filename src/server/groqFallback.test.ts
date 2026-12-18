@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  generateWithGroqFallback,
+  GroqProviderError,
+} from './groqFallback.ts';
+
+test('Groq fallback discovers an available model and sends a JSON-mode request', async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'llama-3.1-8b-instant', active: true },
+          { id: 'llama-3.3-70b-versatile', active: true },
+        ],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"isGenuineBug":true}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return JSON only.',
+    contents: { parts: [{ text: 'Check this confirmed mobile HUD overlap.' }] },
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(result.model, 'llama-3.3-70b-versatile');
+  assert.equal(result.result, '{"isGenuineBug":true}');
+  assert.equal(calls.length, 2);
+  const sent = JSON.parse(String(calls[1].init?.body));
+  assert.deepEqual(sent.response_format, { type: 'json_object' });
+  assert.equal(sent.messages[1].content, 'Check this confirmed mobile HUD overlap.');
+});
+
+test('Groq quota exhaustion is surfaced immediately without retrying', async () => {
+  let calls = 0;
+  const fakeFetch = (async (input: RequestInfo | URL) => {
+    calls += 1;
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({ data: [{ id: 'llama-3.3-70b-versatile', active: true }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), { status: 429 });
+  }) as typeof fetch;
+
+  await assert.rejects(
+    () => generateWithGroqFallback({
+      apiKey: 'test-key',
+      systemInstruction: 'test',
+      contents: 'test',
+      fetchImpl: fakeFetch,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof GroqProviderError);
+      assert.equal(error.quotaLimited, true);
+      return true;
+    }
+  );
+  assert.equal(calls, 2);
+});
+
+test('Groq fallback rejects missing credentials without making network requests', async () => {
+  let calls = 0;
+  const fakeFetch = (async () => {
+    calls += 1;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+
+  await assert.rejects(
+    () => generateWithGroqFallback({
+      apiKey: '',
+      systemInstruction: 'test',
+      contents: 'test',
+      fetchImpl: fakeFetch,
+    }),
+    (error: unknown) => error instanceof GroqProviderError && error.authError
+  );
+  assert.equal(calls, 0);
+});
