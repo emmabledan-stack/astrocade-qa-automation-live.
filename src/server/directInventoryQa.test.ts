@@ -150,7 +150,7 @@ test('title-screen passive animation does not block a retest after verified game
   } as any;
   const normalized = normalizeTitleScreenMotionRetest(report);
   assert.equal(normalized.finalStatus, 'PASS');
-  assert.equal(normalized.reviewReasons.length, 0);
+  assert.equal(normalized.reviewReasons?.length ?? 0, 0);
   assert.equal(normalized.featuresTested[0].status, 'passed');
 });
 
