@@ -370,6 +370,20 @@ export class AiBrainService {
   private syncCredentialStatus(): void {
     const configured = isValidApiKeyValue(this.getApiKey());
     this.state.geminiHealth.configured = configured;
+    if (!configured && process.env.GROQ_API_KEY?.trim()) {
+      // Gemini remains marked unconfigured, but a verified Groq fallback is a healthy degraded state.
+      if (
+        this.state.geminiHealth.connectionStatus !== 'degraded_fallback' ||
+        !this.state.geminiHealth.activeModel?.startsWith('groq:')
+      ) {
+        this.state.status = 'idle';
+        this.state.geminiHealth.connectionStatus = 'unverified';
+        this.state.geminiHealth.discoveryStatus = 'unconfigured';
+        this.state.geminiHealth.lastError = 'GEMINI_API_KEY is not configured; Groq fallback is available for text tasks.';
+      }
+      return;
+    }
+
     if (!configured) {
       this.state.status = 'error';
       this.state.geminiHealth.connectionStatus = 'unconfigured';
