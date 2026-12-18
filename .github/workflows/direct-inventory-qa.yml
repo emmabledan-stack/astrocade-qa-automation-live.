@@ -45,7 +45,7 @@ jobs:
           THETA_MCP_URL: ${{ secrets.THETA_MCP_URL }}
         run: |
           set -euo pipefail
-          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
+          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY GROQ_API_KEY; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
@@ -63,7 +63,7 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
-          echo "Required secret names and basic formats verified; values hidden."
+          echo "Required database, Gemini, and Groq secret names and basic formats verified; values hidden."
 
       - name: Check out app
         uses: actions/checkout@v4
