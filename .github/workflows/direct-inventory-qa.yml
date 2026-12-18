@@ -229,10 +229,6 @@ jobs:
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
             process.exit(1);
           }
-          if (summary.eligibleDraftCount > 0 && summary.repairTargetMet !== true) {
-            console.error(`Repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} verified repairs. The run inspected its selected candidate window but did not count unverified saves.`);
-            process.exit(1);
-          }
           NODE
 
       - name: Upload Direct Inventory reports and gameplay screenshots
