@@ -49,6 +49,7 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           set -euo pipefail
           for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
@@ -75,6 +76,7 @@ jobs:
               exit 1
               ;;
           esac
+          if [ -n "${GROQ_API_KEY:-}" ]; then echo "Optional Groq fallback secret is configured (value hidden)."; else echo "Optional Groq fallback secret is not configured; Gemini-only mode remains available."; fi
           echo "Required secret names and basic formats verified; values hidden."
 
       - name: Check out existing app
