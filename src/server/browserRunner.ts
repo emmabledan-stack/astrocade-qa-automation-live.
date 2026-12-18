@@ -1555,21 +1555,56 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await mobilePage.waitForTimeout(250);
           const mobileBeforeState = await captureSurfaceState(mobilePage, mobileTarget.frame);
           const mobileMotionObserved = hasVisualDiff(mobileBaselineState, mobileBeforeState);
-          if (mobileTarget.probe.canvasRect) {
+          let mobileInputObserved = false;
+          let mobileLastState = mobileBeforeState;
+
+          // Prefer actual visible controls on mobile. A fixed pair of canvas taps
+          // can miss a game's hit regions and incorrectly label working controls inconclusive.
+          const mobileButtons = await mobileTarget.frame.locator('button:visible, [role="button"]:visible').all().catch(() => []);
+          for (const control of mobileButtons.slice(0, 4)) {
+            const bounds = await control.boundingBox().catch(() => null);
+            if (!bounds || bounds.width < 2 || bounds.height < 2) continue;
+            await mobilePage.touchscreen.tap(
+              Math.round(bounds.x + bounds.width / 2),
+              Math.round(bounds.y + bounds.height / 2)
+            ).catch(() => undefined);
+            await mobilePage.waitForTimeout(300);
+            const nextState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+            if (hasSemanticStateChange(mobileLastState, nextState) || (!mobileMotionObserved && hasVisualDiff(mobileLastState, nextState))) {
+              mobileInputObserved = true;
+              hadVisualChange = true;
+            }
+            mobileLastState = nextState;
+            if (mobileInputObserved) break;
+          }
+
+          // Only probe canvas touch when source inspection found pointer/touch support.
+          if (!mobileInputObserved && mobileTarget.probe.canvasRect && plan.discoveredControls.touchSupported) {
             const mb = mobileTarget.probe.canvasRect;
-            await mobilePage.touchscreen.tap(
-              Math.round(mb.left + mb.width * 0.5),
-              Math.round(mb.top + mb.height * 0.69)
-            );
-            await mobilePage.waitForTimeout(400);
-            await mobilePage.touchscreen.tap(
-              Math.round(mb.left + mb.width * 0.68),
-              Math.round(mb.top + mb.height * 0.86)
-            );
-            await mobilePage.waitForTimeout(350);
+            const candidates = [
+              [0.5, 0.5],
+              [0.5, 0.69],
+              [0.68, 0.86],
+              [0.32, 0.72],
+            ];
+            for (const [xRatio, yRatio] of candidates) {
+              await mobilePage.touchscreen.tap(
+                Math.round(mb.left + mb.width * xRatio),
+                Math.round(mb.top + mb.height * yRatio)
+              );
+              await mobilePage.waitForTimeout(350);
+              const nextState = await captureSurfaceState(mobilePage, mobileTarget.frame);
+              if (hasSemanticStateChange(mobileLastState, nextState) || (!mobileMotionObserved && hasVisualDiff(mobileLastState, nextState))) {
+                mobileInputObserved = true;
+                hadVisualChange = true;
+                mobileLastState = nextState;
+                break;
+              }
+              mobileLastState = nextState;
+            }
           }
           const mobileAfterState = await captureSurfaceState(mobilePage, mobileTarget.frame);
-          const mobileInputObserved = hasSemanticStateChange(mobileBeforeState, mobileAfterState) || (!mobileMotionObserved && hasVisualDiff(mobileBeforeState, mobileAfterState));
+          mobileInputObserved = mobileInputObserved || hasSemanticStateChange(mobileBeforeState, mobileAfterState) || (!mobileMotionObserved && hasVisualDiff(mobileBeforeState, mobileAfterState));
           const mobileAfterShot = await mobilePage.screenshot({ type: 'png' });
           screenshots.push(saveScreenshot('05 Mobile Portrait', mobileAfterShot));
           const mobileOverflow = await mobilePage
