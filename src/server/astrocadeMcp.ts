@@ -19,6 +19,7 @@ import {
   ASTROCADE_MCP_ENDPOINT,
   classifyDiscoveredTool,
   evaluateAcceptanceCriteria,
+  extractPullGameFileDownloads,
   isPrivateDraftEligible,
   parseGamesInventoryResponse,
   parsePaginatedGamesInventoryResponse,
@@ -1238,6 +1239,84 @@ export async function fetchMyGames(
   }
 }
 
+export async function hydrateDownloadedPullGameFiles(
+  details: PulledGameDetails,
+  downloads: Array<{ path: string; url: string; sizeBytes?: number }>,
+  fetcher: typeof fetch = fetch
+): Promise<PulledGameDetails> {
+  if (downloads.length === 0) return details;
+
+  const filesMap = { ...(details.filesMap ?? {}) };
+  const filesPreview = [...details.filesPreview];
+  const fileNames = new Set(details.fileNames);
+  let totalBytes = 0;
+  const maxFileBytes = 12 * 1024 * 1024;
+  const maxTotalBytes = 32 * 1024 * 1024;
+
+  for (const item of downloads) {
+    const normalizedPath = item.path.replace(/\\/g, '/');
+    if (!normalizedPath || normalizedPath.startsWith('/') ||
+        normalizedPath.split('/').some((part) => part === '..' || part === '')) {
+      throw new Error('Astrocade returned an unsafe large-file path; pull_game hydration was stopped.');
+    }
+    if (item.sizeBytes !== undefined && item.sizeBytes > maxFileBytes) {
+      throw new Error(`Astrocade large file "${normalizedPath}" exceeds the 12 MB QA download limit.`);
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(item.url);
+    } catch {
+      throw new Error(`Astrocade large file "${normalizedPath}" returned an invalid download URL.`);
+    }
+    if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password ||
+        !/^astro-gaming-creator-mcp-[a-z0-9-]+\\.s3\\.us-west-2\\.amazonaws\\.com$/i.test(parsedUrl.hostname)) {
+      throw new Error(`Astrocade large file "${normalizedPath}" returned a download host outside the approved S3 location.`);
+    }
+
+    let response: Response;
+    try {
+      response = await fetcher(parsedUrl, { signal: AbortSignal.timeout(30_000) });
+    } catch {
+      throw new Error(`Could not download Astrocade large file "${normalizedPath}" within the allowed time.`);
+    }
+    if (!response.ok) {
+      throw new Error(`Astrocade large file "${normalizedPath}" download returned HTTP ${response.status}.`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    totalBytes += bytes.byteLength;
+    if (bytes.byteLength > maxFileBytes || totalBytes > maxTotalBytes) {
+      throw new Error('Astrocade large-file downloads exceeded the bounded QA size limit.');
+    }
+
+    let content: string;
+    try {
+      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error(`Astrocade large file "${normalizedPath}" is not UTF-8 text; it was not silently omitted from QA.`);
+    }
+    if (content.includes('\\u0000')) {
+      throw new Error(`Astrocade large file "${normalizedPath}" contains binary data and cannot safely enter the text-only QA bundle.`);
+    }
+
+    filesMap[normalizedPath] = content;
+    fileNames.add(normalizedPath);
+    filesPreview.push({
+      name: normalizedPath,
+      sizeBytes: bytes.byteLength,
+      lineCount: content.split(/\\r?\\n/).length,
+      preview: content.slice(0, 1000),
+    });
+  }
+
+  return {
+    ...details,
+    filesMap,
+    fileNames: Array.from(fileNames),
+    filesPreview,
+  };
+}
+
 export async function pullSelectedGame(
   session: ServerSession,
   gameId: string
@@ -1268,7 +1347,7 @@ export async function pullSelectedGame(
       throw error;
     });
 
-    const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
+    const details = await hydrateDownloadedPullGameFiles(parsePullGameResponse(rawResult, trimmedId, matchedGame?.title), extractPullGameFileDownloads(rawResult));
     if (details.syncToken) {
       session.syncTokensByGameId.set(details.id, details.syncToken);
     }
