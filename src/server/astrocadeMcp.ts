@@ -1318,9 +1318,10 @@ const ASTROCADE_DOWNLOAD_HOSTS = new Set([
 const MAX_GAME_SOURCE_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_GAME_SOURCE_TOTAL_BYTES = 40 * 1024 * 1024;
 
-async function hydrateDownloadedGameFiles(
+export async function hydrateDownloadedGameFiles(
   details: PulledGameDetails,
-  rawResult: unknown
+  rawResult: unknown,
+  fetcher: typeof fetch = fetch
 ): Promise<PulledGameDetails> {
   const downloads = extractPullGameDownloadUrls(rawResult);
   if (Object.keys(downloads).length === 0) return details;
