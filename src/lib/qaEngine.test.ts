@@ -100,6 +100,28 @@ test('discoverControlsFromSource identifies actual controls without assuming pau
   assert.equal(puzzle.category, 'puzzle_turn');
 });
 
+test('source discovery extracts custom keyboard bindings and schedules only source-supported pointer actions', () => {
+  const source = { 'index.html': `<canvas id="board"></canvas><script>
+    const canvas = document.querySelector('canvas');
+    window.addEventListener('keydown', event => { if (event.code === 'KeyZ') moveTile(); });
+    canvas.addEventListener('pointerdown', event => selectTile(event.offsetX, event.offsetY));
+  </script>` };
+  const discovered = discoverControlsFromSource('Canvas Tile Puzzle', source);
+  assert.deepEqual(discovered.actionKeys, ['KeyZ']);
+  assert.equal(discovered.pointerSupported, true);
+  assert.equal(discovered.touchSupported, true);
+  const plan = buildAdaptiveTestPlan('Canvas Tile Puzzle', source);
+  assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'KeyZ'));
+  assert.ok(plan.gameplayInputs.some((action) => action.type === 'tap'));
+  assert.ok(plan.gameplayInputs.some((action) => action.type === 'click'));
+  const keyStatePlan = buildAdaptiveTestPlan('Fragile Cargo', { 'game.js': "let keys={}; onkeydown=e=>keys[e.key]=true; const move=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0); c.onpointermove=e=>moveCargo(e.clientX);" });
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'ArrowRight'));
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'KeyD'));
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'drag'));
+  const noHandlers = buildAdaptiveTestPlan('Unknown Canvas', { 'index.html': '<canvas id="game"></canvas>' });
+  assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
+});
+
 test('extractNumericMetricsFromText reads canvas HUD labels and values emitted as separate draw calls', () => {
   assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);

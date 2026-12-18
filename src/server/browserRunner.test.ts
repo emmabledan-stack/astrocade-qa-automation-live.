@@ -376,9 +376,34 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
+    assert.equal(reviewReport.realGameplayExecuted, true, 'The source-derived KeyZ action changes a stable canvas state; event dispatch alone is not sufficient.');
     assert.equal(reviewReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(reviewReport.bugsDiscovered.length, 0);
     assert.ok((reviewReport.reviewReasons ?? []).length > 0);
+
+    // A static canvas with no input handlers must not be counted as gameplay merely because generic keys/events were dispatched.
+    const noHandlerReport = await runRealGameplayTest({
+      game: { id: 'no-source-action', title: 'Static Canvas Board', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': '<!doctype html><canvas id="board" width="360" height="240"></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="#334155";c.fillRect(20,20,120,120);</script>' },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(noHandlerReport.realGameplayExecuted, false);
+    assert.equal(noHandlerReport.finalStatus, 'NEEDS_REVIEW');
+
+    const dragReport = await runRealGameplayTest({
+      game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': `<!doctype html><canvas id="g" width="360" height="240"></canvas><script>
+        const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let x=30,dragging=false;
+        function draw(){ctx.fillStyle='#111827';ctx.fillRect(0,0,360,240);ctx.fillStyle='#22c55e';ctx.fillRect(x,90,45,45)}draw();
+        canvas.addEventListener('pointerdown',()=>{dragging=true});
+        canvas.addEventListener('pointermove',e=>{if(dragging&&e.buttons){x+=e.movementX;draw()}});
+        canvas.addEventListener('pointerup',()=>{dragging=false});
+      </script>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(dragReport.realGameplayExecuted, true, 'A source-derived drag must change the stable canvas rendering.');
 
     // 4. Genuine Runtime Error Private Draft -> FAIL with runtime_error
     const brokenDraft: GameInventoryItem = {
