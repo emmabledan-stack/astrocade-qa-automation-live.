@@ -253,12 +253,12 @@ Rules:
         maxTokens: 8192,
         timeoutMs: 45_000,
       });
-      const groqPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
-      if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
-        throw new Error('Groq returned a non-object JSON repair payload.');
+      const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
+      if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
+        throw new Error('Secondary provider returned a non-object JSON repair payload.');
       }
       modelUsed = `${fallback.provider}:${fallback.model}`;
-      parsed = groqPayload;
+      parsed = fallbackPayload;
     }
     if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
       aiBrainService.recordExternalGeminiSuccess(modelUsed);
