@@ -24,6 +24,7 @@ import {
   parseGamesInventoryResponse,
   parsePaginatedGamesInventoryResponse,
   parsePullGameResponse,
+  extractPullGameDownloadUrls,
   pickGameIdArgKey,
   sanitizeDiagnosticText,
   verifyStrictPrivateUnpublishedDraft,
@@ -1347,7 +1348,7 @@ export async function pullSelectedGame(
       throw error;
     });
 
-    const details = await hydrateDownloadedPullGameFiles(parsePullGameResponse(rawResult, trimmedId, matchedGame?.title), extractPullGameFileDownloads(rawResult));
+
     if (details.syncToken) {
       session.syncTokensByGameId.set(details.id, details.syncToken);
     }
@@ -1387,6 +1388,65 @@ export async function pullSelectedGame(
   }
 }
 
+const ASTROCADE_DOWNLOAD_HOSTS = new Set([
+  'astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com',
+]);
+const MAX_GAME_SOURCE_FILE_BYTES = 12 * 1024 * 1024;
+const MAX_GAME_SOURCE_TOTAL_BYTES = 40 * 1024 * 1024;
+
+export async function hydrateDownloadedGameFiles(
+  details: PulledGameDetails,
+  rawResult: unknown,
+  fetcher: typeof fetch = fetch
+): Promise<PulledGameDetails> {
+  const downloads = extractPullGameDownloadUrls(rawResult);
+  if (Object.keys(downloads).length === 0) return details;
+
+  const filesMap = { ...(details.filesMap ?? {}) };
+  let totalBytes = Object.values(filesMap).reduce((sum, value) => sum + Buffer.byteLength(value, 'utf8'), 0);
+  const previews = new Map(details.filesPreview.map((file) => [file.name, file]));
+
+  for (const [fileName, rawUrl] of Object.entries(downloads)) {
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      throw new Error(`Invalid download URL for Astrocade source file "${fileName}".`);
+    }
+    if (url.protocol !== 'https:' || !ASTROCADE_DOWNLOAD_HOSTS.has(url.hostname)) {
+      throw new Error(`Blocked untrusted download host for Astrocade source file "${fileName}".`);
+    }
+    const response = await fetcher(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
+    if (!response.ok) {
+      throw new Error(`Astrocade source download failed for "${fileName}" (HTTP ${response.status}).`);
+    }
+    const declaredLength = Number(response.headers.get('content-length') || 0);
+    if (declaredLength > MAX_GAME_SOURCE_FILE_BYTES) {
+      throw new Error(`Astrocade source file "${fileName}" exceeds the per-file size limit.`);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_GAME_SOURCE_FILE_BYTES || totalBytes + bytes.byteLength > MAX_GAME_SOURCE_TOTAL_BYTES) {
+      throw new Error(`Astrocade source bundle exceeds the configured download size limit at "${fileName}".`);
+    }
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    filesMap[fileName] = content;
+    totalBytes += bytes.byteLength;
+    previews.set(fileName, {
+      name: fileName,
+      sizeBytes: bytes.byteLength,
+      lineCount: content.split('\\n').length,
+      preview: content.split('\\n').slice(0, 24).join('\\n'),
+    });
+  }
+
+  return {
+    ...details,
+    filesMap,
+    fileNames: Array.from(new Set([...details.fileNames, ...Object.keys(downloads)])),
+    filesPreview: Array.from(previews.values()),
+  };
+}
+
 export async function pullGameForQa(
   session: ServerSession,
   gameId: string
@@ -1410,7 +1470,7 @@ export async function pullGameForQa(
     throw error;
   });
 
-  const details = await hydrateDownloadedPullGameFiles(parsePullGameResponse(rawResult, trimmedId, matchedGame?.title), extractPullGameFileDownloads(rawResult));
+
   if (details.syncToken) {
     session.syncTokensByGameId.set(details.id, details.syncToken);
   }

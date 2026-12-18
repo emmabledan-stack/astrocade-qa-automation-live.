@@ -6,6 +6,7 @@ import {
   buildOAuthProvider,
   connectAndDiscoverMcp,
   fetchMyGames,
+  hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
   hydrateDownloadedPullGameFiles,
@@ -392,6 +393,54 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   assert.equal(serialized.inventoryLoaded, true);
   assert.equal(serialized.mcpStatus, 'connected');
   assert.equal(serialized.oauthExpired, false);
+});
+
+test('hydrateDownloadedGameFiles replaces placeholder entrypoint with downloaded Astrocade source', async () => {
+  const details = {
+    id: 'source-test',
+    title: 'Source Test',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: ['game.js'],
+    filesPreview: [],
+    filesMap: { 'game.js': '// placeholder only' },
+  };
+  let requestedHost = '';
+  const rawResult = {
+    structuredContent: {
+      files: { 'game.js': '// placeholder only' },
+      file_downloads: {
+        'index.html': 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/signed/index.html?signature=redacted',
+      },
+    },
+  };
+  const hydrated = await hydrateDownloadedGameFiles(details, rawResult, async (input) => {
+    requestedHost = new URL(String(input)).hostname;
+    return new Response('<canvas id="actual-game"></canvas><script>canvas.addEventListener("pointerdown", startGame)</script>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  });
+  assert.equal(requestedHost, 'astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com');
+  assert.match(hydrated.filesMap?.['index.html'] ?? '', /actual-game/);
+  assert.deepEqual(hydrated.fileNames.sort(), ['game.js', 'index.html']);
+  assert.equal(hydrated.filesMap?.['game.js'], '// placeholder only');
+});
+
+test('hydrateDownloadedGameFiles rejects untrusted download hosts', async () => {
+  const details = {
+    id: 'source-test',
+    title: 'Source Test',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: [],
+    filesPreview: [],
+    filesMap: {},
+  };
+  await assert.rejects(
+    hydrateDownloadedGameFiles(details, {
+      structuredContent: { file_downloads: { 'index.html': 'https://example.com/game.html' } },
+    }, async () => new Response('unsafe')),
+    /Blocked untrusted download host/
+  );
 });
 
 test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials and sets reconnect state', async () => {

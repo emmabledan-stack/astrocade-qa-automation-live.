@@ -8,6 +8,7 @@ import {
   isReadOnlyToolAllowed,
   parseGamesInventoryResponse,
   parsePullGameResponse,
+  extractPullGameDownloadUrls,
   pickGameIdArgKey,
   sanitizeDiagnosticText,
 } from './mcpSafety';
@@ -179,6 +180,19 @@ test('parsePullGameResponse extracts title, id, and file names from object map o
   );
   assert.equal(detailsFromArray.title, 'Void Runner');
   assert.deepEqual(detailsFromArray.fileNames, ['main.ts', 'assets/ship.png']);
+});
+
+test('extractPullGameDownloadUrls finds Astrocade file_downloads alongside placeholder files', () => {
+  const urls = extractPullGameDownloadUrls({
+    structuredContent: {
+      files: { 'game.js': '// placeholder' },
+      file_downloads: {
+        'index.html': { url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/signed/index.html?token=secret' },
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(urls), ['index.html']);
+  assert.equal(new URL(urls['index.html']).hostname, 'astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com');
 });
 
 test('evaluateAcceptanceCriteria requires real authentication, inventory, and pulled game and blocks simulated data', () => {

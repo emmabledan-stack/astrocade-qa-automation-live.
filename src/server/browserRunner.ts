@@ -240,6 +240,7 @@ export async function closeBrowserRunner(): Promise<void> {
 
 interface VisualProbe {
   hasCanvas: boolean;
+  canvasHasVisuals: boolean;
   canvasCount: number;
   interactiveCount: number;
   domText: string;
@@ -259,6 +260,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
     return await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
       let sig = '';
+      let canvasHasVisuals = false;
       let center: { x: number; y: number } | null = null;
       let box: { left: number; top: number; width: number; height: number } | null = null;
 
@@ -277,6 +279,29 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
           };
         }
         try {
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (ctx && c.width > 0 && c.height > 0) {
+            const sampleW = Math.min(32, c.width);
+            const sampleH = Math.min(32, c.height);
+            const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+            const colors = new Set<string>();
+            let visible = 0;
+            const stepX = Math.max(1, Math.floor(c.width / sampleW));
+            const stepY = Math.max(1, Math.floor(c.height / sampleH));
+            for (let y = 0; y < c.height; y += stepY) {
+              for (let x = 0; x < c.width; x += stepX) {
+                const offset = (y * c.width + x) * 4;
+                const alpha = pixels[offset + 3];
+                if (alpha > 8) visible++;
+                colors.add(`${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${alpha}`);
+                if (colors.size > 3 && visible > 3) {
+                  canvasHasVisuals = true;
+                  break;
+                }
+              }
+              if (canvasHasVisuals) break;
+            }
+          }
           const dataUrl = c.toDataURL('image/png');
           let h = 0x811c9dc5;
           for (let i = 0; i < dataUrl.length; i++) {
@@ -290,7 +315,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
       }
 
       const interactiveCount = document.querySelectorAll(
-        'button, [role="button"], a, input, canvas, svg'
+        'button, [role="button"], a, input, select, textarea, [tabindex]:not([tabindex="-1"])'
       ).length;
       const domText = (document.body?.innerText || '').trim().slice(0, 1200);
 
@@ -336,6 +361,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
 
       return {
         hasCanvas: canvases.length > 0,
+        canvasHasVisuals,
         canvasCount: canvases.length,
         interactiveCount,
         domText,
@@ -349,6 +375,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
   } catch {
     return {
       hasCanvas: false,
+      canvasHasVisuals: false,
       canvasCount: 0,
       interactiveCount: 0,
       domText: '',
@@ -824,19 +851,22 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       screenshots.push(saveScreenshot('01 Initial Load', initialState.screenshotBuf));
 
       const hasRenderSurface =
-        initialProbe.hasCanvas ||
+        initialProbe.canvasHasVisuals ||
         initialProbe.interactiveCount > 0 ||
         initialProbe.domText.length > 0;
       blankRender = !hasRenderSurface;
+      if (!hasRenderSurface) loadingResult = 'failed';
 
       steps.push({
         id: 'load',
         name: 'Game loads in Chromium runtime',
         passed: hasRenderSurface,
         status: hasRenderSurface ? 'passed' : 'failed',
-        detail: initialProbe.hasCanvas
-          ? `Loaded ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_hosted' ? 'hosted URL' : 'pulled game bundle'}).`
-          : hasRenderSurface
+        detail: initialProbe.hasCanvas && initialProbe.canvasHasVisuals
+          ? `Rendered ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_hosted' ? 'hosted URL' : 'pulled game bundle'}).`
+          : initialProbe.hasCanvas && !initialProbe.canvasHasVisuals && !hasRenderSurface
+            ? 'Canvas element exists but sampled pixels are blank or uniform; refusing to count it as a rendered game.'
+            : hasRenderSurface
             ? `Loaded DOM game surface with ${initialProbe.interactiveCount} interactive element(s).`
             : 'Viewport rendered blank with no canvas, DOM text, or interactive controls.',
         durationMs: Date.now() - tLoadStart,
