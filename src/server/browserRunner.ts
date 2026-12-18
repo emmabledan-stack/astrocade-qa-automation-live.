@@ -359,6 +359,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
 
       return {
         hasCanvas: canvases.length > 0,
+        canvasHasVisuals,
         canvasCount: canvases.length,
         interactiveCount,
         domText,
@@ -372,6 +373,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
   } catch {
     return {
       hasCanvas: false,
+      canvasHasVisuals: false,
       canvasCount: 0,
       interactiveCount: 0,
       domText: '',
