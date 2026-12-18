@@ -297,7 +297,8 @@ export function buildAdaptiveTestPlan(
     generic: [{ type: 'key', key: 'Space', label: 'Primary key probe (Space)', delayMs: 300 }],
   };
 
-  const resolvedKeys = keyInputs.length > 0 ? keyInputs : defaultKeysForCategory[category];
+  const hasKeyboardHandler = /(?:addEventListener\\s*\\(\\s*['"]keydown['"]|onkeydown\\s*=|addEventListener\\s*\\(\\s*['"]keyup['"]|onkeyup\\s*=)/i.test(combined);
+  const resolvedKeys = keyInputs.length > 0 ? keyInputs : hasKeyboardHandler ? defaultKeysForCategory[category] : [];
 
   return {
     gameCategory: category,
