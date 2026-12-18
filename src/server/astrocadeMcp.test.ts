@@ -9,6 +9,7 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
   resolveBrowserSession,
   restoreSessionOnStartup,
@@ -66,6 +67,55 @@ function createOAuthTableMockExecutor(): PostgresQueryExecutor {
 }
 
 const TEST_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+test('hydrateDownloadedPullGameFiles restores the real large index.html into the QA bundle', async () => {
+  const details = {
+    id: 'large-game',
+    title: 'Large Game',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: ['game.js'],
+    filesPreview: [],
+    filesMap: { 'game.js': '// placeholder only' },
+  };
+  let requestedHost = '';
+  const hydrated = await hydrateDownloadedPullGameFiles(details, [{
+    path: 'index.html',
+    url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/index.html?signature=redacted',
+    sizeBytes: 124,
+  }], async (input) => {
+    requestedHost = new URL(String(input)).hostname;
+    return new Response('<!doctype html>\\n<canvas id="real-game"></canvas>', { status: 200 });
+  });
+  assert.equal(requestedHost, 'astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com');
+  assert.match(hydrated.filesMap?.['index.html'] ?? '', /real-game/);
+  assert.deepEqual(hydrated.fileNames.sort(), ['game.js', 'index.html']);
+  assert.equal(hydrated.filesPreview[0]?.name, 'index.html');
+});
+
+test('hydrateDownloadedPullGameFiles rejects untrusted download hosts and binary data', async () => {
+  const details = {
+    id: 'large-game',
+    title: 'Large Game',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: [],
+    filesPreview: [],
+    filesMap: {},
+  };
+  await assert.rejects(
+    () => hydrateDownloadedPullGameFiles(details, [{
+      path: 'index.html',
+      url: 'https://example.com/index.html',
+    }], async () => new Response('ignored')),
+    /outside the approved S3 location/
+  );
+  await assert.rejects(
+    () => hydrateDownloadedPullGameFiles(details, [{
+      path: 'asset.bin',
+      url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/asset.bin',
+    }], async () => new Response(new Uint8Array([0xff, 0xfe, 0xfd]))),
+    /not UTF-8 text/
+  );
+});
 
 test('restores encrypted OAuth session on server restart with oauth_auth check passed and no exposed tokens', async () => {
   resetOAuthSessionStateForTesting();

@@ -298,6 +298,39 @@ export function extractMcpToolPayload(rawResult: unknown): unknown {
   return rawResult;
 }
 
+export interface PullGameFileDownload {
+  path: string;
+  url: string;
+  sizeBytes?: number;
+}
+
+/** Extract large-file download metadata without exposing signed URLs in UI state. */
+export function extractPullGameFileDownloads(rawResult: unknown): PullGameFileDownload[] {
+  const payload = extractMcpToolPayload(rawResult);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const obj = payload as Record<string, unknown>;
+  const game = obj.game && typeof obj.game === 'object'
+    ? obj.game as Record<string, unknown>
+    : obj;
+  const candidate = obj.file_downloads ?? obj.fileDownloads ?? game.file_downloads ?? game.fileDownloads;
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+
+  const downloads: PullGameFileDownload[] = [];
+  for (const [filePath, raw] of Object.entries(candidate as Record<string, unknown>)) {
+    const record = typeof raw === 'string' ? { url: raw } :
+      raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    if (!record) continue;
+    const url = typeof record.url === 'string' ? record.url.trim() : '';
+    if (!url) continue;
+    const sizeRaw = record.size_bytes ?? record.sizeBytes;
+    const sizeBytes = typeof sizeRaw === 'number' && Number.isFinite(sizeRaw) && sizeRaw >= 0
+      ? sizeRaw
+      : undefined;
+    downloads.push({ path: filePath, url, sizeBytes });
+  }
+  return downloads;
+}
+
 function extractTextFromContent(content: unknown): string | null {
   if (!Array.isArray(content)) {
     return null;
