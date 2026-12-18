@@ -13,6 +13,7 @@ import {
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
 import { GroqProviderError } from './groqFallback.ts';
+import { ThetaProviderError } from './thetaFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
@@ -335,7 +336,7 @@ Rules:
     };
   } catch (err) {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : 'Gemini';
+    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||
