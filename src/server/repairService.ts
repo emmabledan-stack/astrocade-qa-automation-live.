@@ -13,6 +13,7 @@ import {
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
 import { generateWithGroqFallback, GroqProviderError } from './groqFallback.ts';
+import { generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -243,22 +244,30 @@ Rules:
       modelUsed = generated.model;
       parsed = generated.result;
     } catch (geminiError) {
-      if (!process.env.GROQ_API_KEY?.trim()) throw geminiError;
-      const groq = await generateWithGroqFallback<string>({
-        systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
-        contents: prompt,
-        jsonMode: true,
-        maxTokens: 8192,
-        timeoutMs: 45_000,
-      });
-      const groqPayload = JSON.parse(groq.result) as ParsedRepairPayload;
-      if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
-        throw new Error('Groq returned a non-object JSON repair payload.');
+      let lastError: unknown = geminiError;
+      if (process.env.GROQ_API_KEY?.trim()) {
+        try {
+          const groq = await generateWithGroqFallback<string>({
+            systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+            contents: prompt, jsonMode: true, maxTokens: 8192, timeoutMs: 45_000,
+          });
+          const payload = JSON.parse(groq.result) as ParsedRepairPayload;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Groq returned a non-object JSON repair payload.');
+          modelUsed = `groq:${groq.model}`; parsed = payload; lastError = null;
+        } catch (error) { lastError = error; }
       }
-      modelUsed = `groq:${groq.model}`;
-      parsed = groqPayload;
+      if (lastError !== null) {
+        if (!process.env.THETA_API_KEY?.trim()) throw lastError;
+        const theta = await generateWithThetaFallback<string>({
+          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+          contents: prompt, timeoutMs: 70_000,
+        });
+        const payload = JSON.parse(theta.result) as ParsedRepairPayload;
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Theta returned a non-object JSON repair payload.');
+        modelUsed = `theta:${theta.model}`; parsed = payload;
+      }
     }
-    if (!modelUsed.startsWith('groq:')) {
+    if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
       aiBrainService.recordExternalGeminiSuccess(modelUsed);
     }
 
@@ -334,7 +343,7 @@ Rules:
     };
   } catch (err) {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : 'Gemini';
+    const providerLabel = err instanceof ThetaProviderError ? 'Theta fallback' : err instanceof GroqProviderError ? 'Groq fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||
