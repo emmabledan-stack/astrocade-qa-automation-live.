@@ -12,6 +12,7 @@ import {
   generateWithGeminiModelFallback,
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
+import { generateWithGroqFallback, GroqProviderError } from './groqFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -90,7 +91,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim()) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -106,7 +107,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
     const candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
       capability: 'text_json',
     });
-    if (candidateModels.length === 0) {
+    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim()) {
       return {
         canSafelyRepair: false,
         method: 'none',
@@ -118,7 +119,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
       };
     }
 
-    const ai = new GoogleGenAI({
+    const ai = apiKey && apiKey !== 'MY_GEMINI_API_KEY' ? new GoogleGenAI({
       apiKey,
       httpOptions: {
         timeout: 30_000,
@@ -126,7 +127,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
           'User-Agent': 'aistudio-build',
         },
       },
-    });
+    }) : null;
 
     const sourceContext = fileEntries
       .slice(0, 8)
@@ -168,9 +169,13 @@ Rules:
       patches?: Array<{ fileName: string; updatedContent: string }>;
     }
 
-    const { model: modelUsed, result: parsed } =
+    let modelUsed = '';
+    let parsed: ParsedRepairPayload;
+    try {
+      const generated =
       await generateWithGeminiModelFallback<ParsedRepairPayload>(
         async (model) => {
+          if (!ai) throw new Error('Gemini is not configured.');
           const response = await ai.models.generateContent({
             model,
             contents: prompt,
@@ -235,8 +240,27 @@ Rules:
           onModelNotFound: () => aiBrainService.refreshAfterModelNotFound(),
         }
       );
-
-    aiBrainService.recordExternalGeminiSuccess(modelUsed);
+      modelUsed = generated.model;
+      parsed = generated.result;
+    } catch (geminiError) {
+      if (!process.env.GROQ_API_KEY?.trim()) throw geminiError;
+      const groq = await generateWithGroqFallback<string>({
+        systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+        contents: prompt,
+        jsonMode: true,
+        maxTokens: 8192,
+        timeoutMs: 45_000,
+      });
+      const groqPayload = JSON.parse(groq.result) as ParsedRepairPayload;
+      if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
+        throw new Error('Groq returned a non-object JSON repair payload.');
+      }
+      modelUsed = `groq:${groq.model}`;
+      parsed = groqPayload;
+    }
+    if (!modelUsed.startsWith('groq:')) {
+      aiBrainService.recordExternalGeminiSuccess(modelUsed);
+    }
 
     if (!parsed.canSafelyRepair || !parsed.patches || parsed.patches.length === 0) {
       return {
@@ -310,6 +334,7 @@ Rules:
     };
   } catch (err) {
     const classified = classifyGeminiError(err);
+    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||
@@ -319,19 +344,19 @@ Rules:
       canSafelyRepair: false,
       method: 'none',
       rootCause: classified.isAuthError
-        ? 'Gemini API authentication/permission failure.'
+        ? `${providerLabel} API authentication/permission failure.`
         : isCapacityOrQuota
-          ? `Gemini repair service unavailable (${classified.category}).`
+          ? `${providerLabel} repair service unavailable (${classified.category}).`
           : 'Repair analysis failed.',
       summary: isCapacityOrQuota
-        ? `Stopped safely without saving: Gemini returned ${classified.category} (${rawMsg}).`
+        ? `Stopped safely without saving: ${providerLabel} returned ${classified.category} (${rawMsg}).`
         : `Flagged for manual review: ${rawMsg}`,
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
       reasonIfSkipped: classified.isQuotaError
-        ? 'Gemini quota/rate-limit reached; stopped safely without saving unverified patch.'
+        ? `${providerLabel} quota/rate-limit reached; stopped safely without saving unverified patch.`
         : isCapacityOrQuota
-          ? 'Gemini service temporarily unavailable; stopped safely without saving unverified patch.'
+          ? `${providerLabel} service temporarily unavailable; stopped safely without saving unverified patch.`
           : 'Repair service error.',
     };
   }
