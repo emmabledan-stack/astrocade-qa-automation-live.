@@ -12,7 +12,8 @@ import {
   generateWithGeminiModelFallback,
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
-import { generateWithGroqFallback, GroqProviderError } from './groqFallback.ts';
+import { GroqProviderError } from './groqFallback.ts';
+import { generateWithAiFallback } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -91,7 +92,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim()) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -107,7 +108,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
     const candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
       capability: 'text_json',
     });
-    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim()) {
+    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
       return {
         canSafelyRepair: false,
         method: 'none',
@@ -243,22 +244,22 @@ Rules:
       modelUsed = generated.model;
       parsed = generated.result;
     } catch (geminiError) {
-      if (!process.env.GROQ_API_KEY?.trim()) throw geminiError;
-      const groq = await generateWithGroqFallback<string>({
+      if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+      const fallback = await generateWithAiFallback<string>({
         systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
         contents: prompt,
         jsonMode: true,
         maxTokens: 8192,
         timeoutMs: 45_000,
       });
-      const groqPayload = JSON.parse(groq.result) as ParsedRepairPayload;
+      const groqPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
       if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
         throw new Error('Groq returned a non-object JSON repair payload.');
       }
-      modelUsed = `groq:${groq.model}`;
+      modelUsed = `${fallback.provider}:${fallback.model}`;
       parsed = groqPayload;
     }
-    if (!modelUsed.startsWith('groq:')) {
+    if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
       aiBrainService.recordExternalGeminiSuccess(modelUsed);
     }
 
