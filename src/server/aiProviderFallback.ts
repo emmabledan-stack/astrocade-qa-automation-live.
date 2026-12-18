@@ -7,7 +7,7 @@ export class OpenRouterProviderError extends Error {
   readonly quotaLimited: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
-    super(message.replace(/(?:Bearer\\s+)[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500));
+    super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'OpenRouterProviderError';
     this.status = status;
     this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required/i.test(message);
@@ -17,11 +17,11 @@ export class OpenRouterProviderError extends Error {
 
 function collectOpenRouterText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(collectOpenRouterText).filter(Boolean).join('\\n');
+  if (Array.isArray(value)) return value.map(collectOpenRouterText).filter(Boolean).join('\n');
   if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
   if (typeof record.text === 'string') return record.text;
-  if (Array.isArray(record.parts)) return record.parts.map(collectOpenRouterText).filter(Boolean).join('\\n');
+  if (Array.isArray(record.parts)) return record.parts.map(collectOpenRouterText).filter(Boolean).join('\n');
   return '';
 }
 
@@ -41,7 +41,7 @@ function toOpenRouterMessages(contents: unknown, systemInstruction: string): Arr
   }
   if (messages.length === 1) messages.push({ role: 'user', content: 'Respond to the system instruction.' });
   if (JSON.stringify(contents ?? '').includes('"inlineData"')) {
-    messages[messages.length - 1].content += '\\n[Image attachments were not forwarded to this text-only fallback. Do not claim to have inspected screenshots.]';
+    messages[messages.length - 1].content += '\n[Image attachments were not forwarded to this text-only fallback. Do not claim to have inspected screenshots.]';
   }
   return messages;
 }
