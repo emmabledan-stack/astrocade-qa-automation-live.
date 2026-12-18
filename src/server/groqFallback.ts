@@ -1,0 +1,181 @@
+import { sanitizeDiagnosticText } from '../lib/mcpSafety.ts';
+
+export interface GroqFallbackRequest {
+  systemInstruction: string;
+  contents: unknown;
+  jsonMode?: boolean;
+  timeoutMs?: number;
+  apiKey?: string;
+  model?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export interface GroqFallbackResult<T = string> {
+  model: string;
+  result: T;
+}
+
+export class GroqProviderError extends Error {
+  public readonly status: number;
+  public readonly quotaLimited: boolean;
+  public readonly authError: boolean;
+
+  public constructor(status: number, message: string) {
+    super(sanitizeDiagnosticText(message));
+    this.name = 'GroqProviderError';
+    this.status = status;
+    this.quotaLimited = status === 429;
+    this.authError = status === 401 || status === 403;
+  }
+}
+
+function collectText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => collectText(item)).filter(Boolean).join('\n');
+  }
+  if (!value || typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  if (typeof record.text === 'string') return record.text;
+  if (Array.isArray(record.parts)) {
+    return record.parts
+      .map((part) => {
+        if (!part || typeof part !== 'object') return '';
+        const p = part as Record<string, unknown>;
+        return typeof p.text === 'string' ? p.text : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
+function toChatMessages(contents: unknown, systemInstruction: string): Array<{ role: string; content: string }> {
+  const messages: Array<{ role: string; content: string }> = [
+    { role: 'system', content: systemInstruction },
+  ];
+  if (Array.isArray(contents)) {
+    for (const item of contents) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const rawRole = String(record.role ?? 'user');
+      const role = rawRole === 'model' || rawRole === 'assistant' ? 'assistant' : 'user';
+      const content = collectText(record.parts ?? record.content);
+      if (content) messages.push({ role, content });
+    }
+  } else {
+    const text = collectText(contents);
+    if (text) messages.push({ role: 'user', content: text });
+  }
+  if (messages.length === 1) {
+    messages.push({ role: 'user', content: 'Respond to the system instruction.' });
+  }
+  return messages;
+}
+
+async function readJsonResponse(response: Response): Promise<Record<string, unknown>> {
+  const raw = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new GroqProviderError(response.status || 502, 'Groq returned a non-JSON response.');
+  }
+  if (!response.ok) {
+    const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+    const error = record.error && typeof record.error === 'object'
+      ? record.error as Record<string, unknown>
+      : {};
+    const message = typeof error.message === 'string' ? error.message : `Groq request failed (HTTP ${response.status}).`;
+    throw new GroqProviderError(response.status, message);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export async function generateWithGroqFallback<T = string>(
+  request: GroqFallbackRequest
+): Promise<GroqFallbackResult<T>> {
+  const apiKey = (request.apiKey ?? process.env.GROQ_API_KEY)?.trim();
+  if (!apiKey) {
+    throw new GroqProviderError(401, 'GROQ_API_KEY is not configured; Groq fallback is unavailable.');
+  }
+
+  const fetchImpl = request.fetchImpl ?? globalThis.fetch;
+  const baseUrl = 'https://api.groq.com/openai/v1';
+  const timeoutMs = request.timeoutMs ?? 25_000;
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let model = request.model?.trim() || process.env.GROQ_MODEL?.trim() || '';
+    if (!model) {
+      const modelsResponse = await fetchImpl(`${baseUrl}/models`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+      const modelsPayload = await readJsonResponse(modelsResponse);
+      const listed = Array.isArray(modelsPayload.data) ? modelsPayload.data : [];
+      const available = listed
+        .filter((entry): entry is Record<string, unknown> =>
+          Boolean(entry && typeof entry === 'object') &&
+          (entry as Record<string, unknown>).active !== false &&
+          typeof (entry as Record<string, unknown>).id === 'string'
+        )
+        .map((entry) => String(entry.id));
+      const preference = [
+        'llama-3.3-70b-versatile',
+        'openai/gpt-oss-120b',
+        'qwen/qwen3-32b',
+        'llama-3.1-8b-instant',
+      ];
+      model = preference.find((candidate) => available.includes(candidate)) || available[0] || '';
+    }
+
+    if (!model) {
+      throw new GroqProviderError(503, 'Groq did not report an available chat-completions model.');
+    }
+
+    const messages = toChatMessages(request.contents, request.systemInstruction);
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      temperature: 0.1,
+      max_tokens: 4096,
+    };
+    if (request.jsonMode) body.response_format = { type: 'json_object' };
+
+    const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const payload = await readJsonResponse(response);
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object'
+      ? choices[0] as Record<string, unknown>
+      : {};
+    const message = first.message && typeof first.message === 'object'
+      ? first.message as Record<string, unknown>
+      : {};
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!text) {
+      throw new GroqProviderError(502, 'Groq returned an empty chat-completions response.');
+    }
+    return { model, result: text as T };
+  } catch (error) {
+    if (error instanceof GroqProviderError) throw error;
+    if (controller.signal.aborted) {
+      throw new GroqProviderError(504, `Groq request timed out after ${timeoutMs}ms.`);
+    }
+    throw new GroqProviderError(503, error instanceof Error ? error.message : String(error));
+  } finally {
+    clearTimeout(timer);
+  }
+}
