@@ -405,6 +405,47 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(dragReport.realGameplayExecuted, true, 'A source-derived drag must change the stable canvas rendering.');
 
+    // Runtime-discovered control: the event name is computed, so static source
+    // scanning cannot identify it. Chromium must observe the registered handler,
+    // target the actual control element, and verify the score transition.
+    const runtimeControlReport = await runRealGameplayTest({
+      game: {
+        id: 'runtime-discovered-control',
+        title: 'Computed Event Control Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': `<!doctype html>
+        <html><body style="margin:0;background:#111827;color:white;text-align:center">
+          <button id="start-btn">Start</button>
+          <div id="play-zone" style="width:360px;height:220px;margin:30px auto;background:#1d4ed8">
+            Tap the play zone
+          </div>
+          <div id="score">Score: 0</div>
+          <script>
+            const zone = document.getElementById('play-zone');
+            const score = document.getElementById('score');
+            let started = false, points = 0;
+            document.getElementById('start-btn').addEventListener('click', () => { started = true; });
+            const eventName = ['pointer', 'down'].join('');
+            zone.addEventListener(eventName, () => {
+              if (started) { points += 10; score.textContent = 'Score: ' + points; }
+            });
+          </script>
+        </body></html>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(runtimeControlReport.realGameplayExecuted, true, JSON.stringify({
+      status: runtimeControlReport.finalStatus,
+      controls: runtimeControlReport.controlsTested,
+      steps: runtimeControlReport.featuresTested,
+      review: runtimeControlReport.reviewReasons,
+    }, null, 2));
+    assert.ok(runtimeControlReport.featuresTested.some((step) => step.id === 'scoring' && step.passed));
+
     // 4. Genuine Runtime Error Private Draft -> FAIL with runtime_error
     const brokenDraft: GameInventoryItem = {
       id: 'broken-draft-id',
