@@ -14,7 +14,7 @@ on:
         options: ["5", "10", "15", "20", "25"]
         default: "10"
       auto_repair:
-        description: "Diagnose inconclusive tests and repair only source-confirmed private-draft bugs"
+        description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
         required: true
         type: boolean
         default: true
@@ -129,6 +129,18 @@ jobs:
             exit 1
           fi
           node -e "const x=require('/tmp/astrocade-mcp-connect.json').state||{}; const names=(x.discoveredTools||[]).map(t=>t.name); const required=['list_my_games','pull_game','save_draft']; console.log('Astrocade MCP status after handshake:',x.mcpStatus,'tools discovered:',names.length); const missing=required.filter(n=>!names.includes(n)); if(x.mcpStatus!=='connected'||missing.length){ console.error('MCP handshake incomplete. Missing required tools:',missing.join(', ')||'none'); process.exit(1); } console.log('MCP handshake and required QA tool discovery verified.');"
+
+      - name: Enforce immediate repair mode
+        shell: bash
+        env:
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTO_REPAIR" != "true" ]; then
+            echo "::error::Immediate repair mode is required. Re-run with auto_repair enabled; no test-only run is permitted by this workflow."
+            exit 1
+          fi
+          echo "Immediate repair mode confirmed: source-confirmed private-draft defects must be repaired and independently retested in this run."
 
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
