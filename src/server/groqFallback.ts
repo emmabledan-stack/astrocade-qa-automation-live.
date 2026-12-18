@@ -5,6 +5,7 @@ export interface GroqFallbackRequest {
   contents: unknown;
   jsonMode?: boolean;
   timeoutMs?: number;
+  maxTokens?: number;
   apiKey?: string;
   model?: string;
   fetchImpl?: typeof fetch;
@@ -151,7 +152,7 @@ export async function generateWithGroqFallback<T = string>(
       model,
       messages,
       temperature: 0.1,
-      max_tokens: 4096,
+      max_tokens: request.maxTokens ?? 4096,
     };
     if (request.jsonMode) body.response_format = { type: 'json_object' };
 
