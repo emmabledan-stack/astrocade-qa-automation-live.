@@ -959,8 +959,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const postStartWatching = /WATCH THE GLOWING PANES/i.test(postStartState.probe.canvasText);
       const paneTimeline: Array<Array<{ text: string; x: number; y: number; luma: number }>> = [];
 
-      const sampleGlowingPanes = async () =>
-        gameFrame
+      const sampleGlowingPanes = async () => {
+        const sample = await gameFrame
           .evaluate(() => {
             const canvases = Array.from(document.querySelectorAll('canvas'));
             const canvas = canvases.find((c) => {
@@ -1012,6 +1012,15 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             return { watching, repeatReady, panes };
           })
           .catch(() => ({ watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> }));
+        const offset = await getFramePageOffset(gameFrame);
+        return {
+          ...sample,
+          panes: sample.panes.map((pane) => ({
+            ...pane,
+            ...addFrameOffsetToPoint(pane, offset),
+          })),
+        };
+      };
 
       if (postStartWatching) {
         for (let t = 0; t < 6; t++) {
