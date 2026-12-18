@@ -381,6 +381,16 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(reviewReport.bugsDiscovered.length, 0);
     assert.ok((reviewReport.reviewReasons ?? []).length > 0);
 
+    // A static canvas with no input handlers must not be counted as gameplay merely because generic keys/events were dispatched.
+    const noHandlerReport = await runRealGameplayTest({
+      game: { id: 'no-source-action', title: 'Static Canvas Board', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': '<!doctype html><canvas id="board" width="360" height="240"></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="#334155";c.fillRect(20,20,120,120);</script>' },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(noHandlerReport.realGameplayExecuted, false);
+    assert.equal(noHandlerReport.finalStatus, 'NEEDS_REVIEW');
+
     // 4. Genuine Runtime Error Private Draft -> FAIL with runtime_error
     const brokenDraft: GameInventoryItem = {
       id: 'broken-draft-id',
