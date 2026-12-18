@@ -4,6 +4,7 @@ import {
   assertReadOnlyTool,
   classifyDiscoveredTool,
   evaluateAcceptanceCriteria,
+  extractPullGameFileDownloads,
   isReadOnlyToolAllowed,
   parseGamesInventoryResponse,
   parsePullGameResponse,
@@ -40,6 +41,40 @@ test('classifyDiscoveredTool marks write tools as blocked', () => {
   const blocked = classifyDiscoveredTool('publish_game', 'Publish game');
   assert.equal(blocked.allowed, false);
   assert.match(blocked.guardReason, /blocked/i);
+});
+
+test('extractPullGameFileDownloads finds large files returned separately by pull_game', () => {
+  const downloads = extractPullGameFileDownloads({
+    structuredContent: {
+      id: 'large-game',
+      files: { 'game.js': '// small placeholder' },
+      file_downloads: {
+        'index.html': { url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/index.html?signature=hidden', size_bytes: 123744 },
+      },
+    },
+  });
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].path, 'index.html');
+  assert.equal(downloads[0].sizeBytes, 123744);
+  assert.equal(downloads[0].url.startsWith('https://'), true);
+});
+
+test('extractPullGameFileDownloads supports nested game metadata and ignores malformed entries', () => {
+  const downloads = extractPullGameFileDownloads({
+    structuredContent: {
+      game: {
+        file_downloads: {
+          'index.html': 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/index.html',
+          'broken.js': { size_bytes: 20 },
+        },
+      },
+    },
+  });
+  assert.deepEqual(downloads, [{
+    path: 'index.html',
+    url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/index.html',
+    sizeBytes: undefined,
+  }]);
 });
 
 test('parseGamesInventoryResponse handles JSON text content with games wrapper', () => {
