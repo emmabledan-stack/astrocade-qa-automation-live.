@@ -24,6 +24,13 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
+  providerUsed?: 'gemini' | 'groq' | 'theta';
+}
+
+export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' {
+  if (modelUsed.startsWith('groq:')) return 'groq';
+  if (modelUsed.startsWith('theta:')) return 'theta';
+  return 'gemini';
 }
 
 export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
@@ -274,7 +281,8 @@ Rules:
       modelUsed = `${fallback.provider}:${fallback.model}`;
       parsed = fallbackPayload;
     }
-    if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
+    const providerUsed = getRepairProvider(modelUsed);
+    if (providerUsed === 'gemini') {
       aiBrainService.recordExternalGeminiSuccess(modelUsed);
     }
 
@@ -287,6 +295,7 @@ Rules:
         patchedFilesMap: filesMap,
         patchedFileRecords: [],
         reasonIfSkipped: parsed.reasonIfSkipped || 'Uncertain repair safety.',
+        providerUsed,
       };
     }
 
@@ -347,6 +356,7 @@ Rules:
       summary: parsed.summary || 'Applied targeted repair to private draft.',
       patchedFilesMap: updatedMap,
       patchedFileRecords: records,
+      providerUsed,
     };
   } catch (err) {
     const classified = classifyGeminiError(err);

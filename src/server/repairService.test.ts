@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateJavaScriptSyntax } from './repairService';
+import { getRepairProvider, validateJavaScriptSyntax } from './repairService';
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
@@ -27,4 +27,11 @@ test('rejects malformed classic JavaScript', () => {
 
 test('does not apply JavaScript parsing to non-JavaScript files', () => {
   assert.equal(validateJavaScriptSyntax('index.html', '<html><script>broken(</script></html>'), true);
+});
+
+
+test('repair reports attribute the actual model provider', () => {
+  assert.equal(getRepairProvider('groq:llama-3.3-70b-versatile'), 'groq');
+  assert.equal(getRepairProvider('theta:GLM-5.3-Flash'), 'theta');
+  assert.equal(getRepairProvider('gemini-2.5-flash'), 'gemini');
 });

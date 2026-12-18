@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum private drafts to test in this run"
+        description: "Maximum private drafts to inspect while targeting 5 verified repairs"
         required: true
         type: choice
-        options: ["5", "10", "15", "20", "25"]
-        default: "10"
+        options: ["10", "15", "20", "25"]
+        default: "25"
       auto_repair:
         description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
         required: true
@@ -183,6 +183,8 @@ jobs:
             passedCount: r.passedCount,
             failedCount: r.failedCount,
             repairedCount: r.repairedCount,
+            repairTargetCount: r.repairTargetCount,
+            repairTargetMet: r.repairTargetMet,
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
             deferredCount: r.deferredCount ?? 0,
@@ -218,6 +220,10 @@ jobs:
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
+            process.exit(1);
+          }
+          if (summary.eligibleDraftCount > 0 && summary.repairTargetMet !== true) {
+            console.error(`Repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} verified repairs. The run inspected its selected candidate window but did not count unverified saves.`);
             process.exit(1);
           }
           NODE

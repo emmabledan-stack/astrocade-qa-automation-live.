@@ -22,6 +22,8 @@ export interface DirectInventoryRun {
   passedCount: number;
   failedCount: number;
   repairedCount: number;
+  repairTargetCount: number;
+  repairTargetMet: boolean;
   needsReviewCount: number;
   skippedCount: number;
   deferredCount: number;
@@ -259,6 +261,7 @@ async function testOne(params: {
         applied: false,
         savedToAstrocade: false,
         method: proposal.method,
+        provider: proposal.providerUsed,
         rootCause: proposal.rootCause,
         summary: 'save_draft returned, but the follow-up pull_game failed. Persisted repair is unverified and gameplay retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
@@ -280,6 +283,7 @@ async function testOne(params: {
         applied: false,
         savedToAstrocade: false,
         method: proposal.method,
+        provider: proposal.providerUsed,
         rootCause: proposal.rootCause,
         summary: 'save_draft returned, but the subsequent pull_game did not exactly match every proposed saved file. Persistence is unverified and retest was withheld.',
         patchedFiles: proposal.patchedFileRecords,
@@ -308,6 +312,7 @@ async function testOne(params: {
         applied: true,
         savedToAstrocade: true,
         method: proposal.method,
+        provider: proposal.providerUsed,
         rootCause: proposal.rootCause,
         summary: proposal.summary,
         patchedFiles: proposal.patchedFileRecords,
@@ -333,6 +338,7 @@ async function testOne(params: {
         applied: true,
         savedToAstrocade: true,
         method: proposal.method,
+        provider: proposal.providerUsed,
         rootCause: proposal.rootCause,
         summary: 'Persisted files matched the proposed repair, but the post-save gameplay retest could not complete.',
         patchedFiles: proposal.patchedFileRecords,
@@ -370,14 +376,19 @@ export async function runDirectInventoryTestAndRepair(params: {
     const eligible = params.games.filter((game) =>
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
-    const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 10)));
+    const repairTargetCount = 5;
+    // Inspect a wider rotating candidate window and stop early only after five
+    // repairs have been saved, re-pulled byte-for-byte, and passed Chromium retest.
+    const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 25)));
     const selected = selectRotatingEligibleGames(eligible, limit);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
     let geminiQuotaDeferredReason: string | null = null;
     let skippedCount = Math.max(0, params.games.length - selected.length);
+    let processedCount = 0;
 
     for (const game of selected) {
+      processedCount++;
       try {
         const report = await testOne({
           game,
@@ -392,14 +403,18 @@ export async function runDirectInventoryTestAndRepair(params: {
         reports[game.id] = report;
         runReports.push(report);
         persistReports(reports);
+        const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
+        if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
       } catch (error) {
         skippedCount++;
         errors.push(game.id + ': ' + sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
       }
     }
 
+    skippedCount += Math.max(0, selected.length - processedCount);
     const testedCount = runReports.filter((report) => report.realGameplayExecuted).length;
     const repairedCount = runReports.filter((report) => report.finalStatus === 'REPAIRED_RETEST_PASSED').length;
+    const repairTargetMet = params.autoRepair === true ? repairedCount >= repairTargetCount : false;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
@@ -408,12 +423,12 @@ export async function runDirectInventoryTestAndRepair(params: {
     return {
       runId, startedAt, completedAt,
       // Chromium may finish while AI diagnosis is blocked by a hard quota. Do not label that run complete.
-      status: errors.length > 0 || deferredCount > 0
+      status: errors.length > 0 || deferredCount > 0 || (params.autoRepair === true && eligible.length > 0 && !repairTargetMet)
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
       inventoryCount: params.games.length,
       eligibleDraftCount: eligible.length,
-      testedCount, passedCount, failedCount, repairedCount, needsReviewCount, skippedCount, deferredCount,
+      testedCount, passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };
