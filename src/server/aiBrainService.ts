@@ -637,6 +637,43 @@ export class AiBrainService {
     return safeErr;
   }
 
+  private async activateGroqFallback(contextLabel: string, primaryError?: unknown): Promise<boolean> {
+    if (!process.env.GROQ_API_KEY?.trim()) return false;
+    try {
+      const groq = await generateWithGroqFallback<string>({
+        systemInstruction: 'You are a connectivity probe. Reply with exactly OK.',
+        contents: 'Reply with exactly OK.',
+        timeoutMs: 10_000,
+      });
+      const now = new Date().toISOString();
+      const primaryClass = primaryError ? classifyGeminiError(primaryError) : null;
+      this.state.status = 'online';
+      this.state.geminiHealth.lastCheckedAt = now;
+      this.state.geminiHealth.lastSuccessfulRequestAt = now;
+      this.state.geminiHealth.activeModel = `groq:${groq.model}`;
+      this.state.geminiHealth.selectedModel = `groq:${groq.model}`;
+      this.state.geminiHealth.fallbackModel = `groq:${groq.model}`;
+      this.state.geminiHealth.fallbackModelStatus = 'available';
+      this.state.geminiHealth.connectionStatus = 'degraded_fallback';
+      this.state.geminiHealth.automaticRecoveryActive = true;
+      this.state.geminiHealth.lastError = primaryClass?.message ?? null;
+      this.state.geminiHealth.quotaError = primaryClass?.isQuotaError ? primaryClass.message : null;
+      this.state.latestError = null;
+      this.state.recoveryStatus = `Gemini unavailable during ${contextLabel}; Groq fallback verified online using ${groq.model}. No paid provider retries are enabled.`;
+      this.log('success', this.state.recoveryStatus);
+      this.persist();
+      return true;
+    } catch (fallbackError) {
+      const fallbackMessage = sanitizeDiagnosticText(
+        fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+      );
+      this.state.recoveryStatus = `Gemini and Groq fallback unavailable during ${contextLabel}: ${fallbackMessage}`;
+      this.log('warning', this.state.recoveryStatus);
+      this.persist();
+      return false;
+    }
+  }
+
   public async verifyGeminiConnection(options?: {
     checkFallbackAvailability?: boolean;
     forceDiscovery?: boolean;
@@ -659,6 +696,9 @@ export class AiBrainService {
     const now = new Date().toISOString();
 
     if (!this.state.geminiHealth.configured) {
+      if (await this.activateGroqFallback('Gemini credential check')) {
+        return { ...this.state.geminiHealth };
+      }
       this.state.status = 'error';
       this.state.geminiHealth.lastCheckedAt = now;
       this.log('error', 'Gemini verification failed: GEMINI_API_KEY is not configured.');
@@ -797,6 +837,9 @@ export class AiBrainService {
       this.persist();
       return { ...this.state.geminiHealth };
     } catch (err) {
+      if (await this.activateGroqFallback('Gemini health verification', err)) {
+        return { ...this.state.geminiHealth };
+      }
       const safeErr = this.applyAllModelsFailedState(err, 'health verification');
       this.log('error', `Gemini connection failed: ${safeErr}`);
       return { ...this.state.geminiHealth };
