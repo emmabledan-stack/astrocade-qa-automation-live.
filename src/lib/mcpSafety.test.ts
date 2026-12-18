@@ -156,7 +156,7 @@ test('extractPullGameDownloadUrls finds Astrocade file_downloads alongside place
     },
   });
   assert.deepEqual(Object.keys(urls), ['index.html']);
-  assert.match(urls['index.html'], /^https:\\/\\/astro-gaming-creator-mcp-staging-prod\\.s3\\.us-west-2\\.amazonaws\\.com\\//);
+  assert.equal(new URL(urls['index.html']).hostname, 'astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com');
 });
 
 test('evaluateAcceptanceCriteria requires real authentication, inventory, and pulled game and blocks simulated data', () => {
