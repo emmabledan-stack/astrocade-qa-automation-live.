@@ -262,6 +262,24 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       };
     };
 
+    // A canvas node alone is not evidence of a rendered game.
+    const blankCanvasGame: GameInventoryItem = {
+      id: 'blank-canvas-test',
+      title: 'Blank Canvas Regression',
+      publishedStatus: 'Published',
+      draftStatus: 'No Draft',
+      playCount: 0,
+      isPrivateDraft: false,
+    };
+    const blankCanvasReport = await runRealGameplayTest({
+      game: blankCanvasGame,
+      filesMap: { 'index.html': '<!doctype html><html><body style="margin:0"><canvas id="game" width="480" height="720"></canvas></body></html>' },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(blankCanvasReport.loadingResult, 'failed');
+    assert.equal(blankCanvasReport.featuresTested.find((step) => step.id === 'load')?.status, 'failed');
+
     // 1. Working game with Pause & Restart controls
     const seasideGame: GameInventoryItem = {
       id: 'seaside-test-id',
