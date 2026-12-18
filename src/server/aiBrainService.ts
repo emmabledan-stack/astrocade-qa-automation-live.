@@ -27,6 +27,7 @@ import {
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
 import { readScreenshotBuffer } from './qaStore.ts';
+import { generateWithGroqFallback } from './groqFallback.ts';
 
 export type AiBrainStatus = 'online' | 'idle' | 'analysing' | 'repairing' | 'error';
 
@@ -866,7 +867,7 @@ export class AiBrainService {
       };
     }
 
-    if (!this.state.geminiHealth.configured) {
+    if (!this.state.geminiHealth.configured && !process.env.GROQ_API_KEY?.trim()) {
       const msg = 'GEMINI_API_KEY is missing or unconfigured on the server.';
       this.state.status = 'error';
       this.state.currentGameId = game.id;
@@ -937,7 +938,7 @@ export class AiBrainService {
         }
       }
 
-      if (candidateModels.length === 0) {
+      if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim()) {
         const noModelMsg =
           this.state.geminiHealth.lastError ||
           'No compatible Gemini content-generation models available from discovery.';
@@ -1018,7 +1019,7 @@ Return strict JSON matching the schema.`;
         text: `${prompt}\n\nAttached PNG screenshots: ${attachScreenshots ? screenshotParts.length : 0}.`,
       });
 
-      const primaryCandidate = candidateModels[0];
+      const primaryCandidate = candidateModels[0] ?? 'gemini-unavailable';
 
       interface ParsedAnalysisPayload {
         isGenuineBug?: boolean;
@@ -1029,7 +1030,11 @@ Return strict JSON matching the schema.`;
         explanation?: string;
       }
 
-      const { model: modelUsed, result: parsed, usedFallback } =
+      let modelUsed = '';
+      let parsed: ParsedAnalysisPayload;
+      let usedFallback = false;
+      try {
+        const generated =
         await generateWithGeminiModelFallback<ParsedAnalysisPayload>(
           async (model) => {
             const response = await this.invokeGemini({
@@ -1111,9 +1116,29 @@ Return strict JSON matching the schema.`;
             },
           }
         );
-
-      this.registry.markModelSucceeded(modelUsed);
-      this.syncDiscoveryFieldsIntoSnapshot();
+        modelUsed = generated.model;
+        parsed = generated.result;
+        usedFallback = generated.usedFallback;
+      } catch (geminiError) {
+        if (!process.env.GROQ_API_KEY?.trim()) throw geminiError;
+        const groq = await generateWithGroqFallback<string>({
+          systemInstruction: 'You are a rigorous QA intelligence engine. Distinguish genuine bugs from harmless warnings objectively and return valid JSON only.',
+          contents: { parts },
+          jsonMode: true,
+        });
+        const groqPayload = JSON.parse(groq.result) as ParsedAnalysisPayload;
+        if (!groqPayload || typeof groqPayload !== 'object' || Array.isArray(groqPayload)) {
+          throw new Error('Groq returned a non-object JSON QA analysis payload.');
+        }
+        modelUsed = `groq:${groq.model}`;
+        parsed = groqPayload;
+        usedFallback = true;
+        this.log('warning', `Gemini unavailable for "${game.title}"; Groq fallback completed the text-based QA diagnosis.`, game.id, game.title);
+      }
+      if (!modelUsed.startsWith('groq:')) {
+        this.registry.markModelSucceeded(modelUsed);
+        this.syncDiscoveryFieldsIntoSnapshot();
+      }
 
       const usedFallbackModel = usedFallback || modelUsed !== primaryCandidate;
       const now = new Date().toISOString();
@@ -1229,7 +1254,7 @@ Return strict JSON matching the schema.`;
         diagnosis: this.state.currentDiagnosis,
         recommendedAction: 'review',
         explanation:
-          'Gemini diagnostic analysis failed safely across discovered models. Existing QA results preserved without unverified repairs.',
+          'Primary and configured fallback AI providers could not complete diagnostic analysis. Existing QA results preserved without unverified repairs.',
         error: msg,
       };
     }
@@ -1255,7 +1280,7 @@ Return strict JSON matching the schema.`;
   }> {
     this.syncCredentialStatus();
 
-    if (!this.state.geminiHealth.configured) {
+    if (!this.state.geminiHealth.configured && !process.env.GROQ_API_KEY?.trim()) {
       const msg = 'GEMINI_API_KEY is missing or unconfigured on the server.';
       this.state.status = 'error';
       this.state.latestError = msg;
@@ -1277,7 +1302,7 @@ Return strict JSON matching the schema.`;
       capability: 'text_json',
     });
 
-    if (candidateModels.length === 0) {
+    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim()) {
       const noModelMsg =
         this.state.geminiHealth.lastError ||
         'No compatible Gemini content-generation models are currently available from model discovery.';
@@ -1299,7 +1324,7 @@ Return strict JSON matching the schema.`;
       };
     }
 
-    const primaryCandidate = candidateModels[0];
+    const primaryCandidate = candidateModels[0] ?? 'gemini-unavailable';
     const recentHistory = params.conversationHistory.slice(-16);
     const contents = [
       ...recentHistory.map((turn) => ({
@@ -1329,7 +1354,11 @@ LIVE APPLICATION CONTEXT SNAPSHOT:
 ${params.groundingContextText}`;
 
     try {
-      const { model: modelUsed, result: replyText, usedFallback } =
+      let modelUsed = '';
+      let replyText = '';
+      let usedFallback = false;
+      try {
+        const generated =
         await generateWithGeminiModelFallback<string>(
           async (model) => {
             const response = await this.invokeGemini({
@@ -1369,9 +1398,24 @@ ${params.groundingContextText}`;
             },
           }
         );
-
-      this.registry.markModelSucceeded(modelUsed);
-      this.syncDiscoveryFieldsIntoSnapshot();
+        modelUsed = generated.model;
+        replyText = generated.result;
+        usedFallback = generated.usedFallback;
+      } catch (geminiError) {
+        if (!process.env.GROQ_API_KEY?.trim()) throw geminiError;
+        const groq = await generateWithGroqFallback<string>({
+          systemInstruction,
+          contents,
+        });
+        modelUsed = `groq:${groq.model}`;
+        replyText = groq.result;
+        usedFallback = true;
+        this.log('warning', `Gemini unavailable for AI chat; Groq fallback responded using ${groq.model}.`);
+      }
+      if (!modelUsed.startsWith('groq:')) {
+        this.registry.markModelSucceeded(modelUsed);
+        this.syncDiscoveryFieldsIntoSnapshot();
+      }
 
       const usedFallbackModel = usedFallback || modelUsed !== primaryCandidate;
       const now = new Date().toISOString();
