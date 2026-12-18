@@ -114,6 +114,10 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
   assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'KeyZ'));
   assert.ok(plan.gameplayInputs.some((action) => action.type === 'tap'));
   assert.ok(plan.gameplayInputs.some((action) => action.type === 'click'));
+  const keyStatePlan = buildAdaptiveTestPlan('Fragile Cargo', { 'game.js': "let keys={}; onkeydown=e=>keys[e.key]=true; const move=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0); c.onpointermove=e=>moveCargo(e.clientX);" });
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'ArrowRight'));
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'KeyD'));
+  assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'drag'));
   const noHandlers = buildAdaptiveTestPlan('Unknown Canvas', { 'index.html': '<canvas id="game"></canvas>' });
   assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
 });
