@@ -347,6 +347,7 @@ Rules:
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||
+      (err instanceof ThetaProviderError && err.quotaLimited) ||
       classified.category === 'service_unavailable' ||
       classified.category === 'timeout';
     return {
@@ -362,7 +363,7 @@ Rules:
         : `Flagged for manual review: ${rawMsg}`,
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: classified.isQuotaError
+      reasonIfSkipped: classified.isQuotaError || (err instanceof ThetaProviderError && err.quotaLimited)
         ? `${providerLabel} quota/rate-limit reached; stopped safely without saving unverified patch.`
         : isCapacityOrQuota
           ? `${providerLabel} service temporarily unavailable; stopped safely without saving unverified patch.`
