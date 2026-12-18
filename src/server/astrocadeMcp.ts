@@ -1269,7 +1269,10 @@ export async function pullSelectedGame(
       throw error;
     });
 
-    const details = await hydrateDownloadedGameFiles(\n      parsePullGameResponse(rawResult, trimmedId, matchedGame?.title),\n      rawResult\n    );
+    const details = await hydrateDownloadedGameFiles(
+      parsePullGameResponse(rawResult, trimmedId, matchedGame?.title),
+      rawResult
+    );
     if (details.syncToken) {
       session.syncTokensByGameId.set(details.id, details.syncToken);
     }
@@ -1390,7 +1393,10 @@ export async function pullGameForQa(
     throw error;
   });
 
-  const details = await hydrateDownloadedGameFiles(\n      parsePullGameResponse(rawResult, trimmedId, matchedGame?.title),\n      rawResult\n    );
+  const details = await hydrateDownloadedGameFiles(
+      parsePullGameResponse(rawResult, trimmedId, matchedGame?.title),
+      rawResult
+    );
   if (details.syncToken) {
     session.syncTokensByGameId.set(details.id, details.syncToken);
   }
