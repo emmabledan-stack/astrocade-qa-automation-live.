@@ -240,6 +240,7 @@ export async function closeBrowserRunner(): Promise<void> {
 
 interface VisualProbe {
   hasCanvas: boolean;
+  canvasHasVisuals: boolean;
   canvasCount: number;
   interactiveCount: number;
   domText: string;
