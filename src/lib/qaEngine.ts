@@ -12,8 +12,12 @@ import type {
 } from '../types/astrocade.ts';
 
 export interface AdaptiveInputAction {
-  type: 'tap' | 'click' | 'key' | 'wait';
+  type: 'tap' | 'click' | 'key' | 'wait' | 'drag';
   key?: string;
+  fromXRatio?: number;
+  fromYRatio?: number;
+  toXRatio?: number;
+  toYRatio?: number;
   label: string;
   delayMs: number;
 }
@@ -70,6 +74,12 @@ export function discoverControlsFromSource(
   for (const match of combined.matchAll(/(?:keyCode|which)\s*={2,3}\s*(\d+)/gi)) {
     const key = numericKeys[Number(match[1])];
     if (key) sourceKeys.add(key);
+  }
+  // Many canvas games use a key-state object (keys.ArrowRight / keys.a) instead of key comparisons.
+  for (const match of combined.matchAll(/\\bkeys\\.([A-Za-z][A-Za-z0-9]*)/g)) {
+    const raw = match[1];
+    if (/^(?:ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space|Enter|Escape)$/.test(raw)) sourceKeys.add(raw);
+    else if (raw.length === 1 && /^[a-z]$/i.test(raw)) sourceKeys.add(`Key${raw.toUpperCase()}`);
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
   actionKeys.push(...Array.from(sourceKeys).slice(0, 8));
@@ -315,6 +325,7 @@ export function buildAdaptiveTestPlan(
       { type: 'wait', label: 'Observe initial loop', delayMs: 350 },
       ...(discovered.touchSupported ? [{ type: 'tap' as const, label: 'Source-identified touch/pointer action', delayMs: 380 }] : []),
       ...(discovered.pointerSupported ? [{ type: 'click' as const, label: 'Source-identified pointer action', delayMs: 380 }] : []),
+      ...(/(?:addEventListener\\s*\\(\\s*['"]pointermove['"]|onpointermove\\s*=)/i.test(sourceForHandlers) ? [{ type: 'drag' as const, fromXRatio: 0.42, fromYRatio: 0.5, toXRatio: 0.68, toYRatio: 0.5, label: 'Source-identified pointer drag', delayMs: 420 }] : []),
       ...resolvedKeys,
     ],
     expectedFeatures: ['Game loads', 'Start interaction', 'Input responsiveness', 'Runtime stability'],
