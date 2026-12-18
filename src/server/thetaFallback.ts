@@ -87,6 +87,7 @@ export async function generateWithThetaFallback(
   const model = (request.model ?? process.env.THETA_MODEL)?.trim();
   if (!apiKey) throw new ThetaProviderError(401, 'THETA_API_KEY is not configured; Theta fallback is unavailable.');
   if (!model) throw new ThetaProviderError(400, 'THETA_MODEL is not configured; set an explicit on-demand LLM service alias before enabling Theta.');
+  if (process.env.THETA_ENABLE_FALLBACK !== 'true') throw new ThetaProviderError(403, 'Theta fallback is disabled. Explicitly enable it only after reviewing per-use pricing.');
 
   const client = new Client({ name: 'astrocade-qa-automation', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(
