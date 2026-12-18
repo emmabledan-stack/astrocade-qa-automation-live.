@@ -104,12 +104,13 @@ export async function generateWithThetaFallback(
         }),
       ]);
     } finally {
-      }
+      if (timer) clearTimeout(timer);
+    }
   };
   try {
     await withTimeout(client.connect(transport), 'connection');
 
-    const tools = await client.listTools();
+    const tools = await withTimeout(client.listTools(), 'tool discovery');
     const inferTool = tools.tools.find((tool) => tool.name === 'infer');
     if (!inferTool) throw new ThetaProviderError(502, 'Theta MCP server did not expose the documented infer tool.');
 
@@ -131,7 +132,6 @@ export async function generateWithThetaFallback(
     const message = error instanceof Error ? error.message : String(error);
     throw new ThetaProviderError(statusFromError(message), message);
   } finally {
-    if (timer) clearTimeout(timer);
     try { await client.close(); } catch { /* best-effort MCP session cleanup */ }
   }
 }
