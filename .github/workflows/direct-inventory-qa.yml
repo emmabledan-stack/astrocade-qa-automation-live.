@@ -206,6 +206,8 @@ jobs:
         with:
           name: direct-inventory-qa-${{ github.run_id }}
           path: |
+            /tmp/direct-inventory-result.json
+            /tmp/astrocade-server.log
             .qa-data/direct-inventory-reports.json
             .qa-data/screenshots/
           if-no-files-found: warn
