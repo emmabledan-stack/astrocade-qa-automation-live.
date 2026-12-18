@@ -122,3 +122,15 @@ test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reaso
   assert.equal(getGeminiQuotaDeferralReason(report), 'Gemini quota/rate-limit reached; stopped safely.');
   assert.equal(getGeminiQuotaDeferralReason({ repairRecord: null } as any), null);
 });
+
+test('canvas coordinates are translated from iframe space into page space', async () => {
+  const { addFrameOffsetToPoint } = await import('./browserRunner');
+  assert.deepEqual(
+    addFrameOffsetToPoint({ x: 120, y: 240 }, { x: 35, y: 80 }),
+    { x: 155, y: 320 }
+  );
+  assert.deepEqual(
+    addFrameOffsetToPoint({ x: 120, y: 240 }, { x: 0, y: 0 }),
+    { x: 120, y: 240 }
+  );
+});
