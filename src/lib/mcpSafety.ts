@@ -519,6 +519,26 @@ function buildFilePreview(name: string, content: string): PulledGameFilePreview 
   };
 }
 
+/** Extract signed source-file download links without retaining or logging their credentials. */
+export function extractPullGameDownloadUrls(rawResult: unknown): Record<string, string> {
+  const payload = extractMcpToolPayload(rawResult);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {};
+  const obj = payload as Record<string, unknown>;
+  const game = obj.game && typeof obj.game === 'object' ? obj.game as Record<string, unknown> : obj;
+  const candidate = obj.file_downloads ?? obj.fileDownloads ?? game.file_downloads ?? game.fileDownloads;
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return {};
+  const downloads: Record<string, string> = {};
+  for (const [name, value] of Object.entries(candidate as Record<string, unknown>)) {
+    const url = typeof value === 'string'
+      ? value
+      : value && typeof value === 'object'
+        ? pickString(value as Record<string, unknown>, ['url', 'download_url', 'downloadUrl'])
+        : undefined;
+    if (url) downloads[name] = url;
+  }
+  return downloads;
+}
+
 export function parsePullGameResponse(
   rawResult: unknown,
   requestedGameId: string,
