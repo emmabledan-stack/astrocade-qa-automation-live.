@@ -846,13 +846,20 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const tStartClick = Date.now();
       const errsBeforeStart = pageErrors.length + consoleErrors.length;
       const clickedStart = await tryClickFirstSelector(gameFrame, plan.startSelectors);
-      if (!clickedStart && initialProbe.canvasCenter) {
+      // Canvas-only games draw their start affordance instead of exposing a DOM button.
+      // Use the instrumented drawText coordinates when the source shows pointer/touch support.
+      const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)
+        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
+        : null;
+      if (!clickedStart && canvasStartPoint) {
+        await page.mouse.click(canvasStartPoint.x, canvasStartPoint.y);
+      } else if (!clickedStart && initialProbe.canvasCenter && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)) {
         await page.mouse.click(initialProbe.canvasCenter.x, initialProbe.canvasCenter.y);
       }
       await page.waitForTimeout(450);
 
       let postStartState = await captureSurfaceState(page, gameFrame);
-      if (!clickedStart && !hasVisualDiff(initialState, postStartState) && initialProbe.canvasRect) {
+      if (!clickedStart && !canvasStartPoint && !hasVisualDiff(initialState, postStartState) && initialProbe.canvasRect && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)) {
         const box = initialProbe.canvasRect;
         for (const ry of [0.69, 0.72, 0.62]) {
           await page.mouse.click(Math.round(box.left + box.width * 0.5), Math.round(box.top + box.height * ry));
@@ -1077,7 +1084,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
               });
             }
-            if (hasVisualDiff(lastState, nextState)) {
+            if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
               pointerChanged = true;
               hadVisualChange = true;
             }
@@ -1117,7 +1124,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
               });
             }
-            if (hasVisualDiff(lastState, nextState)) {
+            if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
               keyboardChanged = true;
               hadVisualChange = true;
             }
@@ -1126,8 +1133,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
       }
 
-      realGameplayExecuted = startTransitionObserved || pointerChanged || keyboardChanged;
-      if (!pointerChanged && !pointerErrored && lastState.probe.canvasRect) {
+      realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
+      if (!pointerChanged && !pointerErrored && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported) && lastState.probe.canvasRect) {
         const box = lastState.probe.canvasRect;
         const zoneProbes: Array<[number, number]> = [
           [0.32, 0.86],
