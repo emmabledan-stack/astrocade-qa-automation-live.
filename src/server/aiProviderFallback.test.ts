@@ -18,7 +18,6 @@ function configureProviders() {
   process.env.THETA_ENABLE_FALLBACK = 'true';
   process.env.THETA_API_KEY = 'test-theta-key';
   process.env.THETA_MODEL = 'test-service-alias';
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
 }
 
 function restoreProviders() {
@@ -126,6 +125,7 @@ test('provider errors classify payment-required and insufficient-credit response
 
 test('Groq and paid Theta failures fall through to OpenRouter Plan D', async () => {
   configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
     let openRouterCalls = 0;
     const result = await generateWithAiFallback(
