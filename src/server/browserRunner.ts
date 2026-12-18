@@ -277,6 +277,29 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
           };
         }
         try {
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (ctx && c.width > 0 && c.height > 0) {
+            const sampleW = Math.min(32, c.width);
+            const sampleH = Math.min(32, c.height);
+            const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+            const colors = new Set<string>();
+            let visible = 0;
+            const stepX = Math.max(1, Math.floor(c.width / sampleW));
+            const stepY = Math.max(1, Math.floor(c.height / sampleH));
+            for (let y = 0; y < c.height; y += stepY) {
+              for (let x = 0; x < c.width; x += stepX) {
+                const offset = (y * c.width + x) * 4;
+                const alpha = pixels[offset + 3];
+                if (alpha > 8) visible++;
+                colors.add(`${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${alpha}`);
+                if (colors.size > 3 && visible > 3) {
+                  canvasHasVisuals = true;
+                  break;
+                }
+              }
+              if (canvasHasVisuals) break;
+            }
+          }
           const dataUrl = c.toDataURL('image/png');
           let h = 0x811c9dc5;
           for (let i = 0; i < dataUrl.length; i++) {
