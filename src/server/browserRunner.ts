@@ -849,7 +849,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       // Canvas-only games draw their start affordance instead of exposing a DOM button.
       // Use the instrumented drawText coordinates when the source shows pointer/touch support.
       const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)
-        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
+        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\\s*\\/\\s*RESTART|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
         : null;
       if (!clickedStart && canvasStartPoint) {
         await page.mouse.click(canvasStartPoint.x, canvasStartPoint.y);
@@ -1105,6 +1105,30 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               });
             }
             if (hasVisualDiff(lastState, nextState)) {
+              pointerChanged = true;
+              hadVisualChange = true;
+            }
+            lastState = nextState;
+          } else if (action.type === 'drag' && lastState.probe.canvasRect) {
+            controlsTested.add('pointer');
+            pointerDispatched++;
+            const rect = lastState.probe.canvasRect;
+            const fromX = Math.round(rect.left + rect.width * (action.fromXRatio ?? 0.4));
+            const fromY = Math.round(rect.top + rect.height * (action.fromYRatio ?? 0.5));
+            const toX = Math.round(rect.left + rect.width * (action.toXRatio ?? 0.65));
+            const toY = Math.round(rect.top + rect.height * (action.toYRatio ?? 0.5));
+            const errsBefore = pageErrors.length + consoleErrors.length;
+            await page.mouse.move(fromX, fromY);
+            await page.mouse.down();
+            await page.mouse.move(toX, toY, { steps: 6 });
+            await page.mouse.up();
+            await page.waitForTimeout(action.delayMs);
+            const nextState = await captureSurfaceState(page, gameFrame);
+            if (pageErrors.length + consoleErrors.length > errsBefore) {
+              pointerErrored = true;
+              confirmedControlFailures.push({ controlName: 'Pointer drag', reason: 'Source-identified drag input triggered a runtime error.', evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error' });
+            }
+            if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
               pointerChanged = true;
               hadVisualChange = true;
             }
