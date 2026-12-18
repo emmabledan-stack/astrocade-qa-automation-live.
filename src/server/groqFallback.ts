@@ -72,7 +72,7 @@ function toChatMessages(contents: unknown, systemInstruction: string): Array<{ r
   }
   if (JSON.stringify(contents).includes('"inlineData"')) {
     messages[messages.length - 1].content +=
-      '\\n[Image attachments were not forwarded to this text-only fallback. Base the diagnosis only on the textual QA evidence; do not claim to have inspected screenshots.]';
+      '\n[Image attachments were not forwarded to this text-only fallback. Base the diagnosis only on the textual QA evidence; do not claim to have inspected screenshots.]';
   }
   return messages;
 }
@@ -131,7 +131,8 @@ export async function generateWithGroqFallback<T = string>(
           (entry as Record<string, unknown>).active !== false &&
           typeof (entry as Record<string, unknown>).id === 'string'
         )
-        .map((entry) => String(entry.id));
+        .map((entry) => String(entry.id))
+        .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|guard|safeguard)/i.test(id));
       const preference = [
         'llama-3.3-70b-versatile',
         'openai/gpt-oss-120b',
