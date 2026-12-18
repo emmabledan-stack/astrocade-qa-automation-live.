@@ -56,7 +56,7 @@ test('extractPullGameFileDownloads finds large files returned separately by pull
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0].path, 'index.html');
   assert.equal(downloads[0].sizeBytes, 123744);
-  assert.match(downloads[0].url, /^https:\\/\\//);
+  assert.equal(downloads[0].url.startsWith('https://'), true);
 });
 
 test('extractPullGameFileDownloads supports nested game metadata and ignores malformed entries', () => {
