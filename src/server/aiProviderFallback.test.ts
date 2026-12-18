@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { generateWithAiFallback } from './aiProviderFallback.ts';
+import { GroqProviderError } from './groqFallback.ts';
+import { ThetaProviderError } from './thetaFallback.ts';
+
+const originalEnv = {
+  groq: process.env.GROQ_API_KEY,
+  thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
+  thetaKey: process.env.THETA_API_KEY,
+  thetaModel: process.env.THETA_MODEL,
+};
+
+function configureProviders() {
+  process.env.GROQ_API_KEY = 'test-groq-key';
+  process.env.THETA_ENABLE_FALLBACK = 'true';
+  process.env.THETA_API_KEY = 'test-theta-key';
+  process.env.THETA_MODEL = 'test-service-alias';
+}
+
+function restoreProviders() {
+  if (originalEnv.groq === undefined) delete process.env.GROQ_API_KEY;
+  else process.env.GROQ_API_KEY = originalEnv.groq;
+  if (originalEnv.thetaEnabled === undefined) delete process.env.THETA_ENABLE_FALLBACK;
+  else process.env.THETA_ENABLE_FALLBACK = originalEnv.thetaEnabled;
+  if (originalEnv.thetaKey === undefined) delete process.env.THETA_API_KEY;
+  else process.env.THETA_API_KEY = originalEnv.thetaKey;
+  if (originalEnv.thetaModel === undefined) delete process.env.THETA_MODEL;
+  else process.env.THETA_MODEL = originalEnv.thetaModel;
+}
+
+test('Groq quota exhaustion falls through to Theta', async () => {
+  configureProviders();
+  try {
+    let thetaCalls = 0;
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
+        theta: async () => { thetaCalls++; return { model: 'test-service-alias', result: 'ok' }; },
+      }
+    );
+    assert.deepEqual(result, { provider: 'theta', model: 'test-service-alias', result: 'ok' });
+    assert.equal(thetaCalls, 1);
+  } finally { restoreProviders(); }
+});
+
+test('Groq payment/credit exhaustion falls through to Theta', async () => {
+  configureProviders();
+  try {
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { throw new GroqProviderError(402, 'Payment required: insufficient credits'); },
+        theta: async () => ({ model: 'test-service-alias', result: 'theta-result' }),
+      }
+    );
+    assert.equal(result.provider, 'theta');
+  } finally { restoreProviders(); }
+});
+
+test('Groq authentication failure does not prevent trying configured Theta', async () => {
+  configureProviders();
+  try {
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { throw new GroqProviderError(401, 'invalid key'); },
+        theta: async () => ({ model: 'test-service-alias', result: 'theta-result' }),
+      }
+    );
+    assert.equal(result.provider, 'theta');
+  } finally { restoreProviders(); }
+});
+
+test('all configured secondary providers failing preserves both errors', async () => {
+  configureProviders();
+  try {
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new GroqProviderError(429, 'Groq exhausted'); },
+          theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+        }
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.errors.length, 2);
+        assert.match(error.message, /Groq exhausted/);
+        assert.match(error.message, /Theta credits exhausted/);
+        return true;
+      }
+    );
+  } finally { restoreProviders(); }
+});
+
+test('Theta is never called while fallback is disabled', async () => {
+  configureProviders();
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  try {
+    let thetaCalls = 0;
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
+          theta: async () => { thetaCalls++; return { model: 'test', result: 'unexpected' }; },
+        }
+      ),
+      (error: unknown) => error instanceof GroqProviderError && error.quotaLimited
+    );
+    assert.equal(thetaCalls, 0);
+  } finally { restoreProviders(); }
+});
+
+test('provider errors classify payment-required and insufficient-credit responses as quota-limited', () => {
+  assert.equal(new GroqProviderError(402, 'Payment required').quotaLimited, true);
+  assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
+});
