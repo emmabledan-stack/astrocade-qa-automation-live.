@@ -6,6 +6,7 @@ import {
   buildOAuthProvider,
   connectAndDiscoverMcp,
   fetchMyGames,
+  hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
   resetOAuthSessionStateForTesting,
