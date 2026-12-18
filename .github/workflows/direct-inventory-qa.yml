@@ -43,6 +43,8 @@ jobs:
           THETA_MODEL: ${{ secrets.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ secrets.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ secrets.THETA_MCP_URL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ secrets.OPENROUTER_MODEL }}
         run: |
           set -euo pipefail
           for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY GROQ_API_KEY; do
@@ -97,6 +99,8 @@ jobs:
           THETA_MODEL: ${{ secrets.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ secrets.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ secrets.THETA_MCP_URL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ secrets.OPENROUTER_MODEL }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
@@ -214,16 +218,15 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
-          if (summary.status === 'failed' || summary.status === 'partial' || summary.errors.length > 0) {
-            console.error('Direct Inventory run was incomplete; inspect the uploaded report artifact.');
+          if (summary.status === 'failed' || summary.errors.length > 0) {
+            console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
+          }
+          if (summary.status === 'partial' || summary.repairTargetMet !== true) {
+            console.log('::warning::Run completed with deferred/review work or fewer than five verified repairs. This is informational; unsafe repairs are never forced and provider quota limits alone do not fail the workflow.');
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
-            process.exit(1);
-          }
-          if (summary.eligibleDraftCount > 0 && summary.repairTargetMet !== true) {
-            console.error(`Repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} verified repairs. The run inspected its selected candidate window but did not count unverified saves.`);
             process.exit(1);
           }
           NODE

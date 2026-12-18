@@ -14,7 +14,7 @@ import {
 } from './geminiRetry.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback } from './aiProviderFallback.ts';
+import { generateWithAiFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -24,12 +24,13 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'groq' | 'theta';
+  providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' | 'openrouter' {
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
+  if (modelUsed.startsWith('openrouter:')) return 'openrouter';
   return 'gemini';
 }
 
@@ -100,7 +101,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -117,7 +118,8 @@ export async function generateTargetedPrivateDraftRepair(input: {
       Boolean(process.env.GROQ_API_KEY?.trim()) ||
       (process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
-        Boolean(process.env.THETA_MODEL?.trim()));
+        Boolean(process.env.THETA_MODEL?.trim())) ||
+      Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep secondary providers available
@@ -266,7 +268,7 @@ Rules:
       modelUsed = generated.model;
       parsed = generated.result;
     } catch (geminiError) {
-      if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+      if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
       const fallback = await generateWithAiFallback<string>({
         systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
         contents: prompt,
@@ -360,7 +362,7 @@ Rules:
     };
   } catch (err) {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : 'Gemini';
+    const providerLabel = err instanceof AggregateError ? 'Secondary AI fallback chain' : err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : err instanceof OpenRouterProviderError ? 'OpenRouter fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
     const isCapacityOrQuota =
       classified.isQuotaError ||

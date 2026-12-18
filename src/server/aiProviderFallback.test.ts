@@ -3,12 +3,14 @@ import test from 'node:test';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
+import { OpenRouterProviderError } from './aiProviderFallback.ts';
 
 const originalEnv = {
   groq: process.env.GROQ_API_KEY,
   thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
+  openrouter: process.env.OPENROUTER_API_KEY,
 };
 
 function configureProviders() {
@@ -27,6 +29,8 @@ function restoreProviders() {
   else process.env.THETA_API_KEY = originalEnv.thetaKey;
   if (originalEnv.thetaModel === undefined) delete process.env.THETA_MODEL;
   else process.env.THETA_MODEL = originalEnv.thetaModel;
+  if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
+  else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
 }
 
 test('Groq quota exhaustion falls through to Theta', async () => {
@@ -117,4 +121,46 @@ test('Theta is never called while fallback is disabled', async () => {
 test('provider errors classify payment-required and insufficient-credit responses as quota-limited', () => {
   assert.equal(new GroqProviderError(402, 'Payment required').quotaLimited, true);
   assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
+});
+
+test('Groq and paid Theta failures fall through to OpenRouter Plan D', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    let openRouterCalls = 0;
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
+        theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+        openrouter: async () => { openRouterCalls++; return { model: 'openrouter/free', result: 'plan-d-ok' }; },
+      }
+    );
+    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'plan-d-ok' });
+    assert.equal(openRouterCalls, 1);
+  } finally { restoreProviders(); }
+});
+
+test('OpenRouter is skipped when its API key is not configured', async () => {
+  configureProviders();
+  delete process.env.OPENROUTER_API_KEY;
+  try {
+    let openRouterCalls = 0;
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
+          theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+          openrouter: async () => { openRouterCalls++; return { model: 'test', result: 'unexpected' }; },
+        }
+      ),
+      AggregateError
+    );
+    assert.equal(openRouterCalls, 0);
+  } finally { restoreProviders(); }
+});
+
+test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
+  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
 });
