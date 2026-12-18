@@ -48,7 +48,7 @@ export async function generateWithAiFallback<T = string>(
         timeoutMs: request.timeoutMs,
         model: process.env.THETA_MODEL,
       });
-      return { provider: 'theta', ...result };
+      return { provider: 'theta', model: result.model, result: result.result as T };
     } catch (error) {
       failures.push({ provider: 'theta', error });
     }
