@@ -7,6 +7,7 @@ import {
   isReadOnlyToolAllowed,
   parseGamesInventoryResponse,
   parsePullGameResponse,
+  extractPullGameDownloadUrls,
   pickGameIdArgKey,
   sanitizeDiagnosticText,
 } from './mcpSafety';
