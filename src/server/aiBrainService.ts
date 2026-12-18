@@ -622,7 +622,7 @@ export class AiBrainService {
       this.state.geminiHealth.connectionStatus = 'error';
       this.state.geminiHealth.quotaError = null;
       this.state.recoveryStatus =
-        \`${providerLabel} API authentication/permission error. Verify the configured provider API key in repository secrets.\`;
+        `${providerLabel} API authentication/permission error. Verify the configured provider API key in repository secrets.`;
     } else if (classified.isQuotaError) {
       this.state.geminiHealth.connectionStatus = 'quota_limited';
       this.state.geminiHealth.quotaError = safeErr;
@@ -633,7 +633,7 @@ export class AiBrainService {
         this.state.geminiHealth.fallbackModelStatus = 'quota_limited';
       }
       this.state.recoveryStatus =
-        \`${providerLabel} quota or rate limit reached. Stopped safely without retries or paid-call escalation; QA results are preserved.\`;
+        `${providerLabel} quota or rate limit reached. Stopped safely without retries or paid-call escalation; QA results are preserved.`;
     } else {
       this.state.geminiHealth.connectionStatus = 'unavailable';
       this.state.geminiHealth.quotaError = null;
