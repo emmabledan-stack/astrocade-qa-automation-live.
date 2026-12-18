@@ -273,7 +273,7 @@ export function addFrameOffsetToPoint(
   return { x: point.x + offset.x, y: point.y + offset.y };
 }
 
-async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
+async function inspectSurface(frame: Frame): Promise<VisualProbe> {
   try {
     const probe = await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
@@ -390,7 +390,6 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
         canvasRect: box,
       };
     });
-    if (frame instanceof Page) return probe;
     const offset = await getFramePageOffset(frame);
     return {
       ...probe,
