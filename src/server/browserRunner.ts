@@ -259,6 +259,7 @@ async function inspectSurface(frame: Frame | Page): Promise<VisualProbe> {
     return await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
       let sig = '';
+      let canvasHasVisuals = false;
       let center: { x: number; y: number } | null = null;
       let box: { left: number; top: number; width: number; height: number } | null = null;
 
