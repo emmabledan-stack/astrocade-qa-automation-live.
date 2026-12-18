@@ -28,6 +28,7 @@ import {
 } from './geminiRetry.ts';
 import { readScreenshotBuffer } from './qaStore.ts';
 import { GroqProviderError } from './groqFallback.ts';
+import { ThetaProviderError } from './thetaFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 
 export type AiBrainStatus = 'online' | 'idle' | 'analysing' | 'repairing' | 'error';
@@ -605,7 +606,9 @@ export class AiBrainService {
 
   private applyAllModelsFailedState(err: unknown, contextLabel: string): string {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq' : 'Gemini';
+    const providerLabel = err instanceof GroqProviderError ? 'Groq' : err instanceof ThetaProviderError ? 'Theta' : 'Gemini';
+    const providerQuotaError = (err instanceof GroqProviderError && err.quotaLimited) || (err instanceof ThetaProviderError && err.quotaLimited);
+    const providerAuthError = (err instanceof GroqProviderError && err.authError) || (err instanceof ThetaProviderError && err.authError);
     const safeErr = sanitizeDiagnosticText(
       err instanceof Error ? err.message : classified.message
     );
@@ -619,12 +622,12 @@ export class AiBrainService {
     this.state.geminiHealth.lastError = safeErr;
     this.state.latestError = safeErr;
 
-    if (classified.isAuthError) {
+    if (classified.isAuthError || providerAuthError) {
       this.state.geminiHealth.connectionStatus = 'error';
       this.state.geminiHealth.quotaError = null;
       this.state.recoveryStatus =
         `${providerLabel} API authentication/permission error. Verify the configured provider API key in repository secrets.`;
-    } else if (classified.isQuotaError) {
+    } else if (classified.isQuotaError || providerQuotaError) {
       this.state.geminiHealth.connectionStatus = 'quota_limited';
       this.state.geminiHealth.quotaError = safeErr;
       if (this.state.geminiHealth.primaryModel) {
