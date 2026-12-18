@@ -1270,7 +1270,7 @@ export async function hydrateDownloadedPullGameFiles(
       throw new Error(`Astrocade large file "${normalizedPath}" returned an invalid download URL.`);
     }
     if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password ||
-        !/^astro-gaming-creator-mcp-[a-z0-9-]+\\.s3\\.us-west-2\\.amazonaws\\.com$/i.test(parsedUrl.hostname)) {
+        !/^astro-gaming-creator-mcp-[a-z0-9-]+\.s3\.us-west-2\.amazonaws\.com$/i.test(parsedUrl.hostname)) {
       throw new Error(`Astrocade large file "${normalizedPath}" returned a download host outside the approved S3 location.`);
     }
 
@@ -1295,7 +1295,7 @@ export async function hydrateDownloadedPullGameFiles(
     } catch {
       throw new Error(`Astrocade large file "${normalizedPath}" is not UTF-8 text; it was not silently omitted from QA.`);
     }
-    if (content.includes('\\u0000')) {
+    if (content.includes('\u0000')) {
       throw new Error(`Astrocade large file "${normalizedPath}" contains binary data and cannot safely enter the text-only QA bundle.`);
     }
 
@@ -1304,7 +1304,7 @@ export async function hydrateDownloadedPullGameFiles(
     filesPreview.push({
       name: normalizedPath,
       sizeBytes: bytes.byteLength,
-      lineCount: content.split(/\\r?\\n/).length,
+      lineCount: content.split(/\r?\n/).length,
       preview: content.slice(0, 1000),
     });
   }
@@ -1410,7 +1410,7 @@ export async function pullGameForQa(
     throw error;
   });
 
-  const details = parsePullGameResponse(rawResult, trimmedId, matchedGame?.title);
+  const details = await hydrateDownloadedPullGameFiles(parsePullGameResponse(rawResult, trimmedId, matchedGame?.title), extractPullGameFileDownloads(rawResult));
   if (details.syncToken) {
     session.syncTokensByGameId.set(details.id, details.syncToken);
   }
