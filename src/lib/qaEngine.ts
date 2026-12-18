@@ -60,22 +60,22 @@ export function discoverControlsFromSource(
 
   // Extract all literal keyboard identifiers used by actual handlers, including custom keys.
   const sourceKeys = new Set<string>();
-  const keyComparison = /(?:\\b\\w+\\.)?(?:code|key)\\s*={2,3}\\s*(['\x22\\x60])([^'\x22\\x60]+)\\1/g;
+  const keyComparison = /\b(?:\w+\.)?(?:code|key)\s*={2,3}\s*(['"])([^'"]+)\1/g;
   for (const match of combined.matchAll(keyComparison)) {
     const raw = match[2].trim();
     if (/^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Up|Down|Left|Right)|Space|Enter|Escape|Tab|Backspace)$/.test(raw)) sourceKeys.add(raw);
     else if (raw.length === 1 && /^[a-z]$/i.test(raw)) sourceKeys.add(`Key${raw.toUpperCase()}`);
   }
   const numericKeys: Record<number, string> = { 13: 'Enter', 27: 'Escape', 32: 'Space', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown' };
-  for (const match of combined.matchAll(/(?:keyCode|which)\\s*={2,3}\\s*(\\d+)/gi)) {
+  for (const match of combined.matchAll(/(?:keyCode|which)\s*={2,3}\s*(\d+)/gi)) {
     const key = numericKeys[Number(match[1])];
     if (key) sourceKeys.add(key);
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
   actionKeys.push(...Array.from(sourceKeys).slice(0, 8));
 
-  const pointerSupported = /(?:addEventListener\\s*\\(\\s*['\x22\\x60](?:pointerdown|pointerup|mousedown|mouseup|click)['\x22\\x60]|on(?:pointerdown|pointerup|mousedown|mouseup|click)\\s*=|\\.onclick\\s*=)/i.test(combined);
-  const touchSupported = /(?:addEventListener\\s*\\(\\s*['\x22\\x60]touch(?:start|end|move)['\x22\\x60]|ontouch(?:start|end|move)\\s*=)/i.test(combined) || pointerSupported;
+  const pointerSupported = /(?:addEventListener\s*\(\s*['"](?:pointerdown|pointerup|mousedown|mouseup|click)['"]|on(?:pointerdown|pointerup|mousedown|mouseup|click)\s*=|\.onclick\s*=)/i.test(combined);
+  const touchSupported = /(?:addEventListener\s*\(\s*['"]touch(?:start|end|move)['"]|ontouch(?:start|end|move)\s*=)/i.test(combined) || pointerSupported;
 
   const startControls: string[] = [];
   if (/window\.run\s*=|async\s+function\s+run\s*\(|function\s+run\s*\(/.test(combined)) {
