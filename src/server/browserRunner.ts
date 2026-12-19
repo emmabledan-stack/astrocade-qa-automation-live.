@@ -1310,27 +1310,40 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       // Probe only buttons whose click handlers were found in the game's source;
       // clicking the viewport center is not evidence that these controls work.
       for (const selector of plan.domActionSelectors) {
-        const errsBeforeDomAction = pageErrors.length + consoleErrors.length;
-        const clickedSelector = await tryClickFirstSelector(gameFrame, [selector]);
-        if (!clickedSelector) continue;
-        controlsTested.add('pointer');
-        pointerDispatched++;
-        await page.waitForTimeout(350);
-        const nextState = await captureSurfaceState(page, gameFrame);
-        recordScoreObservation(nextState);
-        if (pageErrors.length + consoleErrors.length > errsBeforeDomAction) {
-          pointerErrored = true;
-          confirmedControlFailures.push({
-            controlName: `DOM action control (${selector})`,
-            reason: 'Source-identified DOM action control triggered a runtime error.',
-            evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
-          });
+        let matchingCount = 0;
+        try {
+          matchingCount = Math.min(await gameFrame.locator(selector).count(), 4);
+        } catch {
+          matchingCount = 0;
         }
-        if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
-          pointerChanged = true;
-          hadVisualChange = true;
+        for (let index = 0; index < matchingCount; index++) {
+          const control = gameFrame.locator(selector).nth(index);
+          try {
+            if (!(await control.isVisible())) continue;
+            await control.click({ timeout: 2000 });
+          } catch {
+            continue;
+          }
+          const errsBeforeDomAction = pageErrors.length + consoleErrors.length;
+          controlsTested.add('pointer');
+          pointerDispatched++;
+          await page.waitForTimeout(350);
+          const nextState = await captureSurfaceState(page, gameFrame);
+          recordScoreObservation(nextState);
+          if (pageErrors.length + consoleErrors.length > errsBeforeDomAction) {
+            pointerErrored = true;
+            confirmedControlFailures.push({
+              controlName: `DOM action control (${selector}, item ${index + 1})`,
+              reason: 'Source-identified DOM action control triggered a runtime error.',
+              evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
+            });
+          }
+          if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
+            pointerChanged = true;
+            hadVisualChange = true;
+          }
+          lastState = nextState;
         }
-        lastState = nextState;
       }
 
       realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
