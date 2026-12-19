@@ -145,7 +145,9 @@ test('6b. A later QA report for the same game and status is accepted', () => {
 
     const laterRun = validateAndReceiveQaReport({ ...report, generated_at: secondTimestamp });
     assert.equal(laterRun.valid, true, 'A new timestamp represents a new QA run, even for the same game and status.');
-    assert.notEqual(laterRun.reportId, first.reportId);
+    assert.equal(first.record?.sourceGeneratedAt, firstTimestamp);
+    assert.equal(laterRun.record?.sourceGeneratedAt, secondTimestamp);
+    assert.notEqual(laterRun.record?.sourceGeneratedAt, first.record?.sourceGeneratedAt);
   } finally {
     persistRepairAuditStore(before);
   }
