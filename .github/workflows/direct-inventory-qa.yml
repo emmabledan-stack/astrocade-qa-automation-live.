@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum private drafts to inspect while targeting 10 verified repairs"
+        description: "Routine runs use 25; enable allow_smaller_batch to honor a smaller manual test size"
         required: true
         type: choice
         options: ["10", "15", "20", "25"]
