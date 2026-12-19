@@ -9,6 +9,7 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  isOAuthCallbackStateValid,
   getSafeOAuthRevocationEndpoint,
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
@@ -649,4 +650,13 @@ test('OAuth revocation endpoint must be HTTPS and cannot redirect token-bearing 
   );
   assert.equal(getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'not a URL' }), undefined);
   assert.equal(getSafeOAuthRevocationEndpoint(null), undefined);
+});
+
+
+test('OAuth callback state must match before either success or error callbacks are processed', () => {
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'expected-state'), true);
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'attacker-state'), false);
+  assert.equal(isOAuthCallbackStateValid('expected-state', undefined), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, 'expected-state'), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, undefined), false);
 });
