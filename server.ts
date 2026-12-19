@@ -449,21 +449,24 @@ async function startServer(): Promise<void> {
       // Fresh read-only inventory, explicitly bypassing qaManager.syncInventory and its queue state.
       const games = await fetchMyGames(session, { syncQueue: false });
       await flushPendingCredentialSaves({ throwOnError: true });
+      const neonStore = defaultDurableStore instanceof NeonPostgresDurableStore
+        ? defaultDurableStore as NeonPostgresDurableStore
+        : null;
       const result = await runDirectInventoryTestAndRepair({
         games,
         bridge: createQaBridge(session),
         localBaseUrl: 'http://127.0.0.1:' + port,
         autoRepair: req.body?.autoRepair === true,
         maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
-        persistReports: defaultDurableStore instanceof NeonPostgresDurableStore
-          ? (reports) => defaultDurableStore.saveDirectInventoryQaReports(reports)
+        persistReports: neonStore
+          ? (reports) => neonStore.saveDirectInventoryQaReports(reports)
           : undefined,
       });
       let durableReportsSaved = false;
       let durableReportsError: string | undefined;
-      if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+      if (neonStore) {
         try {
-          await defaultDurableStore.saveDirectInventoryQaReports(getDirectInventoryReports());
+          await neonStore.saveDirectInventoryQaReports(getDirectInventoryReports());
           durableReportsSaved = true;
         } catch (storageError) {
           durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
