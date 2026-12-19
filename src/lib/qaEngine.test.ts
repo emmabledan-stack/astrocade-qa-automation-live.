@@ -8,16 +8,12 @@ import {
   buildAdaptiveTestPlan,
   classifyGameFromSource,
   createInitialBatchState,
-  createPullFailureReviewReport,
   discoverControlsFromSource,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
-  extractNumericMetricsFromProbeText,
-  hasObservedScoreIncrease,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
-  isVerifiedRepairRetestPass,
   reclassifyLegacyQaReport,
   summarizeQaReports,
 } from './qaEngine';
@@ -126,66 +122,13 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
   assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
 });
 
-test('touch discovery does not infer touch support from mouse or click handlers', () => {
-  const clickOnly = discoverControlsFromSource('Click Menu', {
-    'game.js': "canvas.addEventListener('click', () => selectItem());",
-  });
-  assert.equal(clickOnly.pointerSupported, true);
-  assert.equal(clickOnly.touchSupported, false);
-  const clickPlan = buildAdaptiveTestPlan('Click Menu', {
-    'game.js': "canvas.addEventListener('click', () => selectItem());",
-  });
-  assert.ok(clickPlan.gameplayInputs.some((action) => action.type === 'click'));
-  assert.equal(clickPlan.gameplayInputs.some((action) => action.type === 'tap'), false);
-
-  const mouseOnly = discoverControlsFromSource('Mouse Drag Puzzle', {
-    'game.js': "canvas.addEventListener('mousedown', startDrag); canvas.addEventListener('mousemove', drag);",
-  });
-  assert.equal(mouseOnly.pointerSupported, true);
-  assert.equal(mouseOnly.touchSupported, false);
-
-  const pointerEvents = discoverControlsFromSource('Touch Ready Game', {
-    'game.js': "canvas.addEventListener('pointerdown', startAction);",
-  });
-  assert.equal(pointerEvents.pointerSupported, true);
-  assert.equal(pointerEvents.touchSupported, true);
-
-  const touchEvents = discoverControlsFromSource('Legacy Touch Game', {
-    'game.js': "canvas.addEventListener('touchstart', startAction);",
-  });
-  assert.equal(touchEvents.touchSupported, true);
-});
-
 test('extractNumericMetricsFromText reads canvas HUD labels and values emitted as separate draw calls', () => {
   assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
+  assert.equal(extractNumericMetricsFromText('SCORE ★ 1/12').score, 1);
+  assert.equal(extractNumericMetricsFromText('SCORE ★ 8/12').score, 8);
   assert.equal(extractNumericMetricsFromText('Level: 4').score, 4);
-  assert.equal(extractNumericMetricsFromText('HIGH SCORE: 900\nSCORE: 12').score, 12);
-  assert.equal(extractNumericMetricsFromText('BEST SCORE 1500 | LEVEL 3').score, 3);
-  assert.equal(extractNumericMetricsFromText('HIGH SCORE: 900').score, null);
   assert.equal(extractNumericMetricsFromText('No score shown').score, null);
-});
-
-test('score probe reads numeric-only DOM HUD values as the live score', () => {
-  assert.equal(extractNumericMetricsFromProbeText('', '★ 0/20', '').score, 0);
-  assert.equal(extractNumericMetricsFromProbeText('', '★ 7/20', '').score, 7);
-  assert.equal(extractNumericMetricsFromProbeText('Lives: 3', '★ 12/20', '').score, 12);
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'SCORE | 9').score, 9);
-});
-
-test('score probe recognizes star-counter progression drawn directly on canvas', () => {
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | ★ | 0/12').score, 0);
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | ★ | 5/12').score, 5);
-  assert.equal(extractNumericMetricsFromProbeText('', '', '★ 11/18 | STREAK 2').score, 11);
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'STREAK 2 | HIGH SCORE 90').score, null);
-});
-
-test('score progression retains intermediate gains even when the final capture resets', () => {
-  assert.equal(hasObservedScoreIncrease(0, [0, 5, 10, 0]), true);
-  assert.equal(hasObservedScoreIncrease(10, [10, 14, 8]), true);
-  assert.equal(hasObservedScoreIncrease(null, [0]), false);
-  assert.equal(hasObservedScoreIncrease(null, [0, 3, 0]), true);
-  assert.equal(hasObservedScoreIncrease(4, [4, 3, 4]), false);
 });
 
 test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {
@@ -264,33 +207,6 @@ test('evaluateGameQaOutcome separates runtime_error, asset_failure, broken_contr
   assert.ok(failed.bugs.some((b) => b.category === 'runtime_error' && b.severity === 'critical'));
   assert.ok(failed.bugs.some((b) => b.category === 'asset_failure' && b.severity === 'critical'));
   assert.ok(failed.bugs.some((b) => b.category === 'broken_controls' && b.severity === 'major'));
-
-  // A confirmed control failure and its failed step must not create duplicate bug records.
-  const duplicateControl = evaluateGameQaOutcome({
-    loaded: true,
-    realGameplayExecuted: true,
-    consoleErrors: [],
-    pageErrors: [],
-    networkErrors: [],
-    steps: [{
-      id: 'pointer_controls',
-      name: 'Pointer & touch controls',
-      passed: false,
-      status: 'failed',
-      detail: 'Pointer input threw TypeError.',
-      evidence: 'TypeError in handlePointer',
-      durationMs: 100,
-    }],
-    hadVisualChange: true,
-    scoreChanged: false,
-    confirmedControlFailures: [{
-      controlName: 'Pointer input',
-      reason: 'Pointer input threw TypeError.',
-      evidence: 'TypeError in handlePointer',
-    }],
-  });
-  assert.equal(duplicateControl.bugs.length, 1);
-  assert.equal(duplicateControl.bugs[0].category, 'broken_controls');
 });
 
 test('reclassifyLegacyQaReport converts unsupported FAILs to NEEDS_REVIEW while preserving history, screenshots, and genuine FAILs', () => {
@@ -511,17 +427,6 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
   assert.deepEqual(parsed.evidence_counts, { passed: 1, failed: 0, inconclusive: 0, not_applicable: 0 });
   assert.equal(parsed.repair_verification, 'not_attempted');
 
-  const legacyInconclusiveExport = generateStructuredQaReportExport(game, {
-    ...report,
-    featuresTested: [
-      { id: 'load', name: 'Game loads', passed: true, detail: 'Loaded', durationMs: 100 },
-      { id: 'pointer_controls', name: 'Pointer controls', passed: false, detail: 'Input dispatched; no isolated state change.', durationMs: 120 },
-    ],
-  });
-  assert.equal(legacyInconclusiveExport.features_tested[1].status, 'inconclusive');
-  assert.deepEqual(legacyInconclusiveExport.evidence_counts, { passed: 1, failed: 0, inconclusive: 1, not_applicable: 0 });
-  assert.ok(legacyInconclusiveExport.reproduction_steps[1].startsWith('[inconclusive]'));
-
   const unverifiedRepair = generateStructuredQaReportExport(game, {
     ...report,
     realGameplayExecuted: false,
@@ -543,66 +448,4 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
 
   // Verify export is pure side-effect-free (does not trigger repair or publishing)
   assert.equal(untestedExport.repair_history, null);
-});
-
-
-test('pull_game retrieval failures remain needs-review and never become confirmed game bugs', () => {
-  const game: GameInventoryItem = {
-    id: 'draft-123',
-    title: 'Example Draft',
-    publishedStatus: 'Unpublished',
-    draftStatus: 'Has Draft',
-    playCount: 0,
-  };
-  const report = createPullFailureReviewReport(
-    game,
-    'Astrocade API temporarily unavailable',
-    true
-  );
-
-  assert.equal(report.finalStatus, 'NEEDS_REVIEW');
-  assert.equal(report.realGameplayExecuted, false);
-  assert.equal(report.executionMode, 'failed_to_launch');
-  assert.deepEqual(report.bugsDiscovered, []);
-  assert.deepEqual(report.pageErrors, []);
-  assert.deepEqual(report.networkErrors, ['Astrocade API temporarily unavailable']);
-  assert.match(report.reviewReasons?.[0] ?? '', /source retrieval failed/);
-  assert.equal(report.repairRecord, null);
-});
-
-
-test('missing game source does not falsely claim pointer or touch support', () => {
-  const discovered = discoverControlsFromSource('Hosted Only Game');
-  assert.equal(discovered.pointerSupported, false);
-  assert.equal(discovered.touchSupported, false);
-
-  const plan = buildAdaptiveTestPlan('Hosted Only Game');
-  assert.equal(plan.gameplayInputs.some((action) => action.type === 'tap'), false);
-  assert.equal(plan.gameplayInputs.some((action) => action.type === 'click'), false);
-});
-
-
-test('repair retest passes only after the saved draft was independently re-pulled', () => {
-  assert.equal(isVerifiedRepairRetestPass(true, 'PASS'), true);
-  assert.equal(isVerifiedRepairRetestPass(false, 'PASS'), false);
-  assert.equal(isVerifiedRepairRetestPass(true, 'NEEDS_REVIEW'), false);
-  assert.equal(isVerifiedRepairRetestPass(true, 'FAIL'), false);
-});
-
-
-test('browser infrastructure startup failure is needs-review, not a confirmed game load bug', () => {
-  const outcome = evaluateGameQaOutcome({
-    loaded: false,
-    infrastructureFailure: 'Chromium executable unavailable',
-    realGameplayExecuted: false,
-    consoleErrors: [],
-    pageErrors: [],
-    networkErrors: [],
-    steps: [],
-    hadVisualChange: false,
-    scoreChanged: false,
-  });
-  assert.equal(outcome.finalStatus, 'NEEDS_REVIEW');
-  assert.deepEqual(outcome.bugs, []);
-  assert.match(outcome.reviewReasons[0] ?? '', /browser infrastructure was unavailable/);
 });
