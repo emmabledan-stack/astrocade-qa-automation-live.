@@ -89,11 +89,17 @@ export function selectRotatingEligibleGames(
 ): GameInventoryItem[] {
   if (games.length === 0) return [];
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const boundedLimit = Math.max(1, Math.min(25, Math.floor(limit)));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
+  const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
+  const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const slot = Math.floor(nowMs / (12 * 60 * 60 * 1000));
-  const start = (slot * boundedLimit) % ordered.length;
-  const count = Math.min(boundedLimit, ordered.length);
-  return Array.from({ length: count }, (_, index) => ordered[(start + index) % ordered.length]);
+  // Finish the short final window before returning to the first window. Using
+  // (slot * limit) % length wrapped the final window and repeated early IDs
+  // before the full catalogue had been inspected.
+  const windowIndex = slot % windowsPerCycle;
+  const start = windowIndex * boundedLimit;
+  const count = Math.min(boundedLimit, ordered.length - start);
+  return ordered.slice(start, start + count);
 }
 
 export const DIRECT_INVENTORY_REPAIR_TARGET = 10;

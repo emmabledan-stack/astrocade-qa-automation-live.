@@ -82,10 +82,12 @@ test('direct inventory selection rotates across the eligible private-draft catal
   const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
   const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
   const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
+  const fourth = selectRotatingEligibleGames(games, 10, halfDayMs * 3).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
-  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25','game-00','game-01','game-02','game-03']);
-  assert.equal(new Set([...first, ...second]).size, 20);
+  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25']);
+  assert.deepEqual(fourth, first, 'rotation only restarts after every eligible draft has been inspected');
+  assert.equal(new Set([...first, ...second, ...third]).size, 26, 'the first three windows cover all 26 drafts without overlap');
   const largeCatalogue = Array.from({ length: 426 }, (_, index) => ({
     id: `catalogue-${String(index).padStart(3, '0')}`,
     title: `Catalogue ${index}`,
@@ -102,6 +104,37 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }
   assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
+  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 25, 'non-finite limits fall back to the safe default');
+  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 25, 'infinite limits fall back to the safe default');
+  assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
+});
+
+test('rotation windows cover each catalogue exactly once before restarting across supported limits', async () => {
+  const { selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const halfDayMs = 12 * 60 * 60 * 1000;
+  for (let catalogueSize = 1; catalogueSize <= 80; catalogueSize++) {
+    const games = Array.from({ length: catalogueSize }, (_, index) => ({
+      id: `property-${String(index).padStart(3, '0')}`,
+      title: `Property ${index}`,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    }));
+    for (let limit = 1; limit <= 25; limit++) {
+      const windows = Math.ceil(catalogueSize / limit);
+      const visited = Array.from({ length: windows }, (_, slot) =>
+        selectRotatingEligibleGames(games, limit, slot * halfDayMs).map((game) => game.id)
+      ).flat();
+      assert.equal(visited.length, catalogueSize, `catalogue size ${catalogueSize}, window ${limit}`);
+      assert.equal(new Set(visited).size, catalogueSize, `no overlap for catalogue size ${catalogueSize}, window ${limit}`);
+      assert.deepEqual(
+        selectRotatingEligibleGames(games, limit, windows * halfDayMs).map((game) => game.id),
+        selectRotatingEligibleGames(games, limit, 0).map((game) => game.id),
+        `rotation restarts only after full coverage for catalogue size ${catalogueSize}, window ${limit}`
+      );
+    }
+  }
 });
 
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
