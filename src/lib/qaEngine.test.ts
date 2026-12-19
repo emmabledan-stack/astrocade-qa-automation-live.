@@ -561,3 +561,21 @@ test('repair retest passes only after the saved draft was independently re-pulle
   assert.equal(isVerifiedRepairRetestPass(true, 'NEEDS_REVIEW'), false);
   assert.equal(isVerifiedRepairRetestPass(true, 'FAIL'), false);
 });
+
+
+test('browser infrastructure startup failure is needs-review, not a confirmed game load bug', () => {
+  const outcome = evaluateGameQaOutcome({
+    loaded: false,
+    infrastructureFailure: 'Chromium executable unavailable',
+    realGameplayExecuted: false,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [],
+    hadVisualChange: false,
+    scoreChanged: false,
+  });
+  assert.equal(outcome.finalStatus, 'NEEDS_REVIEW');
+  assert.deepEqual(outcome.bugs, []);
+  assert.match(outcome.reviewReasons[0] ?? '', /browser infrastructure was unavailable/);
+});
