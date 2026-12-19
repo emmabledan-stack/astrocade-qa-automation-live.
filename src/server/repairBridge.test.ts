@@ -121,6 +121,38 @@ test('6. Duplicate report submissions are safely rejected', () => {
   }
 });
 
+
+
+test('6b. A later QA report for the same game and status is accepted', () => {
+  const before = loadRepairAuditStore();
+  try {
+    const uniqueId = `repeat-game-${Date.now()}`;
+    const firstTimestamp = new Date(Date.now() - 60_000).toISOString();
+    const secondTimestamp = new Date().toISOString();
+    const report = {
+      schema_version: '1.0.0',
+      generated_at: firstTimestamp,
+      game_title: 'Repeated QA Run Game',
+      game_id: uniqueId,
+      visibility: 'private_draft' as const,
+      qa_status: 'FAIL' as const,
+      actual_gameplay_executed: true,
+      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err' }],
+    };
+
+    const first = validateAndReceiveQaReport(report);
+    assert.equal(first.valid, true);
+
+    const laterRun = validateAndReceiveQaReport({ ...report, generated_at: secondTimestamp });
+    assert.equal(laterRun.valid, true, 'A new timestamp represents a new QA run, even for the same game and status.');
+    assert.equal(first.record?.sourceGeneratedAt, firstTimestamp);
+    assert.equal(laterRun.record?.sourceGeneratedAt, secondTimestamp);
+    assert.notEqual(laterRun.record?.sourceGeneratedAt, first.record?.sourceGeneratedAt);
+  } finally {
+    persistRepairAuditStore(before);
+  }
+});
+
 test('7. An independently confirmed private-draft bug passes eligibility checks', () => {
   const before = loadRepairAuditStore();
   try {
