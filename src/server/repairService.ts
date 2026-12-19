@@ -34,17 +34,9 @@ export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta
   return 'gemini';
 }
 
-export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): string | null {
-  if (!/\.(js|mjs)$/i.test(fileName)) return null;
-
-  // esbuild parses JavaScript modules (including ESM imports/exports)
-  // synchronously without executing them, and throws on malformed syntax.
+function parseJavaScriptSnippet(fileName: string, code: string): string | null {
   try {
-    transformSync(code, {
-      loader: 'js',
-      sourcefile: fileName,
-      format: 'esm',
-    });
+    transformSync(code, { loader: 'js', sourcefile: fileName, format: 'esm' });
     return null;
   } catch (error) {
     const buildError = error as {
@@ -53,11 +45,38 @@ export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): s
     const first = buildError.errors?.[0];
     const location = first?.location;
     const position = location?.line
-      ? ` at line ${location.line}, column ${(location.column ?? 0) + 1}`
+      ? ' at line ' + location.line + ', column ' + ((location.column ?? 0) + 1)
       : '';
     const message = first?.text || (error instanceof Error ? error.message : 'Unknown JavaScript syntax error');
     return (message + position).slice(0, 400);
   }
+}
+
+export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): string | null {
+  if (/\.(js|mjs)$/i.test(fileName)) {
+    return parseJavaScriptSnippet(fileName, code);
+  }
+  if (!/\.html?$/i.test(fileName)) return null;
+
+  // Validate executable inline scripts in HTML bundles before an AI patch can
+  // be saved. External scripts and non-JavaScript data blocks are not parsed.
+  let scriptIndex = 0;
+  const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  for (const match of code.matchAll(scriptTag)) {
+    scriptIndex++;
+    const attributes = match[1] ?? '';
+    if (/(?:^|\s)src\s*=/i.test(attributes)) continue;
+    const typeMatch = attributes.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const scriptType = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').trim().toLowerCase();
+    if (scriptType && !/^(?:module|text\/(?:java|ecma)script|application\/(?:java|ecma)script|text\/javascript1\.[0-9]+)(?:\s*;.*)?$/.test(scriptType)) {
+      continue;
+    }
+    const diagnostic = parseJavaScriptSnippet(fileName + '#inline-script-' + scriptIndex + '.js', match[2] ?? '');
+    if (diagnostic) {
+      return 'Inline JavaScript syntax error in script ' + scriptIndex + ': ' + diagnostic;
+    }
+  }
+  return null;
 }
 
 export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
