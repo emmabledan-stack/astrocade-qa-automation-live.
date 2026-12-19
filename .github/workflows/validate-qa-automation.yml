@@ -29,5 +29,8 @@ jobs:
       - name: Build
         run: bun run build
 
+      - name: Run Direct Inventory regression tests
+        run: bun run test:direct-inventory
+
       - name: Test Neon durable-store safety
         run: bun run test:neon
