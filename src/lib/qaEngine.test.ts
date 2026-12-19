@@ -10,6 +10,7 @@ import {
   createInitialBatchState,
   createPullFailureReviewReport,
   discoverControlsFromSource,
+  discoverDomActionSelectors,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
   extractNumericMetricsFromProbeText,
@@ -102,6 +103,24 @@ test('discoverControlsFromSource identifies actual controls without assuming pau
     'board.js': 'const grid = [[0,1]];',
   });
   assert.equal(puzzle.category, 'puzzle_turn');
+});
+
+test('adaptive plans target source-declared start and DOM gameplay buttons', () => {
+  const source = {
+    'game.js': `
+      const $ = (selector) => root.querySelector(selector);
+      root.innerHTML = '<button id="start">START MISSION</button><button id="left">LEFT</button><button id="right">RIGHT</button><button id="act">ACTION</button><button id="pause">PAUSE</button>';
+      $('#start').onclick = start;
+      $('#left').onclick = () => move(-1);
+      $('#right').onclick = () => move(1);
+      $('#act').onclick = action;
+      $('#pause').onclick = pause;
+    `,
+  };
+  const plan = buildAdaptiveTestPlan('Planetary Slingshot Pilot', source);
+  assert.equal(plan.startSelectors[0], '#start');
+  assert.deepEqual(discoverDomActionSelectors(source), ['#left', '#right', '#act']);
+  assert.deepEqual(plan.domActionSelectors, ['#left', '#right', '#act']);
 });
 
 test('source discovery extracts custom keyboard bindings and schedules only source-supported pointer actions', () => {
