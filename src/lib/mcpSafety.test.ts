@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertReadOnlyTool,
+  assertQaToolAllowed,
   classifyDiscoveredTool,
   evaluateAcceptanceCriteria,
   extractPullGameFileDownloads,
@@ -237,4 +238,15 @@ test('sanitizeDiagnosticText redacts bearer tokens and OAuth secrets', () => {
   assert.equal(sanitized.includes('secret123'), false);
   assert.equal(sanitized.includes('xyz'), false);
   assert.match(sanitized, /Bearer \[REDACTED\]/);
+});
+
+
+test('save_draft requires explicit confirmed bug evidence in addition to private-draft eligibility', () => {
+  assert.throws(
+    () => assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: false }),
+    /requires a confirmed bug/i
+  );
+  assert.doesNotThrow(() =>
+    assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: true })
+  );
 });
