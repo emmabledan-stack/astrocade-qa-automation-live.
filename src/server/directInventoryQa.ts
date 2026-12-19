@@ -199,8 +199,9 @@ async function testOne(params: {
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair: boolean;
+  repairProviderBlocked?: boolean;
 }): Promise<GameQaReport> {
-  const { game, bridge, localBaseUrl, autoRepair } = params;
+  const { game, bridge, localBaseUrl, autoRepair, repairProviderBlocked = false } = params;
   const pulled = await bridge.pullGameForQa(game.id);
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
@@ -238,6 +239,25 @@ async function testOne(params: {
 
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
     return report;
+  }
+
+  if (repairProviderBlocked) {
+    return {
+      ...report,
+      finalStatus: 'NEEDS_REVIEW',
+      repairRecord: {
+        attempted: false,
+        eligiblePrivateDraft: true,
+        applied: false,
+        savedToAstrocade: false,
+        method: 'none',
+        rootCause: 'AI repair provider paused after quota exhaustion earlier in this run.',
+        summary: 'Deterministic and gameplay QA continued, but no further AI repair request was sent to protect the remaining provider quota.',
+        patchedFiles: [],
+        reasonIfSkipped: 'quota_rate_limit: run-wide repair-provider circuit breaker is open.',
+        timestamp: new Date().toISOString(),
+      },
+    };
   }
 
   const proposal = await generateTargetedPrivateDraftRepair({
@@ -421,6 +441,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const errors: string[] = [];
     let skippedCount = Math.max(0, params.games.length - selected.length);
     let processedCount = 0;
+    let repairProviderBlocked = false;
 
     for (const game of selected) {
       processedCount++;
@@ -430,8 +451,10 @@ export async function runDirectInventoryTestAndRepair(params: {
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
           autoRepair: params.autoRepair === true,
+          repairProviderBlocked,
         });
         reports[game.id] = report;
+        if (getGeminiQuotaDeferralReason(report)) repairProviderBlocked = true;
         runReports.push(report);
         persistReports(reports);
         const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
