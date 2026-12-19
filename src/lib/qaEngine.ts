@@ -1023,3 +1023,42 @@ export function generateStructuredQaReportExport(
   };
 }
 
+
+
+/**
+ * A source-retrieval failure is an infrastructure/availability problem, not
+ * evidence that the game itself is broken. Keep it out of confirmed bug counts
+ * and route it to manual review until gameplay can actually be executed.
+ */
+export function createPullFailureReviewReport(
+  game: GameInventoryItem,
+  message: string,
+  isPrivateDraft: boolean
+): GameQaReport {
+  const safeMessage = message.trim() || 'The game source could not be retrieved.';
+  return {
+    gameId: game.id,
+    title: game.title,
+    isPrivateDraft,
+    publishedStatus: game.publishedStatus,
+    draftStatus: game.draftStatus,
+    playableUrl: game.playableUrl,
+    gameCategory: 'generic',
+    executionMode: 'failed_to_launch',
+    realGameplayExecuted: false,
+    loadingResult: 'failed',
+    controlsTested: [],
+    featuresTested: [],
+    screenshots: [],
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [safeMessage],
+    bugsDiscovered: [],
+    reviewReasons: [`Gameplay was not assessed because source retrieval failed: ${safeMessage}`],
+    repairRecord: null,
+    retestReport: null,
+    finalStatus: 'NEEDS_REVIEW',
+    testedAt: new Date().toISOString(),
+    durationMs: 0,
+  };
+}
