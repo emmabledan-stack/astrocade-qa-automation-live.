@@ -4,6 +4,7 @@ import http from 'node:http';
 import {
   checkBrowserRunnerHealth,
   closeBrowserRunner,
+  createSingleFlight,
   registerSandboxBundle,
   resolveSandboxAsset,
   runRealGameplayTest,
@@ -496,4 +497,38 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     server.close();
     await closeBrowserRunner();
   }
+});
+
+
+test('createSingleFlight shares concurrent work and allows retry after rejection', async () => {
+  let calls = 0;
+  let release!: (value: string) => void;
+  const singleFlight = createSingleFlight(() => {
+    calls++;
+    return new Promise<string>((resolve) => { release = resolve; });
+  });
+
+  const first = singleFlight();
+  const second = singleFlight();
+  assert.equal(calls, 0);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  release('browser-ready');
+  assert.equal(await first, 'browser-ready');
+  assert.equal(await second, 'browser-ready');
+  assert.equal(await singleFlight(), 'browser-ready');
+  assert.equal(calls, 2);
+});
+
+test('createSingleFlight clears a rejected launch so a later call can retry', async () => {
+  let calls = 0;
+  const singleFlight = createSingleFlight(async () => {
+    calls++;
+    if (calls === 1) throw new Error('launch failed');
+    return 'browser-ready';
+  });
+
+  await assert.rejects(singleFlight(), /launch failed/);
+  assert.equal(await singleFlight(), 'browser-ready');
+  assert.equal(calls, 2);
 });
