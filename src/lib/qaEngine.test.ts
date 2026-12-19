@@ -205,6 +205,33 @@ test('evaluateGameQaOutcome separates runtime_error, asset_failure, broken_contr
   assert.ok(failed.bugs.some((b) => b.category === 'runtime_error' && b.severity === 'critical'));
   assert.ok(failed.bugs.some((b) => b.category === 'asset_failure' && b.severity === 'critical'));
   assert.ok(failed.bugs.some((b) => b.category === 'broken_controls' && b.severity === 'major'));
+
+  // A confirmed control failure and its failed step must not create duplicate bug records.
+  const duplicateControl = evaluateGameQaOutcome({
+    loaded: true,
+    realGameplayExecuted: true,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [{
+      id: 'pointer_controls',
+      name: 'Pointer & touch controls',
+      passed: false,
+      status: 'failed',
+      detail: 'Pointer input threw TypeError.',
+      evidence: 'TypeError in handlePointer',
+      durationMs: 100,
+    }],
+    hadVisualChange: true,
+    scoreChanged: false,
+    confirmedControlFailures: [{
+      controlName: 'Pointer input',
+      reason: 'Pointer input threw TypeError.',
+      evidence: 'TypeError in handlePointer',
+    }],
+  });
+  assert.equal(duplicateControl.bugs.length, 1);
+  assert.equal(duplicateControl.bugs[0].category, 'broken_controls');
 });
 
 test('reclassifyLegacyQaReport converts unsupported FAILs to NEEDS_REVIEW while preserving history, screenshots, and genuine FAILs', () => {
