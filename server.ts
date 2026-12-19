@@ -293,7 +293,7 @@ async function startServer(): Promise<void> {
       (function () {
         var payload = { type: 'OAUTH_AUTH_SUCCESS', sessionId: ${JSON.stringify(session.id)} };
         if (window.opener) {
-          window.opener.postMessage(payload, '*');
+          window.opener.postMessage(payload, window.location.origin);
           setTimeout(function () { window.close(); }, 350);
         } else {
           window.location.replace('/');
@@ -332,7 +332,7 @@ async function startServer(): Promise<void> {
           sessionId: ${JSON.stringify(session.id)}
         };
         if (window.opener) {
-          window.opener.postMessage(payload, '*');
+          window.opener.postMessage(payload, window.location.origin);
         }
       })();
     </script>
