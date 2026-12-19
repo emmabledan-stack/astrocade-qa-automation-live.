@@ -92,6 +92,8 @@ export function selectRotatingEligibleGames(
   return Array.from({ length: count }, (_, index) => ordered[(start + index) % ordered.length]);
 }
 
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
+
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
 const REPORT_FILE = path.join(DATA_DIR, 'direct-inventory-reports.json');
 let activeRun: Promise<DirectInventoryRun> | null = null;
@@ -405,8 +407,8 @@ export async function runDirectInventoryTestAndRepair(params: {
     const eligible = params.games.filter((game) =>
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
-    const repairTargetCount = 5;
-    // Inspect a wider rotating candidate window and stop early only after five
+    const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
+    // Inspect a wider rotating candidate window and stop early only after ten
     // repairs have been saved, re-pulled byte-for-byte, and passed Chromium retest.
     const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 25)));
     const selected = selectRotatingEligibleGames(eligible, limit);
