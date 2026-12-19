@@ -5,6 +5,7 @@ import {
 } from '../lib/mcpSafety.ts';
 import {
   createInitialBatchState,
+  createPullFailureReviewReport,
   getNextPendingGameIndex,
   reclassifyLegacyQaReports,
   summarizeQaReports,
@@ -136,37 +137,11 @@ class QaManager {
       pulled = await bridge.pullGameForQa(game.id);
     } catch (err) {
       const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-      const failedReport: GameQaReport = {
-        gameId: game.id,
-        title: game.title,
-        isPrivateDraft: isPrivateDraftEligible(game),
-        publishedStatus: game.publishedStatus,
-        draftStatus: game.draftStatus,
-        playableUrl: game.playableUrl,
-        gameCategory: 'generic',
-        executionMode: 'failed_to_launch',
-        realGameplayExecuted: false,
-        loadingResult: 'failed',
-        controlsTested: [],
-        featuresTested: [],
-        screenshots: [],
-        consoleErrors: [],
-        pageErrors: [msg],
-        networkErrors: [],
-        bugsDiscovered: [
-          {
-            id: 'bug-pull-failed',
-            severity: 'critical',
-            category: 'load_failure',
-            message: `Unable to retrieve game source via pull_game: ${msg}`,
-          },
-        ],
-        repairRecord: null,
-        retestReport: null,
-        finalStatus: 'FAIL',
-        testedAt: new Date().toISOString(),
-        durationMs: 0,
-      };
+      const failedReport = createPullFailureReviewReport(
+        game,
+        msg,
+        isPrivateDraftEligible(game)
+      );
       this.reports[game.id] = failedReport;
       this.setItemStatus(failedReport);
       this.batchState.currentGameId = null;
