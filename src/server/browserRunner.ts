@@ -244,6 +244,7 @@ interface VisualProbe {
   canvasCount: number;
   interactiveCount: number;
   domText: string;
+  scoreText: string;
   canvasText: string;
   canvasOverlaps: string[];
   canvasSignature: string;
@@ -336,6 +337,24 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         'button, [role="button"], a, input, select, textarea, [tabindex]:not([tabindex="-1"])'
       ).length;
       const domText = (document.body?.innerText || '').trim().slice(0, 1200);
+      // Read score-related DOM nodes directly, including visually hidden HUD nodes
+      // whose values are intentionally rendered on canvas and omitted by innerText.
+      const scoreText = Array.from(document.querySelectorAll(
+        '[id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
+      ))
+        .slice(0, 20)
+        .map((node) => {
+          const el = node as HTMLElement;
+          return [
+            el.innerText || '',
+            el.textContent || '',
+            el.getAttribute('aria-label') || '',
+            el.getAttribute('data-score') || '',
+            el.getAttribute('value') || '',
+          ].join(' ');
+        })
+        .join(' | ')
+        .slice(0, 1200);
 
       const win = window as unknown as {
         __qaCanvasTexts?: Map<
@@ -383,6 +402,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         canvasCount: canvases.length,
         interactiveCount,
         domText,
+        scoreText,
         canvasText,
         canvasOverlaps: Array.from(new Set(canvasOverlaps)),
         canvasSignature: sig,
@@ -405,6 +425,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       canvasCount: 0,
       interactiveCount: 0,
       domText: '',
+      scoreText: '',
       canvasText: '',
       canvasOverlaps: [],
       canvasSignature: '',
