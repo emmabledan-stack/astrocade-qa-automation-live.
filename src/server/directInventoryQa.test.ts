@@ -46,17 +46,26 @@ test('direct inventory verifies exact private-draft identity, sync token and per
 });
 
 
-test('deterministic source diagnostics catch malformed JavaScript and JSON without invoking Gemini', async () => {
+test('deterministic source diagnostics catch malformed JavaScript, JSON and inline HTML scripts', async () => {
   const { inspectSourceDeterministically } = await import('./directInventoryQa');
   const result = inspectSourceDeterministically({
     'game.js': 'function broken( {',
     'game_config.json': '{ invalid json',
-    'index.html': '<main>ok</main>',
+    'index.html': '<main>ok</main><script>function brokenInline( {</script><script type="application/json">{"ok":true}</script><script src="external.js"></script>',
   });
   assert.equal(result.passed, false);
-  assert.equal(result.issues.length, 2);
+  assert.equal(result.issues.length, 3);
   assert.match(result.issues[0], /^JavaScript syntax validation failed for game\.js: .+ at line 1, column \d+$/);
   assert.equal(result.issues[1], 'JSON parsing failed for game_config.json.');
+  assert.match(result.issues[2], /^Inline JavaScript syntax validation failed for index\.html \(script 1\): .+ at line 1, column \d+$/);
+});
+
+test('inline HTML diagnostics ignore external scripts and non-JavaScript data blocks', async () => {
+  const { inspectSourceDeterministically } = await import('./directInventoryQa');
+  const result = inspectSourceDeterministically({
+    'index.html': '<script src="game.js"></script><script type="application/json">{"score":0}</script><script type="module">const score = 1;</script>',
+  });
+  assert.deepEqual(result, { passed: true, issues: [] });
 });
 
 test('direct inventory selection rotates across the eligible private-draft catalogue', async () => {
