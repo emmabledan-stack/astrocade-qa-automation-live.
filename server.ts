@@ -455,6 +455,9 @@ async function startServer(): Promise<void> {
         localBaseUrl: 'http://127.0.0.1:' + port,
         autoRepair: req.body?.autoRepair === true,
         maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
+        persistReports: defaultDurableStore instanceof NeonPostgresDurableStore
+          ? (reports) => defaultDurableStore.saveDirectInventoryQaReports(reports)
+          : undefined,
       });
       let durableReportsSaved = false;
       let durableReportsError: string | undefined;
