@@ -650,3 +650,31 @@ test('NeonPostgresDurableStore chat methods issue parameterized Postgres SQL que
   assert.ok(queries.some((q) => q.sql.includes('CREATE TABLE IF NOT EXISTS ai_brain_chat_messages')));
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO ai_brain_chat_messages')));
 });
+
+
+test('AI Brain Chat isolates conversation listing and access by browser session', async () => {
+  const dir = makeTempDir('ai-chat-session-isolation-');
+  try {
+    const store = new LocalAtomicDurableStore({ dir, isTestDir: true });
+    const aiBrain = createAiBrainService({ getApiKey: () => 'AIza-test-key-123456', persistToDisk: false, listModels: async () => makeMockModels(), invokeModel: async () => ({ text: 'Session-scoped response.' }), retryOptions: { retryDelaysMs: [1] } });
+    const sessionA = 'browser-session-alpha';
+    const sessionB = 'browser-session-beta';
+    const chat = createAiBrainChatService({ aiBrain, store });
+    const conversationA = await chat.createConversation('Private A', sessionA);
+    const conversationB = await chat.createConversation('Private B', sessionB);
+    assert.equal((await chat.listConversations(50, sessionA)).length, 1);
+    assert.equal((await chat.listConversations(50, sessionA))[0].id, conversationA.id);
+    assert.equal(await chat.getConversation(conversationA.id, sessionB), null);
+    assert.equal(await chat.clearConversation(conversationA.id, sessionB), null);
+    assert.equal(await chat.deleteConversation(conversationA.id, sessionB), false);
+    const deniedSend = await chat.sendMessage({ conversationId: conversationA.id, message: 'Cross-session access', ownerSessionId: sessionB, groundingContextText: 'ctx' });
+    assert.equal(deniedSend.ok, false);
+    assert.equal(deniedSend.httpStatus, 404);
+    const allowedSend = await chat.sendMessage({ conversationId: conversationA.id, message: 'My own conversation', ownerSessionId: sessionA, groundingContextText: 'ctx' });
+    assert.equal(allowedSend.ok, true);
+    assert.equal((await chat.getConversation(conversationA.id, sessionA))?.messages.length, 2);
+    assert.equal(await chat.getConversation(conversationB.id, sessionA), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

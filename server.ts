@@ -945,9 +945,10 @@ async function startServer(): Promise<void> {
     };
   };
 
-  app.get('/api/ai/brain/chat/conversations', async (_req, res) => {
+  app.get('/api/ai/brain/chat/conversations', async (req, res) => {
     try {
-      const conversations = await aiBrainChatService.listConversations();
+      const session = resolveSession(req, res);
+      const conversations = await aiBrainChatService.listConversations(50, session.id);
       res.json({
         ok: true,
         conversations,
@@ -968,8 +969,9 @@ async function startServer(): Promise<void> {
 
   app.post('/api/ai/brain/chat/conversations', async (req, res) => {
     try {
+      const session = resolveSession(req, res);
       const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
-      const conversation = await aiBrainChatService.createConversation(title);
+      const conversation = await aiBrainChatService.createConversation(title, session.id);
       res.status(201).json({
         ok: true,
         conversation: {
@@ -991,6 +993,7 @@ async function startServer(): Promise<void> {
 
   app.get('/api/ai/brain/chat/conversations/:conversationId', async (req, res) => {
     try {
+      const session = resolveSession(req, res);
       const validId = validateConversationId(req.params.conversationId);
       if (!validId) {
         res.status(400).json(
@@ -1003,7 +1006,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const conversation = await aiBrainChatService.getConversation(validId);
+      const conversation = await aiBrainChatService.getConversation(validId, session.id);
       if (!conversation) {
         res.status(404).json(
           createStructuredApiError({
@@ -1033,6 +1036,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/ai/brain/chat/conversations/:conversationId/clear', async (req, res) => {
     try {
+      const session = resolveSession(req, res);
       const validId = validateConversationId(req.params.conversationId);
       if (!validId) {
         res.status(400).json(
@@ -1045,7 +1049,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const cleared = await aiBrainChatService.clearConversation(validId);
+      const cleared = await aiBrainChatService.clearConversation(validId, session.id);
       if (!cleared) {
         res.status(404).json(
           createStructuredApiError({
@@ -1075,6 +1079,7 @@ async function startServer(): Promise<void> {
 
   app.delete('/api/ai/brain/chat/conversations/:conversationId', async (req, res) => {
     try {
+      const session = resolveSession(req, res);
       const validId = validateConversationId(req.params.conversationId);
       if (!validId) {
         res.status(400).json(
@@ -1087,7 +1092,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const deleted = await aiBrainChatService.deleteConversation(validId);
+      const deleted = await aiBrainChatService.deleteConversation(validId, session.id);
       if (!deleted) {
         res.status(404).json(
           createStructuredApiError({
@@ -1143,6 +1148,7 @@ async function startServer(): Promise<void> {
         conversationId: req.body?.conversationId,
         message: req.body?.message,
         clientMessageId: req.body?.clientMessageId,
+        ownerSessionId: session.id,
         groundingContextText,
       });
 
