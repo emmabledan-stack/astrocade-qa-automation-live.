@@ -42,6 +42,10 @@ export interface QaMcpBridge {
   }) => Promise<void>;
 }
 
+export async function waitForActiveBatchToSettle(activeLoopPromise: Promise<void> | null): Promise<void> {
+  if (activeLoopPromise) await activeLoopPromise;
+}
+
 class QaManager {
   private reports: Record<string, GameQaReport> = {};
   private batchState: BatchQueueState = createInitialBatchState([], {}, 10, false);
@@ -49,6 +53,7 @@ class QaManager {
   private activeLoopPromise: Promise<void> | null = null;
   private pauseRequested = false;
   private stopRequested = false;
+  private resetInProgress = false;
 
   constructor() {
     const persisted = loadPersistedQaData();
@@ -407,6 +412,9 @@ class QaManager {
       autoRepairPrivateDrafts = this.batchState.autoRepairPrivateDrafts,
     } = params;
 
+    if (this.resetInProgress) {
+      throw new Error('QA progress reset is still waiting for the active test to finish. Try again shortly.');
+    }
     this.latestGames = games;
     this.pauseRequested = false;
     this.stopRequested = false;
@@ -504,8 +512,17 @@ class QaManager {
     return this.batchState;
   }
 
-  public resetProgress(games: GameInventoryItem[]): BatchQueueState {
+  public async resetProgress(games: GameInventoryItem[]): Promise<BatchQueueState> {
+    this.resetInProgress = true;
     this.stopRequested = true;
+    this.pauseRequested = false;
+    try {
+      // Let the current game finish and persist before clearing state. Otherwise its
+      // late completion can recreate a report immediately after the user resets.
+      await waitForActiveBatchToSettle(this.activeLoopPromise);
+    } finally {
+      this.resetInProgress = false;
+    }
     this.reports = {};
     clearPersistedQaData();
     this.batchState = createInitialBatchState(
