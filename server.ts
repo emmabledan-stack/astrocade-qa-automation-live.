@@ -456,8 +456,21 @@ async function startServer(): Promise<void> {
         autoRepair: req.body?.autoRepair === true,
         maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
       });
+      let durableReportsSaved = false;
+      let durableReportsError: string | undefined;
+      if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+        try {
+          await defaultDurableStore.saveDirectInventoryQaReports(getDirectInventoryReports());
+          durableReportsSaved = true;
+        } catch (storageError) {
+          durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
+          console.error('[DirectInventory] Durable report persistence failed:', durableReportsError);
+        }
+      }
       res.json({
         result,
+        durableReportsSaved,
+        durableReportsError,
         reports: getDirectInventoryReports(),
         queueIndependent: true,
         publishingBlocked: true,
@@ -476,9 +489,24 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/qa/direct-inventory/reports', (_req, res) => {
+  app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
+    let reports: Record<string, unknown> = getDirectInventoryReports();
+    let durableReportsAvailable = false;
+    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+      try {
+        const durableReports = await defaultDurableStore.loadDirectInventoryQaReports();
+        reports = { ...durableReports, ...reports };
+        durableReportsAvailable = true;
+      } catch (storageError) {
+        console.error(
+          '[DirectInventory] Durable report read failed:',
+          sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError))
+        );
+      }
+    }
     res.json({
-      reports: getDirectInventoryReports(),
+      reports,
+      durableReportsAvailable,
       queueIndependent: true,
       publishingBlocked: true,
     });
