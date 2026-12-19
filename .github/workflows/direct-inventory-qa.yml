@@ -204,14 +204,48 @@ jobs:
             queueIndependent: r.queueIndependent,
             publishingBlocked: r.publishingBlocked,
           };
-          console.log(JSON.stringify(summary, null, 2));
+          const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => ({
+            gameId: report.gameId,
+            title: report.title,
+            finalStatus: report.finalStatus,
+            realGameplayExecuted: report.realGameplayExecuted,
+            executionMode: report.executionMode,
+            loadingResult: report.loadingResult,
+            failedOrInconclusiveSteps: (report.featuresTested || [])
+              .filter(step => step.status === 'failed' || step.status === 'inconclusive')
+              .map(step => ({ id: step.id, status: step.status, detail: String(step.detail || '').slice(0, 240) })),
+            reviewReasons: (report.reviewReasons || []).slice(0, 5).map(reason => String(reason).slice(0, 240)),
+            confirmedBugs: (report.bugsDiscovered || []).slice(0, 5).map(bug => ({
+              severity: bug.severity,
+              category: bug.category,
+              message: String(bug.message || '').slice(0, 240),
+            })),
+            repair: report.repairRecord ? {
+              attempted: report.repairRecord.attempted,
+              applied: report.repairRecord.applied,
+              savedToAstrocade: report.repairRecord.savedToAstrocade,
+              reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
+              summary: String(report.repairRecord.summary || '').slice(0, 240),
+            } : null,
+          }));
+          console.log(JSON.stringify({ summary, reportDiagnostics }, null, 2));
           const lines = [
             '# Direct Inventory Test & Repair',
             '',
             '| Metric | Result |',
             '|---|---:|',
-            ...Object.entries(summary).filter(([k]) => k !== 'errors').map(([k,v]) => `| ${k} | ${String(v)} |`),
+            ...Object.entries(summary).filter(([k]) => k !== 'errors' && k !== 'durableReportsError').map(([k,v]) => `| ${k} | ${String(v)} |`),
             '',
+            '## Per-game diagnostics',
+            ...(reportDiagnostics.length ? reportDiagnostics.flatMap(report => [
+              `### ${report.title || report.gameId} (${report.gameId})`,
+              `- Result: ${report.finalStatus}; gameplay executed: ${report.realGameplayExecuted}; load: ${report.loadingResult}; mode: ${report.executionMode}`,
+              ...(report.reviewReasons.map(reason => `- Review: ${reason}`)),
+              ...(report.failedOrInconclusiveSteps.map(step => `- ${step.status} ${step.id}: ${step.detail}`)),
+              ...(report.confirmedBugs.map(bug => `- Bug: ${bug.severity} ${bug.category}: ${bug.message}`)),
+              ...(report.repair ? [`- Repair: attempted=${report.repair.attempted}, applied=${report.repair.applied}, saved=${report.repair.savedToAstrocade}; ${report.repair.reasonIfSkipped || report.repair.summary}`] : ['- Repair: no repair record']),
+              '',
+            ]) : ['- No per-game reports returned.']),
             '## Errors',
             ...(summary.errors.length ? summary.errors.map(e => `- ${e}`) : ['- None']),
           ];
