@@ -1501,9 +1501,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.keyboard.press(plan.pauseKeys[0]);
           await page.waitForTimeout(300);
           pausedState = await captureSurfaceState(page, gameFrame);
-          pauseLabelSeen = extractNumericMetricsFromText(
-            `${pausedState.probe.domText}\n${pausedState.probe.scoreText}\n${pausedState.probe.canvasText}`
-          ).hasPauseLabel;
+          pauseLabelSeen = extractNumericMetricsFromProbeText(pausedState.probe.domText, pausedState.probe.scoreText, pausedState.probe.canvasText).hasPauseLabel;
           if (pauseLabelSeen) pauseMethod = plan.pauseKeys[0];
         }
 
