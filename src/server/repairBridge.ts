@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertQaToolAllowed, isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpublishedDraft } from '../lib/mcpSafety.ts';
-import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
+import type { GameBugReport, GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
@@ -28,7 +28,8 @@ export interface StructuredQaReportPayload {
     severity: string;
     category: string;
     message: string;
-    evidence?: string;
+    evidence: string;
+    sourceHint?: string;
   }>;
   reproduction_steps?: string[];
   screenshots?: any[];
@@ -68,6 +69,7 @@ export interface RepairAuditRecord {
     detail: string;
     inspectedFiles: string[];
   };
+  confirmedErrors?: GameBugReport[];
   repairRecord?: any;
   retestReport?: any;
   finalStatus?: string;
@@ -188,7 +190,7 @@ export function persistRepairAuditStore(store: RepairAuditStore): void {
   fs.renameSync(tmp, AUDIT_FILE);
 }
 
-export function recalculateStats(store: RepairAuditStore): void {
+export export function recalculateStats(store: RepairAuditStore): void {
   const stats = {
     received: 0,
     rejected: 0,
@@ -217,11 +219,9 @@ export function recalculateStats(store: RepairAuditStore): void {
         stats.repairsInProgress++;
         break;
       case 'saved':
-        stats.saved++;
         break;
       case 'retested_passed':
         stats.retestedPassed++;
-        stats.saved++;
         break;
       case 'retested_failed':
         stats.retestedFailed++;
@@ -230,6 +230,7 @@ export function recalculateStats(store: RepairAuditStore): void {
         stats.needsReview++;
         break;
     }
+    if (r.status === 'saved' || r.repairRecord?.savedToAstrocade === true) stats.saved++;
   }
   store.stats = stats;
 }
@@ -279,6 +280,44 @@ export function validateAndReceiveQaReport(payload: unknown): {
     return { valid: false, error: 'confirmed_errors must be an array.' };
   }
 
+  const allowedCategories = new Set([
+    'load_failure', 'asset_failure', 'runtime_error',
+    'frozen_gameplay', 'broken_controls', 'feature_failure',
+  ]);
+  const allowedSeverities = new Set(['critical', 'major', 'minor']);
+  const confirmedErrors: GameBugReport[] = [];
+  for (const [index, rawError] of p.confirmed_errors.entries()) {
+    if (!rawError || typeof rawError !== 'object' || Array.isArray(rawError)) {
+      return { valid: false, error: `confirmed_errors[${index}] must be an object.` };
+    }
+    const bug = rawError as Record<string, unknown>;
+    if (typeof bug.id !== 'string' || !bug.id.trim()) {
+      return { valid: false, error: `confirmed_errors[${index}].id is required.` };
+    }
+    if (typeof bug.severity !== 'string' || !allowedSeverities.has(bug.severity)) {
+      return { valid: false, error: `confirmed_errors[${index}].severity is invalid.` };
+    }
+    if (typeof bug.category !== 'string' || !allowedCategories.has(bug.category)) {
+      return { valid: false, error: `confirmed_errors[${index}].category is invalid.` };
+    }
+    if (typeof bug.message !== 'string' || !bug.message.trim()) {
+      return { valid: false, error: `confirmed_errors[${index}].message is required.` };
+    }
+    if (typeof bug.evidence !== 'string' || !bug.evidence.trim()) {
+      return { valid: false, error: `confirmed_errors[${index}].evidence is required for confirmed bugs.` };
+    }
+    confirmedErrors.push({
+      id: sanitizeDiagnosticText(bug.id),
+      severity: bug.severity as GameBugReport['severity'],
+      category: bug.category as GameBugReport['category'],
+      message: sanitizeDiagnosticText(bug.message),
+      evidence: sanitizeDiagnosticText(bug.evidence),
+      ...(typeof bug.sourceHint === 'string' && bug.sourceHint.trim()
+        ? { sourceHint: sanitizeDiagnosticText(bug.sourceHint) }
+        : {}),
+    });
+  }
+
   const gameId = p.game_id.trim();
   const reportId = `rep-${gameId}-${Date.now().toString(36)}`;
   const receivedAt = new Date().toISOString();
@@ -314,6 +353,7 @@ export function validateAndReceiveQaReport(payload: unknown): {
     status: eligibility.passed ? 'awaiting_verification' : 'rejected',
     eligibilityPassed: eligibility.passed,
     rejectionReason: eligibility.reason,
+    confirmedErrors,
     updatedAt: receivedAt,
   };
 
@@ -446,14 +486,15 @@ export async function processReportIndependentVerificationAndRepair(params: {
   persistRepairAuditStore(store);
 
   // 2. Automatic Private-Draft Repair Generation
-  const bugs = [
-    {
-      id: 'bug-verified',
-      severity: 'critical' as const,
-      category: 'runtime_error' as const,
-      message: 'Independently verified bug from structured report',
-    },
-  ];
+  const bugs = record.confirmedErrors;
+  if (!bugs || bugs.length === 0) {
+    record.status = 'needs_review';
+    record.rejectionReason = 'Stored report has no detailed confirmed-error evidence; repair was withheld rather than inventing a bug.';
+    record.updatedAt = new Date().toISOString();
+    recalculateStats(store);
+    persistRepairAuditStore(store);
+    return record;
+  }
 
   const proposal = await generateTargetedPrivateDraftRepair({
     game: mockGame,
