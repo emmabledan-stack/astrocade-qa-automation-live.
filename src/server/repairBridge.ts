@@ -189,7 +189,7 @@ export function persistRepairAuditStore(store: RepairAuditStore): void {
   fs.renameSync(tmp, AUDIT_FILE);
 }
 
-export function recalculateStats(store: RepairAuditStore): void {
+export export function recalculateStats(store: RepairAuditStore): void {
   const stats = {
     received: 0,
     rejected: 0,
