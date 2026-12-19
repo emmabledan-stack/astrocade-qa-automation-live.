@@ -487,7 +487,15 @@ export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
     } else if (status === 'failed') {
       // Only treat step failure as a bug if it wasn't already recorded above
       if (step.id !== 'load' && step.id !== 'runtime_stability') {
-        const alreadyRecorded = bugs.some((b) => b.id.includes(step.id));
+        const stepEvidence = step.evidence || step.detail;
+        const stepCategory = step.id.includes('control') ? 'broken_controls' : 'feature_failure';
+        const alreadyRecorded = bugs.some(
+          (bug) =>
+            bug.id.includes(step.id) ||
+            bug.evidence === stepEvidence ||
+            bug.message.startsWith(`${step.name}:`) ||
+            (bug.category === stepCategory && bug.message.includes(step.detail))
+        );
         if (!alreadyRecorded) {
           bugs.push({
             id: `bug-step-${step.id}`,
