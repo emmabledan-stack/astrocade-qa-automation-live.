@@ -126,6 +126,16 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
   assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
 });
 
+test('source discovery probes numeric selection keys used by canvas tile games', () => {
+  const source = {
+    'game.js': "window.addEventListener('keydown', e => { const k=e.key.toLowerCase(); if (/^[1-9]$/.test(k)) choose(+k-1); });",
+  };
+  const discovered = discoverControlsFromSource('Number Tile Route', source);
+  assert.ok(discovered.actionKeys.includes('Digit1'));
+  const plan = buildAdaptiveTestPlan('Number Tile Route', source);
+  assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'Digit1'));
+});
+
 test('touch discovery does not infer touch support from mouse or click handlers', () => {
   const clickOnly = discoverControlsFromSource('Click Menu', {
     'game.js': "canvas.addEventListener('click', () => selectItem());",
