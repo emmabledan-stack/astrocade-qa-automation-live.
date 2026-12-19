@@ -5,7 +5,9 @@ import {
 } from '../lib/mcpSafety.ts';
 import {
   createInitialBatchState,
+  createPullFailureReviewReport,
   getNextPendingGameIndex,
+  isVerifiedRepairRetestPass,
   reclassifyLegacyQaReports,
   summarizeQaReports,
 } from '../lib/qaEngine.ts';
@@ -29,6 +31,7 @@ import {
   saveScreenshotBuffer,
 } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+import { waitForActiveBatchToSettle } from './qaResetBarrier.ts';
 
 export interface QaMcpBridge {
   pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
@@ -40,6 +43,17 @@ export interface QaMcpBridge {
   }) => Promise<void>;
 }
 
+export function qaRepairFilesExactlyMatch(
+  expected: Record<string, string>,
+  actual: Record<string, string>
+): boolean {
+  const expectedKeys = Object.keys(expected).sort();
+  const actualKeys = Object.keys(actual).sort();
+  return expectedKeys.length > 0 &&
+    expectedKeys.length === actualKeys.length &&
+    expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
+}
+
 class QaManager {
   private reports: Record<string, GameQaReport> = {};
   private batchState: BatchQueueState = createInitialBatchState([], {}, 10, false);
@@ -47,6 +61,8 @@ class QaManager {
   private activeLoopPromise: Promise<void> | null = null;
   private pauseRequested = false;
   private stopRequested = false;
+  private resetInProgress = false;
+  private readonly activeOperations = new Set<Promise<void>>();
 
   constructor() {
     const persisted = loadPersistedQaData();
@@ -118,7 +134,27 @@ class QaManager {
     }
   }
 
-  public async testSingleGame(params: {
+  public testSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+    autoRepairPrivateDrafts: boolean;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameTest(params));
+  }
+
+  private trackOperation<T>(operation: Promise<T>): Promise<T> {
+    let settle!: () => void;
+    const barrier = new Promise<void>((resolve) => { settle = resolve; });
+    this.activeOperations.add(barrier);
+    return operation.finally(() => {
+      this.activeOperations.delete(barrier);
+      settle();
+    });
+  }
+
+  private async performSingleGameTest(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -136,37 +172,11 @@ class QaManager {
       pulled = await bridge.pullGameForQa(game.id);
     } catch (err) {
       const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-      const failedReport: GameQaReport = {
-        gameId: game.id,
-        title: game.title,
-        isPrivateDraft: isPrivateDraftEligible(game),
-        publishedStatus: game.publishedStatus,
-        draftStatus: game.draftStatus,
-        playableUrl: game.playableUrl,
-        gameCategory: 'generic',
-        executionMode: 'failed_to_launch',
-        realGameplayExecuted: false,
-        loadingResult: 'failed',
-        controlsTested: [],
-        featuresTested: [],
-        screenshots: [],
-        consoleErrors: [],
-        pageErrors: [msg],
-        networkErrors: [],
-        bugsDiscovered: [
-          {
-            id: 'bug-pull-failed',
-            severity: 'critical',
-            category: 'load_failure',
-            message: `Unable to retrieve game source via pull_game: ${msg}`,
-          },
-        ],
-        repairRecord: null,
-        retestReport: null,
-        finalStatus: 'FAIL',
-        testedAt: new Date().toISOString(),
-        durationMs: 0,
-      };
+      const failedReport = createPullFailureReviewReport(
+        game,
+        msg,
+        isPrivateDraftEligible(game)
+      );
       this.reports[game.id] = failedReport;
       this.setItemStatus(failedReport);
       this.batchState.currentGameId = null;
@@ -184,18 +194,9 @@ class QaManager {
       saveScreenshot: (label, buf) => saveScreenshotBuffer(game.id, label, buf),
     });
 
-    // NEEDS_REVIEW is not proof of a defect, but it must not be a dead end:
-    // send its inconclusive gameplay evidence to source-level diagnosis. The
-    // repair generator may save only when the source itself proves a concrete,
-    // minimal fix; otherwise it returns canSafelyRepair=false and nothing is saved.
-    const hasConfirmedFailure =
-      report.finalStatus === 'FAIL' && report.bugsDiscovered.length > 0;
-    const hasActionableReviewEvidence =
-      report.finalStatus === 'NEEDS_REVIEW' &&
-      (report.reviewReasons?.length ?? 0) > 0;
-
     if (
-      (hasConfirmedFailure || hasActionableReviewEvidence) &&
+      report.finalStatus === 'FAIL' &&
+      report.bugsDiscovered.length > 0 &&
       autoRepairPrivateDrafts &&
       isPrivateDraftEligible(game) &&
       verifyStrictPrivateUnpublishedDraft(game).eligible
@@ -221,7 +222,16 @@ class QaManager {
     return report;
   }
 
-  public async repairSingleGame(params: {
+  public repairSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameRepair(params));
+  }
+
+  private async performSingleGameRepair(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -296,17 +306,6 @@ class QaManager {
       bugs: originalReport.bugsDiscovered,
       consoleErrors: originalReport.consoleErrors,
       pageErrors: originalReport.pageErrors,
-      // These fields are accepted by repairService but were previously never
-      // passed, leaving its source diagnosis blind to the actual inconclusive
-      // gameplay steps and review reasons from Chromium.
-      reviewReasons: originalReport.reviewReasons ?? [],
-      gameplaySteps: originalReport.featuresTested.map((step) => ({
-        id: step.id,
-        name: step.name,
-        status: step.status ?? (step.passed ? 'passed' : 'inconclusive'),
-        detail: step.detail,
-        evidence: step.evidence,
-      })),
     });
 
     if (!proposal.canSafelyRepair) {
@@ -376,13 +375,20 @@ class QaManager {
 
     // Re-pull repaired draft and run real gameplay retest in Chromium
     let retestFiles = proposal.patchedFilesMap;
+    let persistedDraftVerified = false;
     try {
       const repulled = await bridge.pullGameForQa(game.id);
-      if (repulled.filesMap && Object.keys(repulled.filesMap).length > 0) {
-        retestFiles = repulled.filesMap;
+      const repulledEligibility = verifyStrictPrivateUnpublishedDraft(game, repulled);
+      const filesExactlyMatch = qaRepairFilesExactlyMatch(
+        proposal.patchedFilesMap,
+        repulled.filesMap ?? {}
+      );
+      if (repulled.id === game.id && repulledEligibility.eligible && filesExactlyMatch) {
+        retestFiles = repulled.filesMap ?? {};
+        persistedDraftVerified = true;
       }
     } catch {
-      // Use verified patched files if re-pull fails transiently
+      // A local candidate retest may still run, but cannot verify the saved Astrocade copy.
     }
 
     const retestRun = await runRealGameplayTest({
@@ -393,7 +399,7 @@ class QaManager {
       saveScreenshot: (label, buf) => saveScreenshotBuffer(game.id, `Retest ${label}`, buf),
     });
 
-    const retestPassed = retestRun.finalStatus === 'PASS';
+    const retestPassed = isVerifiedRepairRetestPass(persistedDraftVerified, retestRun.finalStatus);
     aiBrainService.recordRepairAttempt(
       game.id,
       game.title,
@@ -424,8 +430,10 @@ class QaManager {
         ran: true,
         passed: retestPassed,
         summary: retestPassed
-          ? 'Repaired private draft passed real Chromium gameplay retest with zero critical bugs.'
-          : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
+          ? 'Repaired private draft passed real Chromium gameplay retest after independently re-pulling the saved Astrocade source.'
+          : retestRun.finalStatus === 'PASS' && !persistedDraftVerified
+            ? 'Candidate source passed locally, but the saved Astrocade draft could not be independently re-pulled; repair verification remains incomplete.'
+            : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
         testedAt: retestRun.testedAt,
       },
       finalStatus: retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
@@ -447,6 +455,9 @@ class QaManager {
       autoRepairPrivateDrafts = this.batchState.autoRepairPrivateDrafts,
     } = params;
 
+    if (this.resetInProgress) {
+      throw new Error('QA progress reset is still waiting for the active test to finish. Try again shortly.');
+    }
     this.latestGames = games;
     this.pauseRequested = false;
     this.stopRequested = false;
@@ -488,9 +499,14 @@ class QaManager {
     bridge: QaMcpBridge;
     localBaseUrl: string;
   }): Promise<void> {
-    const { games, bridge, localBaseUrl } = params;
+    const { bridge, localBaseUrl } = params;
 
     while (!this.pauseRequested && !this.stopRequested) {
+      // Inventory refreshes can arrive while a batch is running. Always select
+      // the next item from the latest snapshot rather than the stale array that
+      // was captured when the loop first started. An empty refreshed inventory
+      // is meaningful and must not fall back to the original snapshot.
+      const games = this.latestGames;
       const nextIdx = getNextPendingGameIndex(games, this.reports, false);
       if (nextIdx === -1) {
         this.batchState.status = 'completed';
@@ -544,8 +560,20 @@ class QaManager {
     return this.batchState;
   }
 
-  public resetProgress(games: GameInventoryItem[]): BatchQueueState {
+  public async resetProgress(games: GameInventoryItem[]): Promise<BatchQueueState> {
+    this.resetInProgress = true;
     this.stopRequested = true;
+    this.pauseRequested = false;
+    try {
+      // Let the current game finish and persist before clearing state. Otherwise its
+      // late completion can recreate a report immediately after the user resets.
+      await waitForActiveBatchToSettle(Promise.all([
+        ...this.activeOperations,
+        ...(this.activeLoopPromise ? [this.activeLoopPromise] : []),
+      ]));
+    } finally {
+      this.resetInProgress = false;
+    }
     this.reports = {};
     clearPersistedQaData();
     this.batchState = createInitialBatchState(
