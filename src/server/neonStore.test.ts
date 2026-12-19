@@ -30,7 +30,7 @@ interface MockDbTables {
   auditRows: Array<Record<string, unknown>>;
   readyToPublish: Map<string, Record<string, unknown>>;
   repairAudits: Map<string, Record<string, unknown>>;
-  directInventoryReports: Record<string, unknown> | null;
+  directInventoryReports: Map<string, Record<string, unknown>>;
   locks: Map<string, { holder_id: string; acquired_at_ms: number; expires_at_ms: number }>;
   oauthCredentials: Map<string, { alg: string; iv: string; tag: string; ciphertext: string }>;
 }
@@ -53,7 +53,7 @@ function createInMemoryMockPgExecutor(options?: {
     auditRows: [],
     readyToPublish: new Map(),
     repairAudits: new Map(),
-    directInventoryReports: null,
+    directInventoryReports: new Map(),
     locks: new Map(),
     oauthCredentials: new Map(),
   };
@@ -316,17 +316,17 @@ function createInMemoryMockPgExecutor(options?: {
       }
 
       if (norm.startsWith('INSERT INTO direct_inventory_qa_reports')) {
-        tables.directInventoryReports = JSON.parse(String(params[0]));
-        return { rows: [], rowCount: 1 };
+        const reports = JSON.parse(String(params[0])) as Record<string, Record<string, unknown>>;
+        for (const [gameId, report] of Object.entries(reports)) {
+          tables.directInventoryReports.set(gameId, report);
+        }
+        return { rows: [], rowCount: Object.keys(reports).length };
       }
 
-      if (norm.startsWith('SELECT reports_json FROM direct_inventory_qa_reports')) {
-        return {
-          rows: tables.directInventoryReports
-            ? ([{ reports_json: tables.directInventoryReports }] as unknown as Row[])
-            : [],
-          rowCount: tables.directInventoryReports ? 1 : 0,
-        };
+      if (norm.startsWith('SELECT game_id, report_json FROM direct_inventory_qa_reports')) {
+        const rows = Array.from(tables.directInventoryReports.entries())
+          .map(([game_id, report_json]) => ({ game_id, report_json }));
+        return { rows: rows as unknown as Row[], rowCount: rows.length };
       }
 
       if (norm.startsWith('INSERT INTO repair_audit_records')) {
@@ -597,10 +597,11 @@ test('NeonPostgresDurableStore persists and restores Direct Inventory QA reports
   };
 
   await store.saveDirectInventoryQaReports(reports);
-  assert.deepEqual(tables.directInventoryReports, reports);
+  assert.deepEqual(Object.fromEntries(tables.directInventoryReports), reports);
   assert.deepEqual(await store.loadDirectInventoryQaReports(), reports);
   assert.equal(rawSqlParamsLog.join('\n').includes('strong-automation-token-key-alpha-1234'), false);
-  assert.equal(await store.loadDirectInventoryQaReports().then((value) => value['missing']), undefined);
+  await store.saveDirectInventoryQaReports({ 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
+  assert.deepEqual(await store.loadDirectInventoryQaReports(), { ...reports, 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
 });
 
 test('sanitizeDiagnosticText redacts Postgres connection URIs and sensitive env parameters cleanly', () => {
