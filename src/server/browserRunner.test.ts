@@ -4,6 +4,7 @@ import http from 'node:http';
 import {
   checkBrowserRunnerHealth,
   closeBrowserRunner,
+  registerSandboxBundle,
   resolveSandboxAsset,
   runRealGameplayTest,
 } from './browserRunner';
