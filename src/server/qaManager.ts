@@ -184,9 +184,18 @@ class QaManager {
       saveScreenshot: (label, buf) => saveScreenshotBuffer(game.id, label, buf),
     });
 
+    // NEEDS_REVIEW is not proof of a defect, but it must not be a dead end:
+    // send its inconclusive gameplay evidence to source-level diagnosis. The
+    // repair generator may save only when the source itself proves a concrete,
+    // minimal fix; otherwise it returns canSafelyRepair=false and nothing is saved.
+    const hasConfirmedFailure =
+      report.finalStatus === 'FAIL' && report.bugsDiscovered.length > 0;
+    const hasActionableReviewEvidence =
+      report.finalStatus === 'NEEDS_REVIEW' &&
+      (report.reviewReasons?.length ?? 0) > 0;
+
     if (
-      report.finalStatus === 'FAIL' &&
-      report.bugsDiscovered.length > 0 &&
+      (hasConfirmedFailure || hasActionableReviewEvidence) &&
       autoRepairPrivateDrafts &&
       isPrivateDraftEligible(game) &&
       verifyStrictPrivateUnpublishedDraft(game).eligible
@@ -287,6 +296,17 @@ class QaManager {
       bugs: originalReport.bugsDiscovered,
       consoleErrors: originalReport.consoleErrors,
       pageErrors: originalReport.pageErrors,
+      // These fields are accepted by repairService but were previously never
+      // passed, leaving its source diagnosis blind to the actual inconclusive
+      // gameplay steps and review reasons from Chromium.
+      reviewReasons: originalReport.reviewReasons ?? [],
+      gameplaySteps: originalReport.featuresTested.map((step) => ({
+        id: step.id,
+        name: step.name,
+        status: step.status ?? (step.passed ? 'passed' : 'inconclusive'),
+        detail: step.detail,
+        evidence: step.evidence,
+      })),
     });
 
     if (!proposal.canSafelyRepair) {
