@@ -83,8 +83,8 @@ export function discoverControlsFromSource(
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
   // Canvas puzzle games often encode numeric selection as a regex rather than
-  // literal key comparisons, e.g. /^[1-9]$/.test(event.key). Probe Digit1 so
-  // the test chooses the first source-valid tile instead of an arbitrary canvas point.
+  // literal key comparisons, e.g. /^[1-9]$/.test(event.key), or expose a visible
+  // instruction such as “use 1-9 keys”. Probe the complete declared range.
   const numericSelectionDeclared =
     /\[\s*\^?\s*1\s*-\s*9\s*\]\s*\$?\s*\/\s*\.test\s*\(/i.test(combined) ||
     /\b(?:use|press|tap|select|choose)\s+1\s*[-–]\s*9\s+(?:keys?|digits?)\b/i.test(combined) ||
