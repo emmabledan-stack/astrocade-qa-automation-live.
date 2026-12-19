@@ -21,6 +21,7 @@ import {
   mergeDiagnosticState,
   runSequencedAppBootstrap,
 } from './lib/connectionBootstrap';
+import { isTrustedOAuthMessageOrigin } from './lib/oauthMessageOrigin';
 import { parseApiJsonResponse } from './lib/apiJson';
 import { createInitialBatchState, summarizeQaReports } from './lib/qaEngine';
 import type {
@@ -282,12 +283,7 @@ export default function App() {
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      const isTrustedOrigin =
-        origin === window.location.origin ||
-        origin.endsWith('.run.app') ||
-        origin.includes('localhost');
-      if (!isTrustedOrigin) return;
+      if (!isTrustedOAuthMessageOrigin(event.origin, window.location.origin)) return;
 
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
         if (typeof event.data.sessionId === 'string') {
