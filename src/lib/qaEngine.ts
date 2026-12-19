@@ -342,9 +342,18 @@ export function extractNumericMetricsFromText(text: string): {
   hasGameOverLabel: boolean;
 } {
   // Canvas HUD labels and values are frequently separate draw calls (e.g. "SCORE | 120").
-  // Accept bounded separators/newlines so score progression can be verified without DOM text.
-  const scoreMatch = text.match(/(?:score|points|pts|height|blocks|level)\b[\s:|#=\-]{0,40}(-?\d[\d,]*(?:\.\d+)?)/i);
-  const score = scoreMatch ? Number(scoreMatch[1].replace(/,/g, '')) : null;
+  // Prefer the live score over a preceding HIGH SCORE / BEST SCORE record; otherwise
+  // a static personal-best value can mask genuine progression during automated play.
+  const metricPattern = /\\b(score|points|pts|height|blocks|level)\\b[\\s:|#=\\-]{0,40}(-?\\d[\\d,]*(?:\\.\\d+)?)/gi;
+  const metricMatches = [...text.matchAll(metricPattern)];
+  const liveScoreMatch = metricMatches.find((match) => {
+    if (!/^(score|points|pts)$/i.test(match[1] ?? '')) return false;
+    const prefix = text.slice(Math.max(0, (match.index ?? 0) - 16), match.index ?? 0);
+    return !/\\b(?:high|best|top)\\s*$/i.test(prefix);
+  });
+  const fallbackMetricMatch = metricMatches.find((match) => /^(height|blocks|level)$/i.test(match[1] ?? ''));
+  const scoreMatch = liveScoreMatch ?? fallbackMetricMatch;
+  const score = scoreMatch ? Number(scoreMatch[2].replace(/,/g, '')) : null;
   const lower = text.toLowerCase();
   return {
     score: Number.isFinite(score) ? score : null,
