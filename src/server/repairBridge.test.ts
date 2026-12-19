@@ -4,6 +4,7 @@ import {
   evaluateRepairEligibility,
   loadRepairAuditStore,
   persistRepairAuditStore,
+  recalculateStats,
   validateAndReceiveQaReport,
 } from './repairBridge';
 import { assertQaToolAllowed, sanitizeDiagnosticText } from '../lib/mcpSafety';
@@ -60,7 +61,7 @@ test('3. A published game cannot be modified (visibility published is rejected)'
     visibility: 'published' as const,
     qa_status: 'FAIL' as const,
     actual_gameplay_executed: true,
-    confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'crash' }],
+    confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'crash', evidence: 'Observed crash in gameplay.' }],
   };
 
   const eligibility = evaluateRepairEligibility(report);
@@ -107,7 +108,7 @@ test('6. Duplicate report submissions are safely rejected', () => {
       visibility: 'private_draft' as const,
       qa_status: 'FAIL' as const,
       actual_gameplay_executed: true,
-      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err' }],
+      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err', evidence: 'Runtime console reported a TypeError during gameplay.' }],
     };
 
     const first = validateAndReceiveQaReport(report);
@@ -137,7 +138,7 @@ test('6b. A later QA report for the same game and status is accepted', () => {
       visibility: 'private_draft' as const,
       qa_status: 'FAIL' as const,
       actual_gameplay_executed: true,
-      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err' }],
+      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err', evidence: 'Runtime console reported a TypeError during actual gameplay.' }],
     };
 
     const first = validateAndReceiveQaReport(report);
@@ -165,7 +166,7 @@ test('7. An independently confirmed private-draft bug passes eligibility checks'
       qa_status: 'FAIL' as const,
       actual_gameplay_executed: true,
       confirmed_errors: [
-        { id: 'b1', severity: 'critical', category: 'runtime_error', message: 'ReferenceError: canvas is not defined' },
+        { id: 'b1', severity: 'critical', category: 'runtime_error', message: 'ReferenceError: canvas is not defined', evidence: 'Chromium page error captured during an actual gameplay run.' },
       ],
     };
 
@@ -255,4 +256,82 @@ test('independent bridge verifies exact re-pulled game identity, fresh sync toke
   assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, syncToken: undefined }, exactPull.filesMap).verified, false);
   assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, filesMap: { 'index.html': '<main>old</main>' } }, exactPull.filesMap).verified, false);
   assert.equal(verifyIndependentRepairSnapshot(game, { ...exactPull, filesMap: {} }, exactPull.filesMap).verified, false);
+});
+
+test('confirmed errors without evidence are rejected and cannot enter repair eligibility', () => {
+  const report = {
+    schema_version: '1.0.0',
+    generated_at: new Date().toISOString(),
+    game_title: 'Evidence Missing',
+    game_id: `evidence-missing-${Date.now()}`,
+    visibility: 'private_draft' as const,
+    qa_status: 'FAIL' as const,
+    actual_gameplay_executed: true,
+    confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'Crash' }],
+  };
+  const result = validateAndReceiveQaReport(report);
+  assert.equal(result.valid, false);
+  assert.ok(result.error?.includes('evidence is required'));
+});
+
+test('repair bridge preserves sanitized confirmed bug evidence for diagnosis', () => {
+  const before = loadRepairAuditStore();
+  try {
+    const report = {
+      schema_version: '1.0.0',
+      generated_at: new Date().toISOString(),
+      game_title: 'Evidence Preserved',
+      game_id: `evidence-preserved-${Date.now()}`,
+      visibility: 'private_draft' as const,
+      qa_status: 'FAIL' as const,
+      actual_gameplay_executed: true,
+      confirmed_errors: [{
+        id: 'bug-evidence',
+        severity: 'major',
+        category: 'runtime_error',
+        message: 'TypeError in updateScore',
+        evidence: 'Observed during actual gameplay: updateScore is not a function.',
+      }],
+    };
+    const result = validateAndReceiveQaReport(report);
+    assert.equal(result.valid, true);
+    assert.equal(result.record?.confirmedErrors?.[0]?.message, 'TypeError in updateScore');
+    assert.ok(result.record?.confirmedErrors?.[0]?.evidence?.includes('Observed during actual gameplay'));
+  } finally {
+    persistRepairAuditStore(before);
+  }
+});
+
+test('saved audit stats include verified saves even when gameplay retest fails', () => {
+  const store = loadRepairAuditStore();
+  store.reports = {
+    'saved-but-failed-retest': {
+      reportId: 'saved-but-failed-retest',
+      gameId: 'private-game',
+      gameTitle: 'Saved but failed retest',
+      visibility: 'private_draft',
+      qaStatus: 'FAIL',
+      receivedAt: new Date().toISOString(),
+      status: 'retested_failed',
+      eligibilityPassed: true,
+      repairRecord: { savedToAstrocade: true },
+      updatedAt: new Date().toISOString(),
+    },
+    'not-saved-review': {
+      reportId: 'not-saved-review',
+      gameId: 'private-game-2',
+      gameTitle: 'Not saved',
+      visibility: 'private_draft',
+      qaStatus: 'FAIL',
+      receivedAt: new Date().toISOString(),
+      status: 'needs_review',
+      eligibilityPassed: true,
+      repairRecord: { savedToAstrocade: false },
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  recalculateStats(store);
+  assert.equal(store.stats.saved, 1);
+  assert.equal(store.stats.retestedFailed, 1);
+  assert.equal(store.stats.needsReview, 1);
 });

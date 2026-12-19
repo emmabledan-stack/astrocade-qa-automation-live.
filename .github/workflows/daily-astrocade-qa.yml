@@ -55,7 +55,7 @@ jobs:
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
         run: |
           set -euo pipefail
           for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
@@ -128,7 +128,7 @@ jobs:
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
