@@ -620,3 +620,41 @@ test('12. Safety verification: all 8 prohibited MCP tools remain permanently blo
   assert.doesNotMatch(sanitized, /AIzaSySecret12345/);
   assert.doesNotMatch(sanitized, /\/app\/applet/);
 });
+
+
+test('OpenRouter-only credentials are recognised as a configured secondary AI fallback', () => {
+  const previous = {
+    groq: process.env.GROQ_API_KEY,
+    thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
+    thetaKey: process.env.THETA_API_KEY,
+    thetaModel: process.env.THETA_MODEL,
+    openrouter: process.env.OPENROUTER_API_KEY,
+  };
+  delete process.env.GROQ_API_KEY;
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  delete process.env.THETA_API_KEY;
+  delete process.env.THETA_MODEL;
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const brain = createAiBrainService({
+      getApiKey: () => undefined,
+      persistToDisk: false,
+    });
+    const state = brain.getState();
+    assert.equal(state.geminiHealth.configured, false);
+    assert.equal(state.geminiHealth.connectionStatus, 'unverified');
+    assert.equal(state.status, 'idle');
+    assert.match(state.geminiHealth.lastError || '', /secondary AI fallback is configured/i);
+  } finally {
+    if (previous.groq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previous.groq;
+    if (previous.thetaEnabled === undefined) delete process.env.THETA_ENABLE_FALLBACK;
+    else process.env.THETA_ENABLE_FALLBACK = previous.thetaEnabled;
+    if (previous.thetaKey === undefined) delete process.env.THETA_API_KEY;
+    else process.env.THETA_API_KEY = previous.thetaKey;
+    if (previous.thetaModel === undefined) delete process.env.THETA_MODEL;
+    else process.env.THETA_MODEL = previous.thetaModel;
+    if (previous.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous.openrouter;
+  }
+});
