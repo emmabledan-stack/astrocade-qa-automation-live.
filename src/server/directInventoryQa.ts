@@ -39,7 +39,12 @@ export function inspectSourceDeterministically(filesMap: Record<string, string>)
   for (const [fileName, content] of Object.entries(filesMap)) {
     const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(fileName, content);
     if (syntaxDiagnostic) {
-      issues.push(`JavaScript syntax validation failed for ${fileName}: ${syntaxDiagnostic}`);
+      const inlineScriptMatch = syntaxDiagnostic.match(/^Inline JavaScript syntax error in script (\d+): (.+)$/);
+      if (inlineScriptMatch && /\.html?$/i.test(fileName)) {
+        issues.push(`Inline JavaScript syntax validation failed for ${fileName} (script ${inlineScriptMatch[1]}): ${inlineScriptMatch[2]}`);
+      } else {
+        issues.push(`JavaScript syntax validation failed for ${fileName}: ${syntaxDiagnostic}`);
+      }
     } else if (/\.json$/i.test(fileName)) {
       try {
         JSON.parse(content);
