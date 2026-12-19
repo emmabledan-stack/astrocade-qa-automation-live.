@@ -1251,7 +1251,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
               });
             }
-            if (hasVisualDiff(lastState, nextState)) {
+            if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
               pointerChanged = true;
               hadVisualChange = true;
             }
