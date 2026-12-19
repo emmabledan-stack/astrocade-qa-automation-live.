@@ -422,6 +422,20 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
   assert.equal(parsed.confidence_level, 'medium');
   assert.equal(parsed.manual_review_required, true);
   assert.ok(Array.isArray(parsed.review_reasons));
+  assert.deepEqual(parsed.evidence_counts, { passed: 1, failed: 0, inconclusive: 0, not_applicable: 0 });
+  assert.equal(parsed.repair_verification, 'not_attempted');
+
+  const unverifiedRepair = generateStructuredQaReportExport(game, {
+    ...report,
+    realGameplayExecuted: false,
+    repairRecord: {
+      attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: false,
+      method: 'ai_assisted', summary: 'Patch prepared but not retested.', patchedFiles: [], timestamp: '2026-11-15T12:00:00Z',
+    },
+    retestReport: null,
+  });
+  assert.equal(unverifiedRepair.confidence_level, 'low');
+  assert.equal(unverifiedRepair.repair_verification, 'unverified');
 
   // Verify untested game handles missing evidence honestly
   const untestedExport = generateStructuredQaReportExport(game, null);

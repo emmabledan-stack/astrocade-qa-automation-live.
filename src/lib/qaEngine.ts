@@ -867,6 +867,8 @@ export interface StructuredQaReportExport {
   retest_results: any | null;
   manual_review_required: boolean;
   review_reasons: string[];
+  evidence_counts: { passed: number; failed: number; inconclusive: number; not_applicable: number };
+  repair_verification: 'not_attempted' | 'not_applied' | 'unverified' | 'verified';
 }
 
 export function generateStructuredQaReportExport(
@@ -901,6 +903,8 @@ export function generateStructuredQaReportExport(
       retest_results: null,
       manual_review_required: false,
       review_reasons: [],
+      evidence_counts: { passed: 0, failed: 0, inconclusive: 0, not_applicable: 0 },
+      repair_verification: 'not_attempted',
     };
   }
 
@@ -944,12 +948,32 @@ export function generateStructuredQaReportExport(
   const review_reasons = report.reviewReasons || [];
   const manual_review_required = qa_status === 'NEEDS_REVIEW' || review_reasons.length > 0;
 
+  // Confidence must reflect whether actual gameplay was observed, not only the final label.
   let confidence_level: 'high' | 'medium' | 'low' = 'high';
-  if (qa_status === 'NEEDS_REVIEW' || review_reasons.length > 0) {
-    confidence_level = 'medium';
-  } else if (!actual_gameplay_executed || qa_status === 'NOT_TESTED') {
+  if (!actual_gameplay_executed || qa_status === 'NOT_TESTED' || report.executionMode === 'failed_to_launch') {
     confidence_level = 'low';
+  } else if (qa_status === 'NEEDS_REVIEW' || review_reasons.length > 0) {
+    confidence_level = 'medium';
   }
+
+  const evidence_counts = report.featuresTested.reduce(
+    (counts, step) => {
+      const status = step.status ?? (step.passed ? 'passed' : 'failed');
+      if (status === 'passed') counts.passed++;
+      else if (status === 'failed') counts.failed++;
+      else if (status === 'inconclusive') counts.inconclusive++;
+      else if (status === 'not_applicable') counts.not_applicable++;
+      return counts;
+    },
+    { passed: 0, failed: 0, inconclusive: 0, not_applicable: 0 }
+  );
+  const repair_verification = !report.repairRecord?.attempted
+    ? 'not_attempted'
+    : !report.repairRecord.applied
+      ? 'not_applied'
+      : report.retestReport?.ran && report.retestReport.passed
+        ? 'verified'
+        : 'unverified';
 
   let observed_behaviour = `Tested via ${report.executionMode}. Loading result: ${loading_result}.`;
   if (qa_status === 'PASS') {
@@ -984,6 +1008,8 @@ export function generateStructuredQaReportExport(
     retest_results: report.retestReport,
     manual_review_required,
     review_reasons,
+    evidence_counts,
+    repair_verification,
   };
 }
 
