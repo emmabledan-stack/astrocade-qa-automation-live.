@@ -382,7 +382,7 @@ export class AiBrainService {
         this.state.status = 'idle';
         this.state.geminiHealth.connectionStatus = 'unverified';
         this.state.geminiHealth.discoveryStatus = 'unconfigured';
-        this.state.geminiHealth.lastError = 'GEMINI_API_KEY is not configured; Groq fallback is available for text tasks.';
+        this.state.geminiHealth.lastError = 'GEMINI_API_KEY is not configured; a secondary AI fallback is configured for text tasks.';
       }
       return;
     }
@@ -687,7 +687,7 @@ export class AiBrainService {
       const fallbackMessage = sanitizeDiagnosticText(
         fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
       );
-      this.state.recoveryStatus = `Gemini and Groq fallback unavailable during ${contextLabel}: ${fallbackMessage}`;
+      this.state.recoveryStatus = `Gemini and all configured secondary AI fallbacks were unavailable during ${contextLabel}: ${fallbackMessage}`;
       this.log('warning', this.state.recoveryStatus);
       this.persist();
       return false;
