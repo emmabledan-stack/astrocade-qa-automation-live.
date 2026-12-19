@@ -131,9 +131,23 @@ test('source discovery probes numeric selection keys used by canvas tile games',
     'game.js': "window.addEventListener('keydown', e => { const k=e.key.toLowerCase(); if (/^[1-9]$/.test(k)) choose(+k-1); });",
   };
   const discovered = discoverControlsFromSource('Number Tile Route', source);
-  assert.ok(discovered.actionKeys.includes('Digit1'));
+  for (let digit = 1; digit <= 9; digit++) assert.ok(discovered.actionKeys.includes(`Digit${digit}`));
   const plan = buildAdaptiveTestPlan('Number Tile Route', source);
-  assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'Digit1'));
+  for (let digit = 1; digit <= 9; digit++) {
+    assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === `Digit${digit}`));
+  }
+});
+
+test('source discovery recognises explicit 1–9 tile instructions in canvas text', () => {
+  const source = {
+    'game.js': "ctx.fillText('Tap / click a tile or use 1-9 keys', 10, 20);",
+  };
+  const discovered = discoverControlsFromSource('Pollinator Flight Paths', source);
+  for (let digit = 1; digit <= 9; digit++) {
+    assert.ok(discovered.actionKeys.includes(`Digit${digit}`));
+  }
+  const plan = buildAdaptiveTestPlan('Pollinator Flight Paths', source);
+  assert.equal(plan.gameplayInputs.filter((action) => action.type === 'key' && /^Digit[1-9]$/.test(action.key || '')).length, 9);
 });
 
 test('touch discovery does not infer touch support from mouse or click handlers', () => {

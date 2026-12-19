@@ -83,12 +83,20 @@ export function discoverControlsFromSource(
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
   // Canvas puzzle games often encode numeric selection as a regex rather than
-  // literal key comparisons, e.g. /^[1-9]$/.test(event.key). Probe Digit1 so
-  // the test chooses the first source-valid tile instead of an arbitrary canvas point.
-  if (/\[\s*\^?\s*1-9\s*\]\s*\$?\s*\/\s*\.test\s*\(/.test(combined)) {
-    sourceKeys.add('Digit1');
+  // literal key comparisons, e.g. /^[1-9]$/.test(event.key), or expose a visible
+  // instruction such as “use 1-9 keys”. Probe the complete declared range.
+  const numericSelectionDeclared =
+    /\[\s*\^?\s*1\s*-\s*9\s*\]\s*\$?\s*\/\s*\.test\s*\(/i.test(combined) ||
+    /\b(?:use|press|tap|select|choose)\s+1\s*[-–]\s*9\s+(?:keys?|digits?)\b/i.test(combined) ||
+    /\b(?:keys?|digits?)\s+1\s*[-–]\s*9\b/i.test(combined);
+  if (numericSelectionDeclared) {
+    for (let digit = 1; digit <= 9; digit++) sourceKeys.add(`Digit${digit}`);
   }
-  actionKeys.push(...Array.from(sourceKeys).slice(0, 8));
+  const orderedActionKeys = [
+    ...Array.from(sourceKeys).filter((key) => /^Digit[1-9]$/.test(key)),
+    ...Array.from(sourceKeys).filter((key) => !/^Digit[1-9]$/.test(key)),
+  ];
+  actionKeys.push(...orderedActionKeys.slice(0, 9));
 
   const pointerSupported = /(?:addEventListener\s*\(\s*['"](?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)['"]|on(?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)\s*=|\.onclick\s*=)/i.test(combined);
   // Pointer Events are device-agnostic and can represent touch input; legacy mouse/click handlers cannot prove touch support.
@@ -254,7 +262,7 @@ export function buildAdaptiveTestPlan(
   const pauseKeys = discovered.pauseControls.filter((k) => k === 'KeyP' || k === 'Escape');
   const restartKeys = discovered.restartControls.filter((k) => k === 'KeyR');
 
-  const keyInputs: AdaptiveInputAction[] = discovered.actionKeys.slice(0, 4).map((key) => ({
+  const keyInputs: AdaptiveInputAction[] = discovered.actionKeys.slice(0, 9).map((key) => ({
     type: 'key',
     key,
     label: `Identified key (${key})`,
