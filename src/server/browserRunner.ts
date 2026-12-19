@@ -1306,6 +1306,46 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
       }
 
+      // DOM-driven games often expose real action buttons outside the canvas.
+      // Probe only buttons whose click handlers were found in the game's source;
+      // clicking the viewport center is not evidence that these controls work.
+      for (const selector of plan.domActionSelectors) {
+        let matchingCount = 0;
+        try {
+          matchingCount = Math.min(await gameFrame.locator(selector).count(), 4);
+        } catch {
+          matchingCount = 0;
+        }
+        for (let index = 0; index < matchingCount; index++) {
+          const control = gameFrame.locator(selector).nth(index);
+          const errsBeforeDomAction = pageErrors.length + consoleErrors.length;
+          try {
+            if (!(await control.isVisible())) continue;
+            await control.click({ timeout: 2000 });
+          } catch {
+            continue;
+          }
+          controlsTested.add('pointer');
+          pointerDispatched++;
+          await page.waitForTimeout(350);
+          const nextState = await captureSurfaceState(page, gameFrame);
+          recordScoreObservation(nextState);
+          if (pageErrors.length + consoleErrors.length > errsBeforeDomAction) {
+            pointerErrored = true;
+            confirmedControlFailures.push({
+              controlName: `DOM action control (${selector}, item ${index + 1})`,
+              reason: 'Source-identified DOM action control triggered a runtime error.',
+              evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
+            });
+          }
+          if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
+            pointerChanged = true;
+            hadVisualChange = true;
+          }
+          lastState = nextState;
+        }
+      }
+
       realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
       if (!pointerChanged && !pointerErrored && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported) && lastState.probe.canvasRect) {
         const box = lastState.probe.canvasRect;
