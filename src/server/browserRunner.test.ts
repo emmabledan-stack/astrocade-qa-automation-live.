@@ -180,6 +180,31 @@ const INCONCLUSIVE_ZERO_ERROR_HTML = `<!doctype html>
 </html>`;
 
 
+
+
+const PASSIVE_ANIMATION_NOOP_POINTER_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#111827;">
+    <canvas id="board" width="360" height="240"></canvas>
+    <script>
+      const canvas = document.getElementById('board');
+      const ctx = canvas.getContext('2d');
+      let x = 10;
+      function animate() {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, 360, 240);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(x, 80, 36, 36);
+        x = (x + 3) % 320;
+        requestAnimationFrame(animate);
+      }
+      // A pointer listener exists, but it deliberately has no gameplay effect.
+      canvas.addEventListener('pointerdown', () => {});
+      animate();
+    </script>
+  </body>
+</html>`;
+
 const STROKE_TEXT_SCORE_HTML = `<!doctype html>
 <html>
   <body style="margin:0;background:#111827;color:#fff;text-align:center;">
@@ -440,6 +465,17 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(noHandlerReport.realGameplayExecuted, false);
     assert.equal(noHandlerReport.finalStatus, 'NEEDS_REVIEW');
+
+    // Passive canvas animation must not make a no-op pointer listener look responsive.
+    const passiveAnimationReport = await runRealGameplayTest({
+      game: { id: 'passive-animation-noop-pointer', title: 'Passive Animation No-op Pointer', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': PASSIVE_ANIMATION_NOOP_POINTER_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(passiveAnimationReport.realGameplayExecuted, false, 'Passive requestAnimationFrame changes are not proof that pointer input changed game state.');
+    assert.equal(passiveAnimationReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'inconclusive');
+    assert.equal(passiveAnimationReport.finalStatus, 'NEEDS_REVIEW');
 
     const dragReport = await runRealGameplayTest({
       game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
