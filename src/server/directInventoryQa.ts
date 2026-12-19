@@ -166,12 +166,17 @@ export function normalizeTitleScreenMotionRetest(report: GameQaReport): GameQaRe
   };
 }
 
-function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
-  // Investigate both confirmed failures and inconclusive gameplay. Saving still
-  // requires a concrete source-supported defect and all existing safety checks.
+export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
+  // AI repair must never be triggered by inconclusive observations alone.
+  // A review note such as "score did not visibly change" is not evidence of a
+  // defect; sending it to an LLM can produce speculative patches that save but
+  // cannot pass the independent gameplay retest. Only confirmed bugs or an
+  // explicitly failed gameplay/source-diagnostic step may enter repair.
+  const hasConfirmedBug = (report.bugsDiscovered?.length ?? 0) > 0;
+  const hasFailedStep = (report.featuresTested ?? []).some((step) => step.status === 'failed');
   return report.realGameplayExecuted === true &&
     (report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW') &&
-    ((report.bugsDiscovered?.length ?? 0) > 0 || (report.reviewReasons?.length ?? 0) > 0);
+    (hasConfirmedBug || hasFailedStep);
 }
 
 async function testOne(params: {
