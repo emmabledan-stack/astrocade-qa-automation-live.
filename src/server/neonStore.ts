@@ -1037,21 +1037,26 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
 
   public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
     await this.ensureSchema();
-    const serialized = JSON.stringify(reports);
-    if (Buffer.byteLength(serialized, 'utf8') > 10 * 1024 * 1024) {
-      throw new Error('Direct Inventory report snapshot exceeds the 10 MB Neon persistence limit.');
+    const entries = Object.entries(reports);
+    const batchSize = 50;
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      const batch = Object.fromEntries(entries.slice(offset, offset + batchSize));
+      const serialized = JSON.stringify(batch);
+      if (Buffer.byteLength(serialized, 'utf8') > 10 * 1024 * 1024) {
+        throw new Error('A Direct Inventory report batch exceeds the 10 MB Neon persistence limit.');
+      }
+      await this.runWithRetry(() =>
+        this.executor.query(
+          `INSERT INTO direct_inventory_qa_reports (game_id, report_json, updated_at)
+           SELECT game_id, report_json, NOW()
+           FROM jsonb_each($1::jsonb) AS report(game_id, report_json)
+           ON CONFLICT (game_id) DO UPDATE SET
+             report_json = EXCLUDED.report_json,
+             updated_at = NOW()`,
+          [serialized]
+        )
+      );
     }
-    await this.runWithRetry(() =>
-      this.executor.query(
-        `INSERT INTO direct_inventory_qa_reports (game_id, report_json, updated_at)
-         SELECT game_id, report_json, NOW()
-         FROM jsonb_each($1::jsonb) AS report(game_id, report_json)
-         ON CONFLICT (game_id) DO UPDATE SET
-           report_json = EXCLUDED.report_json,
-           updated_at = NOW()`,
-        [serialized]
-      )
-    );
   }
 
   public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
