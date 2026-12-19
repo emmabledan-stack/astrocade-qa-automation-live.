@@ -40,11 +40,36 @@ export function inspectSourceDeterministically(filesMap: Record<string, string>)
     const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(fileName, content);
     if (syntaxDiagnostic) {
       issues.push(`JavaScript syntax validation failed for ${fileName}: ${syntaxDiagnostic}`);
-    } else if (/\.json$/i.test(fileName)) {
+    } else if (/\\.json$/i.test(fileName)) {
       try {
         JSON.parse(content);
       } catch {
         issues.push(`JSON parsing failed for ${fileName}.`);
+      }
+    }
+
+    // Astrocade games commonly ship as a single HTML file with gameplay
+    // JavaScript embedded in <script> tags. Check executable inline scripts
+    // while ignoring external scripts and non-JavaScript data blocks.
+    if (/\\.html?$/i.test(fileName)) {
+      let scriptIndex = 0;
+      const scriptTag = /<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi;
+      for (const match of content.matchAll(scriptTag)) {
+        scriptIndex++;
+        const attributes = match[1] ?? '';
+        if (/\\bsrc\\s*=/.test(attributes)) continue;
+        const typeMatch = attributes.match(/\\btype\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/i);
+        const scriptType = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').trim().toLowerCase();
+        if (scriptType && !/^(?:module|text\\/(?:java|ecma)script|application\\/(?:java|ecma)script|text\\/javascript1\\.[0-9]+)$/.test(scriptType)) {
+          continue;
+        }
+        const inlineDiagnostic = getJavaScriptSyntaxDiagnostic(
+          `${fileName}#inline-script-${scriptIndex}.js`,
+          match[2] ?? ''
+        );
+        if (inlineDiagnostic) {
+          issues.push(`Inline JavaScript syntax validation failed for ${fileName} (script ${scriptIndex}): ${inlineDiagnostic}`);
+        }
       }
     }
   }
