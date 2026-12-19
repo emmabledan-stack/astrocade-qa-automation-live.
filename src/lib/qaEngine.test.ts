@@ -8,6 +8,7 @@ import {
   buildAdaptiveTestPlan,
   classifyGameFromSource,
   createInitialBatchState,
+  createPullFailureReviewReport,
   discoverControlsFromSource,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
@@ -514,4 +515,29 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
 
   // Verify export is pure side-effect-free (does not trigger repair or publishing)
   assert.equal(untestedExport.repair_history, null);
+});
+
+
+test('pull_game retrieval failures remain needs-review and never become confirmed game bugs', () => {
+  const game: GameInventoryItem = {
+    id: 'draft-123',
+    title: 'Example Draft',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+  };
+  const report = createPullFailureReviewReport(
+    game,
+    'Astrocade API temporarily unavailable',
+    true
+  );
+
+  assert.equal(report.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(report.realGameplayExecuted, false);
+  assert.equal(report.executionMode, 'failed_to_launch');
+  assert.deepEqual(report.bugsDiscovered, []);
+  assert.deepEqual(report.pageErrors, []);
+  assert.deepEqual(report.networkErrors, ['Astrocade API temporarily unavailable']);
+  assert.match(report.reviewReasons?.[0] ?? '', /source retrieval failed/);
+  assert.equal(report.repairRecord, null);
 });
