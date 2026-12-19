@@ -12,6 +12,7 @@ import {
   discoverControlsFromSource,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
+  hasObservedScoreIncrease,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
@@ -159,6 +160,14 @@ test('extractNumericMetricsFromText reads canvas HUD labels and values emitted a
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
   assert.equal(extractNumericMetricsFromText('Level: 4').score, 4);
   assert.equal(extractNumericMetricsFromText('No score shown').score, null);
+});
+
+test('score progression retains intermediate gains even when the final capture resets', () => {
+  assert.equal(hasObservedScoreIncrease(0, [0, 5, 10, 0]), true);
+  assert.equal(hasObservedScoreIncrease(10, [10, 14, 8]), true);
+  assert.equal(hasObservedScoreIncrease(null, [null as unknown as number, 0]), false);
+  assert.equal(hasObservedScoreIncrease(null, [0, 3, 0]), true);
+  assert.equal(hasObservedScoreIncrease(4, [4, 3, 4]), false);
 });
 
 test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {
