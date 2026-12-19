@@ -381,6 +381,11 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       const scoreText = Array.from(document.querySelectorAll(
         '[id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
       ))
+        .filter((node) => !/(?:high|best|record)/i.test([
+          (node as HTMLElement).id,
+          (node as HTMLElement).className,
+          node.getAttribute('aria-label') || '',
+        ].join(' ')))
         .slice(0, 20)
         .map((node) => {
           const el = node as HTMLElement;
