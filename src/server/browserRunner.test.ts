@@ -505,6 +505,7 @@ test('createSingleFlight shares concurrent work and allows retry after rejection
   let release!: (value: string) => void;
   const singleFlight = createSingleFlight(() => {
     calls++;
+    if (calls > 1) return Promise.resolve('browser-ready');
     return new Promise<string>((resolve) => { release = resolve; });
   });
 
