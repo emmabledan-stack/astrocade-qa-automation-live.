@@ -5,8 +5,7 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 import {
   buildAdaptiveTestPlan,
   evaluateGameQaOutcome,
-  extractNumericMetricsFromProbeText,
-  hasObservedScoreIncrease,
+  extractNumericMetricsFromText,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
 } from '../lib/qaEngine.ts';
@@ -98,27 +97,6 @@ export function resolveSandboxAsset(
     '.css': 'text/css; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.avif': 'image/avif',
-    '.ico': 'image/x-icon',
-    '.mp3': 'audio/mpeg',
-    '.wav': 'audio/wav',
-    '.ogg': 'audio/ogg',
-    '.oga': 'audio/ogg',
-    '.opus': 'audio/ogg',
-    '.m4a': 'audio/mp4',
-    '.aac': 'audio/aac',
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm',
-    '.ogv': 'video/ogg',
-    '.woff': 'font/woff',
-    '.woff2': 'font/woff2',
-    '.ttf': 'font/ttf',
-    '.otf': 'font/otf',
     '.txt': 'text/plain; charset=utf-8',
   };
 
@@ -183,38 +161,29 @@ export function findChromiumExecutable(): string | undefined {
   return undefined;
 }
 
-export function createSingleFlight<T>(operation: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | null = null;
-  return () => {
-    if (pending) return pending;
-    const current = Promise.resolve().then(operation);
-    pending = current.finally(() => {
-      pending = null;
-    });
-    return pending;
-  };
-}
+async function getOrLaunchBrowser(): Promise<Browser> {
+  if (sharedBrowser && sharedBrowser.isConnected()) {
+    return sharedBrowser;
+  }
 
-const launchSharedBrowser = createSingleFlight(async (): Promise<Browser> => {
   const executablePath = findChromiumExecutable();
-  const browser = await chromium.launch({
+  sharedBrowser = await chromium.launch({
     executablePath,
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
-  sharedBrowser = browser;
 
   lastRunnerStatus = {
     connected: true,
     engine: 'Playwright Headless Chromium',
-    browserVersion: browser.version(),
+    browserVersion: sharedBrowser.version(),
     executablePath: executablePath ?? 'playwright-default',
     touchSupported: true,
     checkedAt: new Date().toISOString(),
   };
 
-  browser.on('disconnected', () => {
-    if (sharedBrowser === browser) sharedBrowser = null;
+  sharedBrowser.on('disconnected', () => {
+    sharedBrowser = null;
     lastRunnerStatus = {
       ...lastRunnerStatus,
       connected: false,
@@ -222,14 +191,7 @@ const launchSharedBrowser = createSingleFlight(async (): Promise<Browser> => {
     };
   });
 
-  return browser;
-});
-
-async function getOrLaunchBrowser(): Promise<Browser> {
-  if (sharedBrowser && sharedBrowser.isConnected()) {
-    return sharedBrowser;
-  }
-  return launchSharedBrowser();
+  return sharedBrowser;
 }
 
 export async function checkBrowserRunnerHealth(): Promise<BrowserRunnerStatus> {
@@ -378,13 +340,8 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       // Read score-related DOM nodes directly, including visually hidden HUD nodes
       // whose values are intentionally rendered on canvas and omitted by innerText.
       const scoreText = Array.from(document.querySelectorAll(
-        '[id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
+        '#sc, [id="sc" i], [class="sc" i], [id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
       ))
-        .filter((node) => !/(?:high|best|record)/i.test([
-          (node as HTMLElement).id,
-          (node as HTMLElement).className,
-          node.getAttribute('aria-label') || '',
-        ].join(' ')))
         .slice(0, 20)
         .map((node) => {
           const el = node as HTMLElement;
@@ -506,8 +463,8 @@ function hasSemanticStateChange(a: CapturedState, b: CapturedState): boolean {
   if (a.probe.domText !== b.probe.domText || a.probe.scoreText !== b.probe.scoreText || a.probe.canvasText !== b.probe.canvasText) {
     return true;
   }
-  const before = extractNumericMetricsFromProbeText(a.probe.domText, a.probe.scoreText, a.probe.canvasText);
-  const after = extractNumericMetricsFromProbeText(b.probe.domText, b.probe.scoreText, b.probe.canvasText);
+  const before = extractNumericMetricsFromText(`${a.probe.domText}\n${a.probe.scoreText}\n${a.probe.canvasText}`);
+  const after = extractNumericMetricsFromText(`${b.probe.domText}\n${b.probe.scoreText}\n${b.probe.canvasText}`);
   return before.score !== after.score ||
     before.hasPauseLabel !== after.hasPauseLabel ||
     before.hasRestartLabel !== after.hasRestartLabel ||
@@ -642,7 +599,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let realGameplayExecuted = false;
   let hadVisualChange = false;
   let scoreChanged = false;
-  let infrastructureFailure: string | undefined;
 
   const hasBundleHtmlOrJs = Object.keys(filesMap).some((f) =>
     /\.(html|htm|js|mjs)$/i.test(f)
@@ -652,13 +608,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
-    let browser: Browser;
-    try {
-      browser = await getOrLaunchBrowser();
-    } catch (err) {
-      infrastructureFailure = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-      throw err;
-    }
+    const browser = await getOrLaunchBrowser();
     context = await browser.newContext({
       viewport: { width: 1280, height: 720 },
       hasTouch: true,
@@ -1131,13 +1081,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       });
 
       // Step 4: Execute adaptive pointer, touch, and keyboard inputs based on discovered controls
-      const initialMetrics = extractNumericMetricsFromProbeText(postStartState.probe.domText, postStartState.probe.scoreText, postStartState.probe.canvasText);
-      const scoreObservations: number[] = [];
-      const recordScoreObservation = (state: CapturedState) => {
-        const metrics = extractNumericMetricsFromProbeText(state.probe.domText, state.probe.scoreText, state.probe.canvasText);
-        if (metrics.score !== null) scoreObservations.push(metrics.score);
-      };
-      if (initialMetrics.score !== null) scoreObservations.push(initialMetrics.score);
+      const initialMetrics = extractNumericMetricsFromText(
+        `${postStartState.probe.domText}\nSCORE ${postStartState.probe.scoreText}\n${postStartState.probe.canvasText}`
+      );
       let pointerChanged = false;
       let keyboardChanged = false;
       let pointerErrored = false;
@@ -1200,7 +1146,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(pane.x, pane.y);
           await page.waitForTimeout(260);
           const nextState = await captureSurfaceState(page, gameFrame);
-          recordScoreObservation(nextState);
           if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
             pointerChanged = true;
             hadVisualChange = true;
@@ -1209,7 +1154,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         await page.waitForTimeout(350);
         lastState = await captureSurfaceState(page, gameFrame);
-        recordScoreObservation(lastState);
       } else {
         for (const action of plan.gameplayInputs) {
           if (action.type === 'wait') {
@@ -1221,7 +1165,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.touchscreen.tap(targetPoint.x, targetPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
-            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({
@@ -1242,7 +1185,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.click(targetPoint.x, targetPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
-            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({
@@ -1251,7 +1193,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error',
               });
             }
-            if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
+            if (hasVisualDiff(lastState, nextState)) {
               pointerChanged = true;
               hadVisualChange = true;
             }
@@ -1271,7 +1213,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.up();
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
-            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({ controlName: 'Pointer drag', reason: 'Source-identified drag input triggered a runtime error.', evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error' });
@@ -1288,7 +1229,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.keyboard.press(action.key);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
-            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               keyboardErrored = true;
               confirmedControlFailures.push({
@@ -1322,7 +1262,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(px, py);
           await page.waitForTimeout(250);
           const probedState = await captureSurfaceState(page, gameFrame);
-          recordScoreObservation(probedState);
           if (hasSemanticStateChange(lastState, probedState) || (!motionObserved && hasVisualDiff(lastState, probedState))) {
             pointerChanged = true;
             hadVisualChange = true;
@@ -1334,7 +1273,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       }
 
       // Smart canvas-aware objective & scoring probe (read-only UI coordinate clicks)
-      const beforeObjectiveMetrics = extractNumericMetricsFromProbeText(lastState.probe.domText, lastState.probe.scoreText, lastState.probe.canvasText);
+      const beforeObjectiveMetrics = extractNumericMetricsFromText(
+        `${lastState.probe.domText}\nSCORE ${lastState.probe.scoreText}\n${lastState.probe.canvasText}`
+      );
       if (
         (beforeObjectiveMetrics.score === null || beforeObjectiveMetrics.score === initialMetrics.score) &&
         lastState.probe.canvasText
@@ -1349,7 +1290,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.click(btnPt.x, btnPt.y);
             await page.waitForTimeout(400);
             lastState = await captureSurfaceState(page, gameFrame);
-            recordScoreObservation(lastState);
             pointerChanged = true;
             hadVisualChange = true;
           }
@@ -1370,8 +1310,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             for (let s = 0; s < 4; s++) {
               await page.mouse.click(swingPt.x, swingPt.y);
               await page.waitForTimeout(380);
-              const swingState = await captureSurfaceState(page, gameFrame);
-              recordScoreObservation(swingState);
             }
             lastState = await captureSurfaceState(page, gameFrame);
             pointerChanged = true;
@@ -1382,17 +1320,23 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       screenshots.push(saveScreenshot('03 Active Gameplay', lastState.screenshotBuf));
 
-      const postGameplayMetrics = extractNumericMetricsFromProbeText(lastState.probe.domText, lastState.probe.scoreText, lastState.probe.canvasText);
-      if (postGameplayMetrics.score !== null) scoreObservations.push(postGameplayMetrics.score);
+      const postGameplayMetrics = extractNumericMetricsFromText(
+        `${lastState.probe.domText}\nSCORE ${lastState.probe.scoreText}\n${lastState.probe.canvasText}`
+      );
       const scoreHudDetected =
         initialMetrics.score !== null ||
         postGameplayMetrics.score !== null ||
         plan.discoveredControls.scoreIndicators.length > 0;
 
-      scoreChanged = hasObservedScoreIncrease(initialMetrics.score, scoreObservations);
-      const bestObservedScore = scoreObservations.length > 0
-        ? Math.max(...scoreObservations)
-        : postGameplayMetrics.score;
+      if (
+        initialMetrics.score !== null &&
+        postGameplayMetrics.score !== null &&
+        postGameplayMetrics.score !== initialMetrics.score
+      ) {
+        scoreChanged = true;
+      } else if (initialMetrics.score === null && postGameplayMetrics.score !== null && postGameplayMetrics.score > 0) {
+        scoreChanged = true;
+      }
 
       steps.push({
         id: 'pointer_controls',
@@ -1447,7 +1391,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           passed: scoreChanged,
           status: scoreChanged ? 'passed' : 'inconclusive',
           detail: scoreChanged
-            ? `Verified score progression from ${initialMetrics.score ?? 0} to ${bestObservedScore}.`
+            ? `Verified score progression from ${initialMetrics.score ?? 0} to ${postGameplayMetrics.score}.`
             : domScoreObserved
               ? 'Score HUD is visible, but automated actions did not increment score under timing/rule conditions (manual verification recommended).'
               : 'Score appears canvas-rendered or not exposed in DOM text; scoring could not be objectively verified automatically.',
@@ -1493,14 +1437,18 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         await page.waitForTimeout(300);
         let pausedState = await captureSurfaceState(page, gameFrame);
-        let pauseLabelSeen = extractNumericMetricsFromProbeText(pausedState.probe.domText, pausedState.probe.scoreText, pausedState.probe.canvasText).hasPauseLabel;
+        let pauseLabelSeen = extractNumericMetricsFromText(
+          `${pausedState.probe.domText}\nSCORE ${pausedState.probe.scoreText}\n${pausedState.probe.canvasText}`
+        ).hasPauseLabel;
 
         // If canvas PAUSE click didn't show PAUSED, fallback to KeyP if declared
         if (!pauseBtn && !pauseLabelSeen && canvasPausePt && hasDeclaredPauseKey) {
           await page.keyboard.press(plan.pauseKeys[0]);
           await page.waitForTimeout(300);
           pausedState = await captureSurfaceState(page, gameFrame);
-          pauseLabelSeen = extractNumericMetricsFromProbeText(pausedState.probe.domText, pausedState.probe.scoreText, pausedState.probe.canvasText).hasPauseLabel;
+          pauseLabelSeen = extractNumericMetricsFromText(
+            `${pausedState.probe.domText}\nSCORE ${pausedState.probe.scoreText}\n${pausedState.probe.canvasText}`
+          ).hasPauseLabel;
           if (pauseLabelSeen) pauseMethod = plan.pauseKeys[0];
         }
 
@@ -1776,9 +1724,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-    if (!infrastructureFailure) {
-      pageErrors.push(`Browser runner exception: ${msg}`);
-    }
+    pageErrors.push(`Browser runner exception: ${msg}`);
     loadingResult = 'failed';
   } finally {
     if (context) {
@@ -1791,7 +1737,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
   const { bugs, reviewReasons, finalStatus } = evaluateGameQaOutcome({
     loaded: loadingResult === 'loaded',
-    infrastructureFailure,
     blankRender,
     realGameplayExecuted,
     consoleErrors,
