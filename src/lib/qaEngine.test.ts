@@ -138,6 +138,18 @@ test('source discovery probes numeric selection keys used by canvas tile games',
   }
 });
 
+test('source discovery recognises explicit 1–9 tile instructions in canvas text', () => {
+  const source = {
+    'game.js': "ctx.fillText('Tap / click a tile or use 1-9 keys', 10, 20);",
+  };
+  const discovered = discoverControlsFromSource('Pollinator Flight Paths', source);
+  for (let digit = 1; digit <= 9; digit++) {
+    assert.ok(discovered.actionKeys.includes(`Digit${digit}`));
+  }
+  const plan = buildAdaptiveTestPlan('Pollinator Flight Paths', source);
+  assert.equal(plan.gameplayInputs.filter((action) => action.type === 'key' && /^Digit[1-9]$/.test(action.key || '')).length, 9);
+});
+
 test('touch discovery does not infer touch support from mouse or click handlers', () => {
   const clickOnly = discoverControlsFromSource('Click Menu', {
     'game.js': "canvas.addEventListener('click', () => selectItem());",
