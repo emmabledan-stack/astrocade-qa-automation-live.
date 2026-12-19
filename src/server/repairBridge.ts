@@ -406,6 +406,7 @@ export interface QaBridgeInterface {
     filesMap: Record<string, string>;
     summary: string;
     syncToken?: string;
+    confirmedBugEvidence: string[];
   }) => Promise<void>;
 }
 
@@ -525,7 +526,9 @@ export async function processReportIndependentVerificationAndRepair(params: {
   }
 
   // 3. Save via save_draft ONLY (Guarding against publish operations)
-  assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: true });
+  const confirmedBugEvidence = bugs.map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`)
+    .filter((evidence) => evidence.trim().length > 0);
+  assertQaToolAllowed('save_draft', { isPrivateDraftEligible: true, hasConfirmedBug: confirmedBugEvidence.length > 0 });
 
   try {
     await bridge.saveDraftForQa({
@@ -533,6 +536,7 @@ export async function processReportIndependentVerificationAndRepair(params: {
       filesMap: proposal.patchedFilesMap,
       summary: proposal.summary,
       syncToken: pulled.syncToken,
+      confirmedBugEvidence,
     });
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
