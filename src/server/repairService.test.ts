@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getRepairProvider, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairProvider, validateJavaScriptSyntax } from './repairService';
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
@@ -34,4 +34,15 @@ test('repair reports attribute the actual model provider', () => {
   assert.equal(getRepairProvider('groq:llama-3.3-70b-versatile'), 'groq');
   assert.equal(getRepairProvider('theta:GLM-5.3-Flash'), 'theta');
   assert.equal(getRepairProvider('gemini-2.5-flash'), 'gemini');
+});
+
+test('syntax diagnostics include the actual parser message and source position', () => {
+  const diagnostic = getJavaScriptSyntaxDiagnostic('broken.js', 'const answer = ;');
+  assert.ok(diagnostic);
+  assert.match(diagnostic, /Expected expression|Unexpected/);
+  assert.match(diagnostic, /line 1, column/);
+});
+
+test('valid JavaScript has no syntax diagnostic', () => {
+  assert.equal(getJavaScriptSyntaxDiagnostic('game.js', 'const answer = 42;'), null);
 });
