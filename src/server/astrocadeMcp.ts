@@ -1461,14 +1461,14 @@ export async function hydrateDownloadedGameFiles(
     if (!response.ok) {
       throw new Error(`Astrocade source download failed for "${fileName}" (HTTP ${response.status}).`);
     }
-    const declaredLength = Number(response.headers.get('content-length') || 0);
-    if (declaredLength > MAX_GAME_SOURCE_FILE_BYTES) {
-      throw new Error(`Astrocade source file "${fileName}" exceeds the per-file size limit.`);
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_GAME_SOURCE_FILE_BYTES || totalBytes + bytes.byteLength > MAX_GAME_SOURCE_TOTAL_BYTES) {
+    const remainingTotalBytes = MAX_GAME_SOURCE_TOTAL_BYTES - totalBytes;
+    const maxAllowedBytes = Math.min(MAX_GAME_SOURCE_FILE_BYTES, remainingTotalBytes);
+    const declaredLengthHeader = response.headers.get('content-length');
+    if (declaredLengthHeader !== null &&
+        (!/^\\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes)) {
       throw new Error(`Astrocade source bundle exceeds the configured download size limit at "${fileName}".`);
     }
+    const bytes = await readResponseBytesWithinLimit(response, maxAllowedBytes);
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     filesMap[fileName] = content;
     totalBytes += bytes.byteLength;
