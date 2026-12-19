@@ -151,20 +151,19 @@ test('quota-deferred reports are counted separately so the run cannot be marked 
   assert.equal(countQuotaDeferredReports([noDeferral]), 0);
 });
 
-test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reason and pauses later provider calls', async () => {
-  const { getGeminiQuotaDeferralReason, shouldPauseRepairProvider } = await import('./directInventoryQa');
+test('provider quota exhaustion is recorded for reporting without pausing later repair attempts', async () => {
+  const { getRepairProviderQuotaDeferralReason, countQuotaDeferredReports } = await import('./directInventoryQa');
   const report = {
     repairRecord: {
-      rootCause: 'Gemini repair service unavailable (project_quota_exhausted).',
-      summary: 'RESOURCE_EXHAUSTED: quota exceeded.',
-      reasonIfSkipped: 'Gemini quota/rate-limit reached; stopped safely.',
+      rootCause: 'All configured secondary AI providers quota/rate-limit exhaustion.',
+      summary: 'Checked configured repair providers; no usable provider completed this request.',
+      reasonIfSkipped: 'All configured secondary AI providers quota/rate-limit exhausted after checking configured alternatives; stopped safely.',
     },
   } as any;
-  assert.equal(getGeminiQuotaDeferralReason(report), 'Gemini quota/rate-limit reached; stopped safely.');
-  assert.equal(getGeminiQuotaDeferralReason({ repairRecord: null } as any), null);
-  assert.equal(shouldPauseRepairProvider([report]), true);
-  assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any]), false);
-  assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any, report]), true);
+  assert.match(getRepairProviderQuotaDeferralReason(report) || '', /quota\/rate-limit/i);
+  assert.equal(getRepairProviderQuotaDeferralReason({ repairRecord: null } as any), null);
+  assert.equal(countQuotaDeferredReports([report]), 1);
+  assert.equal(countQuotaDeferredReports([{ repairRecord: null } as any]), 0);
 });
 
 test('canvas coordinates are translated from iframe space into page space', async () => {
