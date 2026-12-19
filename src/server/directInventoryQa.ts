@@ -401,7 +401,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Inspect a wider rotating candidate window and stop early only after five
+    // Inspect a wider rotating candidate window and stop early only after ten
     // repairs have been saved, re-pulled byte-for-byte, and passed Chromium retest.
     const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 25)));
     const selected = selectRotatingEligibleGames(eligible, limit);
