@@ -31,6 +31,7 @@ import {
   saveScreenshotBuffer,
 } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+import { waitForActiveBatchToSettle } from './qaResetBarrier.ts';
 
 export interface QaMcpBridge {
   pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
@@ -49,6 +50,8 @@ class QaManager {
   private activeLoopPromise: Promise<void> | null = null;
   private pauseRequested = false;
   private stopRequested = false;
+  private resetInProgress = false;
+  private readonly activeOperations = new Set<Promise<void>>();
 
   constructor() {
     const persisted = loadPersistedQaData();
@@ -120,7 +123,27 @@ class QaManager {
     }
   }
 
-  public async testSingleGame(params: {
+  public testSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+    autoRepairPrivateDrafts: boolean;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameTest(params));
+  }
+
+  private trackOperation<T>(operation: Promise<T>): Promise<T> {
+    let settle!: () => void;
+    const barrier = new Promise<void>((resolve) => { settle = resolve; });
+    this.activeOperations.add(barrier);
+    return operation.finally(() => {
+      this.activeOperations.delete(barrier);
+      settle();
+    });
+  }
+
+  private async performSingleGameTest(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -188,7 +211,16 @@ class QaManager {
     return report;
   }
 
-  public async repairSingleGame(params: {
+  public repairSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameRepair(params));
+  }
+
+  private async performSingleGameRepair(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -407,6 +439,9 @@ class QaManager {
       autoRepairPrivateDrafts = this.batchState.autoRepairPrivateDrafts,
     } = params;
 
+    if (this.resetInProgress) {
+      throw new Error('QA progress reset is still waiting for the active test to finish. Try again shortly.');
+    }
     this.latestGames = games;
     this.pauseRequested = false;
     this.stopRequested = false;
@@ -504,8 +539,20 @@ class QaManager {
     return this.batchState;
   }
 
-  public resetProgress(games: GameInventoryItem[]): BatchQueueState {
+  public async resetProgress(games: GameInventoryItem[]): Promise<BatchQueueState> {
+    this.resetInProgress = true;
     this.stopRequested = true;
+    this.pauseRequested = false;
+    try {
+      // Let the current game finish and persist before clearing state. Otherwise its
+      // late completion can recreate a report immediately after the user resets.
+      await waitForActiveBatchToSettle(Promise.all([
+        ...this.activeOperations,
+        ...(this.activeLoopPromise ? [this.activeLoopPromise] : []),
+      ]));
+    } finally {
+      this.resetInProgress = false;
+    }
     this.reports = {};
     clearPersistedQaData();
     this.batchState = createInitialBatchState(
