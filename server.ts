@@ -454,7 +454,7 @@ async function startServer(): Promise<void> {
         bridge: createQaBridge(session),
         localBaseUrl: 'http://127.0.0.1:' + port,
         autoRepair: req.body?.autoRepair === true,
-        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 10,
+        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
       });
       res.json({
         result,
