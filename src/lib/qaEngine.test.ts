@@ -9,6 +9,7 @@ import {
   classifyGameFromSource,
   createInitialBatchState,
   discoverControlsFromSource,
+  isVerifiedRepairRetestPass,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
   formatQaStatusLabel,
@@ -514,4 +515,12 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
 
   // Verify export is pure side-effect-free (does not trigger repair or publishing)
   assert.equal(untestedExport.repair_history, null);
+});
+
+
+test('repair retest passes only after the saved draft was independently re-pulled', () => {
+  assert.equal(isVerifiedRepairRetestPass(true, 'PASS'), true);
+  assert.equal(isVerifiedRepairRetestPass(false, 'PASS'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'NEEDS_REVIEW'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'FAIL'), false);
 });
