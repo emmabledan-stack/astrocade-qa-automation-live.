@@ -4,7 +4,7 @@ import { isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpu
 import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
-import { generateTargetedPrivateDraftRepair, validateJavaScriptSyntax } from './repairService.ts';
+import { generateTargetedPrivateDraftRepair, getJavaScriptSyntaxDiagnostic } from './repairService.ts';
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -37,8 +37,9 @@ export interface DirectInventoryRun {
 export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
   const issues: string[] = [];
   for (const [fileName, content] of Object.entries(filesMap)) {
-    if (/\.(js|mjs)$/i.test(fileName) && !validateJavaScriptSyntax(fileName, content)) {
-      issues.push(`JavaScript syntax validation failed for ${fileName}.`);
+    const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(fileName, content);
+    if (syntaxDiagnostic) {
+      issues.push(`JavaScript syntax validation failed for ${fileName}: ${syntaxDiagnostic}`);
     } else if (/\.json$/i.test(fileName)) {
       try {
         JSON.parse(content);
