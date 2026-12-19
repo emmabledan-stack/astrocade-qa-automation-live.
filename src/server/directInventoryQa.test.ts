@@ -164,3 +164,37 @@ test('passive animation remains review-required if active gameplay was not confi
   } as any;
   assert.equal(normalizeTitleScreenMotionRetest(report).finalStatus, 'NEEDS_REVIEW');
 });
+
+
+test('inconclusive-only gameplay observations never trigger an AI repair attempt', async () => {
+  const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
+  const report = {
+    realGameplayExecuted: true,
+    finalStatus: 'NEEDS_REVIEW',
+    bugsDiscovered: [],
+    reviewReasons: ['Scoring progression: score was not observed to change.'],
+    featuresTested: [
+      { id: 'scoring', name: 'Scoring progression', status: 'inconclusive', passed: false, detail: 'Score did not change during automated actions.' },
+    ],
+  } as any;
+  assert.equal(needsDiagnosticRepairAttempt(report), false);
+});
+
+test('confirmed bug or failed gameplay step can still trigger a targeted repair attempt', async () => {
+  const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
+  const base = {
+    realGameplayExecuted: true,
+    finalStatus: 'FAIL',
+    bugsDiscovered: [],
+    reviewReasons: [],
+    featuresTested: [
+      { id: 'hud_layout', name: 'HUD layout', status: 'failed', passed: false, detail: 'Confirmed overlapping HUD labels.' },
+    ],
+  } as any;
+  assert.equal(needsDiagnosticRepairAttempt(base), true);
+  assert.equal(needsDiagnosticRepairAttempt({
+    ...base,
+    bugsDiscovered: [{ id: 'bug-runtime', severity: 'major', category: 'runtime_error', message: 'Confirmed runtime failure', evidence: 'stack trace' }],
+    featuresTested: [],
+  }), true);
+});
