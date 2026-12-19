@@ -3,7 +3,7 @@ import test from 'node:test';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { OpenRouterProviderError } from './aiProviderFallback.ts';
+import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 const originalEnv = {
   groq: process.env.GROQ_API_KEY,
@@ -187,4 +187,40 @@ test('OpenRouter works as the only configured secondary provider', async () => {
     assert.equal(groqCalls, 0);
     assert.equal(thetaCalls, 0);
   } finally { restoreProviders(); }
+});
+
+
+test('OpenRouter adapter sends JSON mode and returns the selected model response', async () => {
+  let sentBody: Record<string, unknown> | null = null;
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      model: 'openai/gpt-oss-20b:free',
+      choices: [{ message: { content: '{"isGenuineBug":true}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    model: 'openai/gpt-oss-20b:free',
+    systemInstruction: 'Return valid JSON only.',
+    contents: { parts: [{ text: 'Analyse confirmed QA evidence.' }] },
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.model, 'openai/gpt-oss-20b:free');
+  assert.equal(result.result, '{"isGenuineBug":true}');
+  assert.deepEqual(sentBody?.response_format, { type: 'json_object' });
+});
+
+test('OpenRouter adapter refuses missing credentials without making a request', async () => {
+  let calls = 0;
+  const fakeFetch = (async () => {
+    calls++;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  await assert.rejects(
+    generateWithOpenRouterFallback({ apiKey: '', systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch }),
+    (error: unknown) => error instanceof OpenRouterProviderError && error.authError
+  );
+  assert.equal(calls, 0);
 });
