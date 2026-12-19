@@ -65,7 +65,7 @@ export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): s
   for (const match of code.matchAll(scriptTag)) {
     scriptIndex++;
     const attributes = match[1] ?? '';
-    if (/\bsrc\s*=/.test(attributes)) continue;
+    if (/(?:^|\s)src\s*=/i.test(attributes)) continue;
     const typeMatch = attributes.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     const scriptType = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').trim().toLowerCase();
     if (scriptType && !/^(?:module|text\/(?:java|ecma)script|application\/(?:java|ecma)script|text\/javascript1\.[0-9]+)(?:\s*;.*)?$/.test(scriptType)) {
