@@ -411,8 +411,10 @@ class QaManager {
         ran: true,
         passed: retestPassed,
         summary: retestPassed
-          ? 'Repaired private draft passed real Chromium gameplay retest with zero critical bugs.'
-          : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
+          ? 'Repaired private draft passed real Chromium gameplay retest after independently re-pulling the saved Astrocade source.'
+          : retestRun.finalStatus === 'PASS' && !persistedDraftVerified
+            ? 'Candidate source passed locally, but the saved Astrocade draft could not be independently re-pulled; repair verification remains incomplete.'
+            : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
         testedAt: retestRun.testedAt,
       },
       finalStatus: retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
