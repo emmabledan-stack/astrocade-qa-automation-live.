@@ -216,6 +216,36 @@ const MISSING_ASSET_HTML = `<!doctype html>
   </body>
 </html>`;
 
+test('sandbox serves common game image, audio, video, and font assets with browser-compatible MIME types', async () => {
+  const bundle = registerSandboxBundle({
+    'assets/sprite.png': 'png-data',
+    'assets/music.mp3': 'mp3-data',
+    'assets/effect.wav': 'wav-data',
+    'assets/loop.ogg': 'ogg-data',
+    'assets/cutscene.mp4': 'mp4-data',
+    'assets/intro.webm': 'webm-data',
+    'assets/game.woff2': 'font-data',
+  });
+  try {
+    const expected: Record<string, string> = {
+      'assets/sprite.png': 'image/png',
+      'assets/music.mp3': 'audio/mpeg',
+      'assets/effect.wav': 'audio/wav',
+      'assets/loop.ogg': 'audio/ogg',
+      'assets/cutscene.mp4': 'video/mp4',
+      'assets/intro.webm': 'video/webm',
+      'assets/game.woff2': 'font/woff2',
+    };
+    for (const [assetPath, contentType] of Object.entries(expected)) {
+      const asset = resolveSandboxAsset(bundle.sandboxId, assetPath);
+      assert.ok(asset, `Expected sandbox asset ${assetPath} to resolve`);
+      assert.equal(asset.contentType.split(';')[0], contentType);
+    }
+  } finally {
+    bundle.cleanup();
+  }
+});
+
 test('Playwright browser runner distinguishes PASS (including private drafts without pause/restart), FAIL (real crash/asset error), and NEEDS_REVIEW (zero-error inconclusive)', async () => {
   const health = await checkBrowserRunnerHealth();
   assert.equal(health.connected, true);
