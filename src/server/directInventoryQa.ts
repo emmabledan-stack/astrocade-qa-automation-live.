@@ -73,10 +73,6 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getGeminiQuotaDeferralReason(report) !== null).length;
 }
 
-export function shouldPauseRepairProvider(reports: GameQaReport[]): boolean {
-  return reports.some((report) => getGeminiQuotaDeferralReason(report) !== null);
-}
-
 /**
  * Select a deterministic rotating window so repeated scheduled runs do not
  * retest only the first page of drafts. The two configured London-time slots
@@ -213,9 +209,8 @@ async function testOne(params: {
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair: boolean;
-  repairProviderBlocked?: boolean;
 }): Promise<GameQaReport> {
-  const { game, bridge, localBaseUrl, autoRepair, repairProviderBlocked = false } = params;
+  const { game, bridge, localBaseUrl, autoRepair } = params;
   const pulled = await bridge.pullGameForQa(game.id);
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
@@ -253,25 +248,6 @@ async function testOne(params: {
 
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
     return report;
-  }
-
-  if (repairProviderBlocked) {
-    return {
-      ...report,
-      finalStatus: 'NEEDS_REVIEW',
-      repairRecord: {
-        attempted: false,
-        eligiblePrivateDraft: true,
-        applied: false,
-        savedToAstrocade: false,
-        method: 'none',
-        rootCause: 'AI repair provider paused after quota exhaustion earlier in this run.',
-        summary: 'Deterministic and gameplay QA continued, but no further AI repair request was sent to protect the remaining provider quota.',
-        patchedFiles: [],
-        reasonIfSkipped: 'quota_rate_limit: run-wide repair-provider circuit breaker is open.',
-        timestamp: new Date().toISOString(),
-      },
-    };
   }
 
   const proposal = await generateTargetedPrivateDraftRepair({
@@ -455,7 +431,6 @@ export async function runDirectInventoryTestAndRepair(params: {
     const errors: string[] = [];
     let skippedCount = Math.max(0, params.games.length - selected.length);
     let processedCount = 0;
-    let repairProviderBlocked = false;
 
     for (const game of selected) {
       processedCount++;
@@ -465,11 +440,9 @@ export async function runDirectInventoryTestAndRepair(params: {
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
           autoRepair: params.autoRepair === true,
-          repairProviderBlocked,
         });
         reports[game.id] = report;
         runReports.push(report);
-        repairProviderBlocked = shouldPauseRepairProvider(runReports);
         persistReports(reports);
         const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
         if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
