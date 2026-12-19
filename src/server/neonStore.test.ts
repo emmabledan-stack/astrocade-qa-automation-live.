@@ -602,6 +602,14 @@ test('NeonPostgresDurableStore persists and restores Direct Inventory QA reports
   assert.equal(rawSqlParamsLog.join('\n').includes('strong-automation-token-key-alpha-1234'), false);
   await store.saveDirectInventoryQaReports({ 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
   assert.deepEqual(await store.loadDirectInventoryQaReports(), { ...reports, 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
+  const additionalReports = Object.fromEntries(Array.from({ length: 51 }, (_, index) => [
+    `draft-batch-${index}`,
+    { gameId: `draft-batch-${index}`, finalStatus: 'NEEDS_REVIEW' },
+  ]));
+  await store.saveDirectInventoryQaReports(additionalReports);
+  const restored = await store.loadDirectInventoryQaReports();
+  assert.equal(Object.keys(restored).length, 54);
+  assert.deepEqual(restored['draft-batch-50'], additionalReports['draft-batch-50']);
 });
 
 test('sanitizeDiagnosticText redacts Postgres connection URIs and sensitive env parameters cleanly', () => {
