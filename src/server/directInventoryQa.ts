@@ -73,6 +73,31 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getRepairProviderQuotaDeferralReason(report) !== null).length;
 }
 
+export function createRepairSaveFailureReport(
+  report: GameQaReport,
+  proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>,
+  error: unknown
+): GameQaReport {
+  const detail = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
+  return {
+    ...report,
+    finalStatus: 'NEEDS_REVIEW',
+    repairRecord: {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: false,
+      savedToAstrocade: false,
+      method: proposal.method,
+      provider: proposal.providerUsed,
+      rootCause: proposal.rootCause,
+      summary: 'A targeted repair was generated, but save_draft failed. No repair is counted as saved; the original draft remains the verified state.',
+      patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: detail,
+      timestamp: new Date().toISOString(),
+    },
+  };
+}
+
 /**
  * Select a deterministic rotating window so repeated scheduled runs do not
  * retest only the first page of drafts. The two configured London-time slots
@@ -284,13 +309,17 @@ async function testOne(params: {
     ...(report.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
     ...(report.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}${step.evidence ? ` Evidence: ${step.evidence}` : ''}`),
   ].map(sanitizeDiagnosticText).filter((evidence) => evidence.trim().length > 0);
-  await bridge.saveDraftForQa({
-    game,
-    filesMap: proposal.patchedFilesMap,
-    summary: proposal.summary,
-    syncToken: pulled.syncToken,
-    confirmedBugEvidence,
-  });
+  try {
+    await bridge.saveDraftForQa({
+      game,
+      filesMap: proposal.patchedFilesMap,
+      summary: proposal.summary,
+      syncToken: pulled.syncToken,
+      confirmedBugEvidence,
+    });
+  } catch (error) {
+    return createRepairSaveFailureReport(report, proposal, error);
+  }
 
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
   let repulled: PulledGameDetails;
