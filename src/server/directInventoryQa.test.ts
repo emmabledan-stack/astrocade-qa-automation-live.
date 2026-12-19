@@ -195,6 +195,35 @@ test('provider quota exhaustion is recorded for reporting without pausing later 
   assert.equal(countQuotaDeferredReports([{ repairRecord: null } as any]), 0);
 });
 
+test('failed Astrocade draft saves are retained as explicit unverified repair records', async () => {
+  const { createRepairSaveFailureReport } = await import('./directInventoryQa');
+  const original = {
+    gameId: 'draft-a',
+    title: 'Draft A',
+    finalStatus: 'FAIL',
+    repairRecord: null,
+    bugsDiscovered: [{ id: 'bug-a', severity: 'major', category: 'feature_failure', message: 'Confirmed bug', evidence: 'Reproducible state failure' }],
+  } as any;
+  const proposal = {
+    canSafelyRepair: true,
+    method: 'ai_assisted',
+    providerUsed: 'groq',
+    rootCause: 'A missing state update.',
+    summary: 'Restore the state update.',
+    patchedFilesMap: { 'game.js': 'fixed()' },
+    patchedFileRecords: [{ name: 'game.js', summary: 'Restore state update', originalBytes: 20, patchedBytes: 28 }],
+  } as any;
+  const failed = createRepairSaveFailureReport(original, proposal, new Error('Astrocade save_draft rejected the sync token'));
+  assert.equal(failed.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(failed.repairRecord?.attempted, true);
+  assert.equal(failed.repairRecord?.applied, false);
+  assert.equal(failed.repairRecord?.savedToAstrocade, false);
+  assert.equal(failed.repairRecord?.provider, 'groq');
+  assert.match(failed.repairRecord?.reasonIfSkipped || '', /sync token/);
+  assert.equal(failed.repairRecord?.patchedFiles.length, 1);
+  assert.equal(original.repairRecord, null, 'the original report must not be mutated');
+});
+
 test('canvas coordinates are translated from iframe space into page space', async () => {
   const { addFrameOffsetToPoint } = await import('./browserRunner');
   assert.deepEqual(
