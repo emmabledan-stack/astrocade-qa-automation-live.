@@ -118,8 +118,8 @@ test('quota-deferred reports are counted separately so the run cannot be marked 
   assert.equal(countQuotaDeferredReports([noDeferral]), 0);
 });
 
-test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reason', async () => {
-  const { getGeminiQuotaDeferralReason } = await import('./directInventoryQa');
+test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reason and pauses later provider calls', async () => {
+  const { getGeminiQuotaDeferralReason, shouldPauseRepairProvider } = await import('./directInventoryQa');
   const report = {
     repairRecord: {
       rootCause: 'Gemini repair service unavailable (project_quota_exhausted).',
@@ -129,6 +129,9 @@ test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reaso
   } as any;
   assert.equal(getGeminiQuotaDeferralReason(report), 'Gemini quota/rate-limit reached; stopped safely.');
   assert.equal(getGeminiQuotaDeferralReason({ repairRecord: null } as any), null);
+  assert.equal(shouldPauseRepairProvider([report]), true);
+  assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any]), false);
+  assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any, report]), true);
 });
 
 test('canvas coordinates are translated from iframe space into page space', async () => {
