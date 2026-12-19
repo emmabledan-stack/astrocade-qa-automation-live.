@@ -917,7 +917,7 @@ export function generateStructuredQaReportExport(
     id: step.id,
     name: step.name,
     passed: step.passed,
-    status: step.status ?? (step.passed ? 'passed' : 'failed'),
+    status: step.status ?? (step.passed ? 'passed' : 'inconclusive'),
     detail: step.detail,
     duration_ms: step.durationMs,
   }));
@@ -931,7 +931,7 @@ export function generateStructuredQaReportExport(
   }));
 
   const reproduction_steps = report.featuresTested.map(
-    (s) => `[${s.status ?? (s.passed ? 'passed' : 'failed')}] ${s.name}: ${s.detail}`
+    (s) => `[${s.status ?? (s.passed ? 'passed' : 'inconclusive')}] ${s.name}: ${s.detail}`
   );
 
   const screenshots = (report.screenshots || []).map((shot) => ({
