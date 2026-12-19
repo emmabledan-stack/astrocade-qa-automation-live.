@@ -1318,13 +1318,13 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         for (let index = 0; index < matchingCount; index++) {
           const control = gameFrame.locator(selector).nth(index);
+          const errsBeforeDomAction = pageErrors.length + consoleErrors.length;
           try {
             if (!(await control.isVisible())) continue;
             await control.click({ timeout: 2000 });
           } catch {
             continue;
           }
-          const errsBeforeDomAction = pageErrors.length + consoleErrors.length;
           controlsTested.add('pointer');
           pointerDispatched++;
           await page.waitForTimeout(350);
