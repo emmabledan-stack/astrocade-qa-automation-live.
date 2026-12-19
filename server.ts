@@ -412,7 +412,21 @@ async function startServer(): Promise<void> {
     res.send(asset.content);
   });
 
-  app.get('/api/qa/screenshots/:screenshotId', (req, res) => {
+  app.get('/api/qa/screenshots/:screenshotId', async (req, res) => {
+    // QA screenshots can contain private game content and must never be served
+    // anonymously or through shared caches.
+    const session = await resolveOrRestoreSession(req, res);
+    if (session.oauthStatus !== 'authenticated') {
+      res.status(401).json(
+        createStructuredApiError({
+          status: 401,
+          errorCode: 'AUTHENTICATION_REQUIRED',
+          message: 'Reconnect your Astrocade account to view QA screenshots.',
+        })
+      );
+      return;
+    }
+
     const png = readScreenshotBuffer(req.params.screenshotId);
     if (!png) {
       res.status(404).json(
@@ -425,7 +439,8 @@ async function startServer(): Promise<void> {
       return;
     }
     res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(png);
   });
 
