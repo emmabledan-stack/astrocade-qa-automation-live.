@@ -117,6 +117,68 @@ test('hydrateDownloadedPullGameFiles rejects untrusted download hosts and binary
   );
 });
 
+test('hydrateDownloadedPullGameFiles blocks redirects and rejects oversized declared lengths before reading', async () => {
+  const details = {
+    id: 'large-game',
+    title: 'Large Game',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: [],
+    filesPreview: [],
+    filesMap: {},
+  };
+  let fetchOptions: RequestInit | undefined;
+  let bodyReads = 0;
+  const oversizedBody = new ReadableStream<Uint8Array>({
+    pull() {
+      bodyReads++;
+      return new Promise<void>(() => undefined);
+    },
+  });
+  await assert.rejects(
+    () => hydrateDownloadedPullGameFiles(details, [{
+      path: 'oversized.html',
+      url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/oversized.html',
+    }], async (_input, init) => {
+      fetchOptions = init;
+      return new Response(oversizedBody, {
+        status: 200,
+        headers: { 'content-length': String(12 * 1024 * 1024 + 1) },
+      });
+    }),
+    /bounded QA size limit/
+  );
+  assert.equal(fetchOptions?.redirect, 'error');
+  assert.equal(bodyReads, 0);
+});
+
+test('hydrateDownloadedPullGameFiles stops streaming when actual bytes exceed the per-file cap', async () => {
+  const details = {
+    id: 'large-game',
+    title: 'Large Game',
+    retrievalStatus: 'retrieved' as const,
+    fileNames: [],
+    filesPreview: [],
+    filesMap: {},
+  };
+  let cancelled = false;
+  const oversizedBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(12 * 1024 * 1024 + 1));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  await assert.rejects(
+    () => hydrateDownloadedPullGameFiles(details, [{
+      path: 'oversized.html',
+      url: 'https://astro-gaming-creator-mcp-staging-prod.s3.us-west-2.amazonaws.com/oversized.html',
+    }], async () => new Response(oversizedBody, { status: 200 })),
+    /bounded QA size limit/
+  );
+  assert.equal(cancelled, true);
+});
+
 test('restores encrypted OAuth session on server restart with oauth_auth check passed and no exposed tokens', async () => {
   resetOAuthSessionStateForTesting();
   const store = new NeonPostgresDurableStore({
