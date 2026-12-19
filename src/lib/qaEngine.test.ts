@@ -159,6 +159,9 @@ test('extractNumericMetricsFromText reads canvas HUD labels and values emitted a
   assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
   assert.equal(extractNumericMetricsFromText('Level: 4').score, 4);
+  assert.equal(extractNumericMetricsFromText('HIGH SCORE: 900\nSCORE: 12').score, 12);
+  assert.equal(extractNumericMetricsFromText('BEST SCORE 1500 | LEVEL 3').score, 3);
+  assert.equal(extractNumericMetricsFromText('HIGH SCORE: 900').score, null);
   assert.equal(extractNumericMetricsFromText('No score shown').score, null);
 });
 
