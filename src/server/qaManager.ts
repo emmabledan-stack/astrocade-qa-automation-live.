@@ -42,7 +42,7 @@ export interface QaMcpBridge {
   }) => Promise<void>;
 }
 
-export async function waitForActiveBatchToSettle(activeLoopPromise: Promise<void> | null): Promise<void> {
+export async function waitForActiveBatchToSettle(activeLoopPromise: Promise<unknown> | null): Promise<void> {
   if (activeLoopPromise) await activeLoopPromise;
 }
 
