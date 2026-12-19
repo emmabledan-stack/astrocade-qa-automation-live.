@@ -43,6 +43,7 @@ export const EXPECTED_NEON_TABLES = [
   'automation_audit_history',
   'ready_to_publish_queue',
   'repair_audit_records',
+  'direct_inventory_qa_reports',
   'worker_locks',
   'oauth_credentials',
 ] as const;
@@ -169,6 +170,12 @@ CREATE TABLE IF NOT EXISTS repair_audit_records (
   rejection_reason TEXT,
   payload_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS direct_inventory_qa_reports (
+  id TEXT PRIMARY KEY,
+  reports_json JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1026,6 +1033,31 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       )
     );
     return res.rows.map((r) => r.payload_json);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    await this.ensureSchema();
+    await this.runWithRetry(() =>
+      this.executor.query(
+        `INSERT INTO direct_inventory_qa_reports (id, reports_json, updated_at)
+         VALUES ('latest', $1::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           reports_json = EXCLUDED.reports_json,
+           updated_at = NOW()`,
+        [JSON.stringify(reports)]
+      )
+    );
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    await this.ensureSchema();
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{ reports_json: Record<string, unknown> }>(
+        `SELECT reports_json FROM direct_inventory_qa_reports WHERE id = 'latest' LIMIT 1`
+      )
+    );
+    const reports = res.rows[0]?.reports_json;
+    return reports && typeof reports === 'object' && !Array.isArray(reports) ? reports : {};
   }
 
   public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
