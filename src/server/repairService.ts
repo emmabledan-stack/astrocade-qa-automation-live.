@@ -410,8 +410,18 @@ Rules:
             ? 'OpenRouter fallback'
             : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : classified.message);
-    const isQuotaExhausted = classifiedErrors.some((item) => item.isQuotaError);
-    const isAuthFailure = classifiedErrors.length > 0 && classifiedErrors.every((item) => item.isAuthError);
+    const isQuotaExhausted = providerErrors.some((providerError, index) =>
+      (providerError instanceof GroqProviderError && providerError.quotaLimited) ||
+      (providerError instanceof ThetaProviderError && providerError.quotaLimited) ||
+      (providerError instanceof OpenRouterProviderError && providerError.quotaLimited) ||
+      classifiedErrors[index]?.isQuotaError === true
+    );
+    const isAuthFailure = providerErrors.length > 0 && providerErrors.every((providerError, index) =>
+      (providerError instanceof GroqProviderError && providerError.authError) ||
+      (providerError instanceof ThetaProviderError && providerError.authError) ||
+      (providerError instanceof OpenRouterProviderError && providerError.authError) ||
+      classifiedErrors[index]?.isAuthError === true
+    );
     const isCapacityOrQuota = isQuotaExhausted || classifiedErrors.some((item) =>
       item.category === 'service_unavailable' || item.category === 'timeout'
     );
