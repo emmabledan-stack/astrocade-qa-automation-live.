@@ -265,6 +265,36 @@ const STAR_COUNTER_SCORE_HTML = `<!doctype html>
   </body>
 </html>`;
 
+const ABBREVIATED_SCORE_HUD_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#111827;color:#fff;">
+    <div id="sc" aria-label="Score">★ 0/12</div>
+    <canvas id="game" width="420" height="300"></canvas>
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const scoreHud = document.getElementById('sc');
+      let score = 0;
+      function render() {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(60 + score * 8, 110, 45, 45);
+        requestAnimationFrame(render);
+      }
+      function advanceScore() {
+        score = Math.min(12, score + 1);
+        scoreHud.textContent = '★ ' + score + '/12';
+      }
+      canvas.addEventListener('pointerdown', advanceScore);
+      window.addEventListener('keydown', (event) => {
+        if (event.code === 'Space') advanceScore();
+      });
+      render();
+    </script>
+  </body>
+</html>`;
+
 const MISSING_ASSET_HTML = `<!doctype html>
 <html>
   <body>
@@ -485,6 +515,25 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(
       starCounterScoreReport.featuresTested.some((step) => step.id === 'scoring' && step.passed),
       JSON.stringify(starCounterScoreReport.featuresTested.filter((step) => step.id === 'scoring'), null, 2)
+    );
+
+    // Abbreviated #sc HUD selectors with fraction-style values must expose score progression.
+    const abbreviatedHudScoreReport = await runRealGameplayTest({
+      game: {
+        id: 'abbreviated-score-hud',
+        title: 'Abbreviated Score HUD',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': ABBREVIATED_SCORE_HUD_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.ok(
+      abbreviatedHudScoreReport.featuresTested.some((step) => step.id === 'scoring' && step.passed),
+      JSON.stringify(abbreviatedHudScoreReport.featuresTested.filter((step) => step.id === 'scoring'), null, 2)
     );
 
     // 3. Inconclusive / Zero-Error Game -> must be NEEDS_REVIEW (never FAIL)

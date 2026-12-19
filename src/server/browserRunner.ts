@@ -378,7 +378,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       // Read score-related DOM nodes directly, including visually hidden HUD nodes
       // whose values are intentionally rendered on canvas and omitted by innerText.
       const scoreText = Array.from(document.querySelectorAll(
-        '[id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
+        '#sc, [id="sc" i], [class~="sc" i], [id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
       ))
         .filter((node) => !/(?:high|best|record)/i.test([
           (node as HTMLElement).id,
