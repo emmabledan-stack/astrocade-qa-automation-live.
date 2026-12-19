@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum private drafts to inspect while targeting 5 verified repairs"
+        description: "Maximum private drafts to inspect while targeting 10 verified repairs"
         required: true
         type: choice
         options: ["10", "15", "20", "25"]
