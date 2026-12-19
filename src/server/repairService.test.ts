@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairProvider, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairProvider, isRepairProviderQuotaError, validateJavaScriptSyntax } from './repairService';
+import { GroqProviderError } from './groqFallback';
+import { ThetaProviderError } from './thetaFallback';
+import { OpenRouterProviderError } from './aiProviderFallback';
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
@@ -50,4 +53,24 @@ test('syntax diagnostics include the actual parser message and source position',
 
 test('valid JavaScript has no syntax diagnostic', () => {
   assert.equal(getJavaScriptSyntaxDiagnostic('game.js', 'const answer = 42;'), null);
+});
+
+test('repair service recognises quota exhaustion from each secondary provider', () => {
+  assert.equal(isRepairProviderQuotaError(new GroqProviderError(429, 'rate limit')), true);
+  assert.equal(isRepairProviderQuotaError(new ThetaProviderError(402, 'insufficient credits')), true);
+  assert.equal(isRepairProviderQuotaError(new OpenRouterProviderError(402, 'payment required')), true);
+  assert.equal(isRepairProviderQuotaError(new OpenRouterProviderError(503, 'temporary outage')), false);
+});
+
+test('repair service detects quota exhaustion nested in a multi-provider AggregateError', () => {
+  const aggregate = new AggregateError([
+    new GroqProviderError(401, 'invalid key'),
+    new ThetaProviderError(503, 'temporary outage'),
+    new OpenRouterProviderError(402, 'insufficient credits'),
+  ], 'All configured secondary AI providers failed.');
+  assert.equal(isRepairProviderQuotaError(aggregate), true);
+  assert.equal(isRepairProviderQuotaError(new AggregateError([
+    new GroqProviderError(401, 'invalid key'),
+    new ThetaProviderError(503, 'temporary outage'),
+  ])), false);
 });
