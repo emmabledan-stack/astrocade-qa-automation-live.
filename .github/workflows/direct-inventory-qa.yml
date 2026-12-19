@@ -226,8 +226,13 @@ jobs:
             console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.status === 'partial' || summary.repairTargetMet !== true) {
-            console.log('::warning::Run completed with deferred/review work or fewer than ten verified repairs. This is informational; unsafe repairs are never forced and provider quota limits alone do not fail the workflow.');
+          if (summary.repairTargetMet !== true) {
+            console.error('Ten independently verified repairs were not achieved. The run is incomplete; inspect the uploaded artifact and resume on a later safe run. No speculative saves are permitted.');
+            process.exit(1);
+          }
+          if (summary.status === 'partial') {
+            console.error('Direct Inventory run has deferred or review work despite meeting the repair target. Inspect the uploaded artifact before treating the run as clean.');
+            process.exit(1);
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
