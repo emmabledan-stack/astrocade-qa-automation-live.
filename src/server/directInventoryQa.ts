@@ -481,7 +481,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     return {
       runId, startedAt, completedAt,
       // Chromium may finish while AI diagnosis is blocked by a hard quota. Do not label that run complete.
-      status: errors.length > 0 || deferredCount > 0
+      // An auto-repair run is incomplete until ten repairs have passed exact persistence
+      // verification and independent gameplay retest. Never force speculative saves to reach it.
+      status: errors.length > 0 || deferredCount > 0 || (params.autoRepair === true && !repairTargetMet)
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
       inventoryCount: params.games.length,
