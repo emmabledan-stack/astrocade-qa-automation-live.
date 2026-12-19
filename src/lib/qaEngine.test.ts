@@ -173,6 +173,13 @@ test('score probe reads numeric-only DOM HUD values as the live score', () => {
   assert.equal(extractNumericMetricsFromProbeText('', '', 'SCORE | 9').score, 9);
 });
 
+test('score probe recognizes star-counter progression drawn directly on canvas', () => {
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | ★ | 0/12').score, 0);
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | ★ | 5/12').score, 5);
+  assert.equal(extractNumericMetricsFromProbeText('', '', '★ 11/18 | STREAK 2').score, 11);
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'STREAK 2 | HIGH SCORE 90').score, null);
+});
+
 test('score progression retains intermediate gains even when the final capture resets', () => {
   assert.equal(hasObservedScoreIncrease(0, [0, 5, 10, 0]), true);
   assert.equal(hasObservedScoreIncrease(10, [10, 14, 8]), true);
