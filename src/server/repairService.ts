@@ -240,10 +240,10 @@ export async function generateTargetedPrivateDraftRepair(input: {
     }
     const repairableFileNames = new Set(selectedSource.included.map(([name]) => name));
     const sourceContext = selectedSource.included
-      .map(([name, source]) => `--- COMPLETE FILE: ${name} ---\\n${source}`)
-      .join('\\n\\n');
+      .map(([name, source]) => `--- COMPLETE FILE: ${name} ---\n${source}`)
+      .join('\n\n');
     const omittedSourceContext = selectedSource.excluded.length
-      ? `\\n\\nFiles intentionally omitted because they could not fit in full: ${selectedSource.excluded.join(', ')}. Never propose patches for omitted files.`
+      ? `\n\nFiles intentionally omitted because they could not fit in full: ${selectedSource.excluded.join(', ')}. Never propose patches for omitted files.`
       : '';
 
     const errorContext = [
