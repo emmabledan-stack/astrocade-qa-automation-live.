@@ -15,6 +15,7 @@ import {
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
+  isVerifiedRepairRetestPass,
   reclassifyLegacyQaReport,
   summarizeQaReports,
 } from './qaEngine';
@@ -551,4 +552,12 @@ test('missing game source does not falsely claim pointer or touch support', () =
   const plan = buildAdaptiveTestPlan('Hosted Only Game');
   assert.equal(plan.gameplayInputs.some((action) => action.type === 'tap'), false);
   assert.equal(plan.gameplayInputs.some((action) => action.type === 'click'), false);
+});
+
+
+test('repair retest passes only after the saved draft was independently re-pulled', () => {
+  assert.equal(isVerifiedRepairRetestPass(true, 'PASS'), true);
+  assert.equal(isVerifiedRepairRetestPass(false, 'PASS'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'NEEDS_REVIEW'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'FAIL'), false);
 });
