@@ -55,9 +55,9 @@ test('deterministic source diagnostics catch malformed JavaScript, JSON and inli
   });
   assert.equal(result.passed, false);
   assert.equal(result.issues.length, 3);
-  assert.match(result.issues[0], /^JavaScript syntax validation failed for game\\.js: .+ at line 1, column \\d+$/);
+  assert.match(result.issues[0], /^JavaScript syntax validation failed for game\.js: .+ at line 1, column \d+$/);
   assert.equal(result.issues[1], 'JSON parsing failed for game_config.json.');
-  assert.match(result.issues[2], /^Inline JavaScript syntax validation failed for index\\.html \\(script 1\\): .+ at line 1, column \\d+$/);
+  assert.match(result.issues[2], /^Inline JavaScript syntax validation failed for index\.html \(script 1\): .+ at line 1, column \d+$/);
 });
 
 test('inline HTML diagnostics ignore external scripts and non-JavaScript data blocks', async () => {
