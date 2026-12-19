@@ -27,7 +27,7 @@ export interface ProposedDraftRepair {
   providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
 }
 
-export const REPAIR_FALLBACK_TPM_BUDGET = 7600;
+export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
