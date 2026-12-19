@@ -27,6 +27,19 @@ export interface ProposedDraftRepair {
   providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
 }
 
+export const REPAIR_FALLBACK_TPM_BUDGET = 7600;
+export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+export const REPAIR_FALLBACK_MIN_OUTPUT_TOKENS = 1024;
+
+export function getRepairFallbackMaxTokens(prompt: string): number {
+  const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
+  const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
+  return Math.max(
+    REPAIR_FALLBACK_MIN_OUTPUT_TOKENS,
+    Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens)
+  );
+}
+
 export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' | 'openrouter' {
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
@@ -305,8 +318,11 @@ Rules:
         systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
         contents: prompt,
         jsonMode: true,
-        maxTokens: 8192,
-        timeoutMs: 45_000,
+        // Groq enforces an 8k tokens-per-minute request budget on this
+        // fallback model. Reserve headroom for the prompt instead of always
+        // requesting 8192 completion tokens and being rejected before inference.
+        maxTokens: getRepairFallbackMaxTokens(prompt),
+        timeoutMs: 75_000,
       });
       const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
       if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
