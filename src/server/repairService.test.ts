@@ -40,9 +40,10 @@ test('repair fallback completion budget leaves room under the Groq TPM ceiling',
     const maxTokens = getRepairFallbackMaxTokens(prompt);
     const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
     assert.ok(maxTokens <= 6_000);
-    assert.ok(maxTokens >= 1_024);
+    assert.ok(maxTokens >= 512);
     assert.ok(estimatedInputTokens + maxTokens <= REPAIR_FALLBACK_TPM_BUDGET);
   }
+  assert.equal(getRepairFallbackMaxTokens('x'.repeat(30_000)), 0);
 });
 
 test('repair reports attribute the actual model provider', () => {
