@@ -8,7 +8,7 @@ import { generateTargetedPrivateDraftRepair, getJavaScriptSyntaxDiagnostic } fro
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
-  saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string }): Promise<void>;
+  saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
 }
 
 export interface DirectInventoryRun {
@@ -270,11 +270,16 @@ async function testOne(params: {
   }
 
   // saveDraftForQa performs a fresh live-inventory visibility check and requires the fresh pull_game sync token.
+  const confirmedBugEvidence = [
+    ...(report.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
+    ...(report.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}${step.evidence ? ` Evidence: ${step.evidence}` : ''}`),
+  ].map(sanitizeDiagnosticText).filter((evidence) => evidence.trim().length > 0);
   await bridge.saveDraftForQa({
     game,
     filesMap: proposal.patchedFilesMap,
     summary: proposal.summary,
     syncToken: pulled.syncToken,
+    confirmedBugEvidence,
   });
 
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
