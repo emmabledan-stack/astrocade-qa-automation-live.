@@ -452,6 +452,17 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
   assert.deepEqual(parsed.evidence_counts, { passed: 1, failed: 0, inconclusive: 0, not_applicable: 0 });
   assert.equal(parsed.repair_verification, 'not_attempted');
 
+  const legacyInconclusiveExport = generateStructuredQaReportExport(game, {
+    ...report,
+    featuresTested: [
+      { id: 'load', name: 'Game loads', passed: true, detail: 'Loaded', durationMs: 100 },
+      { id: 'pointer_controls', name: 'Pointer controls', passed: false, detail: 'Input dispatched; no isolated state change.', durationMs: 120 },
+    ],
+  });
+  assert.equal(legacyInconclusiveExport.features_tested[1].status, 'inconclusive');
+  assert.deepEqual(legacyInconclusiveExport.evidence_counts, { passed: 1, failed: 0, inconclusive: 1, not_applicable: 0 });
+  assert.ok(legacyInconclusiveExport.reproduction_steps[1].startsWith('[inconclusive]'));
+
   const unverifiedRepair = generateStructuredQaReportExport(game, {
     ...report,
     realGameplayExecuted: false,

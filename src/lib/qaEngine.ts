@@ -925,7 +925,7 @@ export function generateStructuredQaReportExport(
     id: step.id,
     name: step.name,
     passed: step.passed,
-    status: step.status ?? (step.passed ? 'passed' : 'failed'),
+    status: step.status ?? (step.passed ? 'passed' : 'inconclusive'),
     detail: step.detail,
     duration_ms: step.durationMs,
   }));
@@ -939,7 +939,7 @@ export function generateStructuredQaReportExport(
   }));
 
   const reproduction_steps = report.featuresTested.map(
-    (s) => `[${s.status ?? (s.passed ? 'passed' : 'failed')}] ${s.name}: ${s.detail}`
+    (s) => `[${s.status ?? (s.passed ? 'passed' : 'inconclusive')}] ${s.name}: ${s.detail}`
   );
 
   const screenshots = (report.screenshots || []).map((shot) => ({
@@ -966,7 +966,7 @@ export function generateStructuredQaReportExport(
 
   const evidence_counts = report.featuresTested.reduce(
     (counts, step) => {
-      const status = step.status ?? (step.passed ? 'passed' : 'failed');
+      const status = step.status ?? (step.passed ? 'passed' : 'inconclusive');
       if (status === 'passed') counts.passed++;
       else if (status === 'failed') counts.failed++;
       else if (status === 'inconclusive') counts.inconclusive++;
