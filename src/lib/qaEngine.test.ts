@@ -12,6 +12,7 @@ import {
   discoverControlsFromSource,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
+  extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
@@ -163,6 +164,13 @@ test('extractNumericMetricsFromText reads canvas HUD labels and values emitted a
   assert.equal(extractNumericMetricsFromText('BEST SCORE 1500 | LEVEL 3').score, 3);
   assert.equal(extractNumericMetricsFromText('HIGH SCORE: 900').score, null);
   assert.equal(extractNumericMetricsFromText('No score shown').score, null);
+});
+
+test('score probe reads numeric-only DOM HUD values as the live score', () => {
+  assert.equal(extractNumericMetricsFromProbeText('', '★ 0/20', '').score, 0);
+  assert.equal(extractNumericMetricsFromProbeText('', '★ 7/20', '').score, 7);
+  assert.equal(extractNumericMetricsFromProbeText('Lives: 3', '★ 12/20', '').score, 12);
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'SCORE | 9').score, 9);
 });
 
 test('score progression retains intermediate gains even when the final capture resets', () => {
