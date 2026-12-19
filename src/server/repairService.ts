@@ -39,8 +39,8 @@ export function selectCompleteRepairSourceFiles(
 ): { included: Array<[string, string]>; excluded: string[] } {
   const entries = Object.entries(filesMap);
   const priority = (name: string): number => {
-    if (/\\.(?:html?|js|mjs)$/i.test(name)) return 0;
-    if (/\\.(?:json|css)$/i.test(name)) return 1;
+    if (/\.(?:html?|js|mjs)$/i.test(name)) return 0;
+    if (/\.(?:json|css)$/i.test(name)) return 1;
     return 2;
   };
   const ordered = entries
