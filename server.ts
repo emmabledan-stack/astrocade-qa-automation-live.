@@ -642,10 +642,18 @@ async function startServer(): Promise<void> {
     res.json({ state: serializeSessionState(session), sessionId: session.id });
   });
 
-  app.post('/api/qa/batch/reset', (req, res) => {
+  app.post('/api/qa/batch/reset', async (req, res) => {
     const session = resolveSession(req, res);
-    qaManager.resetProgress(session.games);
-    res.json({ state: serializeSessionState(session), sessionId: session.id });
+    try {
+      await qaManager.resetProgress(session.games);
+      res.json({ state: serializeSessionState(session), sessionId: session.id });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Could not safely reset QA progress.',
+        state: serializeSessionState(session),
+        sessionId: session.id,
+      });
+    }
   });
 
   // --- Embedded AI Brain Routes ---
