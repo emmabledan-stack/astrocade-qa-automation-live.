@@ -48,6 +48,7 @@ export interface RepairAuditRecord {
   gameTitle: string;
   visibility: 'private_draft' | 'published';
   qaStatus: string;
+  sourceGeneratedAt: string;
   receivedAt: string;
   status:
     | 'received'
@@ -257,6 +258,10 @@ export function validateAndReceiveQaReport(payload: unknown): {
     return { valid: false, error: 'Missing or invalid game_title.' };
   }
 
+  if (typeof p.generated_at !== 'string' || !p.generated_at.trim() || !Number.isFinite(Date.parse(p.generated_at))) {
+    return { valid: false, error: 'Missing or invalid generated_at timestamp.' };
+  }
+
   if (p.visibility !== 'private_draft' && p.visibility !== 'published') {
     return { valid: false, error: 'visibility must be exactly "private_draft" or "published".' };
   }
@@ -279,12 +284,19 @@ export function validateAndReceiveQaReport(payload: unknown): {
   const receivedAt = new Date().toISOString();
 
   const store = loadRepairAuditStore();
-  // Check duplicate submission for same game_id with identical qa_status & timestamp
+  // Idempotency is scoped to the source report timestamp. A later QA run for
+  // the same game/status is a new report and must not be blocked by an older one.
+  const sourceGeneratedAt = new Date(p.generated_at).toISOString();
   for (const existing of Object.values(store.reports)) {
-    if (existing.gameId === gameId && existing.qaStatus === p.qa_status && existing.visibility === p.visibility) {
+    if (
+      existing.gameId === gameId &&
+      existing.qaStatus === p.qa_status &&
+      existing.visibility === p.visibility &&
+      existing.sourceGeneratedAt === sourceGeneratedAt
+    ) {
       return {
         valid: false,
-        error: `Duplicate report submission for game "${gameId}" with status "${String(p.qa_status)}".`,
+        error: `Duplicate report submission for game "${gameId}" from "${sourceGeneratedAt}".`,
       };
     }
   }
@@ -297,6 +309,7 @@ export function validateAndReceiveQaReport(payload: unknown): {
     gameTitle: p.game_title.trim(),
     visibility: p.visibility,
     qaStatus: p.qa_status,
+    sourceGeneratedAt,
     receivedAt,
     status: eligibility.passed ? 'awaiting_verification' : 'rejected',
     eligibilityPassed: eligibility.passed,
