@@ -227,7 +227,7 @@ jobs:
             process.exit(1);
           }
           if (summary.status === 'partial' || summary.repairTargetMet !== true) {
-            console.log('::warning::Run completed with deferred/review work or fewer than five verified repairs. This is informational; unsafe repairs are never forced and provider quota limits alone do not fail the workflow.');
+            console.log('::warning::Run completed with deferred/review work or fewer than ten verified repairs. This run is not successful repair completion; unsafe repairs are never forced.');
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
