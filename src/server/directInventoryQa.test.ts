@@ -82,10 +82,12 @@ test('direct inventory selection rotates across the eligible private-draft catal
   const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
   const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
   const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
+  const fourth = selectRotatingEligibleGames(games, 10, halfDayMs * 3).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
-  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25','game-00','game-01','game-02','game-03']);
-  assert.equal(new Set([...first, ...second]).size, 20);
+  assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25']);
+  assert.deepEqual(fourth, first, 'rotation only restarts after every eligible draft has been inspected');
+  assert.equal(new Set([...first, ...second, ...third]).size, 26, 'the first three windows cover all 26 drafts without overlap');
   const largeCatalogue = Array.from({ length: 426 }, (_, index) => ({
     id: `catalogue-${String(index).padStart(3, '0')}`,
     title: `Catalogue ${index}`,
