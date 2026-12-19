@@ -54,10 +54,9 @@ test('deterministic source diagnostics catch malformed JavaScript and JSON witho
     'index.html': '<main>ok</main>',
   });
   assert.equal(result.passed, false);
-  assert.deepEqual(result.issues, [
-    'JavaScript syntax validation failed for game.js.',
-    'JSON parsing failed for game_config.json.',
-  ]);
+  assert.equal(result.issues.length, 2);
+  assert.match(result.issues[0], /^JavaScript syntax validation failed for game\.js: .+ at line 1, column \d+\.$/);
+  assert.equal(result.issues[1], 'JSON parsing failed for game_config.json.');
 });
 
 test('direct inventory selection rotates across the eligible private-draft catalogue', async () => {
