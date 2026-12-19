@@ -362,6 +362,7 @@ export interface ConfirmedControlFailure {
 
 export interface EvaluateGameQaInput {
   loaded: boolean;
+  infrastructureFailure?: string;
   blankRender?: boolean;
   realGameplayExecuted: boolean;
   consoleErrors: string[];
@@ -384,7 +385,7 @@ export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
   const bugs: GameBugReport[] = [];
   const reviewReasons: string[] = [];
 
-  if (!input.loaded) {
+  if (!input.loaded && !input.infrastructureFailure) {
     bugs.push({
       id: 'bug-load',
       severity: 'critical',
@@ -432,6 +433,10 @@ export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
       message: `Failed asset/network request: ${netErr}`,
       evidence: netErr,
     });
+  }
+
+  if (input.infrastructureFailure) {
+    reviewReasons.push(`Automated gameplay could not start because the QA browser infrastructure was unavailable: ${input.infrastructureFailure}`);
   }
 
   // Frozen gameplay is ONLY a confirmed bug when backed by objective verification
@@ -518,7 +523,7 @@ export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
   );
 
   let finalStatus: QaFinalStatus;
-  if (hasConfirmedBug || !input.loaded) {
+  if (hasConfirmedBug || (!input.loaded && !input.infrastructureFailure)) {
     finalStatus = 'FAIL';
   } else if (reviewReasons.length > 0 || !input.realGameplayExecuted) {
     finalStatus = 'NEEDS_REVIEW';
