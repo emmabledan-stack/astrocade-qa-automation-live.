@@ -70,6 +70,7 @@ export async function generateWithOpenRouterFallback<T = string>(
         messages: toOpenRouterMessages(request.contents, request.systemInstruction),
         temperature: 0.1,
         max_tokens: request.maxTokens ?? 8192,
+        ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: controller.signal,
     });

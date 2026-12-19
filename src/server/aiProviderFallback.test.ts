@@ -3,7 +3,7 @@ import test from 'node:test';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { OpenRouterProviderError } from './aiProviderFallback.ts';
+import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 const originalEnv = {
   groq: process.env.GROQ_API_KEY,
@@ -163,4 +163,64 @@ test('OpenRouter is skipped when its API key is not configured', async () => {
 
 test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
   assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
+});
+
+
+test('OpenRouter works as the only configured secondary provider', async () => {
+  delete process.env.GROQ_API_KEY;
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  delete process.env.THETA_API_KEY;
+  delete process.env.THETA_MODEL;
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    let groqCalls = 0;
+    let thetaCalls = 0;
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { groqCalls++; throw new Error('Groq must not be called'); },
+        theta: async () => { thetaCalls++; throw new Error('Theta must not be called'); },
+        openrouter: async () => ({ model: 'openrouter/free', result: 'openrouter-only-ok' }),
+      }
+    );
+    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-only-ok' });
+    assert.equal(groqCalls, 0);
+    assert.equal(thetaCalls, 0);
+  } finally { restoreProviders(); }
+});
+
+
+test('OpenRouter adapter sends JSON mode and returns the selected model response', async () => {
+  const sentBodies: Array<Record<string, unknown>> = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({
+      model: 'openai/gpt-oss-20b:free',
+      choices: [{ message: { content: '{"isGenuineBug":true}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    model: 'openai/gpt-oss-20b:free',
+    systemInstruction: 'Return valid JSON only.',
+    contents: { parts: [{ text: 'Analyse confirmed QA evidence.' }] },
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.model, 'openai/gpt-oss-20b:free');
+  assert.equal(result.result, '{"isGenuineBug":true}');
+  assert.deepEqual(sentBodies[0]?.response_format, { type: 'json_object' });
+});
+
+test('OpenRouter adapter refuses missing credentials without making a request', async () => {
+  let calls = 0;
+  const fakeFetch = (async () => {
+    calls++;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  await assert.rejects(
+    generateWithOpenRouterFallback({ apiKey: '', systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch }),
+    (error: unknown) => error instanceof OpenRouterProviderError && error.authError
+  );
+  assert.equal(calls, 0);
 });

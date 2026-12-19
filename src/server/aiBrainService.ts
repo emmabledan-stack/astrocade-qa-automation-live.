@@ -29,6 +29,7 @@ import {
 import { readScreenshotBuffer } from './qaStore.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
+import { OpenRouterProviderError } from './aiProviderFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 
 export type AiBrainStatus = 'online' | 'idle' | 'analysing' | 'repairing' | 'error';
@@ -372,16 +373,16 @@ export class AiBrainService {
   private syncCredentialStatus(): void {
     const configured = isValidApiKeyValue(this.getApiKey());
     this.state.geminiHealth.configured = configured;
-    if (!configured && (process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()))) {
+    if (!configured && (process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) {
       // Gemini remains marked unconfigured, but a configured secondary fallback is available for a degraded state.
       if (
         this.state.geminiHealth.connectionStatus !== 'degraded_fallback' ||
-        !this.state.geminiHealth.activeModel?.startsWith('groq:') && !this.state.geminiHealth.activeModel?.startsWith('theta:')
+        !this.state.geminiHealth.activeModel?.startsWith('groq:') && !this.state.geminiHealth.activeModel?.startsWith('theta:') && !this.state.geminiHealth.activeModel?.startsWith('openrouter:')
       ) {
         this.state.status = 'idle';
         this.state.geminiHealth.connectionStatus = 'unverified';
         this.state.geminiHealth.discoveryStatus = 'unconfigured';
-        this.state.geminiHealth.lastError = 'GEMINI_API_KEY is not configured; Groq fallback is available for text tasks.';
+        this.state.geminiHealth.lastError = 'GEMINI_API_KEY is not configured; a secondary AI fallback is configured for text tasks.';
       }
       return;
     }
@@ -606,9 +607,9 @@ export class AiBrainService {
 
   private applyAllModelsFailedState(err: unknown, contextLabel: string): string {
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof GroqProviderError ? 'Groq' : err instanceof ThetaProviderError ? 'Theta' : 'Gemini';
-    const providerQuotaError = (err instanceof GroqProviderError && err.quotaLimited) || (err instanceof ThetaProviderError && err.quotaLimited);
-    const providerAuthError = (err instanceof GroqProviderError && err.authError) || (err instanceof ThetaProviderError && err.authError);
+    const providerLabel = err instanceof GroqProviderError ? 'Groq' : err instanceof ThetaProviderError ? 'Theta' : err instanceof OpenRouterProviderError ? 'OpenRouter' : 'Gemini';
+    const providerQuotaError = (err instanceof GroqProviderError && err.quotaLimited) || (err instanceof ThetaProviderError && err.quotaLimited) || (err instanceof OpenRouterProviderError && err.quotaLimited);
+    const providerAuthError = (err instanceof GroqProviderError && err.authError) || (err instanceof ThetaProviderError && err.authError) || (err instanceof OpenRouterProviderError && err.authError);
     const safeErr = sanitizeDiagnosticText(
       err instanceof Error ? err.message : classified.message
     );
@@ -657,7 +658,7 @@ export class AiBrainService {
   }
 
   private async activateSecondaryFallback(contextLabel: string, primaryError?: unknown): Promise<boolean> {
-    if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) return false;
+    if (!(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) return false;
     try {
       const fallback = await generateWithAiFallback<string>({
         systemInstruction: 'You are a connectivity probe. Reply with exactly OK.',
@@ -686,7 +687,7 @@ export class AiBrainService {
       const fallbackMessage = sanitizeDiagnosticText(
         fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
       );
-      this.state.recoveryStatus = `Gemini and Groq fallback unavailable during ${contextLabel}: ${fallbackMessage}`;
+      this.state.recoveryStatus = `Gemini and all configured secondary AI fallbacks were unavailable during ${contextLabel}: ${fallbackMessage}`;
       this.log('warning', this.state.recoveryStatus);
       this.persist();
       return false;
@@ -929,7 +930,7 @@ export class AiBrainService {
       };
     }
 
-    if (!this.state.geminiHealth.configured && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+    if (!this.state.geminiHealth.configured && !(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) {
       const msg = 'GEMINI_API_KEY is missing or unconfigured on the server.';
       this.state.status = 'error';
       this.state.currentGameId = game.id;
@@ -1000,7 +1001,7 @@ export class AiBrainService {
         }
       }
 
-      if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+      if (candidateModels.length === 0 && !(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) {
         const noModelMsg =
           this.state.geminiHealth.lastError ||
           'No compatible Gemini content-generation models available from discovery.';
@@ -1182,7 +1183,7 @@ Return strict JSON matching the schema.`;
         parsed = generated.result;
         usedFallback = generated.usedFallback;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+        if (!(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a rigorous QA intelligence engine. Distinguish genuine bugs from harmless warnings objectively and return valid JSON only.',
           contents: { parts },
@@ -1197,7 +1198,7 @@ Return strict JSON matching the schema.`;
         usedFallback = true;
         this.log('warning', `Gemini unavailable for "${game.title}"; ${fallback.provider} fallback completed the text-based QA diagnosis.`, game.id, game.title);
       }
-      if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
+      if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:') && !modelUsed.startsWith('openrouter:')) {
         this.registry.markModelSucceeded(modelUsed);
         this.syncDiscoveryFieldsIntoSnapshot();
       }
@@ -1342,7 +1343,7 @@ Return strict JSON matching the schema.`;
   }> {
     this.syncCredentialStatus();
 
-    if (!this.state.geminiHealth.configured && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+    if (!this.state.geminiHealth.configured && !(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) {
       const msg = 'GEMINI_API_KEY is missing or unconfigured on the server.';
       this.state.status = 'error';
       this.state.latestError = msg;
@@ -1364,7 +1365,7 @@ Return strict JSON matching the schema.`;
       capability: 'text_json',
     });
 
-    if (candidateModels.length === 0 && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) {
+    if (candidateModels.length === 0 && !(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) {
       const noModelMsg =
         this.state.geminiHealth.lastError ||
         'No compatible Gemini content-generation models are currently available from model discovery.';
@@ -1464,7 +1465,7 @@ ${params.groundingContextText}`;
         replyText = generated.result;
         usedFallback = generated.usedFallback;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+        if (!(process.env.GROQ_API_KEY?.trim() || (process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) || process.env.OPENROUTER_API_KEY?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction,
           contents,
@@ -1474,7 +1475,7 @@ ${params.groundingContextText}`;
         usedFallback = true;
         this.log('warning', `Gemini unavailable for AI chat; ${fallback.provider} fallback responded using ${fallback.model}.`);
       }
-      if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:')) {
+      if (!modelUsed.startsWith('groq:') && !modelUsed.startsWith('theta:') && !modelUsed.startsWith('openrouter:')) {
         this.registry.markModelSucceeded(modelUsed);
         this.syncDiscoveryFieldsIntoSnapshot();
       }
