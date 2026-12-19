@@ -196,6 +196,8 @@ jobs:
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
             deferredCount: r.deferredCount ?? 0,
+            durableReportsSaved: payload.durableReportsSaved === true,
+            durableReportsError: payload.durableReportsError || null,
             errors: r.errors || [],
             oauthStatus: payload.state?.oauthStatus,
             mcpStatus: payload.state?.mcpStatus,
@@ -216,6 +218,11 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           if (summary.queueIndependent !== true || summary.publishingBlocked !== true) {
             console.error('Safety invariant failed: expected queueIndependent=true and publishingBlocked=true.');
+            process.exit(1);
+          }
+          if (summary.durableReportsSaved !== true) {
+            console.error('Direct Inventory report snapshot was not confirmed in Neon; this run cannot be marked complete.');
+            if (summary.durableReportsError) console.error('Persistence detail:', summary.durableReportsError);
             process.exit(1);
           }
           if (summary.oauthStatus !== 'authenticated' || summary.mcpStatus !== 'connected') {
