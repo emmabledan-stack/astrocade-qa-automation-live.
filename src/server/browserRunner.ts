@@ -620,6 +620,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let realGameplayExecuted = false;
   let hadVisualChange = false;
   let scoreChanged = false;
+  let infrastructureFailure: string | undefined;
 
   const hasBundleHtmlOrJs = Object.keys(filesMap).some((f) =>
     /\.(html|htm|js|mjs)$/i.test(f)
@@ -629,7 +630,13 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
-    const browser = await getOrLaunchBrowser();
+    let browser: Browser;
+    try {
+      browser = await getOrLaunchBrowser();
+    } catch (err) {
+      infrastructureFailure = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
     context = await browser.newContext({
       viewport: { width: 1280, height: 720 },
       hasTouch: true,
@@ -1745,7 +1752,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-    pageErrors.push(`Browser runner exception: ${msg}`);
+    if (infrastructureFailure) {
+      networkErrors.push(`QA browser infrastructure unavailable: ${infrastructureFailure}`);
+    } else {
+      pageErrors.push(`Browser runner exception: ${msg}`);
+    }
     loadingResult = 'failed';
   } finally {
     if (context) {
@@ -1758,6 +1769,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
   const { bugs, reviewReasons, finalStatus } = evaluateGameQaOutcome({
     loaded: loadingResult === 'loaded',
+    infrastructureFailure,
     blankRender,
     realGameplayExecuted,
     consoleErrors,
