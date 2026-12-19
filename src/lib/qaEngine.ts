@@ -223,13 +223,19 @@ export function discoverDomActionSelectors(filesMap: Record<string, string> = {}
     'start', 'pause', 'resume', 'restart', 'reset', 'mute', 'sound',
     'help', 'close', 'back', 'menu', 'settings', 'quit',
   ]);
-  const ids = new Set<string>();
+  const selectors = new Set<string>();
   const handlerPattern = /\$\(\s*['"]#([A-Za-z][A-Za-z0-9_-]*)['"]\s*\)\s*(?:\.onclick\s*=|\.addEventListener\s*\(\s*['"]click['"])/gi;
   for (const match of combined.matchAll(handlerPattern)) {
     const id = match[1];
-    if (!excluded.has(id.toLowerCase())) ids.add(id);
+    if (!excluded.has(id.toLowerCase())) selectors.add('#' + id);
   }
-  return Array.from(ids).slice(0, 4).map((id) => '#' + id);
+  if (/querySelectorAll\s*\(\s*['"]\[data-a\]['"]\s*\)/i.test(combined)) {
+    selectors.add('[data-a]');
+  }
+  if (/querySelectorAll\s*\(\s*['"]\[data-action\]['"]\s*\)/i.test(combined)) {
+    selectors.add('[data-action]');
+  }
+  return Array.from(selectors).slice(0, 4);
 }
 
 export function buildAdaptiveTestPlan(
