@@ -788,16 +788,8 @@ export async function completeOAuthCallback(params: {
   // Validate state before processing either success or error callbacks. A forged
   // error callback must not be able to cancel another browser's pending sign-in.
   if (!isOAuthCallbackStateValid(session.pendingState, state)) {
-    session.oauthStatus = 'error';
-    const msg = errorDescription ? `${error}: ${errorDescription}` : error;
-    const diag = recordError(
-      session,
-      'OAuth Authorization Callback',
-      new Error(msg),
-      'Click "Connect to Astrocade" and approve creator access when prompted.'
-    );
-    setCheck(session, 'oauth_auth', 'failed', diag.message);
-    throw new Error(diag.message);
+    // Do not mutate the legitimate in-flight session for an untrusted callback.
+    throw new Error('OAuth state parameter mismatch or expired authorization attempt.');
   }
 
   if (session.pendingState) {
@@ -826,18 +818,6 @@ export async function completeOAuthCallback(params: {
       'OAuth Authorization Callback',
       new Error('Missing authorization code in Astrocade callback.'),
       'Restart the OAuth sign-in flow using "Connect to Astrocade".'
-    );
-    setCheck(session, 'oauth_auth', 'failed', diag.message);
-    throw new Error(diag.message);
-  }
-
-  if (!state || state !== session.pendingState) {
-    session.oauthStatus = 'error';
-    const diag = recordError(
-      session,
-      'OAuth State Verification',
-      new Error('OAuth state parameter mismatch or expired authorization attempt.'),
-      'Click "Connect to Astrocade" again to start a fresh OAuth state and PKCE challenge.'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
     throw new Error(diag.message);
