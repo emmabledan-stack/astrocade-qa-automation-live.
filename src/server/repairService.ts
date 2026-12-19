@@ -27,6 +27,16 @@ export interface ProposedDraftRepair {
   providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
 }
 
+export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
+export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+export function getRepairFallbackMaxTokens(prompt: string): number {
+  const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
+  const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
+  return availableOutputTokens < 512
+    ? 0
+    : Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens);
+}
+
 export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' | 'openrouter' {
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
@@ -301,12 +311,19 @@ Rules:
       parsed = generated.result;
     } catch (geminiError) {
       if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
+      const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
+      if (fallbackMaxTokens < 512) {
+        throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
+      }
       const fallback = await generateWithAiFallback<string>({
         systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
         contents: prompt,
         jsonMode: true,
-        maxTokens: 8192,
-        timeoutMs: 45_000,
+        // Groq enforces an 8k tokens-per-minute request budget on this
+        // fallback model. Reserve headroom for the prompt instead of always
+        // requesting 8192 completion tokens and being rejected before inference.
+        maxTokens: fallbackMaxTokens,
+        timeoutMs: 75_000,
       });
       const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
       if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
