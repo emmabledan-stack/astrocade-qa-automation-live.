@@ -98,6 +98,10 @@ export function selectRotatingEligibleGames(
 
 export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
+export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
+}
+
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
 const REPORT_FILE = path.join(DATA_DIR, 'direct-inventory-reports.json');
 let activeRun: Promise<DirectInventoryRun> | null = null;
@@ -472,7 +476,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     skippedCount += Math.max(0, selected.length - processedCount);
     const testedCount = runReports.filter((report) => report.realGameplayExecuted).length;
     const repairedCount = runReports.filter((report) => report.finalStatus === 'REPAIRED_RETEST_PASSED').length;
-    const repairTargetMet = params.autoRepair === true ? repairedCount >= repairTargetCount : false;
+    const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
