@@ -10,6 +10,7 @@ import {
   createInitialBatchState,
   createPullFailureReviewReport,
   discoverControlsFromSource,
+  isVerifiedRepairRetestPass,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
   formatQaStatusLabel,
@@ -540,4 +541,12 @@ test('pull_game retrieval failures remain needs-review and never become confirme
   assert.deepEqual(report.networkErrors, ['Astrocade API temporarily unavailable']);
   assert.match(report.reviewReasons?.[0] ?? '', /source retrieval failed/);
   assert.equal(report.repairRecord, null);
+});
+
+
+test('repair retest passes only after the saved draft was independently re-pulled', () => {
+  assert.equal(isVerifiedRepairRetestPass(true, 'PASS'), true);
+  assert.equal(isVerifiedRepairRetestPass(false, 'PASS'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'NEEDS_REVIEW'), false);
+  assert.equal(isVerifiedRepairRetestPass(true, 'FAIL'), false);
 });
