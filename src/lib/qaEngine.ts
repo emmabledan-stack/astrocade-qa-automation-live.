@@ -373,7 +373,8 @@ export function extractNumericMetricsFromProbeText(
   scoreText: string,
   canvasText: string
 ): ReturnType<typeof extractNumericMetricsFromText> {
-  const labelledScoreText = scoreText.trim() ? `SCORE: ${scoreText}` : '';
+  const hudScoreValue = scoreText.match(/-?\\d[\\d,]*(?:\\.\\d+)?/);
+  const labelledScoreText = hudScoreValue ? `SCORE: ${hudScoreValue[0]}` : '';
   return extractNumericMetricsFromText([domText, labelledScoreText, canvasText].filter(Boolean).join('\n'));
 }
 
