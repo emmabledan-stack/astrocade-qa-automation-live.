@@ -40,6 +40,7 @@ export interface QaMcpBridge {
     filesMap: Record<string, string>;
     summary: string;
     syncToken?: string;
+    confirmedBugEvidence: string[];
   }) => Promise<void>;
 }
 
@@ -343,6 +344,10 @@ class QaManager {
         filesMap: proposal.patchedFilesMap,
         summary: proposal.summary,
         syncToken,
+        confirmedBugEvidence: [
+          ...(originalReport.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
+          ...(originalReport.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}`),
+        ].filter((evidence) => evidence.trim().length > 0),
       });
       savedToAstrocade = true;
     } catch (err) {

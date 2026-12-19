@@ -122,6 +122,7 @@ export interface AutomationExecutionBridge {
     filesMap: Record<string, string>;
     summary: string;
     syncToken: string;
+    confirmedBugEvidence: string[];
   }) => Promise<void>;
 }
 
@@ -227,6 +228,7 @@ export function createDefaultAutomationDependencies(
             filesMap: params.filesMap,
             summary: params.summary,
             syncToken: params.syncToken,
+            confirmedBugEvidence: params.confirmedBugEvidence,
           }),
       };
     },
@@ -1543,9 +1545,12 @@ export class AutomationWorker {
         const preSaveCheck = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, pulled);
         const preSaveEligible =
           preSaveCheck.eligible && isPrivateDraftEligible(preSaveInventoryItem);
+        const confirmedBugEvidence = report.bugsDiscovered
+          .map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`)
+          .filter((evidence) => evidence.trim().length > 0);
         assertQaToolAllowed('save_draft', {
           isPrivateDraftEligible: preSaveEligible,
-          hasConfirmedBug: report.bugsDiscovered.length > 0,
+          hasConfirmedBug: confirmedBugEvidence.length > 0,
         });
 
         // Re-check the lease immediately before the only mutating Astrocade operation.
@@ -1574,6 +1579,7 @@ export class AutomationWorker {
             filesMap: proposal.patchedFilesMap,
             summary: proposal.summary,
             syncToken: freshSyncToken,
+            confirmedBugEvidence,
           }), `save_draft ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
         );
 

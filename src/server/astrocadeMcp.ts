@@ -1542,9 +1542,15 @@ export async function saveDraftForQa(
     filesMap: Record<string, string>;
     summary: string;
     syncToken?: string;
+    confirmedBugEvidence: string[];
   }
 ): Promise<void> {
   const { game, filesMap, summary } = params;
+  const confirmedBugEvidence = (params.confirmedBugEvidence ?? [])
+    .filter((item) => typeof item === 'string' && item.trim().length > 0);
+  if (confirmedBugEvidence.length === 0) {
+    throw new Error('Safety violation: save_draft requires explicit confirmed bug or failed-diagnostic evidence.');
+  }
   const strictCheck = verifyStrictPrivateUnpublishedDraft(game);
   if (!strictCheck.eligible) {
     throw new Error(`Safety violation: ${strictCheck.reason}`);
@@ -1554,7 +1560,7 @@ export async function saveDraftForQa(
   // Enforces private-draft-only + confirmed-bug safety gate and permanently blocks publish_game
   assertQaToolAllowed('save_draft', {
     isPrivateDraftEligible: eligible,
-    hasConfirmedBug: true,
+    hasConfirmedBug: confirmedBugEvidence.length > 0,
   });
 
   // Re-read the live inventory immediately before the write. The earlier QA
