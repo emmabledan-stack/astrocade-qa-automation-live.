@@ -131,9 +131,11 @@ test('source discovery probes numeric selection keys used by canvas tile games',
     'game.js': "window.addEventListener('keydown', e => { const k=e.key.toLowerCase(); if (/^[1-9]$/.test(k)) choose(+k-1); });",
   };
   const discovered = discoverControlsFromSource('Number Tile Route', source);
-  assert.ok(discovered.actionKeys.includes('Digit1'));
+  for (let digit = 1; digit <= 9; digit++) assert.ok(discovered.actionKeys.includes(`Digit${digit}`));
   const plan = buildAdaptiveTestPlan('Number Tile Route', source);
-  assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === 'Digit1'));
+  for (let digit = 1; digit <= 9; digit++) {
+    assert.ok(plan.gameplayInputs.some((action) => action.type === 'key' && action.key === `Digit${digit}`));
+  }
 });
 
 test('touch discovery does not infer touch support from mouse or click handlers', () => {
