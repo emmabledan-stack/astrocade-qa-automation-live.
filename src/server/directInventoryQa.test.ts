@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { selectCompleteRepairSourceFiles } from './repairService';
 import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget } from './directInventoryQa';
+
+test('repair context includes only complete files and never silently truncates a large source file', () => {
+  const large = 'x'.repeat(9001);
+  const files = {
+    'notes.txt': 'small notes',
+    'game.js': 'const start = true;',
+    'index.html': '<main>complete</main>',
+    'large-game.js': large,
+  };
+  const selected = selectCompleteRepairSourceFiles(files, 9000, 8);
+  assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html', 'notes.txt']);
+  assert.deepEqual(selected.excluded, ['large-game.js']);
+  assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], files['game.js']);
+  assert.equal(selected.included.some(([name]) => name === 'large-game.js'), false);
+});
+
+test('repair context respects aggregate character and file-count limits without partial file contents', () => {
+  const files = {
+    'one.js': 'a'.repeat(4000),
+    'two.js': 'b'.repeat(4000),
+    'three.js': 'c'.repeat(4000),
+    'four.js': 'd'.repeat(100),
+  };
+  const selected = selectCompleteRepairSourceFiles(files, 8100, 2);
+  assert.deepEqual(selected.included.map(([name]) => name), ['one.js', 'two.js']);
+  assert.deepEqual(selected.excluded, ['three.js', 'four.js']);
+  assert.equal(selected.included.reduce((sum, [, source]) => sum + source.length, 0), 8000);
+});
 
 test('direct inventory persistence verification accepts identical file maps regardless of key order', () => {
   assert.equal(fileMapsExactlyMatch({ 'index.html': '<main/>', 'game.js': 'start()' }, { 'game.js': 'start()', 'index.html': '<main/>' }), true);
