@@ -515,3 +515,14 @@ test('generateStructuredQaReportExport produces valid versioned JSON schema with
   // Verify export is pure side-effect-free (does not trigger repair or publishing)
   assert.equal(untestedExport.repair_history, null);
 });
+
+
+test('missing game source does not falsely claim pointer or touch support', () => {
+  const discovered = discoverControlsFromSource('Hosted Only Game');
+  assert.equal(discovered.pointerSupported, false);
+  assert.equal(discovered.touchSupported, false);
+
+  const plan = buildAdaptiveTestPlan('Hosted Only Game');
+  assert.equal(plan.gameplayInputs.some((action) => action.type === 'tap'), false);
+  assert.equal(plan.gameplayInputs.some((action) => action.type === 'click'), false);
+});
