@@ -1448,11 +1448,11 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(undefined), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
-    assert.equal(resolveWorkerMaxBatchSize(999), 10);
-    assert.equal(resolveWorkerMaxBatchSize(25), 10);
-    assert.equal(MAX_WORKER_BATCH_SIZE, 10);
+    assert.equal(resolveWorkerMaxBatchSize(999), 25);
+    assert.equal(resolveWorkerMaxBatchSize(25), 25);
+    assert.equal(MAX_WORKER_BATCH_SIZE, 25);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
-    assert.equal(resolveWorkerMaxRunMinutes(undefined), 45);
+    assert.equal(resolveWorkerMaxRunMinutes(undefined), 55);
     assert.equal(resolveWorkerMaxRunMinutes(60), 60);
     assert.equal(resolveWorkerMaxRunMinutes(999), MAX_WORKER_RUN_MINUTES);
     assert.equal(WORKER_BRIDGE_RESOLVE_TIMEOUT_MS, 75_000);
@@ -1555,6 +1555,63 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
       'batch-draft-4',
       'batch-draft-5',
     ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Worker completes a full 25-private-draft batch when the 25-game limit is configured', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const drafts: GameInventoryItem[] = Array.from({ length: 25 }, (_, index) => ({
+      id: `twenty-five-draft-${index + 1}`,
+      title: `Twenty Five Draft ${index + 1}`,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    }));
+    const pulledOrder: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulledOrder.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      maxBatchSize: 25,
+      maxRunMinutes: 55,
+      maxRepairsPerBatch: 10,
+    });
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-19T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+
+    assert.equal(result.accepted, true);
+    assert.equal(result.state.workerStatus, 'idle');
+    assert.equal(result.state.maxBatchSize, 25);
+    assert.equal(result.state.gamesTested, 25);
+    assert.equal(result.state.gamesPassed, 25);
+    assert.equal(result.state.remainingQueueCount, 0);
+    assert.equal(result.state.lastBatch?.processedInBatch, 25);
+    assert.equal(result.state.publishingBlocked, true);
+    assert.equal(result.state.separatePublishingActive, false);
+    assert.equal(pulledOrder.length, 25);
+    assert.equal(new Set(pulledOrder).size, 25);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1855,13 +1912,13 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
-  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
-  assert.match(yml, /x\.automation\?\.maxBatchSize===10/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'25'/);
+  assert.match(yml, /x\.automation\?\.maxBatchSize===25/);
   assert.match(yml, /Worker lease is still active/);
   assert.match(yml, /for attempt in \$\(seq 1 15\)/);
-  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'45'/);
-  assert.match(yml, /timeout-minutes:\s*55/);
-  assert.match(yml, /DEADLINE=\$\(\(SECONDS \+ 2700\)\)/);
+  assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'55'/);
+  assert.match(yml, /timeout-minutes:\s*65/);
+  assert.match(yml, /DEADLINE=\$\(\(SECONDS \+ 3300\)\)/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /TZ=Europe\/London date \+%H/);
   assert.match(yml, /batch_limit_reached/);

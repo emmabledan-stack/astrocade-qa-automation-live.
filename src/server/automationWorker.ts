@@ -54,9 +54,9 @@ export function getWorkerGeminiQuotaDeferralReason(proposal: ProposedDraftRepair
   return sanitizeDiagnosticText(proposal.reasonIfSkipped || proposal.summary || proposal.rootCause);
 }
 
-export const DEFAULT_WORKER_MAX_BATCH_SIZE = 10;
-export const MAX_WORKER_BATCH_SIZE = 10;
-export const DEFAULT_WORKER_MAX_RUN_MINUTES = 45;
+export const DEFAULT_WORKER_MAX_BATCH_SIZE = 25;
+export const MAX_WORKER_BATCH_SIZE = 25;
+export const DEFAULT_WORKER_MAX_RUN_MINUTES = 55;
 export const MAX_WORKER_RUN_MINUTES = 60;
 export const MAX_REPAIRS_PER_ITEM = 1;
 export const DEFAULT_WORKER_MAX_REPAIRS_PER_BATCH = 10;
