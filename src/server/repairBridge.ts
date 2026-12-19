@@ -48,7 +48,7 @@ export interface RepairAuditRecord {
   gameTitle: string;
   visibility: 'private_draft' | 'published';
   qaStatus: string;
-  sourceGeneratedAt: string;
+  sourceGeneratedAt?: string;
   receivedAt: string;
   status:
     | 'received'
