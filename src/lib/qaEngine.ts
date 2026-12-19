@@ -344,12 +344,12 @@ export function extractNumericMetricsFromText(text: string): {
   // Canvas HUD labels and values are frequently separate draw calls (e.g. "SCORE | 120").
   // Prefer the live score over a preceding HIGH SCORE / BEST SCORE record; otherwise
   // a static personal-best value can mask genuine progression during automated play.
-  const metricPattern = /\\b(score|points|pts|height|blocks|level)\\b[\\s:|#=\\-]{0,40}(-?\\d[\\d,]*(?:\\.\\d+)?)/gi;
+  const metricPattern = /\b(score|points|pts|height|blocks|level)\b[\s:|#=\-]{0,40}(-?\d[\d,]*(?:\.\d+)?)/gi;
   const metricMatches = [...text.matchAll(metricPattern)];
   const liveScoreMatch = metricMatches.find((match) => {
     if (!/^(score|points|pts)$/i.test(match[1] ?? '')) return false;
     const prefix = text.slice(Math.max(0, (match.index ?? 0) - 16), match.index ?? 0);
-    return !/\\b(?:high|best|top)\\s*$/i.test(prefix);
+    return !/\b(?:high|best|top)\s*$/i.test(prefix);
   });
   const fallbackMetricMatch = metricMatches.find((match) => /^(height|blocks|level)$/i.test(match[1] ?? ''));
   const scoreMatch = liveScoreMatch ?? fallbackMetricMatch;
