@@ -174,8 +174,8 @@ CREATE TABLE IF NOT EXISTS repair_audit_records (
 );
 
 CREATE TABLE IF NOT EXISTS direct_inventory_qa_reports (
-  id TEXT PRIMARY KEY,
-  reports_json JSONB NOT NULL,
+  game_id TEXT PRIMARY KEY,
+  report_json JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1037,14 +1037,19 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
 
   public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
     await this.ensureSchema();
+    const serialized = JSON.stringify(reports);
+    if (Buffer.byteLength(serialized, 'utf8') > 10 * 1024 * 1024) {
+      throw new Error('Direct Inventory report snapshot exceeds the 10 MB Neon persistence limit.');
+    }
     await this.runWithRetry(() =>
       this.executor.query(
-        `INSERT INTO direct_inventory_qa_reports (id, reports_json, updated_at)
-         VALUES ('latest', $1::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET
-           reports_json = EXCLUDED.reports_json,
+        `INSERT INTO direct_inventory_qa_reports (game_id, report_json, updated_at)
+         SELECT game_id, report_json, NOW()
+         FROM jsonb_each($1::jsonb) AS report(game_id, report_json)
+         ON CONFLICT (game_id) DO UPDATE SET
+           report_json = EXCLUDED.report_json,
            updated_at = NOW()`,
-        [JSON.stringify(reports)]
+        [serialized]
       )
     );
   }
@@ -1052,12 +1057,13 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
   public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
     await this.ensureSchema();
     const res = await this.runWithRetry(() =>
-      this.executor.query<{ reports_json: Record<string, unknown> }>(
-        `SELECT reports_json FROM direct_inventory_qa_reports WHERE id = 'latest' LIMIT 1`
+      this.executor.query<{ game_id: string; report_json: Record<string, unknown> }>(
+        `SELECT game_id, report_json FROM direct_inventory_qa_reports ORDER BY updated_at DESC`
       )
     );
-    const reports = res.rows[0]?.reports_json;
-    return reports && typeof reports === 'object' && !Array.isArray(reports) ? reports : {};
+    return Object.fromEntries(res.rows
+      .filter((row) => typeof row.game_id === 'string' && row.report_json && typeof row.report_json === 'object')
+      .map((row) => [row.game_id, row.report_json]));
   }
 
   public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {
