@@ -6,6 +6,7 @@ import {
   buildAdaptiveTestPlan,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
+  hasObservedScoreIncrease,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
 } from '../lib/qaEngine.ts';
@@ -1128,6 +1129,14 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const initialMetrics = extractNumericMetricsFromText(
         `${postStartState.probe.domText}\n${postStartState.probe.scoreText}\n${postStartState.probe.canvasText}`
       );
+      const scoreObservations: number[] = [];
+      const recordScoreObservation = (state: CapturedState) => {
+        const metrics = extractNumericMetricsFromText(
+          `${state.probe.domText}\n${state.probe.scoreText}\n${state.probe.canvasText}`
+        );
+        if (metrics.score !== null) scoreObservations.push(metrics.score);
+      };
+      if (initialMetrics.score !== null) scoreObservations.push(initialMetrics.score);
       let pointerChanged = false;
       let keyboardChanged = false;
       let pointerErrored = false;
@@ -1190,6 +1199,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(pane.x, pane.y);
           await page.waitForTimeout(260);
           const nextState = await captureSurfaceState(page, gameFrame);
+          recordScoreObservation(nextState);
           if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
             pointerChanged = true;
             hadVisualChange = true;
@@ -1198,6 +1208,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         await page.waitForTimeout(350);
         lastState = await captureSurfaceState(page, gameFrame);
+        recordScoreObservation(lastState);
       } else {
         for (const action of plan.gameplayInputs) {
           if (action.type === 'wait') {
@@ -1209,6 +1220,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.touchscreen.tap(targetPoint.x, targetPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({
@@ -1229,6 +1241,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.click(targetPoint.x, targetPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({
@@ -1257,6 +1270,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.up();
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               pointerErrored = true;
               confirmedControlFailures.push({ controlName: 'Pointer drag', reason: 'Source-identified drag input triggered a runtime error.', evidence: pageErrors[pageErrors.length - 1] || consoleErrors[consoleErrors.length - 1] || 'Runtime error' });
@@ -1273,6 +1287,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.keyboard.press(action.key);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(nextState);
             if (pageErrors.length + consoleErrors.length > errsBefore) {
               keyboardErrored = true;
               confirmedControlFailures.push({
@@ -1306,6 +1321,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(px, py);
           await page.waitForTimeout(250);
           const probedState = await captureSurfaceState(page, gameFrame);
+          recordScoreObservation(probedState);
           if (hasSemanticStateChange(lastState, probedState) || (!motionObserved && hasVisualDiff(lastState, probedState))) {
             pointerChanged = true;
             hadVisualChange = true;
@@ -1334,6 +1350,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.click(btnPt.x, btnPt.y);
             await page.waitForTimeout(400);
             lastState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(lastState);
             pointerChanged = true;
             hadVisualChange = true;
           }
@@ -1354,6 +1371,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             for (let s = 0; s < 4; s++) {
               await page.mouse.click(swingPt.x, swingPt.y);
               await page.waitForTimeout(380);
+              const swingState = await captureSurfaceState(page, gameFrame);
+              recordScoreObservation(swingState);
             }
             lastState = await captureSurfaceState(page, gameFrame);
             pointerChanged = true;
@@ -1367,20 +1386,16 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const postGameplayMetrics = extractNumericMetricsFromText(
         `${lastState.probe.domText}\n${lastState.probe.scoreText}\n${lastState.probe.canvasText}`
       );
+      if (postGameplayMetrics.score !== null) scoreObservations.push(postGameplayMetrics.score);
       const scoreHudDetected =
         initialMetrics.score !== null ||
         postGameplayMetrics.score !== null ||
         plan.discoveredControls.scoreIndicators.length > 0;
 
-      if (
-        initialMetrics.score !== null &&
-        postGameplayMetrics.score !== null &&
-        postGameplayMetrics.score !== initialMetrics.score
-      ) {
-        scoreChanged = true;
-      } else if (initialMetrics.score === null && postGameplayMetrics.score !== null && postGameplayMetrics.score > 0) {
-        scoreChanged = true;
-      }
+      scoreChanged = hasObservedScoreIncrease(initialMetrics.score, scoreObservations);
+      const bestObservedScore = scoreObservations.length > 0
+        ? Math.max(...scoreObservations)
+        : postGameplayMetrics.score;
 
       steps.push({
         id: 'pointer_controls',
@@ -1435,7 +1450,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           passed: scoreChanged,
           status: scoreChanged ? 'passed' : 'inconclusive',
           detail: scoreChanged
-            ? `Verified score progression from ${initialMetrics.score ?? 0} to ${postGameplayMetrics.score}.`
+            ? `Verified score progression from ${initialMetrics.score ?? 0} to ${bestObservedScore}.`
             : domScoreObserved
               ? 'Score HUD is visible, but automated actions did not increment score under timing/rule conditions (manual verification recommended).'
               : 'Score appears canvas-rendered or not exposed in DOM text; scoring could not be objectively verified automatically.',
