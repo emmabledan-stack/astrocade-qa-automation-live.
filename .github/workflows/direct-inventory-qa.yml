@@ -227,7 +227,8 @@ jobs:
             process.exit(1);
           }
           if (summary.status === 'partial' || summary.repairTargetMet !== true) {
-            console.log('::warning::Run completed with deferred/review work or fewer than ten verified repairs. This run is not successful repair completion; unsafe repairs are never forced.');
+            console.error('::error::Repair target not met: fewer than ten private drafts were saved, independently re-pulled byte-for-byte, and passed in Chromium.');
+            process.exit(1);
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
