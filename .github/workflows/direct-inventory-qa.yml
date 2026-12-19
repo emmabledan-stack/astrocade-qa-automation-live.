@@ -13,6 +13,11 @@ on:
         type: choice
         options: ["10", "15", "20", "25"]
         default: "25"
+      allow_smaller_batch:
+        description: "Allow a smaller manual test batch; routine scheduled dispatches always inspect 25 drafts"
+        required: false
+        type: boolean
+        default: false
       auto_repair:
         description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
         required: true
@@ -163,7 +168,8 @@ jobs:
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '25' }}
+          ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
+          MAX_GAMES: ${{ inputs.allow_smaller_batch && inputs.max_games || '25' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
@@ -185,6 +191,8 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
+            maxGamesEffective: Number(process.env.MAX_GAMES || 25),
+            allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
             testedCount: r.testedCount,
