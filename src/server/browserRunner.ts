@@ -1371,6 +1371,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             for (let s = 0; s < 4; s++) {
               await page.mouse.click(swingPt.x, swingPt.y);
               await page.waitForTimeout(380);
+              const swingState = await captureSurfaceState(page, gameFrame);
+              recordScoreObservation(swingState);
             }
             lastState = await captureSurfaceState(page, gameFrame);
             pointerChanged = true;
