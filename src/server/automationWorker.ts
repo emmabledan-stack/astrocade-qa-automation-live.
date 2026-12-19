@@ -227,6 +227,7 @@ export function createDefaultAutomationDependencies(
             filesMap: params.filesMap,
             summary: params.summary,
             syncToken: params.syncToken,
+            confirmedBugEvidence: params.confirmedBugEvidence,
           }),
       };
     },
