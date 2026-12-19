@@ -374,7 +374,7 @@ export function extractNumericMetricsFromProbeText(
   canvasText: string
 ): ReturnType<typeof extractNumericMetricsFromText> {
   const labelledScoreText = scoreText.trim() ? `SCORE: ${scoreText}` : '';
-  return extractNumericMetricsFromText([domText, labelledScoreText, canvasText].filter(Boolean).join('\\n'));
+  return extractNumericMetricsFromText([domText, labelledScoreText, canvasText].filter(Boolean).join('\n'));
 }
 
 /**
