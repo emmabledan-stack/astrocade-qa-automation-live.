@@ -133,7 +133,7 @@ test('hydrateDownloadedPullGameFiles blocks redirects and rejects oversized decl
       bodyReads++;
       return new Promise<void>(() => undefined);
     },
-  });
+  }, { highWaterMark: 0 });
   await assert.rejects(
     () => hydrateDownloadedPullGameFiles(details, [{
       path: 'oversized.html',
