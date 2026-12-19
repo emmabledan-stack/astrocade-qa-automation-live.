@@ -321,12 +321,29 @@ export class AiBrainChatService {
     return this.store.getStorageStatus().backend;
   }
 
+  private getConversationPrefix(ownerSessionId?: string): string | null {
+    if (!ownerSessionId) return null;
+    const ownerKey = crypto.createHash('sha256').update(ownerSessionId).digest('hex').slice(0, 20);
+    return `chat-${ownerKey}-`;
+  }
+
+  private canAccessConversation(conversationId: string, ownerSessionId?: string): boolean {
+    const prefix = this.getConversationPrefix(ownerSessionId);
+    return prefix === null || conversationId.startsWith(prefix);
+  }
+
+  private createConversationId(ownerSessionId?: string): string {
+    const namespace = this.getConversationPrefix(ownerSessionId) ?? 'chat-';
+    return `${namespace}${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+  }
+
   public async listConversations(limit = 50, ownerSessionId?: string): Promise<AiBrainChatConversation[]> {
-    return this.getChatStore().listChatConversations(limit, ownerSessionId);
+    const conversations = await this.getChatStore().listChatConversations(limit, ownerSessionId);
+    return ownerSessionId ? conversations.filter((item) => this.canAccessConversation(item.id, ownerSessionId)) : conversations;
   }
 
   public async createConversation(title?: string, ownerSessionId?: string): Promise<AiBrainChatConversation> {
-    const id = `chat-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+    const id = this.createConversationId(ownerSessionId);
     const safeTitle =
       typeof title === 'string' && title.trim().length > 0
         ? sanitizeDiagnosticText(title.trim()).slice(0, 120)
@@ -339,7 +356,7 @@ export class AiBrainChatService {
     ownerSessionId?: string
   ): Promise<AiBrainChatConversationDetail | null> {
     const validId = validateConversationId(conversationId);
-    if (!validId) return null;
+    if (!validId || !this.canAccessConversation(validId, ownerSessionId)) return null;
     return this.getChatStore().getChatConversation(validId, ownerSessionId);
   }
 
@@ -348,7 +365,7 @@ export class AiBrainChatService {
     ownerSessionId?: string
   ): Promise<AiBrainChatConversationDetail | null> {
     const validId = validateConversationId(conversationId);
-    if (!validId) return null;
+    if (!validId || !this.canAccessConversation(validId, ownerSessionId)) return null;
     for (const [key, value] of this.completedClientMessages.entries()) {
       if (value.conversationId === validId) {
         this.completedClientMessages.delete(key);
@@ -359,7 +376,7 @@ export class AiBrainChatService {
 
   public async deleteConversation(conversationId: string, ownerSessionId?: string): Promise<boolean> {
     const validId = validateConversationId(conversationId);
-    if (!validId) return false;
+    if (!validId || !this.canAccessConversation(validId, ownerSessionId)) return false;
     for (const [key, value] of this.completedClientMessages.entries()) {
       if (value.conversationId === validId) {
         this.completedClientMessages.delete(key);
@@ -401,6 +418,9 @@ export class AiBrainChatService {
         };
       }
       targetConversationId = validConvId;
+      if (!this.canAccessConversation(targetConversationId, params.ownerSessionId)) {
+        return { ok: false, httpStatus: 404, error: 'Chat conversation not found or access denied.', errorCode: 'CHAT_CONVERSATION_NOT_FOUND' };
+      }
       existingConv = await chatStore.getChatConversation(targetConversationId, params.ownerSessionId);
       if (!existingConv) {
         return {
@@ -411,7 +431,7 @@ export class AiBrainChatService {
         };
       }
     } else {
-      targetConversationId = `chat-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+      targetConversationId = this.createConversationId(params.ownerSessionId);
       createNew = true;
     }
 
