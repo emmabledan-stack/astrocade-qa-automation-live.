@@ -460,7 +460,7 @@ function hasVisualDiff(a: CapturedState, b: CapturedState): boolean {
 }
 
 function hasSemanticStateChange(a: CapturedState, b: CapturedState): boolean {
-  if (a.probe.domText !== b.probe.domText || a.probe.canvasText !== b.probe.canvasText) {
+  if (a.probe.domText !== b.probe.domText || a.probe.scoreText !== b.probe.scoreText || a.probe.canvasText !== b.probe.canvasText) {
     return true;
   }
   const before = extractNumericMetricsFromText(`${a.probe.domText}\n${a.probe.scoreText}\n${a.probe.canvasText}`);
