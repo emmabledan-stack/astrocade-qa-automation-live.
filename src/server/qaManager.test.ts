@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { waitForActiveBatchToSettle } from './qaManager.ts';
+import { waitForActiveBatchToSettle } from './qaResetBarrier.ts';
 
 test('QA reset waits for an in-flight batch loop before clearing progress', async () => {
   let releaseBatch!: () => void;
