@@ -101,6 +101,12 @@ export interface ServerSession {
 
 const sessions = new Map<string, ServerSession>();
 const stateToSessionId = new Map<string, string>();
+
+export function removeOAuthStateMapping(session: ServerSession): void {
+  if (session.pendingState) {
+    stateToSessionId.delete(session.pendingState);
+  }
+}
 const cachedClientByRedirectUri = new Map<string, OAuthClientInformationMixed>();
 const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>();
 let latestCompatibilityReport: CompatibilityReport | null = null;
@@ -328,6 +334,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [sid, session] of sessions.entries()) {
     if (now - session.lastActiveAt > SESSION_TTL_MS) {
+      removeOAuthStateMapping(session);
       void closeMcpConnection(session);
       sessions.delete(sid);
     }
@@ -725,6 +732,7 @@ export async function startOAuthFlow(
   session.oauthExpired = false;
   session.oauthStatus = 'authorizing';
   session.connectionStatus = 'connecting';
+  removeOAuthStateMapping(session);
   session.pendingState = crypto.randomBytes(24).toString('base64url');
   session.pendingAuthUrl = undefined;
 
@@ -769,6 +777,13 @@ export async function startOAuthFlow(
   }
 }
 
+export function isOAuthCallbackStateValid(
+  pendingState: string | undefined,
+  receivedState: string | undefined
+): boolean {
+  return Boolean(pendingState && receivedState && pendingState === receivedState);
+}
+
 export async function completeOAuthCallback(params: {
   session: ServerSession;
   code?: string;
@@ -778,11 +793,18 @@ export async function completeOAuthCallback(params: {
 }): Promise<void> {
   const { session, code, state, error, errorDescription } = params;
 
-  if (session.pendingState) {
-    stateToSessionId.delete(session.pendingState);
+  // Validate state before processing either success or error callbacks. A forged
+  // error callback must not be able to cancel another browser's pending sign-in.
+  if (!isOAuthCallbackStateValid(session.pendingState, state)) {
+    // Do not mutate the legitimate in-flight session for an untrusted callback.
+    throw new Error('OAuth state parameter mismatch or expired authorization attempt.');
   }
 
+  removeOAuthStateMapping(session);
+
   if (error) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
     session.oauthStatus = 'error';
     const msg = errorDescription ? `${error}: ${errorDescription}` : error;
     const diag = recordError(
@@ -802,18 +824,6 @@ export async function completeOAuthCallback(params: {
       'OAuth Authorization Callback',
       new Error('Missing authorization code in Astrocade callback.'),
       'Restart the OAuth sign-in flow using "Connect to Astrocade".'
-    );
-    setCheck(session, 'oauth_auth', 'failed', diag.message);
-    throw new Error(diag.message);
-  }
-
-  if (!state || state !== session.pendingState) {
-    session.oauthStatus = 'error';
-    const diag = recordError(
-      session,
-      'OAuth State Verification',
-      new Error('OAuth state parameter mismatch or expired authorization attempt.'),
-      'Click "Connect to Astrocade" again to start a fresh OAuth state and PKCE challenge.'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
     throw new Error(diag.message);
@@ -1704,9 +1714,7 @@ export async function disconnectSession(session: ServerSession): Promise<void> {
   await closeMcpConnection(session);
   connectInFlightBySessionId.delete(session.id);
 
-  if (session.pendingState) {
-    stateToSessionId.delete(session.pendingState);
-  }
+  removeOAuthStateMapping(session);
 
   session.tokens = undefined;
   session.codeVerifier = undefined;

@@ -9,6 +9,9 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  getSessionByOAuthState,
+  isOAuthCallbackStateValid,
+  removeOAuthStateMapping,
   getSafeOAuthRevocationEndpoint,
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
@@ -649,4 +652,26 @@ test('OAuth revocation endpoint must be HTTPS and cannot redirect token-bearing 
   );
   assert.equal(getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'not a URL' }), undefined);
   assert.equal(getSafeOAuthRevocationEndpoint(null), undefined);
+});
+
+
+test('OAuth callback state must match before either success or error callbacks are processed', () => {
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'expected-state'), true);
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'attacker-state'), false);
+  assert.equal(isOAuthCallbackStateValid('expected-state', undefined), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, 'expected-state'), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, undefined), false);
+});
+
+
+test('replacing or expiring an OAuth flow removes its old state lookup', () => {
+  const session = getOrCreateSession();
+  session.pendingState = 'old-pending-state';
+  const provider = buildOAuthProvider(session);
+  assert.ok(provider.state);
+  assert.equal(provider.state(), 'old-pending-state');
+  assert.equal(getSessionByOAuthState('old-pending-state')?.id, session.id);
+
+  removeOAuthStateMapping(session);
+  assert.equal(getSessionByOAuthState('old-pending-state'), undefined);
 });
