@@ -29,6 +29,8 @@ test('validates executable inline HTML scripts but ignores data and external scr
   assert.equal(validateJavaScriptSyntax('index.html', '<html><script>function start() { return true; }</script></html>'), true);
   assert.equal(validateJavaScriptSyntax('index.html', '<script>function broken( {</script>'), false);
   assert.equal(validateJavaScriptSyntax('index.html', '<script type="application/json">{"ok":true}</script><script src="game.js"></script>'), true);
+  assert.equal(validateJavaScriptSyntax('index.html', '<script data-src="lazy.js">function broken( {</script>'), false);
+  assert.equal(validateJavaScriptSyntax('index.html', '<script SRC="external.js"></script>'), true);
   assert.equal(validateJavaScriptSyntax('readme.txt', 'not JavaScript'), true);
 });
 
