@@ -73,6 +73,10 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getGeminiQuotaDeferralReason(report) !== null).length;
 }
 
+export function shouldPauseRepairProvider(reports: GameQaReport[]): boolean {
+  return reports.some((report) => getGeminiQuotaDeferralReason(report) !== null);
+}
+
 /**
  * Select a deterministic rotating window so repeated scheduled runs do not
  * retest only the first page of drafts. The two configured London-time slots
@@ -454,7 +458,7 @@ export async function runDirectInventoryTestAndRepair(params: {
           repairProviderBlocked,
         });
         reports[game.id] = report;
-        if (getGeminiQuotaDeferralReason(report)) repairProviderBlocked = true;
+        repairProviderBlocked = shouldPauseRepairProvider(runReports);
         runReports.push(report);
         persistReports(reports);
         const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
