@@ -89,7 +89,8 @@ export function selectRotatingEligibleGames(
 ): GameInventoryItem[] {
   if (games.length === 0) return [];
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const boundedLimit = Math.max(1, Math.min(25, Math.floor(limit)));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
+  const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const slot = Math.floor(nowMs / (12 * 60 * 60 * 1000));
   // Finish the short final window before returning to the first window. Using
