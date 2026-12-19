@@ -1,8 +1,8 @@
 name: Direct Inventory Test & Repair
 
 # Independent of the legacy resumable queue. Google Apps Script dispatches this
-# workflow at 05:00 and 14:00 Europe/London. It never calls the legacy scheduler
-# trigger and publishing remains blocked.
+# workflow on its externally configured Europe/London schedule. This workflow never
+# calls the legacy scheduler trigger, and publishing remains blocked.
 
 on:
   workflow_dispatch:
