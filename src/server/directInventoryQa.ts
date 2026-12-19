@@ -173,20 +173,18 @@ export function normalizeTitleScreenMotionRetest(report: GameQaReport): GameQaRe
 }
 
 export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
-  // Inconclusive observations are not confirmed bugs and must never be treated
-  // as permission to patch. They are, however, valid leads for source-level
-  // diagnosis: the repair generator inspects the actual source and may save
-  // only if it proves a concrete defect and produces a safe minimal fix.
-  // This keeps canvas-based scoring/HUD checks from becoming a dead end while
-  // preserving the no-speculative-save rule.
+  // AI repair must never be triggered by inconclusive observations alone.
+  // A review note such as "score did not visibly change" is not evidence of a
+  // defect; sending it to an LLM can produce speculative patches that save but
+  // cannot pass the independent gameplay retest. Only confirmed bugs or an
+  // explicitly failed gameplay/source-diagnostic step may enter repair.
   const hasConfirmedBug = (report.bugsDiscovered?.length ?? 0) > 0;
   const hasFailedStep = (report.featuresTested ?? []).some((step) => step.status === 'failed');
-  const hasReviewEvidence = (report.reviewReasons?.length ?? 0) > 0 ||
-    (report.featuresTested ?? []).some((step) => step.status === 'inconclusive');
   return report.realGameplayExecuted === true &&
     (report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW') &&
-    (hasConfirmedBug || hasFailedStep || hasReviewEvidence);
+    (hasConfirmedBug || hasFailedStep);
 }
+
 async function testOne(params: {
   game: GameInventoryItem;
   bridge: DirectInventoryBridge;
