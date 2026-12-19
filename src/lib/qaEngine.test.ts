@@ -122,6 +122,36 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
   assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
 });
 
+test('touch discovery does not infer touch support from mouse or click handlers', () => {
+  const clickOnly = discoverControlsFromSource('Click Menu', {
+    'game.js': "canvas.addEventListener('click', () => selectItem());",
+  });
+  assert.equal(clickOnly.pointerSupported, true);
+  assert.equal(clickOnly.touchSupported, false);
+  const clickPlan = buildAdaptiveTestPlan('Click Menu', {
+    'game.js': "canvas.addEventListener('click', () => selectItem());",
+  });
+  assert.ok(clickPlan.gameplayInputs.some((action) => action.type === 'click'));
+  assert.equal(clickPlan.gameplayInputs.some((action) => action.type === 'tap'), false);
+
+  const mouseOnly = discoverControlsFromSource('Mouse Drag Puzzle', {
+    'game.js': "canvas.addEventListener('mousedown', startDrag); canvas.addEventListener('mousemove', drag);",
+  });
+  assert.equal(mouseOnly.pointerSupported, true);
+  assert.equal(mouseOnly.touchSupported, false);
+
+  const pointerEvents = discoverControlsFromSource('Touch Ready Game', {
+    'game.js': "canvas.addEventListener('pointerdown', startAction);",
+  });
+  assert.equal(pointerEvents.pointerSupported, true);
+  assert.equal(pointerEvents.touchSupported, true);
+
+  const touchEvents = discoverControlsFromSource('Legacy Touch Game', {
+    'game.js': "canvas.addEventListener('touchstart', startAction);",
+  });
+  assert.equal(touchEvents.touchSupported, true);
+});
+
 test('extractNumericMetricsFromText reads canvas HUD labels and values emitted as separate draw calls', () => {
   assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
