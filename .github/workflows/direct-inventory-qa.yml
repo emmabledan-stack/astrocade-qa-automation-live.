@@ -163,7 +163,7 @@ jobs:
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '10' }}
+          MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '25' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
