@@ -5,7 +5,7 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 import {
   buildAdaptiveTestPlan,
   evaluateGameQaOutcome,
-  extractNumericMetricsFromText,
+  extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
@@ -380,6 +380,11 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       const scoreText = Array.from(document.querySelectorAll(
         '[id*="score" i], [class*="score" i], [data-score], [aria-label*="score" i], [id*="points" i], [class*="points" i]'
       ))
+        .filter((node) => !/(?:high|best|record)/i.test([
+          (node as HTMLElement).id,
+          (node as HTMLElement).className,
+          node.getAttribute('aria-label') || '',
+        ].join(' ')))
         .slice(0, 20)
         .map((node) => {
           const el = node as HTMLElement;
@@ -501,8 +506,8 @@ function hasSemanticStateChange(a: CapturedState, b: CapturedState): boolean {
   if (a.probe.domText !== b.probe.domText || a.probe.scoreText !== b.probe.scoreText || a.probe.canvasText !== b.probe.canvasText) {
     return true;
   }
-  const before = extractNumericMetricsFromText(`${a.probe.domText}\n${a.probe.scoreText}\n${a.probe.canvasText}`);
-  const after = extractNumericMetricsFromText(`${b.probe.domText}\n${b.probe.scoreText}\n${b.probe.canvasText}`);
+  const before = extractNumericMetricsFromProbeText(a.probe.domText, a.probe.scoreText, a.probe.canvasText);
+  const after = extractNumericMetricsFromProbeText(b.probe.domText, b.probe.scoreText, b.probe.canvasText);
   return before.score !== after.score ||
     before.hasPauseLabel !== after.hasPauseLabel ||
     before.hasRestartLabel !== after.hasRestartLabel ||
@@ -1126,14 +1131,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       });
 
       // Step 4: Execute adaptive pointer, touch, and keyboard inputs based on discovered controls
-      const initialMetrics = extractNumericMetricsFromText(
-        `${postStartState.probe.domText}\n${postStartState.probe.scoreText}\n${postStartState.probe.canvasText}`
-      );
+      const initialMetrics = extractNumericMetricsFromProbeText(postStartState.probe.domText, postStartState.probe.scoreText, postStartState.probe.canvasText);
       const scoreObservations: number[] = [];
       const recordScoreObservation = (state: CapturedState) => {
-        const metrics = extractNumericMetricsFromText(
-          `${state.probe.domText}\n${state.probe.scoreText}\n${state.probe.canvasText}`
-        );
+        const metrics = extractNumericMetricsFromProbeText(state.probe.domText, state.probe.scoreText, state.probe.canvasText);
         if (metrics.score !== null) scoreObservations.push(metrics.score);
       };
       if (initialMetrics.score !== null) scoreObservations.push(initialMetrics.score);
@@ -1333,9 +1334,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       }
 
       // Smart canvas-aware objective & scoring probe (read-only UI coordinate clicks)
-      const beforeObjectiveMetrics = extractNumericMetricsFromText(
-        `${lastState.probe.domText}\n${lastState.probe.scoreText}\n${lastState.probe.canvasText}`
-      );
+      const beforeObjectiveMetrics = extractNumericMetricsFromProbeText(lastState.probe.domText, lastState.probe.scoreText, lastState.probe.canvasText);
       if (
         (beforeObjectiveMetrics.score === null || beforeObjectiveMetrics.score === initialMetrics.score) &&
         lastState.probe.canvasText
@@ -1383,9 +1382,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       screenshots.push(saveScreenshot('03 Active Gameplay', lastState.screenshotBuf));
 
-      const postGameplayMetrics = extractNumericMetricsFromText(
-        `${lastState.probe.domText}\n${lastState.probe.scoreText}\n${lastState.probe.canvasText}`
-      );
+      const postGameplayMetrics = extractNumericMetricsFromProbeText(lastState.probe.domText, lastState.probe.scoreText, lastState.probe.canvasText);
       if (postGameplayMetrics.score !== null) scoreObservations.push(postGameplayMetrics.score);
       const scoreHudDetected =
         initialMetrics.score !== null ||
@@ -1496,18 +1493,14 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         await page.waitForTimeout(300);
         let pausedState = await captureSurfaceState(page, gameFrame);
-        let pauseLabelSeen = extractNumericMetricsFromText(
-          `${pausedState.probe.domText}\n${pausedState.probe.scoreText}\n${pausedState.probe.canvasText}`
-        ).hasPauseLabel;
+        let pauseLabelSeen = extractNumericMetricsFromProbeText(pausedState.probe.domText, pausedState.probe.scoreText, pausedState.probe.canvasText).hasPauseLabel;
 
         // If canvas PAUSE click didn't show PAUSED, fallback to KeyP if declared
         if (!pauseBtn && !pauseLabelSeen && canvasPausePt && hasDeclaredPauseKey) {
           await page.keyboard.press(plan.pauseKeys[0]);
           await page.waitForTimeout(300);
           pausedState = await captureSurfaceState(page, gameFrame);
-          pauseLabelSeen = extractNumericMetricsFromText(
-            `${pausedState.probe.domText}\n${pausedState.probe.scoreText}\n${pausedState.probe.canvasText}`
-          ).hasPauseLabel;
+          pauseLabelSeen = extractNumericMetricsFromProbeText(pausedState.probe.domText, pausedState.probe.scoreText, pausedState.probe.canvasText).hasPauseLabel;
           if (pauseLabelSeen) pauseMethod = plan.pauseKeys[0];
         }
 
