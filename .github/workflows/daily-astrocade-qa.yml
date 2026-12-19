@@ -54,14 +54,20 @@ jobs:
           THETA_MODEL: ${{ vars.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
         run: |
           set -euo pipefail
-          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GEMINI_API_KEY; do
+          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
             fi
           done
+          if [ -z "${GEMINI_API_KEY:-}" ] && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::Configure at least one repair provider: Gemini, Groq, enabled Theta (with model), or OpenRouter."
+            exit 1
+          fi
           [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
             echo "::error::DATABASE_URL format invalid"
             exit 1
@@ -80,7 +86,7 @@ jobs:
               exit 1
               ;;
           esac
-          if [ -n "${GROQ_API_KEY:-}" ]; then echo "Optional Groq fallback secret is configured (value hidden)."; else echo "Optional Groq fallback secret is not configured; Gemini-only mode remains available."; fi
+          echo "At least one supported repair provider is configured; provider values remain hidden."
           echo "Required secret names and basic formats verified; values hidden."
 
       - name: Check out existing app
@@ -121,6 +127,8 @@ jobs:
           THETA_MODEL: ${{ vars.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
