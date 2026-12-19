@@ -175,7 +175,7 @@ test('passive animation remains review-required if active gameplay was not confi
 });
 
 
-test('inconclusive-only gameplay observations trigger source diagnosis without classifying a defect', async () => {
+test('inconclusive-only gameplay observations never trigger an AI repair attempt', async () => {
   const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
   const report = {
     realGameplayExecuted: true,
@@ -186,9 +186,7 @@ test('inconclusive-only gameplay observations trigger source diagnosis without c
       { id: 'scoring', name: 'Scoring progression', status: 'inconclusive', passed: false, detail: 'Score did not change during automated actions.' },
     ],
   } as any;
-  // This routes the report to source inspection only. The repair generator
-  // must still prove a concrete defect before saveDraftForQa can be reached.
-  assert.equal(needsDiagnosticRepairAttempt(report), true);
+  assert.equal(needsDiagnosticRepairAttempt(report), false);
 });
 
 test('confirmed bug or failed gameplay step can still trigger a targeted repair attempt', async () => {
