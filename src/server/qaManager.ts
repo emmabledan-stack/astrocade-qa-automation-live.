@@ -43,6 +43,17 @@ export interface QaMcpBridge {
   }) => Promise<void>;
 }
 
+export function qaRepairFilesExactlyMatch(
+  expected: Record<string, string>,
+  actual: Record<string, string>
+): boolean {
+  const expectedKeys = Object.keys(expected).sort();
+  const actualKeys = Object.keys(actual).sort();
+  return expectedKeys.length > 0 &&
+    expectedKeys.length === actualKeys.length &&
+    expectedKeys.every((key, index) => key === actualKeys[index] && expected[key] === actual[key]);
+}
+
 class QaManager {
   private reports: Record<string, GameQaReport> = {};
   private batchState: BatchQueueState = createInitialBatchState([], {}, 10, false);
@@ -367,8 +378,13 @@ class QaManager {
     let persistedDraftVerified = false;
     try {
       const repulled = await bridge.pullGameForQa(game.id);
-      if (repulled.id === game.id && repulled.filesMap && Object.keys(repulled.filesMap).length > 0) {
-        retestFiles = repulled.filesMap;
+      const repulledEligibility = verifyStrictPrivateUnpublishedDraft(game, repulled);
+      const filesExactlyMatch = qaRepairFilesExactlyMatch(
+        proposal.patchedFilesMap,
+        repulled.filesMap ?? {}
+      );
+      if (repulled.id === game.id && repulledEligibility.eligible && filesExactlyMatch) {
+        retestFiles = repulled.filesMap ?? {};
         persistedDraftVerified = true;
       }
     } catch {
