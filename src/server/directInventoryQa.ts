@@ -412,6 +412,8 @@ export async function runDirectInventoryTestAndRepair(params: {
   autoRepair?: boolean;
   maxGames?: number;
   persistReports?: (reports: Record<string, GameQaReport>) => Promise<void>;
+  /** Test seam: replace the per-game runner without invoking external services. */
+  runTestOne?: (params: Parameters<typeof testOne>[0]) => Promise<GameQaReport>;
 }): Promise<DirectInventoryRun> {
   if (activeRun) {
     throw new Error('A Direct Inventory Test & Repair run is already active.');
@@ -436,7 +438,8 @@ export async function runDirectInventoryTestAndRepair(params: {
     for (const game of selected) {
       processedCount++;
       try {
-        const report = await testOne({
+        const runGameTest = params.runTestOne ?? testOne;
+        const report = await runGameTest({
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
