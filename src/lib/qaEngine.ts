@@ -364,6 +364,20 @@ export function extractNumericMetricsFromText(text: string): {
 }
 
 /**
+ * Read the score-specific DOM probe as a score field, even when the HUD
+ * intentionally renders only a value such as "★ 0/20" without a text label.
+ * scoreText is collected only from score-related DOM selectors by browserRunner.
+ */
+export function extractNumericMetricsFromProbeText(
+  domText: string,
+  scoreText: string,
+  canvasText: string
+): ReturnType<typeof extractNumericMetricsFromText> {
+  const labelledScoreText = scoreText.trim() ? `SCORE: ${scoreText}` : '';
+  return extractNumericMetricsFromText([domText, labelledScoreText, canvasText].filter(Boolean).join('\\n'));
+}
+
+/**
  * Preserve a genuine score increase observed during play even if a later
  * capture sees a round reset or game-over transition.
  */
