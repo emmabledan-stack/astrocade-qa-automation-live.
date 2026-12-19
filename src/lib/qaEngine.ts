@@ -1023,3 +1023,12 @@ export function generateStructuredQaReportExport(
   };
 }
 
+
+
+/** A repair is verified only when the saved draft was independently re-pulled and its retest passed. */
+export function isVerifiedRepairRetestPass(
+  persistedDraftVerified: boolean,
+  retestStatus: QaFinalStatus
+): boolean {
+  return persistedDraftVerified && retestStatus === 'PASS';
+}
