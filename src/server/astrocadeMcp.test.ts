@@ -9,6 +9,7 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  isOAuthCallbackStateValid,
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
   resolveBrowserSession,
@@ -630,4 +631,13 @@ test('MCP operations reject on timeout instead of remaining pending indefinitely
     await withMcpOperationTimeout(Promise.resolve('ok'), 'test_success', 100),
     'ok'
   );
+});
+
+
+test('OAuth callback state must match before either success or error callbacks are processed', () => {
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'expected-state'), true);
+  assert.equal(isOAuthCallbackStateValid('expected-state', 'attacker-state'), false);
+  assert.equal(isOAuthCallbackStateValid('expected-state', undefined), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, 'expected-state'), false);
+  assert.equal(isOAuthCallbackStateValid(undefined, undefined), false);
 });
