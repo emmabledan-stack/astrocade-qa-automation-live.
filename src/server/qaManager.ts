@@ -31,6 +31,7 @@ import {
   saveScreenshotBuffer,
 } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+import { waitForActiveBatchToSettle } from './qaResetBarrier.ts';
 
 export interface QaMcpBridge {
   pullGameForQa: (gameId: string) => Promise<PulledGameDetails>;
@@ -40,10 +41,6 @@ export interface QaMcpBridge {
     summary: string;
     syncToken?: string;
   }) => Promise<void>;
-}
-
-export async function waitForActiveBatchToSettle(activeLoopPromise: Promise<unknown> | null): Promise<void> {
-  if (activeLoopPromise) await activeLoopPromise;
 }
 
 class QaManager {
