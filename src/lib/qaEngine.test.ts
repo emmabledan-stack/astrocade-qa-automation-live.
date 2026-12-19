@@ -541,3 +541,21 @@ test('pull_game retrieval failures remain needs-review and never become confirme
   assert.match(report.reviewReasons?.[0] ?? '', /source retrieval failed/);
   assert.equal(report.repairRecord, null);
 });
+
+
+test('browser infrastructure startup failure is needs-review, not a confirmed game load bug', () => {
+  const outcome = evaluateGameQaOutcome({
+    loaded: false,
+    infrastructureFailure: 'Chromium executable unavailable',
+    realGameplayExecuted: false,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [],
+    hadVisualChange: false,
+    scoreChanged: false,
+  });
+  assert.equal(outcome.finalStatus, 'NEEDS_REVIEW');
+  assert.deepEqual(outcome.bugs, []);
+  assert.match(outcome.reviewReasons[0] ?? '', /browser infrastructure was unavailable/);
+});
