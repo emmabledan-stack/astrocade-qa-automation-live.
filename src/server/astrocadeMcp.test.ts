@@ -668,6 +668,7 @@ test('replacing or expiring an OAuth flow removes its old state lookup', () => {
   const session = getOrCreateSession();
   session.pendingState = 'old-pending-state';
   const provider = buildOAuthProvider(session);
+  assert.ok(provider.state);
   assert.equal(provider.state(), 'old-pending-state');
   assert.equal(getSessionByOAuthState('old-pending-state')?.id, session.id);
 
