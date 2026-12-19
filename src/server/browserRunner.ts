@@ -5,7 +5,6 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 import {
   buildAdaptiveTestPlan,
   evaluateGameQaOutcome,
-  extractNumericMetricsFromText,
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isNonGameConsoleNoise,
