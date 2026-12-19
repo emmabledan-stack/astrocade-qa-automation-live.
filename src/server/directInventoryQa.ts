@@ -75,8 +75,8 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
 
 /**
  * Select a deterministic rotating window so repeated scheduled runs do not
- * retest only the first page of drafts. The 05:00 and 14:00 London slots fall
- * in separate 12-hour UTC buckets in both GMT and BST.
+ * retest only the first page of drafts. The two configured London-time slots
+ * should fall in separate 12-hour UTC buckets in both GMT and BST.
  */
 export function selectRotatingEligibleGames(
   games: GameInventoryItem[],

@@ -1,8 +1,8 @@
 name: Direct Inventory Test & Repair
 
 # Independent of the legacy resumable queue. Google Apps Script dispatches this
-# workflow at 05:00 and 14:00 Europe/London. It never calls the legacy scheduler
-# trigger and publishing remains blocked.
+# workflow on its externally configured Europe/London schedule. This workflow never
+# calls the legacy scheduler trigger, and publishing remains blocked.
 
 on:
   workflow_dispatch:
@@ -227,7 +227,7 @@ jobs:
             process.exit(1);
           }
           if (summary.status === 'partial' || summary.repairTargetMet !== true) {
-            console.log('::warning::Run completed with deferred/review work or fewer than five verified repairs. This is informational; unsafe repairs are never forced and provider quota limits alone do not fail the workflow.');
+            console.log('::warning::Run completed with deferred/review work or fewer than ten verified repairs. This is informational; unsafe repairs are never forced and provider quota limits alone do not fail the workflow.');
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
