@@ -125,6 +125,8 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
 test('extractNumericMetricsFromText reads canvas HUD labels and values emitted as separate draw calls', () => {
   assert.equal(extractNumericMetricsFromText('SCORE | 120').score, 120);
   assert.equal(extractNumericMetricsFromText('POINTS | 1,250').score, 1250);
+  assert.equal(extractNumericMetricsFromText('SCORE ★ 1/12').score, 1);
+  assert.equal(extractNumericMetricsFromText('SCORE ★ 8/12').score, 8);
   assert.equal(extractNumericMetricsFromText('Level: 4').score, 4);
   assert.equal(extractNumericMetricsFromText('No score shown').score, null);
 });
