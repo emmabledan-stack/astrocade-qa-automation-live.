@@ -85,7 +85,9 @@ export function discoverControlsFromSource(
   actionKeys.push(...Array.from(sourceKeys).slice(0, 8));
 
   const pointerSupported = /(?:addEventListener\s*\(\s*['"](?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)['"]|on(?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)\s*=|\.onclick\s*=)/i.test(combined);
-  const touchSupported = /(?:addEventListener\s*\(\s*['"]touch(?:start|end|move)['"]|ontouch(?:start|end|move)\s*=)/i.test(combined) || pointerSupported;
+  // Pointer Events are device-agnostic and can represent touch input; legacy mouse/click handlers cannot prove touch support.
+  const pointerEventSupported = /(?:addEventListener\s*\(\s*['"]pointer(?:down|up|move)['"]|onpointer(?:down|up|move)\s*=)/i.test(combined);
+  const touchSupported = /(?:addEventListener\s*\(\s*['"]touch(?:start|end|move)['"]|ontouch(?:start|end|move)\s*=)/i.test(combined) || pointerEventSupported;
 
   const startControls: string[] = [];
   if (/window\.run\s*=|async\s+function\s+run\s*\(|function\s+run\s*\(/.test(combined)) {
