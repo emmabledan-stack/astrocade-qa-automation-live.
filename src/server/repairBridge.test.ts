@@ -138,7 +138,7 @@ test('6b. A later QA report for the same game and status is accepted', () => {
       visibility: 'private_draft' as const,
       qa_status: 'FAIL' as const,
       actual_gameplay_executed: true,
-      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err' }],
+      confirmed_errors: [{ id: 'b1', severity: 'critical', category: 'runtime_error', message: 'err', evidence: 'Runtime console reported a TypeError during actual gameplay.' }],
     };
 
     const first = validateAndReceiveQaReport(report);
