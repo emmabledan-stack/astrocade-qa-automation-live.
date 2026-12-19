@@ -484,8 +484,7 @@ export function buildOAuthProvider(session: ServerSession): OAuthClientProvider 
     },
     state() {
       if (!session.pendingState) {
-        removeOAuthStateMapping(session);
-  session.pendingState = crypto.randomBytes(24).toString('base64url');
+        session.pendingState = crypto.randomBytes(24).toString('base64url');
       }
       stateToSessionId.set(session.pendingState, session.id);
       return session.pendingState;
@@ -733,6 +732,7 @@ export async function startOAuthFlow(
   session.oauthExpired = false;
   session.oauthStatus = 'authorizing';
   session.connectionStatus = 'connecting';
+  removeOAuthStateMapping(session);
   session.pendingState = crypto.randomBytes(24).toString('base64url');
   session.pendingAuthUrl = undefined;
 
