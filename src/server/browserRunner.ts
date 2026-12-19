@@ -1752,9 +1752,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-    if (infrastructureFailure) {
-      networkErrors.push(`QA browser infrastructure unavailable: ${infrastructureFailure}`);
-    } else {
+    if (!infrastructureFailure) {
       pageErrors.push(`Browser runner exception: ${msg}`);
     }
     loadingResult = 'failed';
