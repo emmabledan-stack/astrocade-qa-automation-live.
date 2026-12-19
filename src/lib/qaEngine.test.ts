@@ -552,3 +552,21 @@ test('missing game source does not falsely claim pointer or touch support', () =
   assert.equal(plan.gameplayInputs.some((action) => action.type === 'tap'), false);
   assert.equal(plan.gameplayInputs.some((action) => action.type === 'click'), false);
 });
+
+
+test('browser infrastructure startup failure is needs-review, not a confirmed game load bug', () => {
+  const outcome = evaluateGameQaOutcome({
+    loaded: false,
+    infrastructureFailure: 'Chromium executable unavailable',
+    realGameplayExecuted: false,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps: [],
+    hadVisualChange: false,
+    scoreChanged: false,
+  });
+  assert.equal(outcome.finalStatus, 'NEEDS_REVIEW');
+  assert.deepEqual(outcome.bugs, []);
+  assert.match(outcome.reviewReasons[0] ?? '', /browser infrastructure was unavailable/);
+});
