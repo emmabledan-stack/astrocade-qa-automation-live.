@@ -34,8 +34,8 @@ export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta
   return 'gemini';
 }
 
-export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
-  if (!/\.(js|mjs)$/i.test(fileName)) return true;
+export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): string | null {
+  if (!/\.(js|mjs)$/i.test(fileName)) return null;
 
   // esbuild parses JavaScript modules (including ESM imports/exports)
   // synchronously without executing them, and throws on malformed syntax.
@@ -45,10 +45,23 @@ export function validateJavaScriptSyntax(fileName: string, code: string): boolea
       sourcefile: fileName,
       format: 'esm',
     });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    const buildError = error as {
+      errors?: Array<{ text?: string; location?: { line?: number; column?: number } }>;
+    };
+    const first = buildError.errors?.[0];
+    const location = first?.location;
+    const position = location?.line
+      ? ` at line ${location.line}, column ${(location.column ?? 0) + 1}`
+      : '';
+    const message = first?.text || (error instanceof Error ? error.message : 'Unknown JavaScript syntax error');
+    return (message + position).slice(0, 400);
   }
+}
+
+export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
+  return getJavaScriptSyntaxDiagnostic(fileName, code) === null;
 }
 
 export async function generateTargetedPrivateDraftRepair(input: {
@@ -330,15 +343,16 @@ Rules:
         };
       }
 
-      if (!validateJavaScriptSyntax(patch.fileName, patch.updatedContent)) {
+      const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(patch.fileName, patch.updatedContent);
+      if (syntaxDiagnostic) {
         return {
           canSafelyRepair: false,
           method: 'none',
           rootCause: parsed.rootCause || 'Proposed JS patch had invalid syntax.',
-          summary: `Aborted repair: syntax check failed on "${patch.fileName}".`,
+          summary: `Aborted repair: syntax check failed on "${patch.fileName}": ${syntaxDiagnostic}`,
           patchedFilesMap: filesMap,
           patchedFileRecords: [],
-          reasonIfSkipped: 'Syntax validation failed.',
+          reasonIfSkipped: `Syntax validation failed: ${syntaxDiagnostic}`,
         };
       }
 
