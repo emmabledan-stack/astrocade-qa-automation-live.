@@ -1240,6 +1240,38 @@ export async function fetchMyGames(
   }
 }
 
+async function readResponseBytesWithinLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('Astrocade large-file download did not provide a readable response body.');
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Astrocade large-file downloads exceeded the bounded QA size limit.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 export async function hydrateDownloadedPullGameFiles(
   details: PulledGameDetails,
   downloads: Array<{ path: string; url: string; sizeBytes?: number }>,
@@ -1277,18 +1309,23 @@ export async function hydrateDownloadedPullGameFiles(
 
     let response: Response;
     try {
-      response = await fetcher(parsedUrl, { signal: AbortSignal.timeout(30_000) });
+      response = await fetcher(parsedUrl, { signal: AbortSignal.timeout(30_000), redirect: 'error' });
     } catch {
       throw new Error(`Could not download Astrocade large file "${normalizedPath}" within the allowed time.`);
     }
     if (!response.ok) {
       throw new Error(`Astrocade large file "${normalizedPath}" download returned HTTP ${response.status}.`);
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    totalBytes += bytes.byteLength;
-    if (bytes.byteLength > maxFileBytes || totalBytes > maxTotalBytes) {
-      throw new Error('Astrocade large-file downloads exceeded the bounded QA size limit.');
+    const remainingTotalBytes = maxTotalBytes - totalBytes;
+    const maxAllowedBytes = Math.min(maxFileBytes, remainingTotalBytes);
+    const declaredLengthHeader = response.headers.get('content-length');
+    if (declaredLengthHeader !== null) {
+      if (!/^\\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes) {
+        throw new Error('Astrocade large-file downloads exceeded the bounded QA size limit.');
+      }
     }
+    const bytes = await readResponseBytesWithinLimit(response, maxAllowedBytes);
+    totalBytes += bytes.byteLength;
 
     let content: string;
     try {
