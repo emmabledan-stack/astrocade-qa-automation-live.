@@ -140,7 +140,7 @@ The dashboard includes a separate **Direct Inventory Test & Repair** action. It 
 - Publishing and all unrelated MCP mutation tools remain blocked.
 
 API:
-- `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 10 }` (maximum 25 drafts per request).
+- `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 25 }` (default and maximum: 25 private drafts per request; repair target: 10 independently saved, re-pulled, and Chromium-retested drafts).
 - `GET /api/qa/direct-inventory/reports` returns the independent report store.
 
 The feature does not start automatically and does not alter the existing scheduler or the separate game-creation/publishing schedule.
