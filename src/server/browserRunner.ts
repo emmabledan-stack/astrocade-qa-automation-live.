@@ -182,29 +182,38 @@ export function findChromiumExecutable(): string | undefined {
   return undefined;
 }
 
-async function getOrLaunchBrowser(): Promise<Browser> {
-  if (sharedBrowser && sharedBrowser.isConnected()) {
-    return sharedBrowser;
-  }
+export function createSingleFlight<T>(operation: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (pending) return pending;
+    const current = Promise.resolve().then(operation);
+    pending = current.finally(() => {
+      pending = null;
+    });
+    return pending;
+  };
+}
 
+const launchSharedBrowser = createSingleFlight(async (): Promise<Browser> => {
   const executablePath = findChromiumExecutable();
-  sharedBrowser = await chromium.launch({
+  const browser = await chromium.launch({
     executablePath,
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
+  sharedBrowser = browser;
 
   lastRunnerStatus = {
     connected: true,
     engine: 'Playwright Headless Chromium',
-    browserVersion: sharedBrowser.version(),
+    browserVersion: browser.version(),
     executablePath: executablePath ?? 'playwright-default',
     touchSupported: true,
     checkedAt: new Date().toISOString(),
   };
 
-  sharedBrowser.on('disconnected', () => {
-    sharedBrowser = null;
+  browser.on('disconnected', () => {
+    if (sharedBrowser === browser) sharedBrowser = null;
     lastRunnerStatus = {
       ...lastRunnerStatus,
       connected: false,
@@ -212,7 +221,14 @@ async function getOrLaunchBrowser(): Promise<Browser> {
     };
   });
 
-  return sharedBrowser;
+  return browser;
+});
+
+async function getOrLaunchBrowser(): Promise<Browser> {
+  if (sharedBrowser && sharedBrowser.isConnected()) {
+    return sharedBrowser;
+  }
+  return launchSharedBrowser();
 }
 
 export async function checkBrowserRunnerHealth(): Promise<BrowserRunnerStatus> {
