@@ -458,8 +458,8 @@ export async function runDirectInventoryTestAndRepair(params: {
           repairProviderBlocked,
         });
         reports[game.id] = report;
-        repairProviderBlocked = shouldPauseRepairProvider(runReports);
         runReports.push(report);
+        repairProviderBlocked = shouldPauseRepairProvider(runReports);
         persistReports(reports);
         const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
         if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
