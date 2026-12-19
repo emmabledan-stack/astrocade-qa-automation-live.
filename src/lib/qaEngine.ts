@@ -229,7 +229,7 @@ export function discoverDomActionSelectors(filesMap: Record<string, string> = {}
     const id = match[1];
     if (!excluded.has(id.toLowerCase())) ids.add(id);
   }
-  return Array.from(ids).slice(0, 4).map((id) => \`#\${id}\`);
+  return Array.from(ids).slice(0, 4).map((id) => '#' + id);
 }
 
 export function buildAdaptiveTestPlan(
