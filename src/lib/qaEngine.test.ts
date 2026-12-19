@@ -121,6 +121,11 @@ test('adaptive plans target source-declared start and DOM gameplay buttons', () 
   assert.equal(plan.startSelectors[0], '#start');
   assert.deepEqual(discoverDomActionSelectors(source), ['#left', '#right', '#act']);
   assert.deepEqual(plan.domActionSelectors, ['#left', '#right', '#act']);
+
+  const dataActionPlan = buildAdaptiveTestPlan('Mission Control', {
+    'game.js': `root.querySelectorAll('[data-a]').forEach(button => button.onclick = () => act(button.dataset.a));`,
+  });
+  assert.deepEqual(dataActionPlan.domActionSelectors, ['[data-a]']);
 });
 
 test('source discovery extracts custom keyboard bindings and schedules only source-supported pointer actions', () => {
