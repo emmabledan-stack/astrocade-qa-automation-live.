@@ -34,6 +34,17 @@ export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta
   return 'gemini';
 }
 
+/** Detect provider quota exhaustion even when several fallback errors are wrapped in AggregateError. */
+export function isRepairProviderQuotaError(error: unknown): boolean {
+  if (error instanceof GroqProviderError || error instanceof ThetaProviderError || error instanceof OpenRouterProviderError) {
+    return error.quotaLimited;
+  }
+  if (error instanceof AggregateError) {
+    return Array.from(error.errors).some((nested) => isRepairProviderQuotaError(nested));
+  }
+  return false;
+}
+
 function parseJavaScriptSnippet(fileName: string, code: string): string | null {
   try {
     transformSync(code, { loader: 'js', sourcefile: fileName, format: 'esm' });
@@ -397,8 +408,10 @@ Rules:
     const classified = classifyGeminiError(err);
     const providerLabel = err instanceof AggregateError ? 'Secondary AI fallback chain' : err instanceof GroqProviderError ? 'Groq fallback' : err instanceof ThetaProviderError ? 'Theta fallback' : err instanceof OpenRouterProviderError ? 'OpenRouter fallback' : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(classified.message);
+    const providerQuotaFailure = isRepairProviderQuotaError(err);
+    const quotaFailure = classified.isQuotaError || providerQuotaFailure;
     const isCapacityOrQuota =
-      classified.isQuotaError ||
+      quotaFailure ||
       classified.category === 'service_unavailable' ||
       classified.category === 'timeout';
     return {
@@ -406,15 +419,17 @@ Rules:
       method: 'none',
       rootCause: classified.isAuthError
         ? `${providerLabel} API authentication/permission failure.`
-        : isCapacityOrQuota
-          ? `${providerLabel} repair service unavailable (${classified.category}).`
-          : 'Repair analysis failed.',
+        : quotaFailure
+          ? `${providerLabel} repair service unavailable (quota_rate_limit).`
+          : isCapacityOrQuota
+            ? `${providerLabel} repair service unavailable (${classified.category}).`
+            : 'Repair analysis failed.',
       summary: isCapacityOrQuota
-        ? `Stopped safely without saving: ${providerLabel} returned ${classified.category} (${rawMsg}).`
+        ? `Stopped safely without saving: ${providerLabel} returned ${quotaFailure ? 'quota/rate-limit exhaustion' : classified.category} (${rawMsg}).`
         : `Flagged for manual review: ${rawMsg}`,
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: classified.isQuotaError
+      reasonIfSkipped: quotaFailure
         ? `${providerLabel} quota/rate-limit reached; stopped safely without saving unverified patch.`
         : isCapacityOrQuota
           ? `${providerLabel} service temporarily unavailable; stopped safely without saving unverified patch.`
