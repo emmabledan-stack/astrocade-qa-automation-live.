@@ -1660,6 +1660,20 @@ export function createQaBridge(session: ServerSession): QaMcpBridge {
   };
 }
 
+export function getSafeOAuthRevocationEndpoint(metadata: unknown): string | undefined {
+  if (!metadata || typeof metadata !== 'object') return undefined;
+  const candidate = (metadata as Record<string, unknown>).revocation_endpoint;
+  if (typeof candidate !== 'string') return undefined;
+  try {
+    const endpoint = new URL(candidate);
+    // Revocation sends the user's refresh/access token. Never send it over cleartext HTTP.
+    if (endpoint.protocol !== 'https:') return undefined;
+    return endpoint.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 export async function disconnectSession(session: ServerSession): Promise<void> {
   // Best-effort token revocation if Astrocade revocation endpoint & token exist
   const tokenToRevoke = session.tokens?.refresh_token ?? session.tokens?.access_token;
@@ -1667,10 +1681,7 @@ export async function disconnectSession(session: ServerSession): Promise<void> {
   const authServerMeta = session.discoveryState?.authorizationServerMetadata as
     | (Record<string, unknown> & { revocation_endpoint?: string })
     | undefined;
-  const revocationEndpoint =
-    typeof authServerMeta?.revocation_endpoint === 'string'
-      ? authServerMeta.revocation_endpoint
-      : undefined;
+  const revocationEndpoint = getSafeOAuthRevocationEndpoint(authServerMeta);
 
   if (tokenToRevoke && clientId && revocationEndpoint) {
     try {
@@ -1680,6 +1691,7 @@ export async function disconnectSession(session: ServerSession): Promise<void> {
       });
       await fetch(revocationEndpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
         signal: AbortSignal.timeout(5000),
