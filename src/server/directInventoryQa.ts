@@ -57,7 +57,7 @@ export function inspectSourceDeterministically(filesMap: Record<string, string>)
   return { passed: issues.length === 0, issues };
 }
 
-export function getGeminiQuotaDeferralReason(report: GameQaReport): string | null {
+export function getRepairProviderQuotaDeferralReason(report: GameQaReport): string | null {
   const repair = (report.repairRecord ?? {}) as Record<string, unknown>;
   const rootCause = String(repair.rootCause ?? '');
   const summary = String(repair.summary ?? '');
@@ -70,7 +70,7 @@ export function getGeminiQuotaDeferralReason(report: GameQaReport): string | nul
 }
 
 export function countQuotaDeferredReports(reports: GameQaReport[]): number {
-  return reports.filter((report) => getGeminiQuotaDeferralReason(report) !== null).length;
+  return reports.filter((report) => getRepairProviderQuotaDeferralReason(report) !== null).length;
 }
 
 /**
