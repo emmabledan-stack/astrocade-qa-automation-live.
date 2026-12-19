@@ -7,6 +7,7 @@ import {
   createInitialBatchState,
   createPullFailureReviewReport,
   getNextPendingGameIndex,
+  isVerifiedRepairRetestPass,
   reclassifyLegacyQaReports,
   summarizeQaReports,
 } from '../lib/qaEngine.ts';
@@ -331,13 +332,19 @@ class QaManager {
 
     // Re-pull repaired draft and run real gameplay retest in Chromium
     let retestFiles = proposal.patchedFilesMap;
+    let persistedDraftVerified = false;
     try {
       const repulled = await bridge.pullGameForQa(game.id);
-      if (repulled.filesMap && Object.keys(repulled.filesMap).length > 0) {
+      if (
+        repulled.id === game.id &&
+        repulled.filesMap &&
+        Object.keys(repulled.filesMap).length > 0
+      ) {
         retestFiles = repulled.filesMap;
+        persistedDraftVerified = true;
       }
     } catch {
-      // Use verified patched files if re-pull fails transiently
+      // A local candidate retest may still run, but cannot verify the saved Astrocade copy.
     }
 
     const retestRun = await runRealGameplayTest({
@@ -348,7 +355,7 @@ class QaManager {
       saveScreenshot: (label, buf) => saveScreenshotBuffer(game.id, `Retest ${label}`, buf),
     });
 
-    const retestPassed = retestRun.finalStatus === 'PASS';
+    const retestPassed = isVerifiedRepairRetestPass(persistedDraftVerified, retestRun.finalStatus);
     aiBrainService.recordRepairAttempt(
       game.id,
       game.title,
@@ -379,8 +386,10 @@ class QaManager {
         ran: true,
         passed: retestPassed,
         summary: retestPassed
-          ? 'Repaired private draft passed real Chromium gameplay retest with zero critical bugs.'
-          : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
+          ? 'Repaired private draft passed real Chromium gameplay retest after independently re-pulling the saved Astrocade source.'
+          : retestRun.finalStatus === 'PASS' && !persistedDraftVerified
+            ? 'Candidate source passed locally, but the saved Astrocade draft could not be independently re-pulled; repair verification remains incomplete.'
+            : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
         testedAt: retestRun.testedAt,
       },
       finalStatus: retestPassed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
