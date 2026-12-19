@@ -173,16 +173,23 @@ export function normalizeTitleScreenMotionRetest(report: GameQaReport): GameQaRe
 }
 
 export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
-  // AI repair must never be triggered by inconclusive observations alone.
-  // A review note such as "score did not visibly change" is not evidence of a
-  // defect; sending it to an LLM can produce speculative patches that save but
-  // cannot pass the independent gameplay retest. Only confirmed bugs or an
-  // explicitly failed gameplay/source-diagnostic step may enter repair.
+  // Inconclusive observations alone must never trigger an AI repair.
+  // Deterministic source diagnostics are different: a parser-confirmed syntax
+  // error is actionable even when Chromium cannot start the game, so requiring
+  // realGameplayExecuted for this one evidence class would strand broken drafts.
   const hasConfirmedBug = (report.bugsDiscovered?.length ?? 0) > 0;
-  const hasFailedStep = (report.featuresTested ?? []).some((step) => step.status === 'failed');
-  return report.realGameplayExecuted === true &&
-    (report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW') &&
-    (hasConfirmedBug || hasFailedStep);
+  const failedSteps = report.featuresTested ?? [];
+  const hasFailedGameplayStep = failedSteps.some((step) =>
+    step.status === 'failed' && step.id !== 'source_diagnostics'
+  );
+  const hasFailedDeterministicSourceDiagnostic = failedSteps.some((step) =>
+    step.id === 'source_diagnostics' && step.status === 'failed'
+  );
+  const reportNeedsRepair = report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW';
+  return reportNeedsRepair && (
+    hasFailedDeterministicSourceDiagnostic ||
+    (report.realGameplayExecuted === true && (hasConfirmedBug || hasFailedGameplayStep))
+  );
 }
 
 async function testOne(params: {

@@ -175,6 +175,21 @@ test('passive animation remains review-required if active gameplay was not confi
 });
 
 
+test('deterministic source syntax failures can trigger repair even when gameplay cannot start', async () => {
+  const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
+  const report = {
+    realGameplayExecuted: false,
+    finalStatus: 'NEEDS_REVIEW',
+    bugsDiscovered: [],
+    reviewReasons: ['JavaScript syntax validation failed for game.js.'],
+    featuresTested: [
+      { id: 'load', name: 'Game load', status: 'failed', passed: false, detail: 'Script could not parse.' },
+      { id: 'source_diagnostics', name: 'Deterministic source / configuration diagnostics', status: 'failed', passed: false, detail: 'Unexpected token at line 4.' },
+    ],
+  } as any;
+  assert.equal(needsDiagnosticRepairAttempt(report), true);
+});
+
 test('inconclusive-only gameplay observations never trigger an AI repair attempt', async () => {
   const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
   const report = {
