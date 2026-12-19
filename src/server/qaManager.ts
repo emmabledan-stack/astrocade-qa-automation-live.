@@ -54,6 +54,7 @@ class QaManager {
   private pauseRequested = false;
   private stopRequested = false;
   private resetInProgress = false;
+  private readonly activeOperations = new Set<Promise<void>>();
 
   constructor() {
     const persisted = loadPersistedQaData();
@@ -125,7 +126,27 @@ class QaManager {
     }
   }
 
-  public async testSingleGame(params: {
+  public testSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+    autoRepairPrivateDrafts: boolean;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameTest(params));
+  }
+
+  private trackOperation<T>(operation: Promise<T>): Promise<T> {
+    let settle!: () => void;
+    const barrier = new Promise<void>((resolve) => { settle = resolve; });
+    this.activeOperations.add(barrier);
+    return operation.finally(() => {
+      this.activeOperations.delete(barrier);
+      settle();
+    });
+  }
+
+  private async performSingleGameTest(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -193,7 +214,16 @@ class QaManager {
     return report;
   }
 
-  public async repairSingleGame(params: {
+  public repairSingleGame(params: {
+    game: GameInventoryItem;
+    bridge: QaMcpBridge;
+    localBaseUrl: string;
+  }): Promise<GameQaReport> {
+    if (this.resetInProgress) throw new Error('QA progress reset is in progress. Try again shortly.');
+    return this.trackOperation(this.performSingleGameRepair(params));
+  }
+
+  private async performSingleGameRepair(params: {
     game: GameInventoryItem;
     bridge: QaMcpBridge;
     localBaseUrl: string;
@@ -519,7 +549,10 @@ class QaManager {
     try {
       // Let the current game finish and persist before clearing state. Otherwise its
       // late completion can recreate a report immediately after the user resets.
-      await waitForActiveBatchToSettle(this.activeLoopPromise);
+      await waitForActiveBatchToSettle(Promise.all([
+        ...this.activeOperations,
+        ...(this.activeLoopPromise ? [this.activeLoopPromise] : []),
+      ]));
     } finally {
       this.resetInProgress = false;
     }
