@@ -229,7 +229,7 @@ export export function recalculateStats(store: RepairAuditStore): void {
         stats.needsReview++;
         break;
     }
-    if (r.repairRecord?.savedToAstrocade === true) stats.saved++;
+    if (r.status === 'saved' || r.repairRecord?.savedToAstrocade === true) stats.saved++;
   }
   store.stats = stats;
 }
