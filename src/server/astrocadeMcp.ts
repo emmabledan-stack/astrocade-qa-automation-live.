@@ -769,6 +769,13 @@ export async function startOAuthFlow(
   }
 }
 
+export function isOAuthCallbackStateValid(
+  pendingState: string | undefined,
+  receivedState: string | undefined
+): boolean {
+  return Boolean(pendingState && receivedState && pendingState === receivedState);
+}
+
 export async function completeOAuthCallback(params: {
   session: ServerSession;
   code?: string;
@@ -778,11 +785,28 @@ export async function completeOAuthCallback(params: {
 }): Promise<void> {
   const { session, code, state, error, errorDescription } = params;
 
+  // Validate state before processing either success or error callbacks. A forged
+  // error callback must not be able to cancel another browser's pending sign-in.
+  if (!isOAuthCallbackStateValid(session.pendingState, state)) {
+    session.oauthStatus = 'error';
+    const msg = errorDescription ? `${error}: ${errorDescription}` : error;
+    const diag = recordError(
+      session,
+      'OAuth Authorization Callback',
+      new Error(msg),
+      'Click "Connect to Astrocade" and approve creator access when prompted.'
+    );
+    setCheck(session, 'oauth_auth', 'failed', diag.message);
+    throw new Error(diag.message);
+  }
+
   if (session.pendingState) {
     stateToSessionId.delete(session.pendingState);
   }
 
   if (error) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
     session.oauthStatus = 'error';
     const msg = errorDescription ? `${error}: ${errorDescription}` : error;
     const diag = recordError(
