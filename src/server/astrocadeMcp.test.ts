@@ -9,7 +9,9 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  getSessionByOAuthState,
   isOAuthCallbackStateValid,
+  removeOAuthStateMapping,
   getSafeOAuthRevocationEndpoint,
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
@@ -659,4 +661,16 @@ test('OAuth callback state must match before either success or error callbacks a
   assert.equal(isOAuthCallbackStateValid('expected-state', undefined), false);
   assert.equal(isOAuthCallbackStateValid(undefined, 'expected-state'), false);
   assert.equal(isOAuthCallbackStateValid(undefined, undefined), false);
+});
+
+
+test('replacing or expiring an OAuth flow removes its old state lookup', () => {
+  const session = getOrCreateSession();
+  session.pendingState = 'old-pending-state';
+  const provider = buildOAuthProvider(session);
+  assert.equal(provider.state(), 'old-pending-state');
+  assert.equal(getSessionByOAuthState('old-pending-state')?.id, session.id);
+
+  removeOAuthStateMapping(session);
+  assert.equal(getSessionByOAuthState('old-pending-state'), undefined);
 });
