@@ -374,7 +374,16 @@ export function extractNumericMetricsFromProbeText(
   canvasText: string
 ): ReturnType<typeof extractNumericMetricsFromText> {
   const hudScoreValue = scoreText.match(/-?\d[\d,]*(?:\.\d+)?/);
-  const labelledScoreText = hudScoreValue ? `SCORE: ${hudScoreValue[0]}` : '';
+  // Many Astrocade games render progress as a star counter (for example,
+  // "★ 3/12") with no literal SCORE label. Canvas instrumentation records
+  // each drawText call separately, so allow a short separator between the
+  // star glyph and the numeric fraction.
+  const canvasStarScore = canvasText.match(/[★⭐☆][^\d]{0,24}(-?\d[\d,]*)\s*\/\s*\d+/);
+  const labelledScoreText = hudScoreValue
+    ? `SCORE: ${hudScoreValue[0]}`
+    : canvasStarScore
+      ? `SCORE: ${canvasStarScore[1]}`
+      : '';
   return extractNumericMetricsFromText([domText, labelledScoreText, canvasText].filter(Boolean).join('\n'));
 }
 

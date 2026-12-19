@@ -235,6 +235,36 @@ const STROKE_TEXT_SCORE_HTML = `<!doctype html>
   </body>
 </html>`;
 
+const STAR_COUNTER_SCORE_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#111827;color:#fff;">
+    <canvas id="game" width="420" height="300"></canvas>
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      let score = 0;
+      function render() {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#facc15';
+        ctx.font = '24px sans-serif';
+        // Deliberately draw the star glyph and numeric fraction separately,
+        // matching common Astrocade canvas HUDs such as "★ 3/12".
+        ctx.fillText('★', 18, 34);
+        ctx.fillText(score + '/12', 44, 34);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(60 + score * 8, 110, 45, 45);
+        requestAnimationFrame(render);
+      }
+      canvas.addEventListener('pointerdown', () => { score = Math.min(12, score + 1); });
+      window.addEventListener('keydown', (event) => {
+        if (event.code === 'Space') score = Math.min(12, score + 1);
+      });
+      render();
+    </script>
+  </body>
+</html>`;
+
 const MISSING_ASSET_HTML = `<!doctype html>
 <html>
   <body>
@@ -435,6 +465,26 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(
       strokeTextScoreReport.featuresTested.some((step) => step.id === 'scoring' && step.passed),
       JSON.stringify(strokeTextScoreReport.featuresTested.filter((step) => step.id === 'scoring'), null, 2)
+    );
+
+    // Canvas star counters drawn as separate glyph/value calls must still
+    // expose score progression to the QA engine.
+    const starCounterScoreReport = await runRealGameplayTest({
+      game: {
+        id: 'canvas-star-counter-score',
+        title: 'Canvas Star Counter Score',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': STAR_COUNTER_SCORE_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.ok(
+      starCounterScoreReport.featuresTested.some((step) => step.id === 'scoring' && step.passed),
+      JSON.stringify(starCounterScoreReport.featuresTested.filter((step) => step.id === 'scoring'), null, 2)
     );
 
     // 3. Inconclusive / Zero-Error Game -> must be NEEDS_REVIEW (never FAIL)
