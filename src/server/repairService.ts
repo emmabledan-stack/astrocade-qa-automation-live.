@@ -29,6 +29,36 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 9000;
+export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
+
+export function selectCompleteRepairSourceFiles(
+  filesMap: Record<string, string>,
+  maxChars = REPAIR_SOURCE_CONTEXT_MAX_CHARS,
+  maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
+): { included: Array<[string, string]>; excluded: string[] } {
+  const entries = Object.entries(filesMap);
+  const priority = (name: string): number => {
+    if (/\\.(?:html?|js|mjs)$/i.test(name)) return 0;
+    if (/\\.(?:json|css)$/i.test(name)) return 1;
+    return 2;
+  };
+  const ordered = entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => priority(a.entry[0]) - priority(b.entry[0]) || a.index - b.index);
+  const included: Array<[string, string]> = [];
+  const excluded: string[] = [];
+  let usedChars = 0;
+  for (const { entry: [name, source] } of ordered) {
+    if (included.length >= maxFiles || source.length > maxChars || usedChars + source.length > maxChars) {
+      excluded.push(name);
+      continue;
+    }
+    included.push([name, source]);
+    usedChars += source.length;
+  }
+  return { included, excluded };
+}
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
@@ -196,10 +226,25 @@ export async function generateTargetedPrivateDraftRepair(input: {
       },
     }) : null;
 
-    const sourceContext = fileEntries
-      .slice(0, 8)
-      .map(([name, content]) => `--- FILE: ${name} ---\n${content.slice(0, 45000)}`)
-      .join('\n\n');
+    const selectedSource = selectCompleteRepairSourceFiles(filesMap);
+    if (selectedSource.included.length === 0) {
+      return {
+        canSafelyRepair: false,
+        method: 'none',
+        rootCause: 'No complete source file fits the safe repair context limit.',
+        summary: 'Flagged for manual review: the repair model was not given truncated source because a complete patch could not be guaranteed.',
+        patchedFilesMap: filesMap,
+        patchedFileRecords: [],
+        reasonIfSkipped: 'All source files exceeded the complete-file repair context budget.',
+      };
+    }
+    const repairableFileNames = new Set(selectedSource.included.map(([name]) => name));
+    const sourceContext = selectedSource.included
+      .map(([name, source]) => `--- COMPLETE FILE: ${name} ---\\n${source}`)
+      .join('\\n\\n');
+    const omittedSourceContext = selectedSource.excluded.length
+      ? `\\n\\nFiles intentionally omitted because they could not fit in full: ${selectedSource.excluded.join(', ')}. Never propose patches for omitted files.`
+      : '';
 
     const errorContext = [
       ...bugs.map((b) => `[${b.severity.toUpperCase()} / ${b.category}] ${b.message} | Evidence: ${b.evidence}`),
@@ -217,8 +262,8 @@ The first Chromium run may contain inconclusive observations. Those observations
 Observed errors, inconclusive findings, and failed checks from real Chromium gameplay testing:
 ${errorContext}
 
-Source files:
-${sourceContext}
+Source files (every listed file is complete and untruncated):
+${sourceContext}${omittedSourceContext}
 
 Rules:
 1. Inconclusive observations are leads for investigation, NOT confirmed bugs. Do not invent a defect from missing DOM score text, canvas-only HUD, passive animation, or an action that may not match the game's rules.
@@ -354,6 +399,17 @@ Rules:
     const records: PatchedFileRecord[] = [];
 
     for (const patch of parsed.patches) {
+      if (!repairableFileNames.has(patch.fileName)) {
+        return {
+          canSafelyRepair: false,
+          method: 'none',
+          rootCause: parsed.rootCause || 'Patch targeted a file that was not supplied in full.',
+          summary: `Aborted repair: proposed patch for "${patch.fileName}" was not based on complete source supplied to the repair model.`,
+          patchedFilesMap: filesMap,
+          patchedFileRecords: [],
+          reasonIfSkipped: 'Patch target was omitted from the complete-source context.',
+        };
+      }
       const original = filesMap[patch.fileName];
       if (original === undefined) {
         return {
