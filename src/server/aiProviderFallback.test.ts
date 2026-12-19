@@ -164,3 +164,27 @@ test('OpenRouter is skipped when its API key is not configured', async () => {
 test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
   assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
 });
+
+
+test('OpenRouter works as the only configured secondary provider', async () => {
+  delete process.env.GROQ_API_KEY;
+  process.env.THETA_ENABLE_FALLBACK = 'false';
+  delete process.env.THETA_API_KEY;
+  delete process.env.THETA_MODEL;
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    let groqCalls = 0;
+    let thetaCalls = 0;
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        groq: async () => { groqCalls++; throw new Error('Groq must not be called'); },
+        theta: async () => { thetaCalls++; throw new Error('Theta must not be called'); },
+        openrouter: async () => ({ model: 'openrouter/free', result: 'openrouter-only-ok' }),
+      }
+    );
+    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-only-ok' });
+    assert.equal(groqCalls, 0);
+    assert.equal(thetaCalls, 0);
+  } finally { restoreProviders(); }
+});
