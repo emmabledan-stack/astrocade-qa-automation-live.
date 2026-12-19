@@ -6,6 +6,7 @@ import {
   buildAdaptiveTestPlan,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
+  extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
