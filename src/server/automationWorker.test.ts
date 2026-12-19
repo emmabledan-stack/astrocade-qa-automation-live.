@@ -1593,6 +1593,7 @@ test('Worker completes a full 25-private-draft batch when the 25-game limit is c
       ...buildMockDeps({ dir, bridge }),
       maxBatchSize: 25,
       maxRunMinutes: 55,
+      maxRepairsPerBatch: 10,
     });
     const result = await worker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
