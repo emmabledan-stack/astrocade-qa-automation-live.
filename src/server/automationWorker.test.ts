@@ -1560,6 +1560,62 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
   }
 });
 
+test('Worker completes a full 25-private-draft batch when the 25-game limit is configured', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const drafts: GameInventoryItem[] = Array.from({ length: 25 }, (_, index) => ({
+      id: `twenty-five-draft-${index + 1}`,
+      title: `Twenty Five Draft ${index + 1}`,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+    }));
+    const pulledOrder: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulledOrder.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<html>OK</html>' },
+          syncToken: `tok-${gameId}`,
+        };
+      },
+      saveDraftForQa: async () => undefined,
+    };
+
+    const worker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge }),
+      maxBatchSize: 25,
+      maxRunMinutes: 55,
+    });
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-19T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+
+    assert.equal(result.accepted, true);
+    assert.equal(result.state.workerStatus, 'idle');
+    assert.equal(result.state.maxBatchSize, 25);
+    assert.equal(result.state.gamesTested, 25);
+    assert.equal(result.state.gamesPassed, 25);
+    assert.equal(result.state.remainingQueueCount, 0);
+    assert.equal(result.state.lastBatch?.processedInBatch, 25);
+    assert.equal(result.state.publishingBlocked, true);
+    assert.equal(result.state.separatePublishingActive, false);
+    assert.equal(pulledOrder.length, 25);
+    assert.equal(new Set(pulledOrder).size, 25);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Pre-repair & pre-save visibility checks protect games published mid-run, and lease loss before save_draft aborts mutation', async () => {
   const dir = createTempStoreDir();
   try {
