@@ -1199,6 +1199,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await page.mouse.click(pane.x, pane.y);
           await page.waitForTimeout(260);
           const nextState = await captureSurfaceState(page, gameFrame);
+          recordScoreObservation(nextState);
           if (hasSemanticStateChange(lastState, nextState) || (!motionObserved && hasVisualDiff(lastState, nextState))) {
             pointerChanged = true;
             hadVisualChange = true;
@@ -1207,6 +1208,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
         await page.waitForTimeout(350);
         lastState = await captureSurfaceState(page, gameFrame);
+        recordScoreObservation(lastState);
       } else {
         for (const action of plan.gameplayInputs) {
           if (action.type === 'wait') {
@@ -1348,6 +1350,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             await page.mouse.click(btnPt.x, btnPt.y);
             await page.waitForTimeout(400);
             lastState = await captureSurfaceState(page, gameFrame);
+            recordScoreObservation(lastState);
             pointerChanged = true;
             hadVisualChange = true;
           }
