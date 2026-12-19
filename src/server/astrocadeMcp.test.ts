@@ -9,6 +9,7 @@ import {
   hydrateDownloadedGameFiles,
   flushPendingCredentialSaves,
   getOrCreateSession,
+  getSafeOAuthRevocationEndpoint,
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
   resolveBrowserSession,
@@ -630,4 +631,22 @@ test('MCP operations reject on timeout instead of remaining pending indefinitely
     await withMcpOperationTimeout(Promise.resolve('ok'), 'test_success', 100),
     'ok'
   );
+});
+
+
+test('OAuth revocation endpoint must be HTTPS and cannot redirect token-bearing requests', () => {
+  assert.equal(
+    getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'https://auth.astrocade.example/revoke' }),
+    'https://auth.astrocade.example/revoke'
+  );
+  assert.equal(
+    getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'http://auth.astrocade.example/revoke' }),
+    undefined
+  );
+  assert.equal(
+    getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'javascript:alert(1)' }),
+    undefined
+  );
+  assert.equal(getSafeOAuthRevocationEndpoint({ revocation_endpoint: 'not a URL' }), undefined);
+  assert.equal(getSafeOAuthRevocationEndpoint(null), undefined);
 });
