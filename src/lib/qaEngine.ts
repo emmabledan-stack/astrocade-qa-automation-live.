@@ -127,8 +127,9 @@ export function discoverControlsFromSource(
   return {
     startControls,
     actionKeys,
-    pointerSupported: pointerSupported || combined.trim().length === 0,
-    touchSupported: touchSupported || combined.trim().length === 0,
+    // Missing source is unknown evidence, not proof of pointer or touch support.
+    pointerSupported,
+    touchSupported,
     pauseControls,
     restartControls,
     scoreIndicators,
