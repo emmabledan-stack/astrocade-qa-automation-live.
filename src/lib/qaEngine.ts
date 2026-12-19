@@ -958,7 +958,7 @@ export function generateStructuredQaReportExport(
 
   const evidence_counts = report.featuresTested.reduce(
     (counts, step) => {
-      const status = step.status ?? (step.passed ? 'passed' : 'failed');
+      const status = step.status ?? (step.passed ? 'passed' : 'inconclusive');
       if (status === 'passed') counts.passed++;
       else if (status === 'failed') counts.failed++;
       else if (status === 'inconclusive') counts.inconclusive++;
