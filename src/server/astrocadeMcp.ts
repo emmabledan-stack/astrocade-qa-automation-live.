@@ -1320,7 +1320,7 @@ export async function hydrateDownloadedPullGameFiles(
     const maxAllowedBytes = Math.min(maxFileBytes, remainingTotalBytes);
     const declaredLengthHeader = response.headers.get('content-length');
     if (declaredLengthHeader !== null) {
-      if (!/^\\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes) {
+      if (!/^\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes) {
         throw new Error('Astrocade large-file downloads exceeded the bounded QA size limit.');
       }
     }
@@ -1465,7 +1465,7 @@ export async function hydrateDownloadedGameFiles(
     const maxAllowedBytes = Math.min(MAX_GAME_SOURCE_FILE_BYTES, remainingTotalBytes);
     const declaredLengthHeader = response.headers.get('content-length');
     if (declaredLengthHeader !== null &&
-        (!/^\\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes)) {
+        (!/^\d+$/.test(declaredLengthHeader.trim()) || Number(declaredLengthHeader) > maxAllowedBytes)) {
       throw new Error(`Astrocade source bundle exceeds the configured download size limit at "${fileName}".`);
     }
     const bytes = await readResponseBytesWithinLimit(response, maxAllowedBytes);
