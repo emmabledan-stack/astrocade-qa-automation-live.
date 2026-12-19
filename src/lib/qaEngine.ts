@@ -354,6 +354,19 @@ export function extractNumericMetricsFromText(text: string): {
   };
 }
 
+/**
+ * Preserve a genuine score increase observed during play even if a later
+ * capture sees a round reset or game-over transition.
+ */
+export function hasObservedScoreIncrease(
+  initialScore: number | null,
+  observedScores: number[]
+): boolean {
+  const validScores = observedScores.filter((score) => Number.isFinite(score));
+  if (initialScore !== null) return validScores.some((score) => score > initialScore);
+  return validScores.some((score) => score > 0);
+}
+
 export interface ConfirmedControlFailure {
   controlName: string;
   reason: string;
