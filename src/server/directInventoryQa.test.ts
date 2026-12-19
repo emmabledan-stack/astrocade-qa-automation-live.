@@ -271,3 +271,76 @@ test('Direct Inventory only meets its repair target after ten verified repairs i
   assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
+
+
+test('Direct Inventory awaits durable report persistence after each completed game', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = ['draft-a', 'draft-b'].map((id) => ({
+    id,
+    title: id,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  const persistedSnapshots: string[][] = [];
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    runTestOne: async ({ game }) => ({
+      gameId: game.id,
+      title: game.title,
+      realGameplayExecuted: true,
+      finalStatus: 'PASS',
+      featuresTested: [],
+    } as any),
+    persistReports: async (reports) => {
+      persistedSnapshots.push(Object.keys(reports).sort());
+    },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.reports.length, 2);
+  assert.deepEqual(persistedSnapshots, [['draft-a'], ['draft-a', 'draft-b']]);
+});
+
+test('Direct Inventory stops processing when durable report persistence fails', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = ['draft-a', 'draft-b'].map((id) => ({
+    id,
+    title: id,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let runnerCalls = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    runTestOne: async ({ game }) => {
+      runnerCalls++;
+      return {
+        gameId: game.id,
+        title: game.title,
+        realGameplayExecuted: true,
+        finalStatus: 'PASS',
+        featuresTested: [],
+      } as any;
+    },
+    persistReports: async () => { throw new Error('Neon write unavailable'); },
+  });
+  assert.equal(runnerCalls, 1);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.reports.length, 1);
+  assert.match(result.errors[0], /Durable Direct Inventory report persistence failed after draft-a: Neon write unavailable/);
+});

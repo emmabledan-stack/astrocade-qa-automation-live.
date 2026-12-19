@@ -43,6 +43,7 @@ export const EXPECTED_NEON_TABLES = [
   'automation_audit_history',
   'ready_to_publish_queue',
   'repair_audit_records',
+  'direct_inventory_qa_reports',
   'worker_locks',
   'oauth_credentials',
 ] as const;
@@ -169,6 +170,12 @@ CREATE TABLE IF NOT EXISTS repair_audit_records (
   rejection_reason TEXT,
   payload_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS direct_inventory_qa_reports (
+  game_id TEXT PRIMARY KEY,
+  report_json JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1026,6 +1033,42 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
       )
     );
     return res.rows.map((r) => r.payload_json);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    await this.ensureSchema();
+    const entries = Object.entries(reports);
+    const batchSize = 50;
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      const batch = Object.fromEntries(entries.slice(offset, offset + batchSize));
+      const serialized = JSON.stringify(batch);
+      if (Buffer.byteLength(serialized, 'utf8') > 10 * 1024 * 1024) {
+        throw new Error('A Direct Inventory report batch exceeds the 10 MB Neon persistence limit.');
+      }
+      await this.runWithRetry(() =>
+        this.executor.query(
+          `INSERT INTO direct_inventory_qa_reports (game_id, report_json, updated_at)
+           SELECT game_id, report_json, NOW()
+           FROM jsonb_each($1::jsonb) AS report(game_id, report_json)
+           ON CONFLICT (game_id) DO UPDATE SET
+             report_json = EXCLUDED.report_json,
+             updated_at = NOW()`,
+          [serialized]
+        )
+      );
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    await this.ensureSchema();
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{ game_id: string; report_json: Record<string, unknown> }>(
+        `SELECT game_id, report_json FROM direct_inventory_qa_reports ORDER BY updated_at DESC`
+      )
+    );
+    return Object.fromEntries(res.rows
+      .filter((row) => typeof row.game_id === 'string' && row.report_json && typeof row.report_json === 'object')
+      .map((row) => [row.game_id, row.report_json]));
   }
 
   public async listChatConversations(limit = 50): Promise<AiBrainChatConversation[]> {

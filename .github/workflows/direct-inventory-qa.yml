@@ -8,11 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum private drafts to inspect while targeting 10 verified repairs"
+        description: "Routine runs use 25; enable allow_smaller_batch to honor a smaller manual test size"
         required: true
         type: choice
         options: ["10", "15", "20", "25"]
         default: "25"
+      allow_smaller_batch:
+        description: "Allow a smaller manual test batch; routine scheduled dispatches always inspect 25 drafts"
+        required: false
+        type: boolean
+        default: false
       auto_repair:
         description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
         required: true
@@ -163,7 +168,8 @@ jobs:
       - name: Run queue-independent Direct Inventory Test & Repair
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_games || '25' }}
+          ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
+          MAX_GAMES: ${{ inputs.allow_smaller_batch && inputs.max_games || '25' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
@@ -185,6 +191,8 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
+            maxGamesEffective: Number(process.env.MAX_GAMES || 25),
+            allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
             testedCount: r.testedCount,
@@ -196,26 +204,67 @@ jobs:
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
             deferredCount: r.deferredCount ?? 0,
+            durableReportsSaved: payload.durableReportsSaved === true,
+            durableReportsError: payload.durableReportsError || null,
             errors: r.errors || [],
             oauthStatus: payload.state?.oauthStatus,
             mcpStatus: payload.state?.mcpStatus,
             queueIndependent: r.queueIndependent,
             publishingBlocked: r.publishingBlocked,
           };
-          console.log(JSON.stringify(summary, null, 2));
+          const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => ({
+            gameId: report.gameId,
+            title: report.title,
+            finalStatus: report.finalStatus,
+            realGameplayExecuted: report.realGameplayExecuted,
+            executionMode: report.executionMode,
+            loadingResult: report.loadingResult,
+            failedOrInconclusiveSteps: (report.featuresTested || [])
+              .filter(step => step.status === 'failed' || step.status === 'inconclusive')
+              .map(step => ({ id: step.id, status: step.status, detail: String(step.detail || '').slice(0, 240) })),
+            reviewReasons: (report.reviewReasons || []).slice(0, 5).map(reason => String(reason).slice(0, 240)),
+            confirmedBugs: (report.bugsDiscovered || []).slice(0, 5).map(bug => ({
+              severity: bug.severity,
+              category: bug.category,
+              message: String(bug.message || '').slice(0, 240),
+            })),
+            repair: report.repairRecord ? {
+              attempted: report.repairRecord.attempted,
+              applied: report.repairRecord.applied,
+              savedToAstrocade: report.repairRecord.savedToAstrocade,
+              reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
+              summary: String(report.repairRecord.summary || '').slice(0, 240),
+            } : null,
+          }));
+          console.log(JSON.stringify({ summary, reportDiagnostics }, null, 2));
           const lines = [
             '# Direct Inventory Test & Repair',
             '',
             '| Metric | Result |',
             '|---|---:|',
-            ...Object.entries(summary).filter(([k]) => k !== 'errors').map(([k,v]) => `| ${k} | ${String(v)} |`),
+            ...Object.entries(summary).filter(([k]) => k !== 'errors' && k !== 'durableReportsError').map(([k,v]) => `| ${k} | ${String(v)} |`),
             '',
+            '## Per-game diagnostics',
+            ...(reportDiagnostics.length ? reportDiagnostics.flatMap(report => [
+              `### ${report.title || report.gameId} (${report.gameId})`,
+              `- Result: ${report.finalStatus}; gameplay executed: ${report.realGameplayExecuted}; load: ${report.loadingResult}; mode: ${report.executionMode}`,
+              ...(report.reviewReasons.map(reason => `- Review: ${reason}`)),
+              ...(report.failedOrInconclusiveSteps.map(step => `- ${step.status} ${step.id}: ${step.detail}`)),
+              ...(report.confirmedBugs.map(bug => `- Bug: ${bug.severity} ${bug.category}: ${bug.message}`)),
+              ...(report.repair ? [`- Repair: attempted=${report.repair.attempted}, applied=${report.repair.applied}, saved=${report.repair.savedToAstrocade}; ${report.repair.reasonIfSkipped || report.repair.summary}`] : ['- Repair: no repair record']),
+              '',
+            ]) : ['- No per-game reports returned.']),
             '## Errors',
             ...(summary.errors.length ? summary.errors.map(e => `- ${e}`) : ['- None']),
           ];
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           if (summary.queueIndependent !== true || summary.publishingBlocked !== true) {
             console.error('Safety invariant failed: expected queueIndependent=true and publishingBlocked=true.');
+            process.exit(1);
+          }
+          if (summary.durableReportsSaved !== true) {
+            console.error('Direct Inventory report snapshot was not confirmed in Neon; this run cannot be marked complete.');
+            if (summary.durableReportsError) console.error('Persistence detail:', summary.durableReportsError);
             process.exit(1);
           }
           if (summary.oauthStatus !== 'authenticated' || summary.mcpStatus !== 'connected') {

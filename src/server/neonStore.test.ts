@@ -30,6 +30,7 @@ interface MockDbTables {
   auditRows: Array<Record<string, unknown>>;
   readyToPublish: Map<string, Record<string, unknown>>;
   repairAudits: Map<string, Record<string, unknown>>;
+  directInventoryReports: Map<string, Record<string, unknown>>;
   locks: Map<string, { holder_id: string; acquired_at_ms: number; expires_at_ms: number }>;
   oauthCredentials: Map<string, { alg: string; iv: string; tag: string; ciphertext: string }>;
 }
@@ -52,6 +53,7 @@ function createInMemoryMockPgExecutor(options?: {
     auditRows: [],
     readyToPublish: new Map(),
     repairAudits: new Map(),
+    directInventoryReports: new Map(),
     locks: new Map(),
     oauthCredentials: new Map(),
   };
@@ -313,6 +315,20 @@ function createInMemoryMockPgExecutor(options?: {
         return { rows: [], rowCount: 1 };
       }
 
+      if (norm.startsWith('INSERT INTO direct_inventory_qa_reports')) {
+        const reports = JSON.parse(String(params[0])) as Record<string, Record<string, unknown>>;
+        for (const [gameId, report] of Object.entries(reports)) {
+          tables.directInventoryReports.set(gameId, report);
+        }
+        return { rows: [], rowCount: Object.keys(reports).length };
+      }
+
+      if (norm.startsWith('SELECT game_id, report_json FROM direct_inventory_qa_reports')) {
+        const rows = Array.from(tables.directInventoryReports.entries())
+          .map(([game_id, report_json]) => ({ game_id, report_json }));
+        return { rows: rows as unknown as Row[], rowCount: rows.length };
+      }
+
       if (norm.startsWith('INSERT INTO repair_audit_records')) {
         tables.repairAudits.set(String(params[0]), JSON.parse(String(params[8])));
         return { rows: [], rowCount: 1 };
@@ -558,6 +574,44 @@ test('NeonPostgresDurableStore provides atomic worker locks, control signals, RE
   assert.equal(auditRecords[0].reportId, 'rep-neon-1');
 });
 
+test('NeonPostgresDurableStore persists and restores Direct Inventory QA reports across instances', async () => {
+  const { executor, tables, rawSqlParamsLog } = createInMemoryMockPgExecutor();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: 'strong-automation-token-key-alpha-1234',
+    queryExecutor: executor,
+    retryBaseDelayMs: 1,
+  });
+  const reports = {
+    'draft-1': {
+      gameId: 'draft-1',
+      title: 'Private draft',
+      finalStatus: 'REPAIRED_RETEST_PASSED',
+      repairRecord: { savedToAstrocade: true },
+      screenshots: [{ id: 'shot-1', url: '/api/qa/screenshots/shot-1.png' }],
+    },
+    'draft-2': {
+      gameId: 'draft-2',
+      title: 'Needs review',
+      finalStatus: 'NEEDS_REVIEW',
+    },
+  };
+
+  await store.saveDirectInventoryQaReports(reports);
+  assert.deepEqual(Object.fromEntries(tables.directInventoryReports), reports);
+  assert.deepEqual(await store.loadDirectInventoryQaReports(), reports);
+  assert.equal(rawSqlParamsLog.join('\n').includes('strong-automation-token-key-alpha-1234'), false);
+  await store.saveDirectInventoryQaReports({ 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
+  assert.deepEqual(await store.loadDirectInventoryQaReports(), { ...reports, 'draft-3': { gameId: 'draft-3', finalStatus: 'PASS' } });
+  const additionalReports = Object.fromEntries(Array.from({ length: 51 }, (_, index) => [
+    `draft-batch-${index}`,
+    { gameId: `draft-batch-${index}`, finalStatus: 'NEEDS_REVIEW' },
+  ]));
+  await store.saveDirectInventoryQaReports(additionalReports);
+  const restored = await store.loadDirectInventoryQaReports();
+  assert.equal(Object.keys(restored).length, 54);
+  assert.deepEqual(restored['draft-batch-50'], additionalReports['draft-batch-50']);
+});
+
 test('sanitizeDiagnosticText redacts Postgres connection URIs and sensitive env parameters cleanly', () => {
   const raw =
     'Failed connecting to postgresql://neon_user:superSecretPass99@ep-cool-rain-123.eu-west-2.aws.neon.tech/astrocade_qa?sslmode=require database_url=foo automation_token_key=bar';
@@ -594,10 +648,11 @@ test('NeonPostgresDurableStore.verifyReadOnlyConnectivity checks SELECT 1 and in
               'automation_audit_history',
               'ready_to_publish_queue',
               'repair_audit_records',
+              'direct_inventory_qa_reports',
               'worker_locks',
               'oauth_credentials',
             ].map((table_name) => ({ table_name }) as Row),
-            rowCount: 8,
+            rowCount: 9,
           };
         }
         return {
@@ -620,7 +675,7 @@ test('NeonPostgresDurableStore.verifyReadOnlyConnectivity checks SELECT 1 and in
   assert.equal(presentResult.connected, true);
   assert.equal(presentResult.select1Passed, true);
   assert.equal(presentResult.tablesStatus, 'PRESENT');
-  assert.equal(presentResult.presentTables.length, 8);
+  assert.equal(presentResult.presentTables.length, 9);
   assert.deepEqual(presentResult.missingTables, []);
   assert.equal(
     executedSql.some((s) => /CREATE|INSERT|UPDATE|DELETE|ALTER/i.test(s)),

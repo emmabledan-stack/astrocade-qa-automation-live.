@@ -411,6 +411,9 @@ export async function runDirectInventoryTestAndRepair(params: {
   localBaseUrl: string;
   autoRepair?: boolean;
   maxGames?: number;
+  persistReports?: (reports: Record<string, GameQaReport>) => Promise<void>;
+  /** Test seam: replace the per-game runner without invoking external services. */
+  runTestOne?: (params: Parameters<typeof testOne>[0]) => Promise<GameQaReport>;
 }): Promise<DirectInventoryRun> {
   if (activeRun) {
     throw new Error('A Direct Inventory Test & Repair run is already active.');
@@ -435,7 +438,8 @@ export async function runDirectInventoryTestAndRepair(params: {
     for (const game of selected) {
       processedCount++;
       try {
-        const report = await testOne({
+        const runGameTest = params.runTestOne ?? testOne;
+        const report = await runGameTest({
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
@@ -444,6 +448,15 @@ export async function runDirectInventoryTestAndRepair(params: {
         reports[game.id] = report;
         runReports.push(report);
         persistReports(reports);
+        if (params.persistReports) {
+          try {
+            await params.persistReports(reports);
+          } catch (storageError) {
+            const detail = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
+            errors.push('Durable Direct Inventory report persistence failed after ' + game.id + ': ' + detail);
+            break;
+          }
+        }
         const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
         if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
       } catch (error) {
