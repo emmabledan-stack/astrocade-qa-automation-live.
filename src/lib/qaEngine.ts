@@ -82,6 +82,12 @@ export function discoverControlsFromSource(
     else if (raw.length === 1 && /^[a-z]$/i.test(raw)) sourceKeys.add(`Key${raw.toUpperCase()}`);
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
+  // Canvas puzzle games often encode numeric selection as a regex rather than
+  // literal key comparisons, e.g. /^[1-9]$/.test(event.key). Probe Digit1 so
+  // the test chooses the first source-valid tile instead of an arbitrary canvas point.
+  if (/\[\s*\^?\s*1-9\s*\]\s*\$?\s*\/\s*\.test\s*\(/.test(combined)) {
+    sourceKeys.add('Digit1');
+  }
   actionKeys.push(...Array.from(sourceKeys).slice(0, 8));
 
   const pointerSupported = /(?:addEventListener\s*\(\s*['"](?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)['"]|on(?:pointerdown|pointerup|pointermove|mousedown|mouseup|mousemove|click)\s*=|\.onclick\s*=)/i.test(combined);
