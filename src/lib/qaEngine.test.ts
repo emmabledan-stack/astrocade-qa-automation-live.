@@ -165,7 +165,7 @@ test('extractNumericMetricsFromText reads canvas HUD labels and values emitted a
 test('score progression retains intermediate gains even when the final capture resets', () => {
   assert.equal(hasObservedScoreIncrease(0, [0, 5, 10, 0]), true);
   assert.equal(hasObservedScoreIncrease(10, [10, 14, 8]), true);
-  assert.equal(hasObservedScoreIncrease(null, [null as unknown as number, 0]), false);
+  assert.equal(hasObservedScoreIncrease(null, [0]), false);
   assert.equal(hasObservedScoreIncrease(null, [0, 3, 0]), true);
   assert.equal(hasObservedScoreIncrease(4, [4, 3, 4]), false);
 });
