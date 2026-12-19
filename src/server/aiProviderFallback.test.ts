@@ -191,9 +191,9 @@ test('OpenRouter works as the only configured secondary provider', async () => {
 
 
 test('OpenRouter adapter sends JSON mode and returns the selected model response', async () => {
-  let sentBody: Record<string, unknown> | null = null;
+  const sentBodies: Array<Record<string, unknown>> = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({
       model: 'openai/gpt-oss-20b:free',
       choices: [{ message: { content: '{"isGenuineBug":true}' } }],
@@ -209,7 +209,7 @@ test('OpenRouter adapter sends JSON mode and returns the selected model response
   });
   assert.equal(result.model, 'openai/gpt-oss-20b:free');
   assert.equal(result.result, '{"isGenuineBug":true}');
-  assert.deepEqual(sentBody?.response_format, { type: 'json_object' });
+  assert.deepEqual(sentBodies[0]?.response_format, { type: 'json_object' });
 });
 
 test('OpenRouter adapter refuses missing credentials without making a request', async () => {
