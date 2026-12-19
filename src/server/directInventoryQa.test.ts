@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch } from './directInventoryQa';
+import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget } from './directInventoryQa';
 
 test('direct inventory persistence verification accepts identical file maps regardless of key order', () => {
   assert.equal(fileMapsExactlyMatch({ 'index.html': '<main/>', 'game.js': 'start()' }, { 'game.js': 'start()', 'index.html': '<main/>' }), true);
@@ -229,4 +229,13 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 
 test('direct inventory targets ten fully verified repairs per run', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
+});
+
+
+test('Direct Inventory only meets its repair target after ten verified repairs in auto-repair mode', () => {
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
