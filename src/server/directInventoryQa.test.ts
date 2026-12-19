@@ -167,6 +167,32 @@ test('Gemini quota exhaustion is captured as a run-wide diagnosis deferral reaso
   assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any, report]), true);
 });
 
+test('secondary provider quota exhaustion opens the run-wide repair circuit breaker', async () => {
+  const { shouldPauseRepairProvider, getRepairProviderQuotaDeferralReason } = await import('./directInventoryQa');
+  const quotaReport = {
+    repairRecord: {
+      rootCause: 'Secondary AI fallback chain repair service unavailable (quota_rate_limit).',
+      summary: 'Stopped safely without saving: secondary providers exhausted quota.',
+      reasonIfSkipped: 'Secondary AI fallback chain quota/rate-limit reached; stopped safely without saving unverified patch.',
+    },
+  } as any;
+  assert.match(getRepairProviderQuotaDeferralReason(quotaReport) || '', /quota\/rate-limit/i);
+  assert.equal(shouldPauseRepairProvider([quotaReport]), true);
+});
+
+test('ordinary provider outages do not open the quota circuit breaker', async () => {
+  const { shouldPauseRepairProvider } = await import('./directInventoryQa');
+  const outageReport = {
+    repairRecord: {
+      rootCause: 'Secondary AI fallback chain repair service unavailable (service_unavailable).',
+      summary: 'Stopped safely without saving: provider temporarily unavailable.',
+      reasonIfSkipped: 'Secondary AI provider service temporarily unavailable; stopped safely.',
+    },
+  } as any;
+  assert.equal(shouldPauseRepairProvider([outageReport]), false);
+  assert.equal(shouldPauseRepairProvider([{ repairRecord: null } as any]), false);
+});
+
 test('canvas coordinates are translated from iframe space into page space', async () => {
   const { addFrameOffsetToPoint } = await import('./browserRunner');
   assert.deepEqual(
