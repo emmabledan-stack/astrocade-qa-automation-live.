@@ -101,6 +101,12 @@ export interface ServerSession {
 
 const sessions = new Map<string, ServerSession>();
 const stateToSessionId = new Map<string, string>();
+
+export function removeOAuthStateMapping(session: ServerSession): void {
+  if (session.pendingState) {
+    stateToSessionId.delete(session.pendingState);
+  }
+}
 const cachedClientByRedirectUri = new Map<string, OAuthClientInformationMixed>();
 const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>();
 let latestCompatibilityReport: CompatibilityReport | null = null;
@@ -328,6 +334,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [sid, session] of sessions.entries()) {
     if (now - session.lastActiveAt > SESSION_TTL_MS) {
+      removeOAuthStateMapping(session);
       void closeMcpConnection(session);
       sessions.delete(sid);
     }
@@ -477,7 +484,8 @@ export function buildOAuthProvider(session: ServerSession): OAuthClientProvider 
     },
     state() {
       if (!session.pendingState) {
-        session.pendingState = crypto.randomBytes(24).toString('base64url');
+        removeOAuthStateMapping(session);
+  session.pendingState = crypto.randomBytes(24).toString('base64url');
       }
       stateToSessionId.set(session.pendingState, session.id);
       return session.pendingState;
@@ -792,9 +800,7 @@ export async function completeOAuthCallback(params: {
     throw new Error('OAuth state parameter mismatch or expired authorization attempt.');
   }
 
-  if (session.pendingState) {
-    stateToSessionId.delete(session.pendingState);
-  }
+  removeOAuthStateMapping(session);
 
   if (error) {
     session.pendingState = undefined;
@@ -1708,9 +1714,7 @@ export async function disconnectSession(session: ServerSession): Promise<void> {
   await closeMcpConnection(session);
   connectInFlightBySessionId.delete(session.id);
 
-  if (session.pendingState) {
-    stateToSessionId.delete(session.pendingState);
-  }
+  removeOAuthStateMapping(session);
 
   session.tokens = undefined;
   session.codeVerifier = undefined;
