@@ -483,9 +483,13 @@ class QaManager {
     bridge: QaMcpBridge;
     localBaseUrl: string;
   }): Promise<void> {
-    const { games, bridge, localBaseUrl } = params;
+    const { games: initialGames, bridge, localBaseUrl } = params;
 
     while (!this.pauseRequested && !this.stopRequested) {
+      // Inventory refreshes can arrive while a batch is running. Always select
+      // the next item from the latest snapshot rather than the stale array that
+      // was captured when the loop first started.
+      const games = this.latestGames.length > 0 ? this.latestGames : initialGames;
       const nextIdx = getNextPendingGameIndex(games, this.reports, false);
       if (nextIdx === -1) {
         this.batchState.status = 'completed';
