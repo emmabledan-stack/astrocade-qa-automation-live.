@@ -1332,7 +1332,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           ? 'Touch/pointer interaction threw a runtime error during execution.'
           : pointerChanged
             ? 'Touch tap and pointer click produced verified screenshot/canvas/DOM changes.'
-            : 'Touch/pointer events were dispatched without runtime errors, but no isolated state delta could be verified automatically.',
+            : `Dispatched ${pointerDispatched} pointer/touch input(s) without runtime errors, but no isolated state delta was observed; this is inconclusive, not proof of a broken control.`,
+        evidence: `pointer_inputs_dispatched=${pointerDispatched}; pointer_state_changed=${pointerChanged}; pointer_runtime_error=${pointerErrored}; visual_change_before_input=${motionObserved}`,
         durationMs: Math.round((Date.now() - tInputs) / 2),
       });
 
@@ -1356,7 +1357,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             ? `Identified keyboard input (${plan.discoveredControls.actionKeys.join(', ') || 'key'}) produced verified visual/DOM state changes.`
             : !keyboardDeclared && pointerChanged
               ? 'No keyboard gameplay bindings detected in source; pointer/touch controls verified instead.'
-              : 'Keyboard events were dispatched without runtime errors, but no isolated state delta could be verified automatically.',
+              : `Dispatched ${keyboardDispatched} keyboard input(s) without runtime errors, but no isolated state delta was observed; this is inconclusive, not proof of a broken control.`,
+        evidence: `keyboard_inputs_dispatched=${keyboardDispatched}; keyboard_state_changed=${keyboardChanged}; keyboard_runtime_error=${keyboardErrored}; declared_keys=${plan.discoveredControls.actionKeys.join(',')}`,
         durationMs: Math.round((Date.now() - tInputs) / 2),
       });
 
