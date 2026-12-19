@@ -27,6 +27,7 @@ export interface AdaptiveTestPlan {
   isSeasideSandcastle: boolean;
   discoveredControls: DiscoveredControlsSummary;
   startSelectors: string[];
+  domActionSelectors: string[];
   pauseSelectors: string[];
   resumeSelectors: string[];
   restartSelectors: string[];
@@ -216,14 +217,31 @@ export function classifyGameFromSource(
   return { category: 'generic', isSeasideSandcastle: false };
 }
 
+export function discoverDomActionSelectors(filesMap: Record<string, string> = {}): string[] {
+  const combined = Object.values(filesMap).join('\n');
+  const excluded = new Set([
+    'start', 'pause', 'resume', 'restart', 'reset', 'mute', 'sound',
+    'help', 'close', 'back', 'menu', 'settings', 'quit',
+  ]);
+  const ids = new Set<string>();
+  const handlerPattern = /\$\(\s*['"]#([A-Za-z][A-Za-z0-9_-]*)['"]\s*\)\s*(?:\.onclick\s*=|\.addEventListener\s*\(\s*['"]click['"])/gi;
+  for (const match of combined.matchAll(handlerPattern)) {
+    const id = match[1];
+    if (!excluded.has(id.toLowerCase())) ids.add(id);
+  }
+  return Array.from(ids).slice(0, 4).map((id) => \`#\${id}\`);
+}
+
 export function buildAdaptiveTestPlan(
   title: string,
   filesMap: Record<string, string> = {}
 ): AdaptiveTestPlan {
   const { category, isSeasideSandcastle } = classifyGameFromSource(title, filesMap);
   const discovered = discoverControlsFromSource(title, filesMap);
+  const domActionSelectors = discoverDomActionSelectors(filesMap);
 
   const startSelectors = [
+    ...(/(?:id\s*=\s*['"]start['"]|\$\(\s*['"]#start['"])/i.test(Object.values(filesMap).join('\n')) ? ['#start'] : []),
     'button:has-text("Play")',
     'button:has-text("Start")',
     'button:has-text("Begin")',
@@ -283,6 +301,7 @@ export function buildAdaptiveTestPlan(
       isSeasideSandcastle: true,
       discoveredControls: discovered,
       startSelectors,
+      domActionSelectors,
       pauseSelectors,
       resumeSelectors,
       restartSelectors,
@@ -333,6 +352,7 @@ export function buildAdaptiveTestPlan(
     isSeasideSandcastle: false,
     discoveredControls: discovered,
     startSelectors,
+    domActionSelectors,
     pauseSelectors,
     resumeSelectors,
     restartSelectors,
