@@ -255,3 +255,19 @@ test('OpenRouter adapter refuses missing credentials without making a request', 
   );
   assert.equal(calls, 0);
 });
+
+
+test('OpenRouter, Groq and enabled Theta are each attempted in order when each preceding backup fails', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+      groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
+      theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
+    });
+    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
+    assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
+  } finally { restoreProviders(); }
+});

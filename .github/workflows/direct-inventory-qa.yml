@@ -74,7 +74,12 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
-          echo "Database credentials and at least one supported repair provider verified; values hidden."
+          printf 'Configured AI repair providers (credentials hidden): Gemini=%s OpenRouter=%s Groq=%s Theta=%s\\n' \\
+            "$([ -n "${GEMINI_API_KEY:-}" ] && echo yes || echo no)" \\
+            "$([ -n "${OPENROUTER_API_KEY:-}" ] && echo yes || echo no)" \\
+            "$([ -n "${GROQ_API_KEY:-}" ] && echo yes || echo no)" \\
+            "$([ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ] && echo yes || echo no)"
+          echo "All configured backups are eligible for ordered fallback; unused backups are not called after a provider succeeds."
 
       - name: Check out app
         uses: actions/checkout@v7

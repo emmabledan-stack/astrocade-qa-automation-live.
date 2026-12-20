@@ -6,6 +6,7 @@ import {
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
+  shouldRetrySavedRepair,
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
   withDirectInventoryWorkerLease,
@@ -911,4 +912,21 @@ test('Direct Inventory stops processing when durable report persistence fails', 
   assert.equal(result.status, 'partial');
   assert.equal(result.reports.length, 1);
   assert.match(result.errors[0], /Durable Direct Inventory report persistence failed after draft-a: Neon write unavailable/);
+});
+
+
+test('a saved repair that fails real gameplay gets at most two further evidence-led attempts', () => {
+  const base = {
+    gameId: 'retry-game', title: 'Retry Game', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
+    gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
+    controlsTested: [], featuresTested: [{ id: 'pointer_controls', name: 'Pointer controls', passed: false, status: 'failed', detail: 'The control still misses the target.', durationMs: 1 }],
+    screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [{ id: 'bug-1', severity: 'major', category: 'broken_controls', message: 'Tap misses target', evidence: 'Tap at visible button did not trigger action.' }],
+    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Moved target hitbox.', patchedFiles: [], timestamp: new Date().toISOString() },
+    retestReport: { ran: true, passed: false, summary: 'Still fails.', testedAt: new Date().toISOString() }, finalStatus: 'NEEDS_REVIEW', testedAt: new Date().toISOString(), durationMs: 1,
+  } as unknown as import('../types/astrocade.ts').GameQaReport;
+  assert.equal(shouldRetrySavedRepair(base, 0), true);
+  assert.equal(shouldRetrySavedRepair(base, 1), true);
+  assert.equal(shouldRetrySavedRepair(base, 2), false);
+  assert.equal(shouldRetrySavedRepair({ ...base, retestReport: { ...base.retestReport!, passed: true } }, 0), false);
+  assert.equal(shouldRetrySavedRepair({ ...base, repairRecord: { ...base.repairRecord!, savedToAstrocade: false } }, 0), false);
 });
