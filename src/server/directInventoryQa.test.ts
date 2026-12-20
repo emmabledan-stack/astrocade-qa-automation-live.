@@ -703,7 +703,7 @@ test('Direct Inventory atomically acquires the shared worker lease and releases 
     'batch-started',
     'release:direct-inventory:test-run',
   ]);
-  assert.equal(DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, 125 * 60 * 1000);
+  assert.equal(DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, 355 * 60 * 1000);
 });
 
 test('Direct Inventory does not start or release a lease held by another worker', async () => {
