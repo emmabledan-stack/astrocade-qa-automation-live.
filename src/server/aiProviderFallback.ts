@@ -88,7 +88,7 @@ export async function generateWithOpenRouterFallback<T = string>(
       let payload: Record<string, unknown>;
       try { payload = JSON.parse(raw) as Record<string, unknown>; }
       catch {
-        throw new OpenRouterProviderError(response.status || 502, 'OpenRouter returned a non-JSON response.');
+        throw new OpenRouterProviderError(502, 'OpenRouter returned a non-JSON response.');
       }
       if (!response.ok) {
         const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
