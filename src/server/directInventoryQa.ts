@@ -493,20 +493,37 @@ async function testOne(params: {
           method: 'none' as const, provider: lastSaved.provider,
           summary: 'Independent Chromium gameplay verification passed against the previously saved patch; no additional patch was generated.',
           patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true };
-        return { ...report, repairRecord: lastSaved, repairAttempts: [...priorRepairRecords, verificationOnly],
-          retestReport: { ran: true, passed: true, summary: 'A fresh in  if (!proposal.canSafelyRepair) {
-    const skipped = createSkippedRepairRecord(proposal);
-    return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
-  }rs: report.consoleErrors,
+        return {
+          ...report,
+          repairRecord: lastSaved,
+          repairAttempts: [...priorRepairRecords, verificationOnly],
+          retestReport: {
+            ran: true,
+            passed: true,
+            summary: 'A fresh independent Chromium gameplay run passed against the previously saved repair.',
+            testedAt: report.testedAt,
+          },
+          finalStatus: 'REPAIRED_RETEST_PASSED',
+        };
+      }
+    }
+    return priorRepairRecords.length
+      ? { ...report, repairRecord: report.repairRecord ?? priorRepairRecords[priorRepairRecords.length - 1], repairAttempts: priorRepairRecords }
+      : report;
+  }
+
+  const proposal = await generateTargetedPrivateDraftRepair({
+    game,
+    filesMap: originalFiles,
+    bugs: report.bugsDiscovered,
+    consoleErrors: report.consoleErrors,
     pageErrors: report.pageErrors,
     reviewReasons: report.reviewReasons ?? [],
     gameplaySteps: report.featuresTested ?? [],
   });
 
   if (!proposal.canSafelyRepair) {
-    const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
-      method: 'none' as const, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
-      reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.', timestamp: new Date().toISOString() };
+    const skipped = createSkippedRepairRecord(proposal);
     return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }
 
