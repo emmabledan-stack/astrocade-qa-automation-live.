@@ -10,6 +10,7 @@ import {
   mergeRetestDiagnostics,
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
+  createSourceDiagnosticReport,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
 
@@ -1018,4 +1019,46 @@ test('a successful follow-up gameplay verification is counted as a retest, not a
     retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 0,
     repairAttemptedCount: 1, patchAppliedCount: 1, savedVerifiedCount: 1, retestedCount: 2, successfulRetestCount: 1,
   });
+});
+
+
+test('fast source diagnostic report identifies syntax faults without claiming browser gameplay ran', () => {
+  const game = {
+    id: 'private-draft-1',
+    title: 'Broken Source Game',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  };
+  const report = createSourceDiagnosticReport(
+    game,
+    undefined,
+    ['JavaScript syntax validation failed for game.js: Unexpected token.'],
+    4,
+    12
+  );
+  assert.equal(report.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(report.realGameplayExecuted, false);
+  assert.equal(report.featuresTested.find((step) => step.id === 'source_diagnostics')?.status, 'failed');
+  assert.equal(report.featuresTested.find((step) => step.id === 'inventory_pull')?.durationMs, 12);
+  assert.equal(report.bugsDiscovered.length, 1);
+  assert.match(report.reviewReasons?.[0] ?? '', /gameplay was deferred/i);
+});
+
+test('fast source diagnostic report preserves all deterministic issues for repair context', () => {
+  const game = {
+    id: 'private-draft-2',
+    title: 'Broken Config Game',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  };
+  const issues = ['Invalid JSON in package.json.', 'Syntax error in main.js.'];
+  const report = createSourceDiagnosticReport(game, 'https://example.invalid/play', issues, 7, 15);
+  assert.equal(report.bugsDiscovered.length, 2);
+  assert.deepEqual(report.bugsDiscovered.map((bug) => bug.message), issues);
+  assert.equal(report.playableUrl, 'https://example.invalid/play');
+  assert.equal(report.durationMs, 22);
 });
