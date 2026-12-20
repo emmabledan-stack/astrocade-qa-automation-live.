@@ -18,7 +18,15 @@ export interface DirectInventoryRun {
   status: 'completed' | 'partial' | 'failed';
   inventoryCount: number;
   eligibleDraftCount: number;
+  retrievedCount: number;
+  inspectedCount: number;
   testedCount: number;
+  confirmedBugCount: number;
+  repairAttemptedCount: number;
+  patchAppliedCount: number;
+  savedVerifiedCount: number;
+  retestedCount: number;
+  successfulRetestCount: number;
   passedCount: number;
   failedCount: number;
   repairedCount: number;
@@ -33,6 +41,38 @@ export interface DirectInventoryRun {
   errors: string[];
 }
 
+
+export interface DirectInventoryReportMetrics {
+  retrievedCount: number;
+  inspectedCount: number;
+  testedCount: number;
+  confirmedBugCount: number;
+  repairAttemptedCount: number;
+  patchAppliedCount: number;
+  savedVerifiedCount: number;
+  retestedCount: number;
+  successfulRetestCount: number;
+}
+
+export function summarizeDirectInventoryReports(reports: GameQaReport[]): DirectInventoryReportMetrics {
+  return {
+    // A report is only emitted after pull_game succeeds and strict draft identity is verified.
+    retrievedCount: reports.length,
+    inspectedCount: reports.length,
+    testedCount: reports.filter((report) => report.realGameplayExecuted).length,
+    confirmedBugCount: reports.reduce((total, report) => total + (report.bugsDiscovered ?? []).length, 0),
+    repairAttemptedCount: reports.filter((report) => report.repairRecord?.attempted === true).length,
+    patchAppliedCount: reports.filter((report) => report.repairRecord?.applied === true).length,
+    savedVerifiedCount: reports.filter((report) => report.repairRecord?.savedToAstrocade === true).length,
+    retestedCount: reports.filter((report) => report.retestReport?.ran === true).length,
+    successfulRetestCount: reports.filter(
+      (report) =>
+        report.retestReport?.ran === true &&
+        report.retestReport.passed === true &&
+        report.finalStatus === 'REPAIRED_RETEST_PASSED'
+    ).length,
+  };
+}
 
 export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
   const issues: string[] = [];
@@ -495,8 +535,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     }
 
     skippedCount += Math.max(0, selected.length - processedCount);
-    const testedCount = runReports.filter((report) => report.realGameplayExecuted).length;
-    const repairedCount = runReports.filter((report) => report.finalStatus === 'REPAIRED_RETEST_PASSED').length;
+    const reportMetrics = summarizeDirectInventoryReports(runReports);
+    const testedCount = reportMetrics.testedCount;
+    const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
@@ -505,14 +546,23 @@ export async function runDirectInventoryTestAndRepair(params: {
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      // Chromium may finish while AI diagnosis is blocked by a hard quota. Do not label that run complete.
-      // Auto-repair runs remain incomplete until ten repairs pass exact persistence verification and independent gameplay retest.
+      // A run is partial only when execution errors or quota-deferred diagnostics remain.
+      // The repair target is an early-stop ceiling, never a minimum number of defects or successful repairs.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
       inventoryCount: params.games.length,
       eligibleDraftCount: eligible.length,
-      testedCount, passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
+      retrievedCount: reportMetrics.retrievedCount,
+      inspectedCount: reportMetrics.inspectedCount,
+      testedCount,
+      confirmedBugCount: reportMetrics.confirmedBugCount,
+      repairAttemptedCount: reportMetrics.repairAttemptedCount,
+      patchAppliedCount: reportMetrics.patchAppliedCount,
+      savedVerifiedCount: reportMetrics.savedVerifiedCount,
+      retestedCount: reportMetrics.retestedCount,
+      successfulRetestCount: reportMetrics.successfulRetestCount,
+      passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };

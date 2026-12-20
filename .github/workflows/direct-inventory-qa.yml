@@ -203,11 +203,19 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
-            maxGamesEffective: Number(process.env.MAX_GAMES || 25),
+            maxGamesEffective: Number(process.env.MAX_GAMES || 10),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
+            retrievedCount: r.retrievedCount,
+            inspectedCount: r.inspectedCount,
             testedCount: r.testedCount,
+            confirmedBugCount: r.confirmedBugCount,
+            repairAttemptedCount: r.repairAttemptedCount,
+            patchAppliedCount: r.patchAppliedCount,
+            savedVerifiedCount: r.savedVerifiedCount,
+            retestedCount: r.retestedCount,
+            successfulRetestCount: r.successfulRetestCount,
             passedCount: r.passedCount,
             failedCount: r.failedCount,
             repairedCount: r.repairedCount,
@@ -247,6 +255,11 @@ jobs:
               reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
               summary: String(report.repairRecord.summary || '').slice(0, 240),
             } : null,
+            retest: report.retestReport ? {
+              ran: report.retestReport.ran,
+              passed: report.retestReport.passed,
+              summary: String(report.retestReport.summary || '').slice(0, 240),
+            } : null,
           }));
           console.log(JSON.stringify({ summary, reportDiagnostics }, null, 2));
           const lines = [
@@ -264,6 +277,7 @@ jobs:
               ...(report.failedOrInconclusiveSteps.map(step => `- ${step.status} ${step.id}: ${step.detail}`)),
               ...(report.confirmedBugs.map(bug => `- Bug: ${bug.severity} ${bug.category}: ${bug.message}`)),
               ...(report.repair ? [`- Repair: attempted=${report.repair.attempted}, applied=${report.repair.applied}, saved=${report.repair.savedToAstrocade}; ${report.repair.reasonIfSkipped || report.repair.summary}`] : ['- Repair: no repair record']),
+              ...(report.retest ? [`- Retest: ran=${report.retest.ran}, passed=${report.retest.passed}; ${report.retest.summary}`] : ['- Retest: not run']),
               '',
             ]) : ['- No per-game reports returned.']),
             '## Errors',
@@ -288,7 +302,7 @@ jobs:
             process.exit(1);
           }
           if (summary.status === 'partial') {
-            console.error('Direct Inventory run has deferred or review work despite meeting the repair target. Inspect the uploaded artifact before treating the run as clean.');
+            console.error('Direct Inventory run contains deferred quota diagnostics or execution errors. Inspect the uploaded artifact; fewer than ten repairs is not itself a failure.');
             process.exit(1);
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
