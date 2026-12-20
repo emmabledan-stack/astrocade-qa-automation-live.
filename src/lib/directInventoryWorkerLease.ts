@@ -20,6 +20,7 @@ export interface DirectInventoryWorkerAssessment {
     | 'running_queue_item_without_durable_lease'
     | 'worker_running_without_durable_lease'
     | 'worker_status_unknown'
+    | 'worker_snapshot_incomplete'
     | 'queue_state_invalid';
 }
 
@@ -34,6 +35,16 @@ export function assessDirectInventoryWorkerLease(
 ): DirectInventoryWorkerAssessment {
   if (snapshot.publishingBlocked !== true || snapshot.separatePublishingActive !== false) {
     return { safe: false, reason: 'publishing_safety_invariant_failed' };
+  }
+
+  if (
+    snapshot.lockHolderId === undefined ||
+    snapshot.workerStatus === undefined ||
+    snapshot.activeRun === undefined ||
+    snapshot.currentGame === undefined ||
+    !Array.isArray(snapshot.remainingQueue)
+  ) {
+    return { safe: false, reason: 'worker_snapshot_incomplete' };
   }
 
   if (typeof snapshot.lockHolderId === 'string' && snapshot.lockHolderId.trim().length > 0) {
