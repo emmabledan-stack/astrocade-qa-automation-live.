@@ -180,7 +180,7 @@ export function createSourceDiagnosticReport(
 export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
   const issues: string[] = [];
   const sourceEntries = Object.entries(filesMap);
-  if (!sourceEntries.some(([fileName]) => /\\.(?:html?|js|mjs)$/i.test(fileName))) {
+  if (!sourceEntries.some(([fileName]) => /\.(?:html?|js|mjs)$/i.test(fileName))) {
     issues.push('No runnable HTML or JavaScript entrypoint was returned by pull_game.');
   }
   for (const [fileName, content] of sourceEntries) {
