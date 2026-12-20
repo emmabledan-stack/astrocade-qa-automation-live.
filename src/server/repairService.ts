@@ -38,6 +38,13 @@ export function selectCompleteRepairSourceFiles(
   maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
 ): { included: Array<[string, string]>; excluded: string[] } {
   const entries = Object.entries(filesMap);
+  // The main game entrypoint is the source of truth for controls and gameplay.
+  // Never send helper files to an AI model while silently omitting an oversized
+  // game.js: if it cannot fit whole, report an explicit safe skip instead.
+  const gameEntrypoint = entries.find(([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === 'game.js');
+  if (gameEntrypoint && gameEntrypoint[1].length > maxChars) {
+    return { included: [], excluded: entries.map(([name]) => name) };
+  }
   const entrypointPriority = (name: string): number => {
     const basename = name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
     const entrypoints = ['game.js', 'index.js', 'main.js', 'script.js', 'app.js', 'game.html', 'index.html', 'main.html'];
@@ -320,14 +327,20 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
     const selectedSource = selectCompleteRepairSourceFiles(filesMap);
     if (selectedSource.included.length === 0) {
+      const mainGameJs = Object.entries(filesMap).find(([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === 'game.js');
+      const mainGameTooLarge = Boolean(mainGameJs && mainGameJs[1].length > REPAIR_SOURCE_CONTEXT_MAX_CHARS);
       return {
         canSafelyRepair: false,
         method: 'none',
-        rootCause: 'No complete source file fits the safe repair context limit.',
-        summary: 'Flagged for manual review: the repair model was not given truncated source because a complete patch could not be guaranteed.',
+        rootCause: mainGameTooLarge
+          ? 'The complete main game.js entrypoint exceeds the safe AI repair context budget.'
+          : 'No complete source file fits the safe repair context limit.',
+        summary: 'Flagged for manual review: the repair model was not given truncated or substitute source because a complete patch could not be guaranteed.',
         patchedFilesMap: filesMap,
         patchedFileRecords: [],
-        reasonIfSkipped: 'All source files exceeded the complete-file repair context budget.',
+        reasonIfSkipped: mainGameTooLarge
+          ? `Main game.js exceeds the ${REPAIR_SOURCE_CONTEXT_MAX_CHARS}-character complete-source limit; no helper-file substitute was sent to AI.`
+          : 'No complete source file fits the complete-file repair context budget.',
       };
     }
     const repairableFileNames = new Set(selectedSource.included.map(([name]) => name));

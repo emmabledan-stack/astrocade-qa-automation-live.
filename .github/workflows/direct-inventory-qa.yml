@@ -46,7 +46,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
-          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK }}
+          THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
@@ -74,12 +74,20 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
-          echo "Configured AI repair providers (credentials hidden):"
-          [ -n "${GEMINI_API_KEY:-}" ] && echo "Gemini: yes" || echo "Gemini: no"
-          [ -n "${OPENROUTER_API_KEY:-}" ] && echo "OpenRouter: yes" || echo "OpenRouter: no"
-          [ -n "${GROQ_API_KEY:-}" ] && echo "Groq: yes" || echo "Groq: no"
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then echo "Theta: yes"; else echo "Theta: no"; fi
-          echo "All configured backups are eligible for ordered fallback; unused backups are not called after a provider succeeds."
+          echo "AI_PROVIDER_READINESS (credential values are never printed):"
+          if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (default model will be used)"; fi
+          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "::warning::THETA_ENABLE_FALLBACK=false"; fi
+          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
+          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "::warning::THETA_MODEL_CONFIGURED=false"; fi
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
+            echo "THETA_FALLBACK_CONFIGURED=true"
+          else
+            echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
+          fi
+          echo "Fallback order: Gemini -> OpenRouter -> Groq -> enabled Theta. Providers after the first valid response are not called."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -114,7 +122,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
-          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK }}
+          THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
@@ -233,6 +241,11 @@ jobs:
             repairTargetMet: r.repairTargetMet,
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
+            skippedGames: (Array.isArray(r.skippedGames) ? r.skippedGames : []).map(item => ({
+              gameId: String(item.gameId || ''),
+              title: String(item.title || ''),
+              reason: String(item.reason || 'No skip reason recorded.').slice(0, 500),
+            })),
             deferredCount: r.deferredCount ?? 0,
             durableReportsSaved: payload.durableReportsSaved === true,
             durableReportsError: payload.durableReportsError || null,
@@ -267,7 +280,14 @@ jobs:
               provider: report.repairRecord.provider || 'not_recorded',
               reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
               summary: String(report.repairRecord.summary || '').slice(0, 240),
-            } : null,
+            } : {
+              attempted: false,
+              applied: false,
+              savedToAstrocade: false,
+              provider: 'not_recorded',
+              reasonIfSkipped: 'REPORTING_GAP: no repairRecord was emitted for this tested game.',
+              summary: 'Repair outcome missing; this is not counted as a verified skip or repair.',
+            },
             retest: report.retestReport ? {
               ran: report.retestReport.ran,
               passed: report.retestReport.passed,
@@ -281,6 +301,9 @@ jobs:
             '| Metric | Result |',
             '|---|---:|',
             ...Object.entries(summary).filter(([k]) => k !== 'errors' && k !== 'durableReportsError').map(([k,v]) => `| ${k} | ${String(v)} |`),
+            '',
+            '## Explicitly skipped games',
+            ...(summary.skippedGames.length ? summary.skippedGames.map(item => `- ${item.title || item.gameId} (${item.gameId}): ${item.reason}`) : ['- None.']),
             '',
             '## Per-game diagnostics',
             ...(reportDiagnostics.length ? reportDiagnostics.flatMap(report => [

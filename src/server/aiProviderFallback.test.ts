@@ -293,6 +293,6 @@ test('malformed repair JSON from one backup triggers the next configured provide
       theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
     });
     assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
-    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false}' });
+    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' });
   } finally { restoreProviders(); }
 });

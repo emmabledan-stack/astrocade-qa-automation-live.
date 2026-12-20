@@ -20,6 +20,12 @@ export interface DirectInventoryBridge {
   saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
 }
 
+export interface DirectInventorySkippedGame {
+  gameId: string;
+  title: string;
+  reason: string;
+}
+
 export interface DirectInventoryRun {
   runId: string;
   startedAt: string;
@@ -45,6 +51,7 @@ export interface DirectInventoryRun {
   repairTargetMet: boolean;
   needsReviewCount: number;
   skippedCount: number;
+  skippedGames: DirectInventorySkippedGame[];
   deferredCount: number;
   queueIndependent: true;
   publishingBlocked: true;
@@ -702,7 +709,19 @@ export async function runDirectInventoryTestAndRepair(params: {
     const selectedPriorityGameIds = selected.filter((game) => prioritySet.has(game.id)).map((game) => game.id);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
-    let skippedCount = Math.max(0, params.games.length - selected.length);
+    const selectedIds = new Set(selected.map((game) => game.id));
+    const skippedGames: DirectInventorySkippedGame[] = params.games
+      .filter((game) => !selectedIds.has(game.id))
+      .map((game) => {
+        const eligibility = verifyStrictPrivateUnpublishedDraft(game);
+        return {
+          gameId: game.id,
+          title: game.title,
+          reason: eligibility.eligible
+            ? 'Not selected in this bounded test-only rotating batch.'
+            : sanitizeDiagnosticText(eligibility.reason || 'Not an eligible private unpublished draft.'),
+        };
+      });
     let processedCount = 0;
 
     for (const game of selected) {
@@ -732,12 +751,22 @@ export async function runDirectInventoryTestAndRepair(params: {
           break;
         }
       } catch (error) {
-        skippedCount++;
-        errors.push(game.id + ': ' + sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
+        const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
+        skippedGames.push({ gameId: game.id, title: game.title, reason });
+        errors.push(game.id + ': ' + reason);
       }
     }
 
-    skippedCount += Math.max(0, selected.length - processedCount);
+    // If the run stops after reaching its verified-repair target or a durable
+    // persistence failure, identify every selected game it did not reach.
+    for (const game of selected.slice(processedCount)) {
+      skippedGames.push({
+        gameId: game.id,
+        title: game.title,
+        reason: 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
+      });
+    }
+    const skippedCount = skippedGames.length;
     const reportMetrics = summarizeDirectInventoryReports(runReports);
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
@@ -769,7 +798,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       savedVerifiedCount: reportMetrics.savedVerifiedCount,
       retestedCount: reportMetrics.retestedCount,
       successfulRetestCount: reportMetrics.successfulRetestCount,
-      passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
+      passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, skippedGames, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };
