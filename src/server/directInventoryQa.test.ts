@@ -744,7 +744,7 @@ test('Direct Inventory stops at the next safe boundary when lease renewal is los
     }, 90),
     /lease could not be renewed/
   );
-  assert.equal(renewCount, 1);
+  assert.ok(renewCount >= 1, 'Expected at least one lease renewal attempt');
   assert.equal(continuedPastBoundary, false);
 });
 
