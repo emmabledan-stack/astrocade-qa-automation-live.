@@ -560,8 +560,8 @@ test('unresolved confirmed bug reports are prioritised while recent attempts and
       gameId: 'old-bug',
       bugsDiscovered: [{ message: 'Confirmed HUD overlap' }],
       finalStatus: 'NEEDS_REVIEW',
-      testedAt: '2026-12-20T06:00:00.000Z',
-      repairRecord: { attempted: true, savedToAstrocade: false, timestamp: '2026-12-20T06:05:00.000Z' },
+      testedAt: '2026-12-20T05:30:00.000Z',
+      repairRecord: { attempted: true, savedToAstrocade: false, timestamp: '2026-12-20T05:35:00.000Z' },
     },
     'recent-bug': {
       gameId: 'recent-bug',
