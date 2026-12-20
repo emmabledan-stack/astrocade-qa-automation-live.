@@ -49,32 +49,50 @@ export function claimOpenRouterPrimaryRepairAttempt(
 
 const openRouterPrimaryRepairProbeState: OpenRouterRepairProbeState = { used: false };
 
+const REPAIR_ENTRYPOINT_BASENAMES = ['game.js', 'index.js', 'main.js', 'script.js', 'app.js', 'game.html', 'index.html', 'main.html'];
+
+function stripCommentsForEntrypointDetection(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
+
+function hasExecutableInlineScript(html: string): boolean {
+  const scripts = html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi);
+  for (const match of scripts) {
+    const attributes = match[1] ?? '';
+    if (/\bsrc\s*=/i.test(attributes)) continue;
+    if (/\btype\s*=\s*["']?application\/(?:json|ld\+json)/i.test(attributes)) continue;
+    if (stripCommentsForEntrypointDetection(match[2] ?? '').trim()) return true;
+  }
+  return /\son(?:click|keydown|keyup|pointerdown|pointerup|touchstart)\s*=/i.test(html);
+}
+
+function getExecutableRepairEntrypoints(entries: Array<[string, string]>): Array<[string, string]> {
+  return entries.filter(([name, source]) => {
+    const basename = name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
+    if (!REPAIR_ENTRYPOINT_BASENAMES.includes(basename)) return false;
+    if (/\.(?:m?js)$/i.test(basename)) {
+      return stripCommentsForEntrypointDetection(source).trim().length > 0;
+    }
+    return hasExecutableInlineScript(source);
+  });
+}
+
 export function selectCompleteRepairSourceFiles(
   filesMap: Record<string, string>,
-  maxChars = REPAIR_SOURCE_CONTEXT_MAX_CHARS,
-  maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
+  maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES,
+  maxChars = REPAIR_SOURCE_CONTEXT_MAX_CHARS
 ): { included: Array<[string, string]>; excluded: string[] } {
   const entries = Object.entries(filesMap);
-  // The main game entrypoint is the source of truth for controls and gameplay.
-  // Never send helper files to an AI model while silently omitting an oversized
-  // game.js: if it cannot fit whole, report an explicit safe skip instead.
-  const gameEntrypoint = entries.find(([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === 'game.js');
-  if (gameEntrypoint && gameEntrypoint[1].length > maxChars) {
-    return { included: [], excluded: entries.map(([name]) => name) };
-  }
   const entrypointPriority = (name: string): number => {
     const basename = name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
-    const entrypoints = ['game.js', 'index.js', 'main.js', 'script.js', 'app.js', 'game.html', 'index.html', 'main.html'];
-    const index = entrypoints.indexOf(basename);
-    return index === -1 ? entrypoints.length : index;
+    const index = REPAIR_ENTRYPOINT_BASENAMES.indexOf(basename);
+    return index === -1 ? REPAIR_ENTRYPOINT_BASENAMES.length : index;
   };
   const priority = (name: string): number => {
     if (/\.(?:html?|js|mjs)$/i.test(name)) return 0;
     if (/\.(?:json|css)$/i.test(name)) return 1;
     return 2;
   };
-  // Prioritise common game entrypoints so helper modules cannot crowd them out
-  // when the complete-file context budget is reached.
   const ordered = entries
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => entrypointPriority(a.entry[0]) - entrypointPriority(b.entry[0]) || priority(a.entry[0]) - priority(b.entry[0]) || a.index - b.index);
@@ -88,6 +106,14 @@ export function selectCompleteRepairSourceFiles(
     }
     included.push([name, source]);
     usedChars += source.length;
+  }
+  // Never send helper-only context when an executable entrypoint was omitted.
+  // This catches inline-script index.html games whose placeholder game.js is empty.
+  const includedNames = new Set(included.map(([name]) => name));
+  const omittedEntrypoints = getExecutableRepairEntrypoints(entries)
+    .filter(([name]) => !includedNames.has(name));
+  if (omittedEntrypoints.length > 0) {
+    return { included: [], excluded: entries.map(([name]) => name) };
   }
   return { included, excluded };
 }
@@ -342,22 +368,26 @@ export async function generateTargetedPrivateDraftRepair(input: {
       },
     }) : null;
 
+    const sourceEntries = Object.entries(filesMap);
+    const executableEntrypoints = getExecutableRepairEntrypoints(sourceEntries);
     const selectedSource = selectCompleteRepairSourceFiles(filesMap);
-    if (selectedSource.included.length === 0) {
-      const mainGameJs = Object.entries(filesMap).find(([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === 'game.js');
-      const mainGameTooLarge = Boolean(mainGameJs && mainGameJs[1].length > REPAIR_SOURCE_CONTEXT_MAX_CHARS);
+    const includedSourceNames = new Set(selectedSource.included.map(([name]) => name));
+    const omittedEntrypoints = executableEntrypoints.filter(([name]) => !includedSourceNames.has(name));
+    if (executableEntrypoints.length === 0 || omittedEntrypoints.length > 0 || selectedSource.included.length === 0) {
+      const omittedNames = omittedEntrypoints.map(([name]) => name);
+      const reason = omittedNames.length > 0
+        ? `Executable entrypoint(s) ${omittedNames.join(', ')} exceed or cannot fit within the ${REPAIR_SOURCE_CONTEXT_MAX_CHARS}-character complete-source context budget.`
+        : executableEntrypoints.length === 0
+          ? 'No executable JavaScript or inline HTML entrypoint was available in the pulled source files.'
+          : 'No complete source file fits the safe repair context limit.';
       return {
         canSafelyRepair: false,
         method: 'none',
-        rootCause: mainGameTooLarge
-          ? 'The complete main game.js entrypoint exceeds the safe AI repair context budget.'
-          : 'No complete source file fits the safe repair context limit.',
-        summary: 'Flagged for manual review: the repair model was not given truncated or substitute source because a complete patch could not be guaranteed.',
+        rootCause: reason,
+        summary: 'Flagged for manual review: the repair model was not given truncated or substitute source because a complete executable entrypoint could not be guaranteed.',
         patchedFilesMap: filesMap,
         patchedFileRecords: [],
-        reasonIfSkipped: mainGameTooLarge
-          ? `Main game.js exceeds the ${REPAIR_SOURCE_CONTEXT_MAX_CHARS}-character complete-source limit; no helper-file substitute was sent to AI.`
-          : 'No complete source file fits the complete-file repair context budget.',
+        reasonIfSkipped: reason + ' No helper-file substitute was sent to AI.',
       };
     }
     const repairableFileNames = new Set(selectedSource.included.map(([name]) => name));
