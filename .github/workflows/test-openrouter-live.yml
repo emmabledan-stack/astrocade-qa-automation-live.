@@ -1,0 +1,95 @@
+name: Live OpenRouter Connectivity Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Optional OpenRouter model ID (defaults to OPENROUTER_MODEL secret/variable, then openai/gpt-4o-mini)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  openrouter-live-test:
+    name: Real OpenRouter API request (no Astrocade changes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      CONFIGURED_MODEL: ${{ secrets.OPENROUTER_MODEL || vars.OPENROUTER_MODEL }}
+      INPUT_MODEL: ${{ inputs.model }}
+    steps:
+      - name: Validate required OpenRouter credentials without exposing secrets
+        shell: bash
+        run: |
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "::error::OPENROUTER_API_KEY secret is missing or empty."
+            exit 1
+          fi
+          echo "OPENROUTER_API_KEY is present."
+
+      - name: Make a real OpenRouter chat-completions request and validate JSON output
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL="${INPUT_MODEL:-${CONFIGURED_MODEL:-openai/gpt-4o-mini}}"
+          echo "Testing OpenRouter model: ${MODEL}"
+          export MODEL
+          node <<'NODE'
+          const started = Date.now();
+          const model = process.env.MODEL;
+          const apiKey = process.env.OPENROUTER_API_KEY;
+          const prompt = 'Return only one valid JSON object with exactly these fields: provider (string, must be "openrouter"), status (string, must be "ok"), and repair_plan (array of exactly two short strings). This is a connectivity test; do not claim to have changed or tested any real game.';
+          (async () => {
+            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'HTTP-Referer': 'https://github.com/emmabledan-stack/astrocade-qa-automation-live.',
+                'X-Title': 'Astrocade QA OpenRouter Live Connectivity Test'
+              },
+              body: JSON.stringify({
+                model,
+                messages: [{ role: 'user', content: prompt }],
+                temperature: 0,
+                max_tokens: 180
+              }),
+              signal: AbortSignal.timeout(90000)
+            });
+            const raw = await response.text();
+            let payload;
+            try { payload = JSON.parse(raw); } catch {
+              throw new Error(`OpenRouter returned non-JSON HTTP ${response.status}: ${raw.slice(0, 500)}`);
+            }
+            if (!response.ok) {
+              const message = payload?.error?.message || JSON.stringify(payload.error || payload).slice(0, 800);
+              throw new Error(`OpenRouter HTTP ${response.status}: ${message}`);
+            }
+            const content = payload?.choices?.[0]?.message?.content;
+            if (typeof content !== 'string' || !content.trim()) {
+              throw new Error('OpenRouter returned HTTP success but no assistant message content.');
+            }
+            let result;
+            try { result = JSON.parse(content.trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '')); } catch {
+              throw new Error(`Model response was not valid JSON: ${content.slice(0, 500)}`);
+            }
+            if (result.provider !== 'openrouter' || result.status !== 'ok' || !Array.isArray(result.repair_plan) || result.repair_plan.length !== 2 || result.repair_plan.some(x => typeof x !== 'string' || !x.trim())) {
+              throw new Error(`Model response failed the expected output schema: ${JSON.stringify(result).slice(0, 500)}`);
+            }
+            console.log('LIVE_OPENROUTER_TEST=PASS');
+            console.log(`HTTP_STATUS=${response.status}`);
+            console.log(`MODEL=${payload.model || model}`);
+            console.log(`REQUEST_ID=${payload.id || 'not-provided'}`);
+            console.log(`LATENCY_MS=${Date.now() - started}`);
+            console.log(`PROMPT_TOKENS=${payload.usage?.prompt_tokens ?? 'not-provided'}`);
+            console.log(`COMPLETION_TOKENS=${payload.usage?.completion_tokens ?? 'not-provided'}`);
+            console.log(`VALIDATED_RESPONSE=${JSON.stringify(result)}`);
+          })().catch(error => {
+            console.error(`LIVE_OPENROUTER_TEST=FAIL: ${error.message}`);
+            process.exitCode = 1;
+          });
+          NODE
