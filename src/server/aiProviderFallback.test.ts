@@ -283,7 +283,7 @@ test('malformed repair JSON from one backup triggers the next configured provide
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected JSON object');
     } }, {
       openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
-      groq: async () => { order.push('groq'); return { model: 'groq-bad', result: '[]' }; },
+      groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
       theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false}' }; },
     });
     assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
