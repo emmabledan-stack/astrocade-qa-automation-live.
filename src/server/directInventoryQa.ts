@@ -72,9 +72,9 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     inspectedCount: reports.length,
     testedCount: reports.filter((report) => report.realGameplayExecuted).length,
     confirmedBugCount: reports.reduce((total, report) => total + (report.bugsDiscovered ?? []).length, 0),
-    repairAttemptedCount: reports.reduce((n, x) => n + (x.repairAttempts?.length ?? (x.repairRecord?.attempted ? 1 : 0)), 0),
-    patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ?? (x.repairRecord ? [x.repairRecord] : [])).filter(a => a.applied).length, 0),
-    savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ?? (x.repairRecord ? [x.repairRecord] : [])).filter(a => a.savedToAstrocade).length, 0),
+    repairAttemptedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted).length : Number(x.repairRecord?.attempted === true)), 0),
+    patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.applied).length : Number(x.repairRecord?.attempted === true && x.repairRecord.applied)), 0),
+    savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.savedToAstrocade).length : Number(x.repairRecord?.attempted === true && x.repairRecord.savedToAstrocade)), 0),
     retestedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan).length : Number(x.retestReport?.ran === true)), 0),
     successfulRetestCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan && a.retestPassed).length : Number(x.retestReport?.ran === true && x.retestReport.passed === true && x.finalStatus === 'REPAIRED_RETEST_PASSED')), 0),
   };
@@ -430,9 +430,15 @@ async function testOne(params: {
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
     if (priorRepairRecords.length && report.finalStatus === 'PASS' && report.realGameplayExecuted) {
       const lastSaved = [...priorRepairRecords].reverse().find((a) => a.savedToAstrocade);
-      if (lastSaved) return { ...report, repairRecord: lastSaved, repairAttempts: priorRepairRecords,
-        retestReport: { ran: true, passed: true, summary: 'A fresh independent Chromium gameplay run passed against the previously saved repair.', testedAt: report.testedAt },
-        finalStatus: 'REPAIRED_RETEST_PASSED' };
+      if (lastSaved) {
+        const verificationOnly = { attempted: false, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+          method: 'none' as const, provider: lastSaved.provider,
+          summary: 'Independent Chromium gameplay verification passed against the previously saved patch; no additional patch was generated.',
+          patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true };
+        return { ...report, repairRecord: lastSaved, repairAttempts: [...priorRepairRecords, verificationOnly],
+          retestReport: { ran: true, passed: true, summary: 'A fresh independent Chromium gameplay run passed against the previously saved repair.', testedAt: report.testedAt },
+          finalStatus: 'REPAIRED_RETEST_PASSED' };
+      }
     }
     return priorRepairRecords.length ? { ...report, repairRecord: report.repairRecord ?? priorRepairRecords[priorRepairRecords.length - 1], repairAttempts: priorRepairRecords } : report;
   }
