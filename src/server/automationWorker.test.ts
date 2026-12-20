@@ -330,6 +330,79 @@ test('Startup recovery preserves a running worker when another process still own
   }
 });
 
+test('Startup recovery reconciles a stale running run record when the worker is paused and lease-free', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, isTestDir: true });
+    await store.saveState({
+      version: 1,
+      workerStatus: 'paused',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-12-20@12:00-Europe/London',
+      activeRun: {
+        runId: 'stale-paused-run',
+        triggerSource: 'scheduler',
+        slotKey: '2026-12-20@12:00-Europe/London',
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'running',
+        totalGamesInInventory: 354,
+        privateDraftsDiscovered: 354,
+        gamesTested: 0,
+        gamesPassed: 0,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Stale run metadata from a prior process',
+      },
+      lastRunReport: null,
+      queue: [
+        {
+          gameId: 'queued-draft-1',
+          title: 'Queued Draft 1',
+          orderIndex: 1,
+          publishedStatus: 'Unpublished',
+          draftStatus: 'Has Draft',
+          visibility: 'private_draft',
+          status: 'queued',
+          attempts: 0,
+          repairAttempted: false,
+          repairSaved: false,
+          retestPassed: null,
+          syncTokenVerified: false,
+        },
+      ],
+      auditHistory: [],
+      updatedAt: new Date().toISOString(),
+    });
+
+    const worker = new AutomationWorker(buildMockDeps({
+      dir,
+      bridge: {
+        ensureAuthenticatedAndListGames: async () => [],
+        pullGameForQa: async () => { throw new Error('Startup reconciliation must not test games'); },
+        saveDraftForQa: async () => { throw new Error('Startup reconciliation must not save drafts'); },
+      },
+    }));
+
+    const recovered = await worker.recoverOnStartup();
+    assert.equal(recovered.workerStatus, 'paused');
+    assert.equal(recovered.activeRun?.status, 'paused');
+    assert.match(recovered.activeRun?.summary ?? '', /Reconciled stale running run metadata/);
+    assert.equal(recovered.remainingQueueCount, 1);
+    assert.equal(recovered.auditHistory.some((entry) => entry.action === 'worker_recovered'), true);
+
+    const persisted = await store.loadState();
+    assert.equal(persisted.activeRun?.status, 'paused');
+    assert.equal(persisted.queue[0]?.status, 'queued');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Crash/restart recovery restores orphaned running item to queued and resumes remaining queue without repeating completed items', async () => {
   const dir = createTempStoreDir();
   try {
