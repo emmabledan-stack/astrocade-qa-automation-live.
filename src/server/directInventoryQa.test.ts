@@ -584,6 +584,44 @@ test('deterministic source syntax failures can trigger repair even when gameplay
   assert.equal(needsDiagnosticRepairAttempt(report), true);
 });
 
+test('confirmed load failures trigger repair even when Chromium gameplay never started', async () => {
+  const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
+  const report = {
+    realGameplayExecuted: false,
+    finalStatus: 'FAIL',
+    bugsDiscovered: [{
+      id: 'bug-load',
+      severity: 'critical',
+      category: 'load_failure',
+      message: 'Game failed to load a valid interactive surface in Chromium.',
+      evidence: 'HTTP navigation or playable stage initialization failed.',
+    }],
+    reviewReasons: [],
+    featuresTested: [
+      { id: 'load', name: 'Game loads', status: 'failed', passed: false, detail: 'No playable stage launched.' },
+    ],
+  } as any;
+  assert.equal(needsDiagnosticRepairAttempt(report), true);
+});
+
+test('confirmed runtime errors before active gameplay trigger repair', async () => {
+  const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
+  const report = {
+    realGameplayExecuted: false,
+    finalStatus: 'FAIL',
+    bugsDiscovered: [{
+      id: 'bug-pageerr-0',
+      severity: 'critical',
+      category: 'runtime_error',
+      message: 'Uncaught page error: Cannot read properties of undefined.',
+      evidence: 'Cannot read properties of undefined.',
+    }],
+    reviewReasons: [],
+    featuresTested: [],
+  } as any;
+  assert.equal(needsDiagnosticRepairAttempt(report), true);
+});
+
 test('inconclusive-only gameplay observations never trigger an AI repair attempt', async () => {
   const { needsDiagnosticRepairAttempt } = await import('./directInventoryQa');
   const report = {
