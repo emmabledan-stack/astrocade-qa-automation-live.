@@ -1772,6 +1772,47 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             hasTouch: true,
             isMobile: true,
           });
+          // Mobile runs use a separate BrowserContext, so install the same
+          // Astrocade runtime globals and non-invasive canvas context tracker.
+          await mobileContext.addInitScript(
+            ({ config, assets }: {
+              config?: Record<string, unknown>;
+              assets?: Record<string, unknown>;
+            }) => {
+              const win = window as unknown as {
+                gameConfig?: Record<string, unknown>;
+                lib?: {
+                  getAsset?: (name: string) => unknown;
+                  log?: (...args: unknown[]) => void;
+                  [key: string]: unknown;
+                };
+              };
+              if (!win.gameConfig && config) win.gameConfig = config;
+              const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
+              if (typeof lib.getAsset !== 'function') lib.getAsset = (name: string) => assets?.[name] ?? null;
+              if (typeof lib.log !== 'function') lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+              win.lib = lib;
+            },
+            { config: gameConfig, assets: assetMap }
+          );
+          await mobileContext.addInitScript(() => {
+            const win = window as unknown as { __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string> };
+            const contextTypes = new WeakMap<HTMLCanvasElement, string>();
+            win.__qaCanvasContextTypes = contextTypes;
+            const proto = HTMLCanvasElement.prototype as unknown as {
+              getContext: (type: string, ...args: unknown[]) => RenderingContext | null;
+              __qaContextTrackingPatched?: boolean;
+            };
+            if (!proto.__qaContextTrackingPatched) {
+              const originalGetContext = proto.getContext;
+              proto.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+                const context = originalGetContext.call(this, type, ...args);
+                if (context) contextTypes.set(this, String(type).toLowerCase());
+                return context;
+              };
+              proto.__qaContextTrackingPatched = true;
+            }
+          });
           const mobilePage = await mobileContext.newPage();
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
@@ -1788,13 +1829,20 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await mobilePage.goto(targetMobileUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
           await mobilePage.waitForTimeout(500);
           await mobilePage
-            .evaluate(async () => {
+            .evaluate(() => {
               const win = window as unknown as { run?: (mode: string) => unknown };
-              if (typeof win.run === 'function') {
-                await win.run('play');
+              if (typeof win.run !== 'function') return false;
+              try {
+                const result = win.run('play');
+                if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+                  void Promise.resolve(result).catch(() => undefined);
+                }
+                return true;
+              } catch {
+                return false;
               }
             })
-            .catch(() => undefined);
+            .catch(() => false);
           await mobilePage.waitForTimeout(500);
 
           let mobileTarget = await findGameTargetFrame(mobilePage);
