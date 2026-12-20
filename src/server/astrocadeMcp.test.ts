@@ -403,20 +403,27 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
     resolveGate = resolve;
   });
 
+  const inventoryCalls: Array<Record<string, unknown>> = [];
   const fakeClient = {
     close: async () => {
       closeCalls++;
     },
-    callTool: async () => ({
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            games: [{ id: 'g-1', title: 'Restored Arcade', publishedStatus: 'draft', draftStatus: 'private' }],
-          }),
-        },
-      ],
-    }),
+    callTool: async (request: { name: string; arguments?: Record<string, unknown> }) => {
+      if (request.name !== 'list_my_games') return { content: [{ type: 'text', text: '{}' }] };
+      const args = request.arguments ?? {};
+      inventoryCalls.push(args);
+      const firstPage = !args.pagination_token;
+      const payload = firstPage
+        ? { games: [
+            { id: 'g-1', title: 'Restored Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+            { id: 'g-2', title: 'Second Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+          ], pagination_token: 'page-two' }
+        : { games: [
+            { id: 'g-2', title: 'Second Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+            { id: 'g-3', title: 'Third Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+          ] };
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }] };
+    },
   } as unknown as Client;
 
   const connectTransport = async () => {
@@ -426,7 +433,7 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
       client: fakeClient,
       mcpSessionId: 'mcp-sess-abc12345',
       tools: [
-        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {} } } },
+        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {}, pagination_token: {} } } },
         { name: 'pull_game', description: 'Pull game', inputSchema: { properties: { game_id: {} } } },
         { name: 'save_draft', description: 'Save an eligible private draft', inputSchema: { properties: { game_id: {}, files: {}, sync_token: {} } } },
       ],
@@ -456,8 +463,13 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
 
   // Inventory loads automatically using the connected MCP client
   const games = await fetchMyGames(restored.session);
-  assert.equal(games.length, 1);
+  assert.equal(games.length, 3, 'all pages should be loaded and duplicate game IDs deduplicated');
   assert.equal(games[0].title, 'Restored Arcade');
+  assert.equal(games[2].title, 'Third Arcade');
+  assert.equal(inventoryCalls.length, 2);
+  assert.equal(inventoryCalls[0]?.page_size, 100);
+  assert.equal(inventoryCalls[1]?.page_size, 100);
+  assert.equal(inventoryCalls[1]?.pagination_token, 'page-two');
   const serialized = serializeSessionState(restored.session);
   assert.equal(serialized.inventoryLoaded, true);
   assert.equal(serialized.mcpStatus, 'connected');
