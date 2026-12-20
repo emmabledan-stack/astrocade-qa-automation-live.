@@ -553,6 +553,7 @@ async function testOne(params: {
     return priorRepairRecords.length ? { ...report, repairRecord: report.repairRecord ?? priorRepairRecords[priorRepairRecords.length - 1], repairAttempts: priorRepairRecords } : report;
   }
 
+  const diagnosisStartedAt = Date.now();
   const proposal = await generateTargetedPrivateDraftRepair({
     game,
     filesMap: originalFiles,
@@ -562,6 +563,22 @@ async function testOne(params: {
     reviewReasons: report.reviewReasons ?? [],
     gameplaySteps: report.featuresTested ?? [],
   });
+  const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
+  report = {
+    ...report,
+    featuresTested: [
+      ...(report.featuresTested ?? []),
+      {
+        id: 'repair_diagnosis',
+        name: 'Evidence-led repair diagnosis',
+        passed: proposal.canSafelyRepair,
+        status: proposal.canSafelyRepair ? 'passed' : 'inconclusive',
+        detail: `Diagnosis completed using ${proposal.providerUsed ?? proposal.method}.${proposal.reasonIfSkipped ? ' ' + sanitizeDiagnosticText(proposal.reasonIfSkipped) : ''}`,
+        evidence: proposal.rootCause,
+        durationMs: diagnosisDurationMs,
+      },
+    ],
+  };
 
   if (!proposal.canSafelyRepair) {
     const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
