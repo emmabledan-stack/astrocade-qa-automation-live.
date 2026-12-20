@@ -27,6 +27,8 @@ export interface DirectInventoryRun {
   status: 'completed' | 'partial' | 'failed';
   inventoryCount: number;
   eligibleDraftCount: number;
+  priorityDraftCount: number;
+  priorityGameIds: string[];
   retrievedCount: number;
   inspectedCount: number;
   testedCount: number;
@@ -186,6 +188,59 @@ export function selectRotatingEligibleGames(
   const start = windowIndex * boundedLimit;
   const count = Math.min(boundedLimit, ordered.length - start);
   return ordered.slice(start, start + count);
+}
+
+export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Prioritise exact game IDs with previously confirmed unresolved defects.
+ * Reports touched in the last four hours are cooled down so the 02:00 stage
+ * continues through new candidates instead of repeating the midnight batch.
+ */
+export function selectUnresolvedBugPriorityGameIds(
+  previousReports: Record<string, unknown>,
+  nowMs = Date.now(),
+  limit = 10,
+  cooldownMs = UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS
+): string[] {
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const boundedLimit = Math.max(1, Math.min(10, Number.isFinite(limit) ? Math.floor(limit) : 10));
+  const boundedCooldown = Math.max(0, Number.isFinite(cooldownMs) ? cooldownMs : UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS);
+  const candidates: Array<{ gameId: string; lastActivityAt: number }> = [];
+
+  for (const [gameId, rawReport] of Object.entries(previousReports)) {
+    if (!gameId || !rawReport || typeof rawReport !== 'object' || Array.isArray(rawReport)) continue;
+    const report = rawReport as Record<string, unknown>;
+    const bugs = Array.isArray(report.bugsDiscovered) ? report.bugsDiscovered : [];
+    const finalStatus = report.finalStatus;
+    if (bugs.length === 0 && finalStatus !== 'FAIL') continue;
+
+    const repair = report.repairRecord && typeof report.repairRecord === 'object' && !Array.isArray(report.repairRecord)
+      ? report.repairRecord as Record<string, unknown>
+      : {};
+    const retest = report.retestReport && typeof report.retestReport === 'object' && !Array.isArray(report.retestReport)
+      ? report.retestReport as Record<string, unknown>
+      : {};
+    const independentlyVerifiedAndPassed =
+      repair.savedToAstrocade === true &&
+      retest.ran === true &&
+      retest.passed === true &&
+      finalStatus === 'REPAIRED_RETEST_PASSED';
+    if (independentlyVerifiedAndPassed) continue;
+
+    const repairTimestamp = typeof repair.timestamp === 'string' ? Date.parse(repair.timestamp) : Number.NaN;
+    const testedTimestamp = typeof report.testedAt === 'string' ? Date.parse(report.testedAt) : Number.NaN;
+    const timestamps = [repairTimestamp, testedTimestamp].filter(Number.isFinite);
+    const lastActivityAt = timestamps.length > 0 ? Math.max(...timestamps) : 0;
+    if (now - lastActivityAt < boundedCooldown) continue;
+
+    candidates.push({ gameId, lastActivityAt });
+  }
+
+  return candidates
+    .sort((a, b) => a.lastActivityAt - b.lastActivityAt || a.gameId.localeCompare(b.gameId))
+    .slice(0, boundedLimit)
+    .map((candidate) => candidate.gameId);
 }
 
 export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
@@ -505,6 +560,8 @@ export async function runDirectInventoryTestAndRepair(params: {
   localBaseUrl: string;
   autoRepair?: boolean;
   maxGames?: number;
+  /** Previously confirmed unresolved defect IDs, ordered oldest first. */
+  priorityGameIds?: string[];
   persistReports?: (reports: Record<string, GameQaReport>) => Promise<void>;
   /** Test seam: replace the per-game runner without invoking external services. */
   runTestOne?: (params: Parameters<typeof testOne>[0]) => Promise<GameQaReport>;
@@ -523,7 +580,22 @@ export async function runDirectInventoryTestAndRepair(params: {
     // Inspect a wider rotating candidate window and stop early only after ten
     // repairs have been saved, re-pulled byte-for-byte, and passed Chromium retest.
     const limit = Math.max(1, Math.min(10, Math.floor(params.maxGames ?? 10)));
-    const selected = selectRotatingEligibleGames(eligible, limit);
+    const eligibleById = new Map(eligible.map((game) => [game.id, game]));
+    const priorityEligible: GameInventoryItem[] = [];
+    const seenPriorityIds = new Set<string>();
+    for (const gameId of params.priorityGameIds ?? []) {
+      if (seenPriorityIds.has(gameId)) continue;
+      seenPriorityIds.add(gameId);
+      const game = eligibleById.get(gameId);
+      if (game) priorityEligible.push(game);
+    }
+    const rotating = selectRotatingEligibleGames(eligible, limit);
+    const prioritySet = new Set(priorityEligible.map((game) => game.id));
+    const selected = [
+      ...priorityEligible,
+      ...rotating.filter((game) => !prioritySet.has(game.id)),
+    ].slice(0, limit);
+    const selectedPriorityGameIds = selected.filter((game) => prioritySet.has(game.id)).map((game) => game.id);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
     let skippedCount = Math.max(0, params.games.length - selected.length);
@@ -578,6 +650,8 @@ export async function runDirectInventoryTestAndRepair(params: {
         : 'completed',
       inventoryCount: params.games.length,
       eligibleDraftCount: eligible.length,
+      priorityDraftCount: selectedPriorityGameIds.length,
+      priorityGameIds: selectedPriorityGameIds,
       retrievedCount: reportMetrics.retrievedCount,
       inspectedCount: reportMetrics.inspectedCount,
       testedCount,
