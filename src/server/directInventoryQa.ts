@@ -124,6 +124,29 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getRepairProviderQuotaDeferralReason(report) !== null).length;
 }
 
+export function createRepairProposalReviewReport(
+  report: GameQaReport,
+  proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>
+): GameQaReport {
+  return {
+    ...report,
+    finalStatus: 'NEEDS_REVIEW',
+    repairRecord: {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: false,
+      savedToAstrocade: false,
+      method: proposal.method,
+      provider: proposal.providerUsed,
+      rootCause: proposal.rootCause,
+      summary: proposal.summary,
+      patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.',
+      timestamp: new Date().toISOString(),
+    },
+  };
+}
+
 export function createRepairSaveFailureReport(
   report: GameQaReport,
   proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>,
@@ -437,22 +460,7 @@ async function testOne(params: {
   });
 
   if (!proposal.canSafelyRepair) {
-    return {
-      ...report,
-      finalStatus: 'NEEDS_REVIEW',
-      repairRecord: {
-        attempted: true,
-        eligiblePrivateDraft: true,
-        applied: false,
-        savedToAstrocade: false,
-        method: 'none',
-        rootCause: proposal.rootCause,
-        summary: proposal.summary,
-        patchedFiles: [],
-        reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.',
-        timestamp: new Date().toISOString(),
-      },
-    };
+    return createRepairProposalReviewReport(report, proposal);
   }
 
   // saveDraftForQa performs a fresh live-inventory visibility check and requires the fresh pull_game sync token.
