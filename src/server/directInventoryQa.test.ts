@@ -370,6 +370,34 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
 });
 
+test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
+  const { rotateEligibleGamesForRepair, selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const games = Array.from({ length: 26 }, (_, index) => ({
+    id: `repair-${String(index).padStart(2, '0')}`,
+    title: `Repair Game ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  })).reverse();
+  const twoHourMs = 2 * 60 * 60 * 1000;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const scheduledStageMs = (stageIndex: number) =>
+    Math.floor(stageIndex / 2) * dayMs + (stageIndex % 2) * twoHourMs;
+  const first = rotateEligibleGamesForRepair(games, 10, scheduledStageMs(0)).map((game) => game.id);
+  const second = rotateEligibleGamesForRepair(games, 10, scheduledStageMs(1)).map((game) => game.id);
+  const third = rotateEligibleGamesForRepair(games, 10, scheduledStageMs(2)).map((game) => game.id);
+  assert.equal(first.length, 26);
+  assert.equal(second.length, 26);
+  assert.equal(third.length, 26);
+  assert.equal(new Set(first).size, 26, 'each full scan contains every eligible draft exactly once');
+  assert.deepEqual(first.slice(0, 10), selectRotatingEligibleGames(games, 10, scheduledStageMs(0)).map((game) => game.id));
+  assert.deepEqual(second.slice(0, 10), selectRotatingEligibleGames(games, 10, scheduledStageMs(1)).map((game) => game.id));
+  assert.deepEqual(third.slice(0, 6), selectRotatingEligibleGames(games, 10, scheduledStageMs(2)).map((game) => game.id));
+  assert.equal(second[0], 'repair-10', 'second scheduled stage starts at the second catalogue window');
+  assert.equal(third[0], 'repair-20', 'third scheduled stage starts at the final short catalogue window');
+});
+
 test('rotation windows cover each catalogue exactly once before restarting across supported limits', async () => {
   const { selectRotatingEligibleGames } = await import('./directInventoryQa');
   const twoHourMs = 2 * 60 * 60 * 1000;
