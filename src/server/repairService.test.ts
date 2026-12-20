@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
-test('OpenRouter primary repair probe is attempted once only when explicitly enabled and configured', () => {
+test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
   assert.equal(state.used, false);
@@ -10,7 +10,7 @@ test('OpenRouter primary repair probe is attempted once only when explicitly ena
   assert.equal(state.used, false);
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
   assert.equal(state.used, true);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), false);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
   assert.equal(state.used, true);
 });
 
