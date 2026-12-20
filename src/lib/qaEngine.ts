@@ -285,7 +285,7 @@ export function discoverCanvasActionRegions(
   filesMap: Record<string, string> = {}
 ): SourceCanvasActionRegion[] {
   const combined = Object.values(filesMap).join('\n');
-  const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?\btype\s*:\s*(['"])([^'"]+)\1/i);
+  const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?["']?type["']?\s*:\s*(['"])([^'"]+)\1/i);
   const canvasSize = combined.match(/\b[A-Za-z_$][\w$]*\.width\s*=\s*(\d+)\s*;\s*[A-Za-z_$][\w$]*\.height\s*=\s*(\d+)/);
   const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
   if (!typeMatch || !canvasSize || !rangesDeclaration) return [];
