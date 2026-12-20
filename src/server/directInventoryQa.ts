@@ -166,7 +166,7 @@ export function createSourceDiagnosticReport(
       evidence: 'Detected by deterministic source validation before launching Chromium.',
     })),
     reviewReasons: [
-      'Chromium gameplay was deferred because deterministic source validation already found a repairable source error.',
+      'Chromium gameplay was deferred because deterministic source validation found a blocking source issue.',
       ...safeIssues,
     ],
     repairRecord: null,
