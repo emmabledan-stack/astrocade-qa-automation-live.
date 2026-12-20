@@ -77,10 +77,10 @@ jobs:
           echo "Database credentials and at least one supported repair provider verified; values hidden."
 
       - name: Check out app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -318,7 +318,7 @@ jobs:
 
       - name: Upload Direct Inventory reports and gameplay screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: direct-inventory-qa-${{ github.run_id }}
           path: |
