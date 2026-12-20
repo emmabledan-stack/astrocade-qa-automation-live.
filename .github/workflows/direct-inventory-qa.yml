@@ -233,6 +233,7 @@ jobs:
             mcpStatus: payload.state?.mcpStatus,
             queueIndependent: r.queueIndependent,
             publishingBlocked: r.publishingBlocked,
+            separatePublishingActive: payload.separatePublishingActive,
           };
           const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => ({
             gameId: report.gameId,
@@ -288,8 +289,8 @@ jobs:
             ...(summary.errors.length ? summary.errors.map(e => `- ${e}`) : ['- None']),
           ];
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
-          if (summary.queueIndependent !== true || summary.publishingBlocked !== true) {
-            console.error('Safety invariant failed: expected queueIndependent=true and publishingBlocked=true.');
+          if (summary.queueIndependent !== true || summary.publishingBlocked !== true || summary.separatePublishingActive !== false) {
+            console.error('Safety invariant failed: expected queueIndependent=true, publishingBlocked=true, and separatePublishingActive=false.');
             process.exit(1);
           }
           if (summary.durableReportsSaved !== true) {
