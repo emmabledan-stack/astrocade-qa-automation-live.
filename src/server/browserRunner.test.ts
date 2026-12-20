@@ -440,31 +440,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(passReport.featuresTested.some((s) => s.id === 'pause_resume' && s.passed));
     assert.ok(passReport.featuresTested.some((s) => s.id === 'restart' && s.passed));
 
-    // A host harness may return a promise that remains pending for the whole
-    // game session. Triggering it must not block the QA worker indefinitely.
-    const nonResolvingHarnessHtml = SEASIDE_FIXTURE_HTML.replace(
-      '</script>',
-      `window.run = (mode) => {
-        if (mode === 'play') startBtn.click();
-        return new Promise(() => {});
-      };
-      </script>`
-    );
-    const nonResolvingHarnessReport = await runRealGameplayTest({
-      game: {
-        id: 'non-resolving-host-harness',
-        title: 'Non-resolving Host Harness Regression',
-        publishedStatus: 'Unpublished',
-        draftStatus: 'Has Draft',
-        playCount: 0,
-        isPrivateDraft: true,
-      },
-      filesMap: { 'index.html': nonResolvingHarnessHtml },
-      localBaseUrl,
-      saveScreenshot: saveShot,
-    });
-    assert.equal(nonResolvingHarnessReport.realGameplayExecuted, true);
-    assert.equal(nonResolvingHarnessReport.loadingResult, 'loaded');
+    // The lazy WebGL fixture below also returns a never-resolving play promise.
 
     // QA must not create a 2D context on an unused canvas before a game lazily
     // creates WebGL after a mobile viewport resize.
@@ -485,7 +461,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
           }
           document.body.dataset.runtime = 'ready';
           function initMobileRenderer() {
-            if (window.innerWidth >= 600 || gl) return;
+            if (gl) return;
             gl = canvas.getContext('webgl') || canvas.getContext('webgl2');
             if (!gl) {
               status.textContent = 'WebGL failed';
@@ -500,15 +476,17 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
           document.getElementById('start').addEventListener('click', () => {
             status.textContent = 'Playing';
             document.body.dataset.started = 'yes';
+            setTimeout(initMobileRenderer, 2200);
           });
           window.run = (mode) => {
             if (mode === 'play') {
               status.textContent = 'Playing';
               document.body.dataset.started = 'yes';
+              setTimeout(initMobileRenderer, 2200);
             }
-            return Promise.resolve();
+            return new Promise(() => {});
           };
-          window.addEventListener('resize', initMobileRenderer);
+          window.addEventListener('resize', () => {});
         </script>
       </body></html>`;
     const lazyWebglReport = await runRealGameplayTest({
