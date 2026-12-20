@@ -464,14 +464,14 @@ Rules:
     if (useOpenRouterPrimary) {
       const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
       console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary-probe',
+        provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary',
       }));
       try {
         const generated = await generateWithOpenRouterFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: fallbackMaxTokens,
+          maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
           timeoutMs: 75_000,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
@@ -483,14 +483,14 @@ Rules:
         parsed = validateRepairPayload(generated.result);
         modelUsed = `openrouter:${generated.model}`;
         console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary-probe',
+          provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
         }));
       } catch (openRouterError) {
         console.info('[ai-provider-attempt]', JSON.stringify({
           provider: 'openrouter',
           outcome: 'failed',
           model: configuredModel,
-          phase: 'repair-primary-probe',
+          phase: 'repair-primary',
           errorType: openRouterError instanceof Error ? openRouterError.name : 'UnknownError',
         }));
       }
@@ -569,10 +569,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
-        if (fallbackMaxTokens < 512) {
-          throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
-        }
+        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
