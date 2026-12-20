@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
@@ -12,6 +12,16 @@ import {
   summarizeDirectInventoryReports,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
+
+test('OpenRouter primary repair probe is explicitly enabled and claimed only once per worker', () => {
+  const state = { used: false };
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, false), false);
+  assert.equal(state.used, false);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), false);
+  assert.equal(state.used, true);
+});
 
 test('repair context prioritises the game entrypoint when helper modules exceed the file-count budget', () => {
   const files = {
