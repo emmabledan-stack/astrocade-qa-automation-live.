@@ -60,7 +60,6 @@ async function main(): Promise<void> {
   const geminiKey = required('GEMINI_API_KEY');
   const groqKey = required('GROQ_API_KEY');
   const openRouterKey = required('OPENROUTER_API_KEY');
-  required('OPENROUTER_MODEL');
   // Theta stays explicitly opt-in because its inference service may incur per-use charges.
   const thetaKey = required('THETA_API_KEY');
   const thetaModel = required('THETA_MODEL');
