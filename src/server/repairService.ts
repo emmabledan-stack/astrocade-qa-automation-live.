@@ -80,7 +80,10 @@ export function createDeterministicCanvasHudRepair(
   for (const [fileName, original] of Object.entries(filesMap)) {
     let updated = original;
 
-    const scoreOverlap = /score[\s\S]{0,180}level/i.test(evidence) && /score\s+\d+\.\d+/i.test(evidence);
+    const scoreOverlap = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /score[\s\S]{0,180}level/i.test(itemEvidence) && /score\s+\d+\.\d+/i.test(itemEvidence);
+    });
     if (scoreOverlap) {
       updated = updated.replace(
         "text('SCORE '+score,",
@@ -99,7 +102,10 @@ export function createDeterministicCanvasHudRepair(
       }
     }
 
-    const terminalOverlayCollision = /greenhouse[\s\S]{0,180}save the station/i.test(evidence) && /radio room[\s\S]{0,180}(?:occluded|collid)/i.test(evidence);
+    const terminalOverlayCollision = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /greenhouse[\s\S]{0,180}save the station/i.test(itemEvidence) && /radio room[\s\S]{0,180}(?:occluded|collid)/i.test(itemEvidence);
+    });
     const translucentOverlay = "x.fillStyle='#000b';x.fillRect(60,450,600,370);";
     if (terminalOverlayCollision && updated.includes(translucentOverlay)) {
       updated = updated.replace(
