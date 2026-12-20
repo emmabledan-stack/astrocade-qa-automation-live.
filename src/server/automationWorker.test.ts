@@ -1448,9 +1448,9 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(undefined), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
-    assert.equal(resolveWorkerMaxBatchSize(999), 25);
-    assert.equal(resolveWorkerMaxBatchSize(25), 25);
-    assert.equal(MAX_WORKER_BATCH_SIZE, 25);
+    assert.equal(resolveWorkerMaxBatchSize(999), 10);
+    assert.equal(resolveWorkerMaxBatchSize(25), 10);
+    assert.equal(MAX_WORKER_BATCH_SIZE, 10);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 55);
     assert.equal(resolveWorkerMaxRunMinutes(60), 60);
@@ -1912,7 +1912,7 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /resume_stopped_queue:\s*\n\s*description:/);
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
-  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'25'/);
+  assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
   assert.match(yml, /x\.automation\?\.maxBatchSize===25/);
   assert.match(yml, /Worker lease is still active/);
   assert.match(yml, /for attempt in \$\(seq 1 15\)/);
