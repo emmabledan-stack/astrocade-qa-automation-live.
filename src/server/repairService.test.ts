@@ -2,16 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
-test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
+test('OpenRouter is primary for every eligible repair whenever configured', () => {
   const state = { used: false };
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
-  assert.equal(state.used, false);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, false), false);
-  assert.equal(state.used, false);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  // The old opt-in flag and one-probe-per-worker restriction must not suppress
+  // OpenRouter: it is the first AI provider for each eligible repair candidate.
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), true);
   assert.equal(state.used, true);
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  assert.equal(state.used, true);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, false), false);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
