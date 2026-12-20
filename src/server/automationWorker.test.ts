@@ -1932,7 +1932,7 @@ test('Repair safety rejects speculative unexecuted gameplay failures, enforces p
             method: 'ai_assisted',
             providerUsed: 'openrouter',
             rootCause: 'Missing brokenFn',
-            summary: 'Patched brokenFn.';
+            summary: 'Patched brokenFn.',
             patchedFilesMap: { ...filesMap, 'index.html': '<html>Patched</html>' },
             patchedFileRecords: [{ name: 'index.html', summary: 'Patched brokenFn', originalBytes: 20, patchedBytes: 20 }],
           };
