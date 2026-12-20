@@ -1,6 +1,10 @@
 name: Live OpenRouter Connectivity Test
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test-openrouter-live.yml"
   workflow_dispatch:
     inputs:
       model:
