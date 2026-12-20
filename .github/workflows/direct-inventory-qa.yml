@@ -51,6 +51,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
+          OPENROUTER_REPAIR_PRIMARY: "true"
         run: |
           set -euo pipefail
           for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
