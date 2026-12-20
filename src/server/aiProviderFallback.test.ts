@@ -479,3 +479,23 @@ test('OpenRouter falls through to the free-model router after pinned free routes
     else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
+
+
+test('repair fallback skips OpenRouter after its primary attempt and proceeds to Groq', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        openrouter: async () => { order.push('openrouter'); throw new Error('must not be retried'); },
+        groq: async () => { order.push('groq'); return { model: 'groq-test', result: 'groq-backup' }; },
+        theta: async () => { order.push('theta'); throw new Error('Theta should not run after Groq succeeds'); },
+      },
+      { skipOpenRouter: true },
+    );
+    assert.deepEqual(order, ['groq']);
+    assert.equal(result.provider, 'groq');
+  } finally { restoreProviders(); }
+});
