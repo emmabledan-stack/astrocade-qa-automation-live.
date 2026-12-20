@@ -10,6 +10,8 @@ import {
   createInitialBatchState,
   createPullFailureReviewReport,
   discoverControlsFromSource,
+  discoverCanvasActionRegions,
+  resolveAdaptiveCanvasInputPoint,
   discoverDomActionSelectors,
   evaluateGameQaOutcome,
   extractNumericMetricsFromText,
@@ -148,6 +150,61 @@ test('source discovery extracts custom keyboard bindings and schedules only sour
   assert.ok(keyStatePlan.gameplayInputs.some((action) => action.type === 'drag'));
   const noHandlers = buildAdaptiveTestPlan('Unknown Canvas', { 'index.html': '<canvas id="game"></canvas>' });
   assert.equal(noHandlers.gameplayInputs.some((action) => action.type === 'tap' || action.type === 'click'), false);
+});
+
+
+test('canvas action regions are extracted from the active source type and mapped to touch and pointer coordinates', () => {
+  const source = {
+    'game.js': [
+      'const G={"title":"Tidal Lockmaster","type":"gate","desc":"Operate sluice gates."};',
+      'function run(){',
+      "const c=document.createElement('canvas');c.width=720;c.height=1280;",
+      "c.addEventListener('pointerdown', e => hit(e.offsetX,e.offsetY));",
+      "const ranges={",
+      "gate:[['in',63,1080,144],['eq',288,1080,144],['out',513,1080,144]],",
+      "wind:[['less',90,1050,150],['more',480,1050,150]]",
+      "}[G.type];",
+      'for(const [name,x,y,width] of ranges){if(px>=x&&px<=x+width&&py>=y&&py<=y+80)action(name);}',
+      '}',
+    ].join('\n'),
+  };
+  const regions = discoverCanvasActionRegions(source);
+  assert.deepEqual(regions.map((region) => region.name), ['in', 'eq', 'out']);
+  assert.ok(Math.abs(regions[0].xRatio - 135 / 720) < 0.0001);
+  assert.ok(Math.abs(regions[0].yRatio - 1120 / 1280) < 0.0001);
+
+  const plan = buildAdaptiveTestPlan('Tidal Lockmaster', source);
+  const pointerActions = plan.gameplayInputs.filter((action) => action.xRatio !== undefined);
+  assert.equal(pointerActions.length, 3);
+  assert.equal(pointerActions[0].type, 'tap');
+  assert.equal(pointerActions[1].type, 'click');
+  assert.equal(pointerActions[2].type, 'click');
+  assert.deepEqual(pointerActions.map((action) => action.label), [
+    'Source-derived canvas control (in)',
+    'Source-derived canvas control (eq)',
+    'Source-derived canvas control (out)',
+  ]);
+});
+
+test('canvas action point resolves against the rendered canvas rectangle and falls back safely', () => {
+  const action = { type: 'tap', xRatio: 0.25, yRatio: 0.75, label: 'test', delayMs: 1 } as const;
+  assert.deepEqual(
+    resolveAdaptiveCanvasInputPoint(action, { left: 10, top: 20, width: 400, height: 800 }, { x: 210, y: 420 }),
+    { x: 110, y: 620 }
+  );
+  assert.deepEqual(
+    resolveAdaptiveCanvasInputPoint(action, null, { x: 210, y: 420 }),
+    { x: 210, y: 420 }
+  );
+});
+
+test('canvas action region discovery refuses unknown game types and missing canvas dimensions', () => {
+  assert.deepEqual(discoverCanvasActionRegions({
+    'game.js': "const G={type:'unknown'};const ranges={gate:[['in',63,1080,144]]}[G.type];",
+  }), []);
+  assert.deepEqual(discoverCanvasActionRegions({
+    'game.js': "const G={type:'gate'};const ranges={gate:[['in',63,1080,144]]}[G.type];",
+  }), []);
 });
 
 test('source discovery probes numeric selection keys used by canvas tile games', () => {
