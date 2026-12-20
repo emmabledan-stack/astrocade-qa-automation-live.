@@ -1,7 +1,66 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
-import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget } from './directInventoryQa';
+import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget, summarizeDirectInventoryReports } from './directInventoryQa';
+
+test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
+  const report = (overrides: Record<string, unknown> = {}) => ({
+    gameId: 'game-1',
+    title: 'Test Game',
+    isPrivateDraft: true,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    gameCategory: 'arcade',
+    executionMode: 'genuine_browser_bundle',
+    realGameplayExecuted: true,
+    loadingResult: 'loaded',
+    controlsTested: [],
+    featuresTested: [],
+    screenshots: [],
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    bugsDiscovered: [],
+    repairRecord: null,
+    retestReport: null,
+    finalStatus: 'PASS',
+    testedAt: new Date(0).toISOString(),
+    durationMs: 1,
+    ...overrides,
+  }) as unknown as import('../types/astrocade.ts').GameQaReport;
+
+  const reports = [
+    report({
+      bugsDiscovered: [{ category: 'hud', message: 'Score overlaps HUD' }, { category: 'controls', message: 'Tap misses target' }],
+      repairRecord: { attempted: true, applied: true, savedToAstrocade: true },
+      retestReport: { ran: true, passed: true, summary: 'Passed', testedAt: new Date(0).toISOString() },
+      finalStatus: 'REPAIRED_RETEST_PASSED',
+    }),
+    report({
+      realGameplayExecuted: false,
+      bugsDiscovered: [{ category: 'runtime', message: 'Confirmed exception' }],
+      repairRecord: { attempted: true, applied: true, savedToAstrocade: false },
+      finalStatus: 'NEEDS_REVIEW',
+    }),
+    report({
+      bugsDiscovered: [],
+      retestReport: { ran: true, passed: false, summary: 'Retest failed', testedAt: new Date(0).toISOString() },
+      finalStatus: 'FAIL',
+    }),
+  ];
+
+  assert.deepEqual(summarizeDirectInventoryReports(reports), {
+    retrievedCount: 3,
+    inspectedCount: 3,
+    testedCount: 2,
+    confirmedBugCount: 3,
+    repairAttemptedCount: 2,
+    patchAppliedCount: 2,
+    savedVerifiedCount: 1,
+    retestedCount: 2,
+    successfulRetestCount: 1,
+  });
+});
 
 test('repair context includes only complete files and never silently truncates a large source file', () => {
   const large = 'x'.repeat(9001);
