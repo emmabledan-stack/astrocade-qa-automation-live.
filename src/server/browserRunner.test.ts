@@ -440,6 +440,32 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(passReport.featuresTested.some((s) => s.id === 'pause_resume' && s.passed));
     assert.ok(passReport.featuresTested.some((s) => s.id === 'restart' && s.passed));
 
+    // A host harness may return a promise that remains pending for the whole
+    // game session. Triggering it must not block the QA worker indefinitely.
+    const nonResolvingHarnessHtml = SEASIDE_FIXTURE_HTML.replace(
+      '</script>',
+      `window.run = (mode) => {
+        if (mode === 'play') startBtn.click();
+        return new Promise(() => {});
+      };
+      </script>`
+    );
+    const nonResolvingHarnessReport = await runRealGameplayTest({
+      game: {
+        id: 'non-resolving-host-harness',
+        title: 'Non-resolving Host Harness Regression',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': nonResolvingHarnessHtml },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(nonResolvingHarnessReport.realGameplayExecuted, true);
+    assert.equal(nonResolvingHarnessReport.loadingResult, 'loaded');
+
     // 2. Working Private Draft WITHOUT Pause or Restart controls -> must still PASS (Pause/Restart N/A)
     const privateDraftPass = await runRealGameplayTest({
       game: {
