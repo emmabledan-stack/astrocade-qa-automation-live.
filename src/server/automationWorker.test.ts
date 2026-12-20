@@ -1929,9 +1929,10 @@ test('Repair safety rejects speculative unexecuted gameplay failures, enforces p
           repairGenCalls++;
           return {
             canSafelyRepair: true,
-            method: 'deterministic',
+            method: 'ai_assisted',
+            providerUsed: 'openrouter',
             rootCause: 'Missing brokenFn',
-            summary: 'Patched brokenFn.',
+            summary: 'Patched brokenFn.';
             patchedFilesMap: { ...filesMap, 'index.html': '<html>Patched</html>' },
             patchedFileRecords: [{ name: 'index.html', summary: 'Patched brokenFn', originalBytes: 20, patchedBytes: 20 }],
           };
@@ -1959,6 +1960,7 @@ test('Repair safety rejects speculative unexecuted gameplay failures, enforces p
     assert.equal(res.state.readyToPublishQueue[0]?.gameId, 'real-fix-1');
     assert.equal(res.state.readyToPublishQueue[0]?.finalQaStatus, 'REPAIRED_RETEST_PASSED');
     assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.repairRecord?.savedToAstrocade, true);
+    assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.repairRecord?.provider, 'openrouter');
     assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.retestReport?.passed, true);
     assert.equal(res.state.readyToPublishQueue[0]?.qaReportSummary?.bugsDiscovered.length, 1);
     assert.deepEqual(
