@@ -217,6 +217,10 @@ export interface GameQaReport {
     passed: boolean;
     summary: string;
     testedAt: string;
+    finalStatus?: QaFinalStatus;
+    bugsDiscovered?: GameBugReport[];
+    reviewReasons?: string[];
+    failedSteps?: GameQaStepResult[];
   } | null;
   finalStatus: QaFinalStatus;
   testedAt: string;

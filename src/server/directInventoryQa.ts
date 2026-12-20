@@ -65,6 +65,32 @@ export interface DirectInventoryReportMetrics {
   successfulRetestCount: number;
 }
 
+export function mergeRetestDiagnostics(
+  original: Pick<GameQaReport, 'bugsDiscovered' | 'reviewReasons'>,
+  retest: Pick<GameQaReport, 'bugsDiscovered' | 'reviewReasons' | 'featuresTested'>
+): {
+  bugsDiscovered: GameQaReport['bugsDiscovered'];
+  reviewReasons: string[];
+  failedSteps: GameQaReport['featuresTested'];
+} {
+  const bugsDiscovered = [...(original.bugsDiscovered ?? [])];
+  for (const bug of retest.bugsDiscovered ?? []) {
+    const duplicate = bugsDiscovered.some((existing) =>
+      existing.id === bug.id && existing.message === bug.message && existing.evidence === bug.evidence
+    );
+    if (!duplicate) bugsDiscovered.push(bug);
+  }
+  const reviewReasons = [...new Set([
+    ...(original.reviewReasons ?? []),
+    ...(retest.reviewReasons ?? []),
+  ])];
+  return {
+    bugsDiscovered,
+    reviewReasons,
+    failedSteps: (retest.featuresTested ?? []).filter((step) => step.status === 'failed'),
+  };
+}
+
 export function summarizeDirectInventoryReports(reports: GameQaReport[]): DirectInventoryReportMetrics {
   return {
     // A report is only emitted after pull_game succeeds and strict draft identity is verified.
@@ -542,16 +568,42 @@ async function testOne(params: {
     });
     const retest = normalizeTitleScreenMotionRetest(rawRetest);
     const passed = retest.finalStatus === 'PASS';
-    const saved = { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true,
-      method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
-      summary: proposal.summary, patchedFiles: proposal.patchedFileRecords, timestamp: new Date().toISOString(),
-      retestRan: true, retestPassed: passed };
+const diagnostics = mergeRetestDiagnostics(report, retest);
+    const saved = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: true,
+      savedToAstrocade: true,
+      method: proposal.method,
+      provider: proposal.providerUsed,
+      rootCause: proposal.rootCause,
+      summary: proposal.summary,
+      patchedFiles: proposal.patchedFileRecords,
+      timestamp: new Date().toISOString(),
+      retestRan: true,
+      retestPassed: passed,
+    };
     const history = [...priorRepairRecords, saved];
-    const finalReport: GameQaReport = { ...retest, bugsDiscovered: report.bugsDiscovered, repairRecord: saved, repairAttempts: history,
-      retestReport: { ran: true, passed, summary: passed
-        ? 'Persisted files matched exactly and passed real Chromium gameplay retest.'
-        : 'Persisted files matched, but real Chromium gameplay retest still found issues.', testedAt: retest.testedAt },
-      finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW' };
+    const finalReport: GameQaReport = {
+      ...retest,
+      bugsDiscovered: diagnostics.bugsDiscovered,
+      reviewReasons: diagnostics.reviewReasons,
+      repairRecord: saved,
+      repairAttempts: history,
+      retestReport: {
+        ran: true,
+        passed,
+        summary: passed
+          ? 'Persisted files matched exactly and passed real Chromium gameplay retest.'
+          : 'Persisted files matched, but real Chromium gameplay retest still found issues.',
+        testedAt: retest.testedAt,
+        finalStatus: retest.finalStatus,
+        bugsDiscovered: retest.bugsDiscovered ?? [],
+        reviewReasons: retest.reviewReasons ?? [],
+        failedSteps: diagnostics.failedSteps,
+      },
+      finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
+    };
     if (shouldRetrySavedRepair(finalReport, repairAttempt)) {
       // Re-pull and run fresh gameplay before allowing another evidence-led minimal patch.
       try {
@@ -560,7 +612,11 @@ async function testOne(params: {
         return {
           ...finalReport,
           finalStatus: 'NEEDS_REVIEW',
-          reviewReasons: [...(finalReport.reviewReasons ?? []), 'Follow-up repair cycle stopped safely: ' + sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError))],
+          reviewReasons: [
+            ...(finalReport.reviewReasons ?? []),
+            'Follow-up repair cycle stopped safely: ' +
+              sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError)),
+          ],
           repairAttempts: history,
         };
       }
