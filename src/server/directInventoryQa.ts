@@ -179,7 +179,11 @@ export function createSourceDiagnosticReport(
 
 export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
   const issues: string[] = [];
-  for (const [fileName, content] of Object.entries(filesMap)) {
+  const sourceEntries = Object.entries(filesMap);
+  if (!sourceEntries.some(([fileName]) => /\\.(?:html?|js|mjs)$/i.test(fileName))) {
+    issues.push('No runnable HTML or JavaScript entrypoint was returned by pull_game.');
+  }
+  for (const [fileName, content] of sourceEntries) {
     const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(fileName, content);
     if (syntaxDiagnostic) {
       const inlineScriptMatch = syntaxDiagnostic.match(/^Inline JavaScript syntax error in script (\d+): (.+)$/);
