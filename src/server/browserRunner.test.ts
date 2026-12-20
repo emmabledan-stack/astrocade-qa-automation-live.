@@ -478,6 +478,12 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
           let gl = null;
           const canvas = document.getElementById('game');
           const status = document.getElementById('status');
+          const levels = window.gameConfig?.levels;
+          const successAsset = lib.getAsset('success_sfx');
+          if (!Array.isArray(levels) || !successAsset?.url) {
+            throw new Error('Astrocade local runtime globals were not initialised');
+          }
+          document.body.dataset.runtime = 'ready';
           function initMobileRenderer() {
             if (window.innerWidth >= 600 || gl) return;
             gl = canvas.getContext('webgl') || canvas.getContext('webgl2');
@@ -514,11 +520,16 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
         playCount: 0,
         isPrivateDraft: true,
       },
-      filesMap: { 'index.html': lazyWebglHtml },
+      filesMap: {
+        'index.html': lazyWebglHtml,
+        'game_config.json': JSON.stringify({ levels: [{ topic: 'QA fixture' }] }),
+        'asset_map.json': JSON.stringify({ success_sfx: { url: 'https://example.test/success.mp3', type: 'audio' } }),
+      },
       localBaseUrl,
       saveScreenshot: saveShot,
     });
     assert.equal(lazyWebglReport.realGameplayExecuted, true);
+    assert.equal(lazyWebglReport.pageErrors.some((error) => /Astrocade local runtime globals were not initialised/i.test(error)), false);
     assert.equal(
       lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
       false
