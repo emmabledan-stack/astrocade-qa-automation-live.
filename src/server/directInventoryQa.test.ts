@@ -1087,7 +1087,7 @@ test('fast source preflight accepts an HTML entrypoint with inline gameplay sour
 test('fast source preflight flags empty runnable source files', () => {
   const result = inspectSourceDeterministically({
     'index.html': '<main>Game</main>',
-    'game.js': '   \n\t ',
+    'game.js': '   ' + String.fromCharCode(10, 9),
   });
   assert.equal(result.passed, false);
   assert.deepEqual(result.issues, ['Runnable source file game.js is empty.']);
