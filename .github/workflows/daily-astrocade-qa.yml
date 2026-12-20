@@ -133,7 +133,7 @@ jobs:
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
           AUTOMATION_MANUAL_STOP_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
-          WORKER_MAX_BATCH_SIZE: '10'
+          WORKER_MAX_BATCH_SIZE: '25'
           WORKER_MAX_MINUTES_PER_RUN: '55'
           DISABLE_HMR: 'true'
         run: |
@@ -211,7 +211,7 @@ jobs:
               -H 'content-type: application/json' \
               --data '{"resumeStoppedQueue": true}' \
               http://127.0.0.1:3000/api/automation/scheduler/trigger)"
-            if [ "$CODE" = "202" ] && node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' && x.automation?.maxBatchSize===10 ? 0 : 1)"; then
+            if [ "$CODE" = "202" ] && node -e "const x=require('/tmp/trigger.json'); process.exit(x.accepted===true && typeof x.slotKey==='string' && x.automation?.maxBatchSize===25 ? 0 : 1)"; then
               ACCEPTED=true
               break
             fi
