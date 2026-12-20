@@ -123,21 +123,43 @@ test('provider errors classify payment-required and insufficient-credit response
   assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
 });
 
-test('Groq and paid Theta failures fall through to OpenRouter Plan D', async () => {
+test('OpenRouter is the first configured secondary fallback after Gemini fails', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
     let openRouterCalls = 0;
+    let groqCalls = 0;
+    let thetaCalls = 0;
     const result = await generateWithAiFallback(
       { systemInstruction: 'test', contents: 'test' },
       {
-        groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
-        theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-        openrouter: async () => { openRouterCalls++; return { model: 'openrouter/free', result: 'plan-d-ok' }; },
+        groq: async () => { groqCalls++; throw new GroqProviderError(429, 'rate limit'); },
+        theta: async () => { thetaCalls++; throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+        openrouter: async () => { openRouterCalls++; return { model: 'openrouter/free', result: 'openrouter-first-ok' }; },
       }
     );
-    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'plan-d-ok' });
+    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-first-ok' });
     assert.equal(openRouterCalls, 1);
+    assert.equal(groqCalls, 0);
+    assert.equal(thetaCalls, 0);
+  } finally { restoreProviders(); }
+});
+
+test('Groq and enabled Theta remain available when OpenRouter fails', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+        groq: async () => { order.push('groq'); return { model: 'groq-test', result: 'groq-after-openrouter' }; },
+        theta: async () => { order.push('theta'); throw new Error('Theta must not run after Groq succeeds'); },
+      }
+    );
+    assert.deepEqual(order, ['openrouter', 'groq']);
+    assert.equal(result.provider, 'groq');
   } finally { restoreProviders(); }
 });
 
