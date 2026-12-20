@@ -195,7 +195,8 @@ export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 /**
  * Prioritise exact game IDs with previously confirmed unresolved defects.
  * Reports touched in the last six hours are cooled down so the 02:00 stage
- * continues through new candidates instead of repeating the midnight batch.
+ * continues through new candidates; a saved repair with no retest is the
+ * exception because the next stage must verify that persisted version.
  */
 export function selectUnresolvedBugPriorityGameIds(
   previousReports: Record<string, unknown>,
@@ -227,12 +228,13 @@ export function selectUnresolvedBugPriorityGameIds(
       retest.passed === true &&
       finalStatus === 'REPAIRED_RETEST_PASSED';
     if (independentlyVerifiedAndPassed) continue;
+    const savedButNotRetested = repair.savedToAstrocade === true && retest.ran !== true;
 
     const repairTimestamp = typeof repair.timestamp === 'string' ? Date.parse(repair.timestamp) : Number.NaN;
     const testedTimestamp = typeof report.testedAt === 'string' ? Date.parse(report.testedAt) : Number.NaN;
     const timestamps = [repairTimestamp, testedTimestamp].filter(Number.isFinite);
     const lastActivityAt = timestamps.length > 0 ? Math.max(...timestamps) : 0;
-    if (now - lastActivityAt < boundedCooldown) continue;
+    if (now - lastActivityAt < boundedCooldown && !savedButNotRetested) continue;
 
     candidates.push({ gameId, lastActivityAt });
   }
