@@ -38,14 +38,27 @@ export function selectCompleteRepairSourceFiles(
   maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
 ): { included: Array<[string, string]>; excluded: string[] } {
   const entries = Object.entries(filesMap);
+  const entrypointPriority = (name: string): number => {
+    const basename = name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
+    const entrypoints = ['game.js', 'index.js', 'main.js', 'script.js', 'app.js', 'game.html', 'index.html', 'main.html'];
+    const index = entrypoints.indexOf(basename);
+    return index === -1 ? entrypoints.length : index;
+  };
   const priority = (name: string): number => {
     if (/\.(?:html?|js|mjs)$/i.test(name)) return 0;
     if (/\.(?:json|css)$/i.test(name)) return 1;
     return 2;
   };
+  // Keep common game entrypoints ahead of helper modules when the context
+  // budget is tight; otherwise a later game.js can be omitted while harmless
+  // early utility files consume the complete-file budget.
   const ordered = entries
     .map((entry, index) => ({ entry, index }))
-    .sort((a, b) => priority(a.entry[0]) - priority(b.entry[0]) || a.index - b.index);
+    .sort((a, b) =>
+      entrypointPriority(a.entry[0]) - entrypointPriority(b.entry[0]) ||
+      priority(a.entry[0]) - priority(b.entry[0]) ||
+      a.index - b.index
+    );
   const included: Array<[string, string]> = [];
   const excluded: string[] = [];
   let usedChars = 0;
