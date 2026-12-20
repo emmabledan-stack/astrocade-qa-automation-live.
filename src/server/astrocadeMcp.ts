@@ -393,6 +393,13 @@ function createInitialChecks(): Record<string, TestCheckResult> {
       status: 'pending',
       detail: 'Select one game from inventory to retrieve its files.',
     },
+    save_draft: {
+      id: 'save_draft',
+      label: 'Phase 3d: Verify guarded save_draft tool availability',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Checks whether the MCP server exposes save_draft; execution remains restricted to confirmed private unpublished draft repairs.',
+    },
   };
 }
 
@@ -1097,6 +1104,7 @@ export async function connectAndDiscoverMcp(
 
       const hasList = discovered.some((t) => t.name === 'list_my_games');
       const hasPull = discovered.some((t) => t.name === 'pull_game');
+      const hasSaveDraft = discovered.some((t) => t.name === 'save_draft');
       setCheck(
         session,
         'mcp_connect',
@@ -1104,6 +1112,14 @@ export async function connectAndDiscoverMcp(
         hasList && hasPull
           ? `Connected to ${ASTROCADE_MCP_ENDPOINT}. Discovered ${discovered.length} tools; read-only guard active.`
           : `Connected to MCP server, but expected tools (list_my_games, pull_game) were incomplete. Found: ${discovered.map((t) => t.name).join(', ') || 'none'}.`
+      );
+      setCheck(
+        session,
+        'save_draft',
+        hasSaveDraft ? 'passed' : 'failed',
+        hasSaveDraft
+          ? 'MCP server exposes save_draft. Execution remains restricted to confirmed strict private unpublished draft repairs.'
+          : 'MCP server did not expose save_draft. Inventory and pull may work, but repair persistence is unavailable for this session.'
       );
 
       return discovered;

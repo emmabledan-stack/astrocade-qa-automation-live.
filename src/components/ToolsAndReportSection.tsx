@@ -138,18 +138,26 @@ export function ToolsAndReportSection({
             </div>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {discoveredTools.map((tool) => (
+              {discoveredTools.map((tool) => {
+                const isGuardedDraftSave = tool.name === 'save_draft';
+                const statusLabel = isGuardedDraftSave
+                  ? 'Gated (Private Draft Only)'
+                  : tool.allowed
+                    ? 'Allowed (Read-Only)'
+                    : 'Blocked';
+                const statusTone = isGuardedDraftSave
+                  ? 'text-amber-700'
+                  : tool.allowed
+                    ? 'text-emerald-700'
+                    : 'text-red-700';
+                return (
                 <li key={tool.name} className="py-3 first:pt-0 last:pb-0">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-mono text-xs font-semibold text-slate-900">
                       {tool.name}
                     </span>
-                    <span
-                      className={`text-xs font-semibold shrink-0 ${
-                        tool.allowed ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {tool.allowed ? 'Allowed (Read-Only)' : 'Blocked'}
+                    <span className={`text-xs font-semibold shrink-0 ${statusTone}`}>
+                      {statusLabel}
                     </span>
                   </div>
                   {tool.description && (
@@ -157,7 +165,8 @@ export function ToolsAndReportSection({
                   )}
                   <p className="mt-0.5 text-xs text-slate-500">{tool.guardReason}</p>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

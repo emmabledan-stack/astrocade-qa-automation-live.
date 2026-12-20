@@ -81,6 +81,13 @@ const INITIAL_STATE: TesterStateResponse = {
       status: 'pending',
       detail: 'Select one game from inventory to retrieve its files.',
     },
+    {
+      id: 'save_draft',
+      label: 'Phase 3d: Verify guarded save_draft tool availability',
+      phase: 'phase3',
+      status: 'pending',
+      detail: 'Checks whether the MCP server exposes save_draft; execution remains restricted to confirmed private unpublished draft repairs.',
+    },
   ],
   acceptance: evaluateAcceptanceCriteria({
     isAuthenticated: false,
