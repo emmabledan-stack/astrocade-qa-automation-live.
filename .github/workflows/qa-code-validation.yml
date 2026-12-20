@@ -24,6 +24,24 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Check OpenRouter credential presence (never print values)
+        shell: bash
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+            echo "OPENROUTER_API_KEY_PRESENT=true"
+          else
+            echo "::warning::OPENROUTER_API_KEY_PRESENT=false (repository secret unavailable to this workflow run)"
+          fi
+          if [ -n "${OPENROUTER_MODEL:-}" ]; then
+            echo "OPENROUTER_MODEL_CONFIGURED=true"
+          else
+            echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"
+          fi
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
