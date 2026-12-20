@@ -423,6 +423,22 @@ Rules:
       if (repairPayload.canSafelyRepair && repairPayload.patches.length === 0) {
         throw new InvalidGeminiResponseError('AI provider claimed a safe repair but returned no patches.');
       }
+      for (const patch of repairPayload.patches) {
+        const original = filesMap[patch.fileName];
+        if (original === undefined || !patch.updatedContent.trim()) {
+          throw new InvalidGeminiResponseError('AI provider returned an empty patch or targeted a missing source file.');
+        }
+        if (patch.updatedContent === original) {
+          throw new InvalidGeminiResponseError('AI provider returned a no-op patch with no source changes.');
+        }
+        if (patch.updatedContent.trim().length < original.trim().length * 0.5) {
+          throw new InvalidGeminiResponseError('AI provider returned a patch that removes too much existing source.');
+        }
+        const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(patch.fileName, patch.updatedContent);
+        if (syntaxDiagnostic) {
+          throw new InvalidGeminiResponseError(`AI provider returned a patch with invalid source syntax: ${syntaxDiagnostic}`);
+        }
+      }
       return repairPayload as ParsedRepairPayload;
     };
 
