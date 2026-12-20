@@ -210,7 +210,8 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : 'missing_api_key' });
   }
 
-  if (process.env.GROQ_API_KEY?.trim()) {
+  const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
+  if (process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
@@ -226,7 +227,9 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'groq', error });
     }
   } else {
-    recordProviderAttempt('groq', 'skipped', { errorType: 'missing_api_key' });
+    recordProviderAttempt('groq', 'skipped', {
+      errorType: !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
+    });
   }
 
   const thetaConfigured =
