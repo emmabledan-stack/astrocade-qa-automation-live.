@@ -241,6 +241,11 @@ jobs:
             repairTargetMet: r.repairTargetMet,
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
+            skippedGames: (Array.isArray(r.skippedGames) ? r.skippedGames : []).map(item => ({
+              gameId: String(item.gameId || ''),
+              title: String(item.title || ''),
+              reason: String(item.reason || 'No skip reason recorded.').slice(0, 500),
+            })),
             deferredCount: r.deferredCount ?? 0,
             durableReportsSaved: payload.durableReportsSaved === true,
             durableReportsError: payload.durableReportsError || null,
@@ -296,6 +301,9 @@ jobs:
             '| Metric | Result |',
             '|---|---:|',
             ...Object.entries(summary).filter(([k]) => k !== 'errors' && k !== 'durableReportsError').map(([k,v]) => `| ${k} | ${String(v)} |`),
+            '',
+            '## Explicitly skipped games',
+            ...(summary.skippedGames.length ? summary.skippedGames.map(item => `- ${item.title || item.gameId} (${item.gameId}): ${item.reason}`) : ['- None.']),
             '',
             '## Per-game diagnostics',
             ...(reportDiagnostics.length ? reportDiagnostics.flatMap(report => [
