@@ -39,7 +39,7 @@ test('deterministic canvas HUD repair rounds fractional score and harvest labels
     "text('FINAL SCORE  '+score,360,560,30);",
     "text('HARVEST '+s.harvest+'/4',360,900,26);",
     "}",
-  ].join('\\n');
+  ].join('\n');
   const bug = {
     id: 'hud-overlap',
     severity: 'major',
