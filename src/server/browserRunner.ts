@@ -665,6 +665,22 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     /\.(html|htm|js|mjs)$/i.test(f)
   );
   const sandbox = hasBundleHtmlOrJs ? registerSandboxBundle(filesMap) : null;
+  const parseBundleJson = (basename: string): Record<string, unknown> | undefined => {
+    const entry = Object.entries(filesMap).find(
+      ([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === basename.toLowerCase()
+    );
+    if (!entry) return undefined;
+    try {
+      const parsed = JSON.parse(entry[1]);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const gameConfig = parseBundleJson('game_config.json');
+  const assetMap = parseBundleJson('asset_map.json');
 
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
@@ -681,6 +697,34 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       hasTouch: true,
       isMobile: false,
     });
+    // The creator runtime supplies these globals for real Astrocade games.
+    // The local sandbox serves the raw bundle, so recreate the safe read-only
+    // subset needed by legacy inline games before their scripts execute.
+    await context.addInitScript(
+      ({ config, assets }: {
+        config?: Record<string, unknown>;
+        assets?: Record<string, unknown>;
+      }) => {
+        const win = window as unknown as {
+          gameConfig?: Record<string, unknown>;
+          lib?: {
+            getAsset?: (name: string) => unknown;
+            log?: (...args: unknown[]) => void;
+            [key: string]: unknown;
+          };
+        };
+        if (!win.gameConfig && config) win.gameConfig = config;
+        const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
+        if (typeof lib.getAsset !== 'function') {
+          lib.getAsset = (name: string) => assets?.[name] ?? null;
+        }
+        if (typeof lib.log !== 'function') {
+          lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+        }
+        win.lib = lib;
+      },
+      { config: gameConfig, assets: assetMap }
+    );
     await context.addInitScript(() => {
       // Track which context a game itself creates. QA must never claim a 2D
       // context on an uninitialised canvas that may later be used for WebGL.
