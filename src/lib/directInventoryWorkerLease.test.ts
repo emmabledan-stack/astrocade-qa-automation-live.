@@ -37,6 +37,37 @@ test('an active run without a durable lease is inconsistent and fails closed', (
   );
 });
 
+test('an explicitly paused run with no current game or running queue item does not hold the worker lease', () => {
+  assert.deepEqual(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      workerStatus: 'paused',
+      activeRun: { runId: 'paused-run', status: 'paused' },
+    }),
+    { safe: true, reason: 'worker_lease_free' }
+  );
+});
+
+test('a stale running run record or a paused run with a running queue item still fails closed', () => {
+  assert.equal(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      workerStatus: 'paused',
+      activeRun: { runId: 'stale-run', status: 'running' },
+    }).reason,
+    'active_run_without_durable_lease'
+  );
+  assert.equal(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      workerStatus: 'paused',
+      activeRun: { runId: 'paused-run', status: 'paused' },
+      remainingQueue: [{ status: 'running' }],
+    }).reason,
+    'active_run_without_durable_lease'
+  );
+});
+
 test('a current game or running queue item without a lease is treated as inconsistent', () => {
   assert.equal(
     assessDirectInventoryWorkerLease({ ...safeSnapshot, currentGame: { id: 'game-1' } }).reason,
