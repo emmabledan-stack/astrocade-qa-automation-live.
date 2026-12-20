@@ -428,6 +428,7 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
       tools: [
         { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {} } } },
         { name: 'pull_game', description: 'Pull game', inputSchema: { properties: { game_id: {} } } },
+        { name: 'save_draft', description: 'Save an eligible private draft', inputSchema: { properties: { game_id: {}, files: {}, sync_token: {} } } },
       ],
     };
   };
@@ -440,16 +441,18 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   const [tools1, tools2] = await Promise.all([p1, p2]);
   assert.equal(connectCalls, 1);
   assert.equal(closeCalls, 0);
-  assert.equal(tools1.length, 2);
-  assert.equal(tools2.length, 2);
+  assert.equal(tools1.length, 3);
+  assert.equal(tools2.length, 3);
   assert.equal(restored.session.mcpStatus, 'connected');
   assert.equal(restored.session.connectionStatus, 'connected');
+  assert.equal(restored.session.checks.save_draft.status, 'passed');
+  assert.match(restored.session.checks.save_draft.detail, /restricted to confirmed strict private unpublished draft repairs/i);
 
   // Repeating connectAndDiscoverMcp reuses active connection without closing or reconnecting
   const tools3 = await connectAndDiscoverMcp(restored.session, { connectTransport });
   assert.equal(connectCalls, 1);
   assert.equal(closeCalls, 0);
-  assert.equal(tools3.length, 2);
+  assert.equal(tools3.length, 3);
 
   // Inventory loads automatically using the connected MCP client
   const games = await fetchMyGames(restored.session);
@@ -459,6 +462,22 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   assert.equal(serialized.inventoryLoaded, true);
   assert.equal(serialized.mcpStatus, 'connected');
   assert.equal(serialized.oauthExpired, false);
+
+  // A connected MCP session without save_draft must explicitly show repair persistence as unavailable.
+  await connectAndDiscoverMcp(restored.session, {
+    forceReconnect: true,
+    connectTransport: async () => ({
+      client: fakeClient,
+      mcpSessionId: 'mcp-sess-no-save',
+      tools: [
+        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {} } } },
+        { name: 'pull_game', description: 'Pull game', inputSchema: { properties: { game_id: {} } } },
+      ],
+    }),
+  });
+  assert.equal(restored.session.checks.mcp_connect.status, 'passed');
+  assert.equal(restored.session.checks.save_draft.status, 'failed');
+  assert.match(restored.session.checks.save_draft.detail, /did not expose save_draft/i);
 });
 
 test('hydrateDownloadedGameFiles replaces placeholder entrypoint with downloaded Astrocade source', async () => {
