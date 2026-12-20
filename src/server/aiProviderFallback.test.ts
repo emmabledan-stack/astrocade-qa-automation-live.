@@ -490,7 +490,7 @@ test('repair fallback skips OpenRouter after its primary attempt and proceeds to
       { systemInstruction: 'test', contents: 'test' },
       {
         openrouter: async () => { order.push('openrouter'); throw new Error('must not be retried'); },
-        groq: async () => { order.push('groq'); return { model: 'groq-test', result: 'groq-backup' }; },
+        groq: async <T = string>() => { order.push('groq'); return { model: 'groq-test', result: 'groq-backup' as T }; },
         theta: async () => { order.push('theta'); throw new Error('Theta should not run after Groq succeeds'); },
       },
       { skipOpenRouter: true },
