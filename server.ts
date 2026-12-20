@@ -38,7 +38,12 @@ import {
 } from './src/server/neonStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
-import { getDirectInventoryReports, runDirectInventoryTestAndRepair, selectUnresolvedBugPriorityGameIds, withDirectInventoryWorkerLease } from './src/server/directInventoryQa.ts';
+import {
+  getDirectInventoryReports,
+  runDirectInventoryTestAndRepair,
+  selectUnresolvedBugPriorityGameIds,
+  withDirectInventoryWorkerLease,
+} from './src/server/directInventoryQa.ts';
 import { readScreenshotBuffer } from './src/server/qaStore.ts';
 import {
   loadRepairAuditStore,
