@@ -258,6 +258,45 @@ test('OpenRouter adapter accepts text-block-array content returned by the live-t
   assert.equal(result.result, '{"canSafelyRepair":true}');
 });
 
+test('OpenRouter retries a reasoning-only primary model using the configured text-capable fallback', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (sentModels.length === 1) {
+      return new Response(JSON.stringify({
+        model: body.model,
+        choices: [{ finish_reason: 'length', message: { content: null, reasoning: 'Internal reasoning only.' } }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ finish_reason: 'stop', message: { content: '{"canSafelyRepair":true}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'nvidia/nemotron-3.5-lightning:free',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Analyse confirmed QA evidence.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, [
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-26b-a4b-it:free',
+    ]);
+    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.result, '{"canSafelyRepair":true}');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
 test('OpenRouter adapter refuses missing credentials without making a request', async () => {
   let calls = 0;
   const fakeFetch = (async () => {
