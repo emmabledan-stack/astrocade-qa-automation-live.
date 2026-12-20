@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Routine runs inspect up to 25 eligible private drafts"
+        description: "Repair runs scan eligible private drafts until at least 10 repairs are independently verified"
         required: true
         type: choice
         options: ["5", "10", "25"]
         default: "25"
       allow_smaller_batch:
-        description: "Allow a smaller manual test batch; the hard maximum is 25 drafts"
+        description: "Allow a smaller test-only batch; auto-repair runs always scan until 10 verified repairs or inventory exhaustion"
         required: false
         type: boolean
         default: false
@@ -306,12 +306,16 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
+          if (summary.repairTargetMet !== true || summary.repairedCount < 10) {
+            console.error(`Verified repair minimum not met: ${summary.repairedCount}/10. The run must inspect all eligible private drafts and cannot be marked successful below ten independently verified saves and gameplay retests.`);
+            process.exit(1);
+          }
           if (summary.status === 'failed' || summary.errors.length > 0) {
             console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
           }
           if (summary.status === 'partial') {
-            console.error('Direct Inventory run contains deferred quota diagnostics or execution errors. Inspect the uploaded artifact; fewer than ten repairs is not itself a failure.');
+            console.error('Direct Inventory run contains deferred quota diagnostics or execution errors. Inspect the uploaded artifact.');
             process.exit(1);
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {

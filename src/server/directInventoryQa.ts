@@ -608,8 +608,9 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Prioritise unresolved confirmed defects, then fill remaining slots from the rotating catalogue.
-    // Ten is the verified-repair reporting target and early-stop ceiling, never a minimum requirement.
+    // Repair runs scan the complete eligible private-draft inventory until ten
+    // independently verified repairs have passed, or every eligible draft is exhausted.
+    // Test-only runs retain the bounded rotating window.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
     const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
@@ -623,10 +624,13 @@ export async function runDirectInventoryTestAndRepair(params: {
     }
     const rotating = selectRotatingEligibleGames(eligible, limit);
     const prioritySet = new Set(priorityEligible.map((game) => game.id));
+    const remainingEligible = params.autoRepair === true
+      ? [...eligible].sort((a, b) => a.id.localeCompare(b.id))
+      : rotating;
     const selected = [
       ...priorityEligible,
-      ...rotating.filter((game) => !prioritySet.has(game.id)),
-    ].slice(0, limit);
+      ...remainingEligible.filter((game) => !prioritySet.has(game.id)),
+    ].slice(0, params.autoRepair === true ? eligible.length : limit);
     const selectedPriorityGameIds = selected.filter((game) => prioritySet.has(game.id)).map((game) => game.id);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
@@ -637,13 +641,11 @@ export async function runDirectInventoryTestAndRepair(params: {
       processedCount++;
       try {
         const runGameTest = params.runTestOne ?? testOne;
-        const verifiedRepairsBefore = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
-        const allowRepairForThisGame = params.autoRepair === true && verifiedRepairsBefore < repairTargetCount;
         const report = await runGameTest({
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
-          autoRepair: allowRepairForThisGame,
+          autoRepair: params.autoRepair === true,
         });
         reports[game.id] = report;
         runReports.push(report);
@@ -657,6 +659,10 @@ export async function runDirectInventoryTestAndRepair(params: {
             break;
           }
         }
+        if (params.autoRepair === true &&
+            runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length >= repairTargetCount) {
+          break;
+        }
       } catch (error) {
         skippedCount++;
         errors.push(game.id + ': ' + sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
@@ -668,6 +674,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
+    if (params.autoRepair === true && !repairTargetMet) {
+      errors.push(`Verified repair minimum not met: ${repairedCount}/${repairTargetCount} independently saved and gameplay-retested repairs. Scanned ${processedCount} of ${eligible.length} eligible private drafts.`);
+    }
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
@@ -675,8 +684,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      // A run is partial only when execution errors or quota-deferred diagnostics remain.
-      // The repair target is an early-stop ceiling, never a minimum number of defects or successful repairs.
+      // Auto-repair runs cannot complete until the minimum verified repair count is met.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',

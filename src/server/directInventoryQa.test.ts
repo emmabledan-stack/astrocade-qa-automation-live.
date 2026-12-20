@@ -566,8 +566,10 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
-test('direct inventory reports a ten-verified-repair target without requiring ten defects', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, 'ten is the verified-repair reporting target, not a completion requirement');
+test('direct inventory requires ten independently verified repairs for completion', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
 });
 
 
@@ -731,7 +733,7 @@ test('Direct Inventory places eligible unresolved bug IDs first without touching
   assert.equal(result.reports.length, 2);
 });
 
-test('Direct Inventory run enforces the 25-game routine cap instead of truncating to ten', async () => {
+test('test-only Direct Inventory run retains the 25-game routine cap', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 50 }, (_, index) => ({
     id: `draft-${String(index).padStart(2, '0')}`,
@@ -784,7 +786,7 @@ test('Direct Inventory uses the 25-game default for a non-finite batch limit', a
   assert.equal(result.reports.length, 25);
 });
 
-test('Direct Inventory tests all 25 games after reaching ten verified repairs', async () => {
+test('Direct Inventory scans beyond the first 25 drafts and stops only after ten verified repairs', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 50 }, (_, index) => ({ id: `repair-cap-${String(index).padStart(2, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
   const repairFlags: boolean[] = [];
@@ -798,11 +800,45 @@ test('Direct Inventory tests all 25 games after reaching ten verified repairs', 
       return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: repaired ? [{ category: 'runtime', message: 'Confirmed repairable bug' }] : [], repairRecord: repaired ? { attempted: true, applied: true, savedToAstrocade: true } : null, retestReport: repaired ? { ran: true, passed: true, summary: 'Passed', testedAt: new Date().toISOString() } : null, finalStatus: repaired ? 'REPAIRED_RETEST_PASSED' : 'PASS' } as any;
     },
   });
-  assert.equal(result.testedCount, 25);
+  assert.equal(result.testedCount, 10);
   assert.equal(result.repairedCount, 10);
-  assert.equal(result.reports.length, 25);
-  assert.equal(repairFlags.filter(Boolean).length, 10);
-  assert.equal(repairFlags.slice(10).every((flag) => flag === false), true);
+  assert.equal(result.reports.length, 10);
+  assert.equal(repairFlags.length, 10);
+  assert.equal(repairFlags.every(Boolean), true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.repairTargetMet, true);
+});
+
+
+test('auto-repair run exhausts all eligible drafts and fails completion when ten verified repairs are impossible', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 32 }, (_, index) => ({
+    id: `healthy-${String(index).padStart(2, '0')}`,
+    title: `Healthy Draft ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let testedCount = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: { pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); }, saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); } },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: true,
+    maxGames: 5,
+    runTestOne: async ({ game }) => {
+      testedCount++;
+      return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any;
+    },
+  });
+  assert.equal(testedCount, 32, 'repair mode must inspect beyond the requested batch size');
+  assert.equal(result.testedCount, 32);
+  assert.equal(result.eligibleDraftCount, 32);
+  assert.equal(result.repairedCount, 0);
+  assert.equal(result.repairTargetMet, false);
+  assert.equal(result.status, 'partial');
+  assert.match(result.errors.join(' '), /Verified repair minimum not met: 0\/10/);
 });
 
 test('Direct Inventory awaits durable report persistence after each completed game', async () => {
