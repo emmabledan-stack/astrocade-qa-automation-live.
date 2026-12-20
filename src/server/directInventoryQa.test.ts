@@ -318,7 +318,7 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 
 
 test('direct inventory targets ten fully verified repairs per run', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, '10 is a maximum repair-attempt target, not a completion requirement');
 });
 
 
