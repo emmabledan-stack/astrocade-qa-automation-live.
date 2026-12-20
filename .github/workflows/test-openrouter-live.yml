@@ -91,7 +91,7 @@ jobs:
               catch {
                 lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for model ${model}.`;
                 console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response`);
-                if (index < models.length - 1 && (response.status === 400 || response.status === 402 || response.status === 404 || response.status === 429 || response.status >= 500)) continue;
+                if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
               if (!response.ok) {
