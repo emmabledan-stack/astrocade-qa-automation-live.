@@ -193,7 +193,7 @@ jobs:
             http://127.0.0.1:3000/api/qa/direct-inventory/run)"
           if [ "$CODE" != "200" ]; then
             echo "::error::Direct Inventory endpoint returned HTTP $CODE"
-            node -e "try { const x=require('/tmp/direct-inventory-result.json'); console.log(JSON.stringify({error:x.error,queueIndependent:x.queueIndependent,publishingBlocked:x.publishingBlocked,oauthStatus:x.state?.oauthStatus,mcpStatus:x.state?.mcpStatus},null,2)); } catch { console.log('Non-JSON Direct Inventory response'); }"
+            node -e "try { const x=require('/tmp/direct-inventory-result.json'); console.log(JSON.stringify({error:x.error,lockHolder:x.lockHolder,batchStarted:x.batchStarted,queueIndependent:x.queueIndependent,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive,oauthStatus:x.state?.oauthStatus,mcpStatus:x.state?.mcpStatus},null,2)); } catch { console.log('Non-JSON Direct Inventory response'); }"
             exit 1
           fi
           node <<'NODE'
