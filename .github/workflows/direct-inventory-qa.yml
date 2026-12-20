@@ -81,6 +81,18 @@ jobs:
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then echo "Theta: yes"; else echo "Theta: no"; fi
           echo "All configured backups are eligible for ordered fallback; unused backups are not called after a provider succeeds."
 
+      - name: Verify all AI provider credentials without generating tokens
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
+          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
+          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK }}
+          THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
+        run: npx tsx scripts/verifyAiProviders.ts
+
       - name: Check out app
         uses: actions/checkout@v7
 
