@@ -1560,12 +1560,12 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
   }
 });
 
-test('Worker completes a full 25-private-draft batch when the 25-game limit is configured', async () => {
+test('Worker completes a full 10-private-draft batch when the 10-game limit is configured', async () => {
   const dir = createTempStoreDir();
   try {
-    const drafts: GameInventoryItem[] = Array.from({ length: 25 }, (_, index) => ({
+    const drafts: GameInventoryItem[] = Array.from({ length: 10 }, (_, index) => ({
       id: `twenty-five-draft-${index + 1}`,
-      title: `Twenty Five Draft ${index + 1}`,
+      title: `Ten Draft ${index + 1}`,
       publishedStatus: 'Unpublished',
       draftStatus: 'Has Draft',
       playCount: 0,
@@ -1591,7 +1591,7 @@ test('Worker completes a full 25-private-draft batch when the 25-game limit is c
 
     const worker = new AutomationWorker({
       ...buildMockDeps({ dir, bridge }),
-      maxBatchSize: 25,
+      maxBatchSize: 10,
       maxRunMinutes: 55,
       maxRepairsPerBatch: 10,
     });
@@ -1603,15 +1603,15 @@ test('Worker completes a full 25-private-draft batch when the 25-game limit is c
 
     assert.equal(result.accepted, true);
     assert.equal(result.state.workerStatus, 'idle');
-    assert.equal(result.state.maxBatchSize, 25);
-    assert.equal(result.state.gamesTested, 25);
-    assert.equal(result.state.gamesPassed, 25);
+    assert.equal(result.state.maxBatchSize, 10);
+    assert.equal(result.state.gamesTested, 10);
+    assert.equal(result.state.gamesPassed, 10);
     assert.equal(result.state.remainingQueueCount, 0);
-    assert.equal(result.state.lastBatch?.processedInBatch, 25);
+    assert.equal(result.state.lastBatch?.processedInBatch, 10);
     assert.equal(result.state.publishingBlocked, true);
     assert.equal(result.state.separatePublishingActive, false);
-    assert.equal(pulledOrder.length, 25);
-    assert.equal(new Set(pulledOrder).size, 25);
+    assert.equal(pulledOrder.length, 10);
+    assert.equal(new Set(pulledOrder).size, 10);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1913,7 +1913,7 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /EXTERNAL_SCHEDULER_CONFIGURED:\s*'false'/);
   assert.match(yml, /WORKER_MAX_BATCH_SIZE:\s*'10'/);
-  assert.match(yml, /x\.automation\?\.maxBatchSize===25/);
+  assert.match(yml, /x\.automation\?\.maxBatchSize===10/);
   assert.match(yml, /Worker lease is still active/);
   assert.match(yml, /for attempt in \$\(seq 1 15\)/);
   assert.match(yml, /WORKER_MAX_MINUTES_PER_RUN:\s*'55'/);
