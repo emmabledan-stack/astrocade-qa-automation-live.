@@ -431,7 +431,7 @@ Rules:
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
     const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
       openRouterPrimaryRepairProbeState,
-      process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
+      process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && fallbackMaxTokens >= 512,
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
 
