@@ -23,6 +23,17 @@ test('Direct Inventory may proceed when the durable lease is free and queued bac
   });
 });
 
+test('a paused historical run may coexist with queue-independent Direct Inventory when nothing is running', () => {
+  assert.deepEqual(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      workerStatus: 'paused',
+      activeRun: { runId: 'paused-run', status: 'paused' },
+    }),
+    { safe: true, reason: 'worker_lease_free' }
+  );
+});
+
 test('a current Neon worker lease blocks Direct Inventory regardless of status fields', () => {
   assert.equal(
     assessDirectInventoryWorkerLease({ ...safeSnapshot, lockHolderId: 'active-worker-lease' }).reason,
@@ -30,9 +41,25 @@ test('a current Neon worker lease blocks Direct Inventory regardless of status f
   );
 });
 
-test('an active run without a durable lease is inconsistent and fails closed', () => {
+test('an active run without a durable lease is inconsistent and fails closed unless explicitly paused', () => {
   assert.equal(
     assessDirectInventoryWorkerLease({ ...safeSnapshot, activeRun: { runId: 'run-1' } }).reason,
+    'active_run_without_durable_lease'
+  );
+  assert.equal(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      activeRun: { runId: 'run-1', status: 'running' },
+      workerStatus: 'paused',
+    }).reason,
+    'active_run_without_durable_lease'
+  );
+  assert.equal(
+    assessDirectInventoryWorkerLease({
+      ...safeSnapshot,
+      activeRun: { runId: 'run-1', status: 'paused' },
+      workerStatus: 'idle',
+    }).reason,
     'active_run_without_durable_lease'
   );
 });
@@ -45,6 +72,8 @@ test('a current game or running queue item without a lease is treated as inconsi
   assert.equal(
     assessDirectInventoryWorkerLease({
       ...safeSnapshot,
+      workerStatus: 'paused',
+      activeRun: { runId: 'paused-run', status: 'paused' },
       remainingQueue: [{ status: 'running' }],
     }).reason,
     'running_queue_item_without_durable_lease'
