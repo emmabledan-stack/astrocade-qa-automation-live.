@@ -119,6 +119,24 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getRepairProviderQuotaDeferralReason(report) !== null).length;
 }
 
+export function createSkippedRepairRecord(
+  proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>
+) {
+  return {
+    attempted: true,
+    eligiblePrivateDraft: true,
+    applied: false,
+    savedToAstrocade: false,
+    method: proposal.method,
+    provider: proposal.providerUsed,
+    rootCause: proposal.rootCause,
+    summary: proposal.summary,
+    patchedFiles: proposal.patchedFileRecords,
+    reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.',
+    timestamp: new Date().toISOString(),
+  };
+}
+
 export function createRepairSaveFailureReport(
   report: GameQaReport,
   proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>,
@@ -454,9 +472,7 @@ async function testOne(params: {
   });
 
   if (!proposal.canSafelyRepair) {
-    const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
-      method: 'none' as const, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
-      reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.', timestamp: new Date().toISOString() };
+    const skipped = createSkippedRepairRecord(proposal);
     return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }
 
