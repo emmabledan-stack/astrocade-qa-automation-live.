@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
-import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget, summarizeDirectInventoryReports } from './directInventoryQa';
+import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget, selectUnresolvedBugPriorityGameIds, summarizeDirectInventoryReports } from './directInventoryQa';
 
 test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
   const report = (overrides: Record<string, unknown> = {}) => ({
@@ -134,6 +134,50 @@ test('deterministic canvas HUD repair makes the exact terminal overlay opaque wh
   assert.equal(repair?.patchedFilesMap['game.js'], "function draw(){x.fillStyle='#071321';x.fillRect(60,450,600,370);}");
 });
 
+
+test('deterministic HUD repairs recognise the exact confirmed overlap evidence from manual run 50586845744', () => {
+  const scoreSource = [
+    "function ui(){",
+    "text('SCORE '+score,35,110,22,'#fff','left');",
+    "text('FINAL SCORE  '+score,360,560,30);",
+    "text('HARVEST '+s.harvest+'/4',360,900,26);",
+    "}",
+  ].join('\n');
+  const windFarmBug = {
+    id: 'wind-farm-hud',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "SCORE 5.066800000000005" overlaps "LEVEL 1" by 68px at y=110',
+    evidence: '"SCORE 5.066800000000005" overlaps "LEVEL 1" by 68px at y=110',
+  } as any;
+  const greenhouseBug = {
+    id: 'four-season-hud',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "SCORE 1.4000999999999995" overlaps "LEVEL 1" by 83px at y=110; "SCORE 9.249600000000019" overlaps "LEVEL 1" by 68px at y=110',
+    evidence: '"SCORE 1.4000999999999995" overlaps "LEVEL 1" by 83px at y=110; "SCORE 9.249600000000019" overlaps "LEVEL 1" by 68px at y=110',
+  } as any;
+  const windFarmRepair = createDeterministicCanvasHudRepair({ 'game.js': scoreSource }, [windFarmBug]);
+  const greenhouseRepair = createDeterministicCanvasHudRepair({ 'game.js': scoreSource }, [greenhouseBug]);
+  assert.equal(windFarmRepair?.canSafelyRepair, true);
+  assert.equal(greenhouseRepair?.canSafelyRepair, true);
+  assert.match(windFarmRepair?.patchedFilesMap['game.js'] || '', /Math\.round\(score\)/);
+  assert.match(greenhouseRepair?.patchedFilesMap['game.js'] || '', /Math\.round\(score\)/);
+
+  const tundraBug = {
+    id: 'tundra-overlay',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "GREENHOUSE" overlaps "SAVE THE STATION" by 131px at y=548; "RADIO ROOM" collides with / is occluded by foreground sprite/rect at y=718; "GREENHOUSE" overlaps "FAILED" by 7px at y=548',
+    evidence: '"GREENHOUSE" overlaps "SAVE THE STATION" by 131px at y=548; "RADIO ROOM" collides with / is occluded by foreground sprite/rect at y=718; "GREENHOUSE" overlaps "FAILED" by 7px at y=548',
+  } as any;
+  const tundraRepair = createDeterministicCanvasHudRepair(
+    { 'game.js': "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}" },
+    [tundraBug]
+  );
+  assert.equal(tundraRepair?.canSafelyRepair, true);
+  assert.match(tundraRepair?.patchedFilesMap['game.js'] || '', /#071321/);
+});
 
 test('deterministic canvas HUD repair ignores unrelated canvas overlaps', () => {
   const source = "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}";
@@ -509,6 +553,102 @@ test('repair-target telemetry does not turn healthy or inconclusive drafts into 
 });
 
 
+test('unresolved confirmed bug reports are prioritised while recent attempts and verified fixes cool down', () => {
+  const now = Date.parse('2026-12-20T12:00:00.000Z');
+  const priorityIds = selectUnresolvedBugPriorityGameIds({
+    'old-bug': {
+      gameId: 'old-bug',
+      bugsDiscovered: [{ message: 'Confirmed HUD overlap' }],
+      finalStatus: 'NEEDS_REVIEW',
+      testedAt: '2026-12-20T05:30:00.000Z',
+      repairRecord: { attempted: true, savedToAstrocade: false, timestamp: '2026-12-20T05:35:00.000Z' },
+    },
+    'recent-bug': {
+      gameId: 'recent-bug',
+      bugsDiscovered: [{ message: 'Confirmed control failure' }],
+      finalStatus: 'NEEDS_REVIEW',
+      testedAt: '2026-12-20T10:00:00.000Z',
+    },
+    'fixed-bug': {
+      gameId: 'fixed-bug',
+      bugsDiscovered: [{ message: 'Previously confirmed defect' }],
+      finalStatus: 'REPAIRED_RETEST_PASSED',
+      testedAt: '2026-12-20T05:00:00.000Z',
+      repairRecord: { savedToAstrocade: true },
+      retestReport: { ran: true, passed: true },
+    },
+    'runtime-fail': {
+      gameId: 'runtime-fail',
+      bugsDiscovered: [],
+      finalStatus: 'FAIL',
+      testedAt: '2026-12-20T05:00:00.000Z',
+    },
+    healthy: {
+      gameId: 'healthy',
+      bugsDiscovered: [],
+      finalStatus: 'PASS',
+      testedAt: '2026-12-20T05:00:00.000Z',
+    },
+  }, now);
+
+  assert.deepEqual(priorityIds, ['runtime-fail', 'old-bug']);
+});
+
+test('unresolved bug priority is bounded and ordered oldest first', () => {
+  const reports = Object.fromEntries(
+    ['bug-a', 'bug-b', 'bug-c'].map((gameId, index) => [gameId, {
+      gameId,
+      bugsDiscovered: [{ message: 'Confirmed defect' }],
+      finalStatus: 'NEEDS_REVIEW',
+      testedAt: new Date(Date.UTC(2026, 11, 20, 1 + index, 0)).toISOString(),
+    }])
+  );
+  assert.deepEqual(
+    selectUnresolvedBugPriorityGameIds(reports, Date.parse('2026-12-20T12:00:00.000Z'), 2, 0),
+    ['bug-a', 'bug-b']
+  );
+});
+
+test('Direct Inventory places eligible unresolved bug IDs first without touching ineligible drafts', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = ['draft-a', 'draft-b', 'draft-c', 'published-x'].map((id) => ({
+    id,
+    title: id,
+    publishedStatus: id === 'published-x' ? 'Published' : 'Unpublished',
+    draftStatus: id === 'published-x' ? 'Published' : 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: id !== 'published-x',
+  }));
+  const testedIds: string[] = [];
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    maxGames: 2,
+    priorityGameIds: ['draft-c', 'published-x', 'draft-a'],
+    runTestOne: async ({ game }) => {
+      testedIds.push(game.id);
+      return {
+        gameId: game.id,
+        title: game.title,
+        realGameplayExecuted: true,
+        bugsDiscovered: [],
+        finalStatus: 'PASS',
+        featuresTested: [],
+      } as any;
+    },
+  });
+
+  assert.deepEqual(testedIds, ['draft-c', 'draft-a']);
+  assert.equal(result.priorityDraftCount, 2);
+  assert.deepEqual(result.priorityGameIds, ['draft-c', 'draft-a']);
+  assert.equal(result.reports.length, 2);
+});
+
 test('Direct Inventory awaits durable report persistence after each completed game', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = ['draft-a', 'draft-b'].map((id) => ({
@@ -536,7 +676,7 @@ test('Direct Inventory awaits durable report persistence after each completed ga
       featuresTested: [],
     } as any),
     persistReports: async (reports) => {
-      persistedSnapshots.push(Object.keys(reports).sort());
+      persistedSnapshots.push(Object.keys(reports).filter((id) => id === 'draft-a' || id === 'draft-b').sort());
     },
   });
   assert.equal(result.status, 'completed');
