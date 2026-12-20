@@ -689,7 +689,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       };
       if (!canvasProto.__qaContextTrackingPatched) {
         const originalGetContext = canvasProto.getContext;
-        canvasProto.getContext = function (type: string, ...args: unknown[]) {
+        canvasProto.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
           const context = originalGetContext.call(this, type, ...args);
           if (context) contextTypes.set(this as HTMLCanvasElement, String(type).toLowerCase());
           return context;
@@ -1081,6 +1081,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (!canvas) return { watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> };
             const win = window as unknown as {
               __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+              __qaCanvasTexts?: Map<
+                string,
+                { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+              >;
             };
             // The sequence-memory probe only reads pixels from a game-owned 2D
             // canvas; never create a 2D context on an unknown/WebGL canvas.
@@ -1088,13 +1092,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               ? canvas.getContext('2d')
               : null;
             const rect = canvas.getBoundingClientRect();
-            const winTexts = window as unknown as {
-              __qaCanvasTexts?: Map<
-                string,
-                { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
-              >;
-            };
-            if (!ctx || !winTexts.__qaCanvasTexts) {
+            if (!ctx || !win.__qaCanvasTexts) {
               return { watching: false, repeatReady: false, panes: [] };
             }
             const now = Date.now();
