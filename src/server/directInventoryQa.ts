@@ -190,11 +190,11 @@ export function selectRotatingEligibleGames(
   return ordered.slice(start, start + count);
 }
 
-export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Prioritise exact game IDs with previously confirmed unresolved defects.
- * Reports touched in the last four hours are cooled down so the 02:00 stage
+ * Reports touched in the last six hours are cooled down so the 02:00 stage
  * continues through new candidates instead of repeating the midnight batch.
  */
 export function selectUnresolvedBugPriorityGameIds(
