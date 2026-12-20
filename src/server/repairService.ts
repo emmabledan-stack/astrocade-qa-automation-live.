@@ -580,7 +580,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: 75_000,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        });
+        }, undefined, { skipOpenRouter: true });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
