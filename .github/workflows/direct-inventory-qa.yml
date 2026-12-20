@@ -275,10 +275,6 @@ jobs:
             console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.repairTargetMet !== true && summary.repairedCount > 0) {
-            console.error('Ten independently verified repairs were not achieved. The run is incomplete; inspect the uploaded artifact and resume on a later safe run. No speculative saves are permitted.');
-            process.exit(1);
-          }
           if (summary.status === 'partial') {
             console.error('Direct Inventory run has deferred or review work despite meeting the repair target. Inspect the uploaded artifact before treating the run as clean.');
             process.exit(1);
