@@ -337,27 +337,39 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
           };
         }
         try {
-          const ctx = c.getContext('2d', { willReadFrequently: true });
-          if (ctx && c.width > 0 && c.height > 0) {
+          // Never request a 2D context from the game's own canvas: that can claim a
+          // lazily initialized WebGL canvas before the player starts the game.
+          // Sample through a detached scratch canvas instead.
+          if (c.width > 0 && c.height > 0) {
             const sampleW = Math.min(32, c.width);
             const sampleH = Math.min(32, c.height);
-            const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
-            const colors = new Set<string>();
-            let visible = 0;
-            const stepX = Math.max(1, Math.floor(c.width / sampleW));
-            const stepY = Math.max(1, Math.floor(c.height / sampleH));
-            for (let y = 0; y < c.height; y += stepY) {
-              for (let x = 0; x < c.width; x += stepX) {
-                const offset = (y * c.width + x) * 4;
-                const alpha = pixels[offset + 3];
-                if (alpha > 8) visible++;
-                colors.add(`${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${alpha}`);
-                if (colors.size > 1 && visible > 3) {
-                  canvasHasVisuals = true;
-                  break;
+            const sampleCanvas = document.createElement('canvas');
+            sampleCanvas.width = sampleW;
+            sampleCanvas.height = sampleH;
+            const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+            if (sampleContext) {
+              try {
+                sampleContext.drawImage(c, 0, 0, sampleW, sampleH);
+                const pixels = sampleContext.getImageData(0, 0, sampleW, sampleH).data;
+                const colors = new Set<string>();
+                let visible = 0;
+                for (let y = 0; y < sampleH; y++) {
+                  for (let x = 0; x < sampleW; x++) {
+                    const offset = (y * sampleW + x) * 4;
+                    const alpha = pixels[offset + 3];
+                    if (alpha > 8) visible++;
+                    colors.add(`${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${alpha}`);
+                    if (colors.size > 1 && visible > 3) {
+                      canvasHasVisuals = true;
+                      break;
+                    }
+                  }
+                  if (canvasHasVisuals) break;
                 }
+              } catch {
+                // Cross-origin/tainted or not-yet-presented WebGL surfaces can still
+                // be inspected by their screenshot and data-URL signatures below.
               }
-              if (canvasHasVisuals) break;
             }
           }
           const dataUrl = c.toDataURL('image/png');
