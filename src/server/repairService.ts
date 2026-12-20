@@ -181,6 +181,11 @@ export function createDeterministicCanvasHudRepair(
   };
 }
 
+/** Fixed output allowance for the OpenRouter primary, independent of Groq TPM budgeting. */
+export function getOpenRouterPrimaryMaxTokens(): number {
+  return REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
+}
+
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
@@ -473,7 +478,7 @@ Rules:
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
+          maxTokens: getOpenRouterPrimaryMaxTokens(),
           timeoutMs: REPAIR_OPENROUTER_TIMEOUT_MS,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
