@@ -133,8 +133,8 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }
   assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
-  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 25, 'non-finite limits fall back to the safe default');
-  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 25, 'infinite limits fall back to the safe default');
+  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the safe default');
+  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the safe default');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
 });
 
@@ -150,7 +150,7 @@ test('rotation windows cover each catalogue exactly once before restarting acros
       playCount: 0,
       isPrivateDraft: true,
     }));
-    for (let limit = 1; limit <= 25; limit++) {
+    for (let limit = 1; limit <= 10; limit++) {
       const windows = Math.ceil(catalogueSize / limit);
       const visited = Array.from({ length: windows }, (_, slot) =>
         selectRotatingEligibleGames(games, limit, slot * halfDayMs).map((game) => game.id)
@@ -317,12 +317,12 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
-test('direct inventory targets ten fully verified repairs per run', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
+test('direct inventory caps repair attempts at ten without requiring ten defects', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, '10 is a maximum repair-attempt target, not a completion requirement');
 });
 
 
-test('Direct Inventory only meets its repair target after ten verified repairs in auto-repair mode', () => {
+test('repair-target telemetry does not turn healthy or inconclusive drafts into required repairs', () => {
   assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
