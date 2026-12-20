@@ -74,11 +74,11 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
-          printf 'Configured AI repair providers (credentials hidden): Gemini=%s OpenRouter=%s Groq=%s Theta=%s\\n' \\
-            "$([ -n "${GEMINI_API_KEY:-}" ] && echo yes || echo no)" \\
-            "$([ -n "${OPENROUTER_API_KEY:-}" ] && echo yes || echo no)" \\
-            "$([ -n "${GROQ_API_KEY:-}" ] && echo yes || echo no)" \\
-            "$([ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ] && echo yes || echo no)"
+          echo "Configured AI repair providers (credentials hidden):"
+          [ -n "${GEMINI_API_KEY:-}" ] && echo "Gemini: yes" || echo "Gemini: no"
+          [ -n "${OPENROUTER_API_KEY:-}" ] && echo "OpenRouter: yes" || echo "OpenRouter: no"
+          [ -n "${GROQ_API_KEY:-}" ] && echo "Groq: yes" || echo "Groq: no"
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then echo "Theta: yes"; else echo "Theta: no"; fi
           echo "All configured backups are eligible for ordered fallback; unused backups are not called after a provider succeeds."
 
       - name: Check out app
