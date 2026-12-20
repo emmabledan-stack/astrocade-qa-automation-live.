@@ -300,14 +300,14 @@ test('direct inventory selection rotates across the eligible private-draft catal
   const scheduledStageMs = (stageIndex: number) =>
     Math.floor(stageIndex / 2) * dayMs + (stageIndex % 2) * twoHourMs;
   const first = selectRotatingEligibleGames(games, 25, scheduledStageMs(0)).map((game) => game.id);
-  const second = selectRotatingEligibleGames(games, 10, scheduledStageMs(1)).map((game) => game.id);
-  const third = selectRotatingEligibleGames(games, 10, scheduledStageMs(2)).map((game) => game.id);
-  const fourth = selectRotatingEligibleGames(games, 10, scheduledStageMs(3)).map((game) => game.id);
+  const second = selectRotatingEligibleGames(games, 25, scheduledStageMs(1)).map((game) => game.id);
+  const third = selectRotatingEligibleGames(games, 25, scheduledStageMs(2)).map((game) => game.id);
+  const fourth = selectRotatingEligibleGames(games, 25, scheduledStageMs(3)).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 25 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, ['game-25']);
   assert.deepEqual(third, first, 'rotation restarts after the two 25-sized windows cover 26 drafts');
   assert.deepEqual(fourth, second, 'the second window repeats only after full catalogue coverage');
-  assert.equal(new Set([...first, ...second]).size, 26, 'the first three windows cover all 26 drafts without overlap');
+  assert.equal(new Set([...first, ...second]).size, 26, 'the first two windows cover all 26 drafts without overlap');
   const largeCatalogue = Array.from({ length: 426 }, (_, index) => ({
     id: `catalogue-${String(index).padStart(3, '0')}`,
     title: `Catalogue ${index}`,
@@ -318,7 +318,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }));
   const covered = new Set<string>();
   for (let slot = 0; slot < 18; slot++) {
-    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, scheduledStageMs(slot))) {
+    for (const game of selectRotatingEligibleGames(largeCatalogue, 25, scheduledStageMs(slot))) {
       covered.add(game.id);
     }
   }
