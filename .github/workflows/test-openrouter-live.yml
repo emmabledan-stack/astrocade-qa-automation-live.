@@ -74,7 +74,7 @@ jobs:
               throw new Error('OpenRouter returned HTTP success but no assistant message content.');
             }
             let result;
-            try { result = JSON.parse(content.trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '')); } catch {
+            try { result = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); } catch {
               throw new Error(`Model response was not valid JSON: ${content.slice(0, 500)}`);
             }
             if (result.provider !== 'openrouter' || result.status !== 'ok' || !Array.isArray(result.repair_plan) || result.repair_plan.length !== 2 || result.repair_plan.some(x => typeof x !== 'string' || !x.trim())) {
