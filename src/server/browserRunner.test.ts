@@ -589,6 +589,76 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(dragReport.realGameplayExecuted, true, 'A source-derived drag must change the stable canvas rendering.');
+    // Source-derived canvas hit regions must produce a real state transition, not merely dispatched input.
+    const sourceCanvasActionReport = await runRealGameplayTest({
+      game: {
+        id: 'source-derived-canvas-action',
+        title: 'Tidal Lockmaster',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: {
+        'index.html': [
+          '<!doctype html><html><body style="margin:0"><canvas id="game" style="width:360px;height:640px"></canvas><script>',
+          "const G={type:'gate'};",
+          "const c=document.querySelector('canvas');c.width=720;c.height=1280;",
+          "const ctx=c.getContext('2d');let score=0;",
+          "const ranges={gate:[['in',63,1080,144],['eq',288,1080,144],['out',513,1080,144]]}[G.type];",
+          "function draw(){ctx.fillStyle='#0f172a';ctx.fillRect(0,0,720,1280);ctx.fillStyle='#fff';ctx.font='36px sans-serif';ctx.fillText('SCORE '+score,40,70);for(const [name,x,y,width] of ranges){ctx.fillStyle='#22c55e';ctx.fillRect(x,y,width,80);ctx.fillStyle='#000';ctx.fillText(name,x+20,y+50);}}",
+          "draw();",
+          "c.addEventListener('pointerdown',e=>{const rect=c.getBoundingClientRect();const px=(e.clientX-rect.left)*(c.width/rect.width);const py=(e.clientY-rect.top)*(c.height/rect.height);for(const [name,x,y,width] of ranges){if(px>=x&&px<=x+width&&py>=y&&py<=y+80){score++;draw();break;}}});",
+          '</script></body></html>',
+        ].join('\n'),
+      },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(
+      sourceCanvasActionReport.realGameplayExecuted,
+      true,
+      'A source-derived canvas hit-region action must change observable game rendering/state.'
+    );
+    assert.equal(
+      sourceCanvasActionReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status,
+      'passed',
+      JSON.stringify(sourceCanvasActionReport.featuresTested, null, 2)
+    );
+
+    // A source-declared hit region with a no-op handler must remain untested.
+    const sourceCanvasNoopReport = await runRealGameplayTest({
+      game: {
+        id: 'source-derived-canvas-noop',
+        title: 'Tidal Lockmaster No-op',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: {
+        'index.html': [
+          '<!doctype html><html><body style="margin:0"><canvas id="game" style="width:360px;height:640px"></canvas><script>',
+          "const G={type:'gate'};",
+          "const c=document.querySelector('canvas');c.width=720;c.height=1280;",
+          "const ctx=c.getContext('2d');",
+          "const ranges={gate:[['in',63,1080,144],['eq',288,1080,144],['out',513,1080,144]]}[G.type];",
+          "function draw(){ctx.fillStyle='#0f172a';ctx.fillRect(0,0,720,1280);ctx.fillStyle='#fff';ctx.font='36px sans-serif';ctx.fillText('READY',40,70);for(const [name,x,y,width] of ranges){ctx.fillStyle='#22c55e';ctx.fillRect(x,y,width,80);ctx.fillText(name,x+20,y+50);}}",
+          "draw();",
+          "c.addEventListener('pointerdown',e=>{const rect=c.getBoundingClientRect();const px=(e.clientX-rect.left)*(c.width/rect.width);const py=(e.clientY-rect.top)*(c.height/rect.height);for(const [name,x,y,width] of ranges){if(px>=x&&px<=x+width&&py>=y&&py<=y+80){void name;}}});",
+          '</script></body></html>',
+        ].join('\n'),
+      },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(
+      sourceCanvasNoopReport.realGameplayExecuted,
+      false,
+      'Source-derived event dispatch without an observable state transition must not count as gameplay.'
+    );
+    assert.equal(sourceCanvasNoopReport.finalStatus, 'NEEDS_REVIEW');
+
 
     // 4. Genuine Runtime Error Private Draft -> FAIL with runtime_error
     const brokenDraft: GameInventoryItem = {
