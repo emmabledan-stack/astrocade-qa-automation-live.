@@ -55,16 +55,22 @@ export function selectCompleteRepairSourceFiles(
   maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
 ): { included: Array<[string, string]>; excluded: string[] } {
   const entries = Object.entries(filesMap);
-  // The main game entrypoint is the source of truth for controls and gameplay.
-  // Never send helper files to an AI model while silently omitting an oversized
-  // game.js: if it cannot fit whole, report an explicit safe skip instead.
-  const gameEntrypoint = entries.find(([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === 'game.js');
-  if (gameEntrypoint && gameEntrypoint[1].length > maxChars) {
+  // Keep every available core entrypoint together. Astrocade bundles often
+  // place the actual game in index.html (including inline scripts), so omitting
+  // it while sending helper modules creates unsafe, incomplete repair context.
+  const basenameOf = (name: string) => name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
+  const gameEntrypoint = entries.find(([name]) => basenameOf(name) === 'game.js');
+  const htmlEntrypoint = entries.find(([name]) => basenameOf(name) === 'index.html' || basenameOf(name) === 'game.html');
+  const requiredEntrypoints = [gameEntrypoint, htmlEntrypoint].filter(
+    (entry): entry is [string, string] => Boolean(entry)
+  );
+  const requiredChars = requiredEntrypoints.reduce((total, [, source]) => total + source.length, 0);
+  if (requiredEntrypoints.some(([, source]) => source.length > maxChars) || requiredChars > maxChars) {
     return { included: [], excluded: entries.map(([name]) => name) };
   }
   const entrypointPriority = (name: string): number => {
-    const basename = name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
-    const entrypoints = ['game.js', 'index.js', 'main.js', 'script.js', 'app.js', 'game.html', 'index.html', 'main.html'];
+    const basename = basenameOf(name);
+    const entrypoints = ['game.js', 'index.html', 'game.html', 'index.js', 'main.js', 'script.js', 'app.js', 'main.html'];
     const index = entrypoints.indexOf(basename);
     return index === -1 ? entrypoints.length : index;
   };
