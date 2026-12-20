@@ -791,6 +791,9 @@ test('test-only Direct Inventory run retains the 25-game routine cap', async () 
   assert.equal(testedCount, 25);
   assert.equal(result.testedCount, 25);
   assert.equal(result.reports.length, 25);
+  assert.equal(result.skippedCount, 25);
+  assert.equal(result.skippedGames.length, 25);
+  assert.ok(result.skippedGames.every((item: { reason: string }) => /rotating batch/i.test(item.reason)));
 });
 
 test('Direct Inventory uses the 25-game default for a non-finite batch limit', async () => {
@@ -829,6 +832,9 @@ test('Direct Inventory scans beyond the first 25 drafts and stops only after ten
   assert.equal(repairFlags.every(Boolean), true);
   assert.equal(result.status, 'completed');
   assert.equal(result.repairTargetMet, true);
+  assert.equal(result.skippedCount, 40);
+  assert.equal(result.skippedGames.length, 40);
+  assert.ok(result.skippedGames.every((item: { reason: string }) => /not processed before this run stopped/i.test(item.reason)));
 });
 
 
@@ -861,6 +867,29 @@ test('auto-repair run exhausts all eligible drafts and fails completion when ten
   assert.equal(result.repairTargetMet, false);
   assert.equal(result.status, 'partial');
   assert.match(result.errors.join(' '), /Verified repair minimum not met: 0\/10/);
+});
+
+test('Direct Inventory records exact per-game reasons when an eligible game throws', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = [
+    { id: 'private-fails', title: 'Private Fails', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    { id: 'public-skipped', title: 'Public Skipped', publishedStatus: 'Published', draftStatus: 'No Draft', playCount: 1, isPrivateDraft: false },
+  ];
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    maxGames: 1,
+    runTestOne: async () => { throw new Error('Chromium launch timed out'); },
+  });
+  assert.equal(result.skippedCount, result.skippedGames.length);
+  assert.equal(result.skippedGames.length, 2);
+  assert.match(result.skippedGames.find((item) => item.gameId === 'private-fails')?.reason || '', /Chromium launch timed out/);
+  assert.match(result.skippedGames.find((item) => item.gameId === 'public-skipped')?.reason || '', /private|unpublished|eligible/i);
 });
 
 test('Direct Inventory awaits durable report persistence after each completed game', async () => {
