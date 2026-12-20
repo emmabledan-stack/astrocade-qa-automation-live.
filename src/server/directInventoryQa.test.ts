@@ -6,6 +6,7 @@ import {
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
+  mergeRetestDiagnostics,
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
   withDirectInventoryWorkerLease,
@@ -27,6 +28,26 @@ test('repair context prioritises the game entrypoint when helper modules exceed 
   assert.equal(selected.included[0]?.[0], 'game.js');
   assert.equal(selected.included.some(([name]) => name === 'game.js'), true);
   assert.equal(selected.excluded.includes('helpers/eight.js'), true);
+});
+
+test('post-repair retest diagnostics preserve newly discovered bugs and failed steps', () => {
+  const originalBug = { id: 'bug-original', message: 'Original HUD collision', evidence: 'Before repair' };
+  const retestBug = { id: 'bug-retest', message: 'Remaining HUD collision', evidence: 'After repair' };
+  const diagnostics = mergeRetestDiagnostics(
+    { bugsDiscovered: [originalBug] } as any,
+    {
+      bugsDiscovered: [originalBug, retestBug],
+      reviewReasons: ['Retest still reports a HUD collision.'],
+      featuresTested: [
+        { id: 'hud_layout', name: 'HUD layout', status: 'failed', detail: 'HUD labels still overlap.' },
+        { id: 'mobile_controls', name: 'Mobile controls', status: 'passed', detail: 'Touch controls respond.' },
+      ],
+    } as any
+  );
+  assert.deepEqual(diagnostics.bugsDiscovered, [originalBug, retestBug]);
+  assert.deepEqual(diagnostics.reviewReasons, ['Retest still reports a HUD collision.']);
+  assert.equal(diagnostics.failedSteps.length, 1);
+  assert.equal(diagnostics.failedSteps[0].id, 'hud_layout');
 });
 
 test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
