@@ -518,6 +518,7 @@ async function testOne(params: {
     stage: 'source_preflight',
     durationMs: sourceDurationMs,
     issueCount: sourceDiagnostics.issues.length,
+    issueSummary: sourceDiagnostics.issues.slice(0, 5).map(sanitizeDiagnosticText),
     initialBrowserSkipped: !sourceDiagnostics.passed,
   }));
   const playableUrl = pulled.playableUrl ?? game.playableUrl;
