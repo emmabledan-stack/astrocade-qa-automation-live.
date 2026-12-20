@@ -98,6 +98,26 @@ test('repair context never silently omits an oversized main game.js and sends he
   assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
 });
 
+test('complete inline index.html is included when game.js is only a comment placeholder', () => {
+  const selected = selectCompleteRepairSourceFiles({
+    'game.js': '// placeholder only\n/* no executable code */',
+    'index.html': '<script>function startGame() { return true; }</script>',
+    'style.css': 'body { margin: 0; }',
+  });
+  assert.ok(selected.included.some(([name]) => name === 'index.html'));
+});
+
+test('repair context refuses helper-only patches when an inline index.html entrypoint is oversized', () => {
+  const oversizedHtml = '<script>function startGame() { return true; }</script>' + ' '.repeat(REPAIR_SOURCE_CONTEXT_MAX_CHARS);
+  const selected = selectCompleteRepairSourceFiles({
+    'game.js': '// placeholder only\n/* no executable code */',
+    'index.html': oversizedHtml,
+    'style.css': 'body { margin: 0; }',
+  });
+  assert.deepEqual(selected.included, []);
+  assert.ok(selected.excluded.includes('index.html'));
+});
+
 test('nested game.js entrypoint stays ahead of companion files in complete repair context', () => {
   const gameJs = 'x'.repeat(11_156);
   const selected = selectCompleteRepairSourceFiles({
