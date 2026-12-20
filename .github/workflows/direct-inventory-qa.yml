@@ -196,7 +196,7 @@ jobs:
               if (!response.ok) {
                 const message = payload?.error?.message || JSON.stringify(payload?.error || {}).slice(0, 500);
                 lastFailure = `OpenRouter HTTP ${response.status} for model ${model}: ${message}`;
-                if (index < models.length - 1 && (response.status === 404 || response.status === 429 || response.status >= 500 ||
+                if (index < models.length - 1 && (response.status === 402 || response.status === 404 || response.status === 429 || response.status >= 500 ||
                   (response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported|no endpoints/i.test(message)))) continue;
                 throw new Error(lastFailure);
               }
