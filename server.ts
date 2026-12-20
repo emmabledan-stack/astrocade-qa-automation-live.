@@ -468,7 +468,7 @@ async function startServer(): Promise<void> {
         ? defaultDurableStore as NeonPostgresDurableStore
         : null;
       const previousReports = neonStore ? await neonStore.loadDirectInventoryQaReports() : {};
-      const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports);
+      const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
       const result = await runDirectInventoryTestAndRepair({
         games,
         bridge: createQaBridge(session),
