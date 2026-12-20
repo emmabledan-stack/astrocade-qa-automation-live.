@@ -317,6 +317,14 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
   try {
     const probe = await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
+      const win = window as unknown as {
+        __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+        __qaCanvasTexts?: Map<
+          string,
+          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+        >;
+        __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
+      };
       let sig = '';
       let canvasHasVisuals = false;
       let center: { x: number; y: number } | null = null;
@@ -337,7 +345,13 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
           };
         }
         try {
-          const ctx = c.getContext('2d', { willReadFrequently: true });
+          // Only read pixels from a 2D context the game itself already created.
+          // Calling getContext('2d') on an unused canvas can permanently reserve
+          // it and break a later THREE.WebGLRenderer on mobile viewport changes.
+          const contextType = win.__qaCanvasContextTypes?.get(c);
+          const ctx = contextType === '2d'
+            ? c.getContext('2d', { willReadFrequently: true })
+            : null;
           if (ctx && c.width > 0 && c.height > 0) {
             const sampleW = Math.min(32, c.width);
             const sampleH = Math.min(32, c.height);
@@ -361,6 +375,9 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
             }
           }
           const dataUrl = c.toDataURL('image/png');
+          // toDataURL is safe for both 2D and WebGL canvases and provides a
+          // non-invasive visual-presence signal when pixel reads are unavailable.
+          if (dataUrl.length > 1800) canvasHasVisuals = true;
           let h = 0x811c9dc5;
           for (let i = 0; i < dataUrl.length; i++) {
             h ^= dataUrl.charCodeAt(i);
@@ -400,13 +417,6 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         .join(' | ')
         .slice(0, 1200);
 
-      const win = window as unknown as {
-        __qaCanvasTexts?: Map<
-          string,
-          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
-        >;
-        __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
-      };
       const now = Date.now();
       const recent = win.__qaCanvasTexts
         ? Array.from(win.__qaCanvasTexts.values()).filter((e) => now - e.ts < 1500)
@@ -577,7 +587,7 @@ async function findCanvasLabelPoint(
         if (!win.__qaCanvasTexts) return null;
         const now = Date.now();
         const re = isRegex ? new RegExp(patternStr, 'i') : null;
-        const fresh = Array.from(win.__qaCanvasTexts.values()).filter(
+        const fresh = Array.from(winTexts.__qaCanvasTexts.values()).filter(
           (e) => now - e.ts < 2000 && e.canvasW > 0 && e.canvasH > 0
         );
         const latestTs = fresh.reduce((max, e) => Math.max(max, e.ts), 0);
@@ -666,6 +676,27 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       isMobile: false,
     });
     await context.addInitScript(() => {
+      // Track which context a game itself creates. QA must never claim a 2D
+      // context on an uninitialised canvas that may later be used for WebGL.
+      const win = window as unknown as {
+        __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+      };
+      const contextTypes = new WeakMap<HTMLCanvasElement, string>();
+      win.__qaCanvasContextTypes = contextTypes;
+      const canvasProto = HTMLCanvasElement.prototype as unknown as {
+        getContext: (type: string, ...args: unknown[]) => RenderingContext | null;
+        __qaContextTrackingPatched?: boolean;
+      };
+      if (!canvasProto.__qaContextTrackingPatched) {
+        const originalGetContext = canvasProto.getContext;
+        canvasProto.getContext = function (type: string, ...args: unknown[]) {
+          const context = originalGetContext.call(this, type, ...args);
+          if (context) contextTypes.set(this as HTMLCanvasElement, String(type).toLowerCase());
+          return context;
+        };
+        canvasProto.__qaContextTrackingPatched = true;
+      }
+
       const proto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
       if (!proto || (proto as unknown as { __qaPatched?: boolean }).__qaPatched) return;
       const origFillText = proto.fillText;
@@ -1048,15 +1079,22 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               return r.width > 20 && r.height > 20;
             });
             if (!canvas) return { watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> };
-            const ctx = canvas.getContext('2d');
-            const rect = canvas.getBoundingClientRect();
             const win = window as unknown as {
+              __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+            };
+            // The sequence-memory probe only reads pixels from a game-owned 2D
+            // canvas; never create a 2D context on an unknown/WebGL canvas.
+            const ctx = win.__qaCanvasContextTypes?.get(canvas) === '2d'
+              ? canvas.getContext('2d')
+              : null;
+            const rect = canvas.getBoundingClientRect();
+            const winTexts = window as unknown as {
               __qaCanvasTexts?: Map<
                 string,
                 { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
               >;
             };
-            if (!ctx || !win.__qaCanvasTexts) {
+            if (!ctx || !winTexts.__qaCanvasTexts) {
               return { watching: false, repeatReady: false, panes: [] };
             }
             const now = Date.now();
