@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
-import { DIRECT_INVENTORY_REPAIR_TARGET, DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget, selectUnresolvedBugPriorityGameIds, summarizeDirectInventoryReports, withDirectInventoryWorkerLease } from './directInventoryQa';
+import {
+  DIRECT_INVENTORY_REPAIR_TARGET,
+  DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
+  fileMapsExactlyMatch,
+  hasMetDirectInventoryRepairTarget,
+  selectUnresolvedBugPriorityGameIds,
+  summarizeDirectInventoryReports,
+  withDirectInventoryWorkerLease,
+} from './directInventoryQa';
 
 test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
   const report = (overrides: Record<string, unknown> = {}) => ({
