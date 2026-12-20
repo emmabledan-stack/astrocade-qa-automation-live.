@@ -85,7 +85,16 @@ export async function generateWithOpenRouterFallback<T = string>(
     const choices = Array.isArray(payload.choices) ? payload.choices : [];
     const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
     const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
-    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    const content = message.content;
+    const text = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content
+            .filter((part) => part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string')
+            .map((part) => String((part as Record<string, unknown>).text))
+            .join('')
+            .trim()
+        : '';
     if (!text) throw new OpenRouterProviderError(502, 'OpenRouter returned an empty chat-completions response.');
     return { model: typeof payload.model === 'string' ? payload.model : model, result: text as T };
   } catch (error) {
