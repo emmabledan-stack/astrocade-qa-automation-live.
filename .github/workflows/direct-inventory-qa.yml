@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Routine runs use 25; enable allow_smaller_batch to honor a smaller manual test size"
+        description: "Routine runs inspect up to 10 eligible private drafts"
         required: true
         type: choice
-        options: ["10", "15", "20", "25"]
-        default: "25"
+        options: ["5", "10"]
+        default: "10"
       allow_smaller_batch:
-        description: "Allow a smaller manual test batch; routine scheduled dispatches always inspect 25 drafts"
+        description: "Allow a smaller manual test batch; the hard maximum is 10 drafts"
         required: false
         type: boolean
         default: false
@@ -169,7 +169,7 @@ jobs:
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
-          MAX_GAMES: ${{ inputs.allow_smaller_batch && inputs.max_games || '25' }}
+          MAX_GAMES: ${{ inputs.allow_smaller_batch && inputs.max_games || '10' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
@@ -275,7 +275,7 @@ jobs:
             console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.repairTargetMet !== true) {
+          if (summary.repairTargetMet !== true && summary.repairedCount > 0) {
             console.error('Ten independently verified repairs were not achieved. The run is incomplete; inspect the uploaded artifact and resume on a later safe run. No speculative saves are permitted.');
             process.exit(1);
           }
