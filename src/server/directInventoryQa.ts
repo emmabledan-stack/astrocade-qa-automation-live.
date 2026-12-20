@@ -637,11 +637,13 @@ export async function runDirectInventoryTestAndRepair(params: {
       processedCount++;
       try {
         const runGameTest = params.runTestOne ?? testOne;
+        const verifiedRepairsBefore = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
+        const allowRepairForThisGame = params.autoRepair === true && verifiedRepairsBefore < repairTargetCount;
         const report = await runGameTest({
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
-          autoRepair: params.autoRepair === true,
+          autoRepair: allowRepairForThisGame,
         });
         reports[game.id] = report;
         runReports.push(report);
@@ -655,8 +657,6 @@ export async function runDirectInventoryTestAndRepair(params: {
             break;
           }
         }
-        const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
-        if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
       } catch (error) {
         skippedCount++;
         errors.push(game.id + ': ' + sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
