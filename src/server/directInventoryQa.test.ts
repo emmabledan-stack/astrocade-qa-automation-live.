@@ -11,6 +11,7 @@ import {
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
   createSourceDiagnosticReport,
+  inspectSourceDeterministically,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
 
@@ -1061,4 +1062,23 @@ test('fast source diagnostic report preserves all deterministic issues for repai
   assert.deepEqual(report.bugsDiscovered.map((bug) => bug.message), issues);
   assert.equal(report.playableUrl, 'https://example.invalid/play');
   assert.equal(report.durationMs, 22);
+});
+
+
+test('fast source preflight flags a pulled draft with no runnable HTML or JavaScript entrypoint', () => {
+  const result = inspectSourceDeterministically({
+    'assets/theme.css': 'body { background: #000; }',
+    'assets/icon.svg': '<svg></svg>',
+  });
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.issues, ['No runnable HTML or JavaScript entrypoint was returned by pull_game.']);
+});
+
+test('fast source preflight accepts an HTML entrypoint with inline gameplay source', () => {
+  const result = inspectSourceDeterministically({
+    'index.html': '<!doctype html><script>const score = 0;</script>',
+    'style.css': 'body { margin: 0; }',
+  });
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.issues, []);
 });
