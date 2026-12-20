@@ -274,7 +274,7 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
   return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
