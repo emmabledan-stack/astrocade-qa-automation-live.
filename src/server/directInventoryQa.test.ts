@@ -691,6 +691,7 @@ test('Direct Inventory atomically acquires the shared worker lease and releases 
       events.push(`acquire:${holderId}:${ttlMs}`);
       return true;
     },
+    renewLock: async (holderId, ttlMs) => { events.push(`renew:${holderId}:${ttlMs}`); return true; },
     releaseLock: async (holderId) => { events.push(`release:${holderId}`); },
   }, 'direct-inventory:test-run', async () => {
     events.push('batch-started');
@@ -703,7 +704,48 @@ test('Direct Inventory atomically acquires the shared worker lease and releases 
     'batch-started',
     'release:direct-inventory:test-run',
   ]);
-  assert.equal(DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, 355 * 60 * 1000);
+  assert.equal(DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, 3 * 60 * 1000);
+});
+
+
+test('Direct Inventory renews its short lease during long batches and releases it afterwards', async () => {
+  let renewCount = 0;
+  let releaseCalled = false;
+  const result = await withDirectInventoryWorkerLease({
+    acquireLock: async () => true,
+    renewLock: async (_holderId, ttlMs) => {
+      assert.equal(ttlMs, 90);
+      renewCount++;
+      return true;
+    },
+    releaseLock: async () => { releaseCalled = true; },
+  }, 'direct-inventory-heartbeat-test', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 115));
+    return 'completed';
+  }, 90);
+
+  assert.deepEqual(result, { acquired: true, value: 'completed' });
+  assert.ok(renewCount >= 2, `Expected multiple lease renewals, got ${renewCount}`);
+  assert.equal(releaseCalled, true);
+});
+
+test('Direct Inventory stops at the next safe boundary when lease renewal is lost', async () => {
+  let renewCount = 0;
+  let continuedPastBoundary = false;
+  await assert.rejects(
+    withDirectInventoryWorkerLease({
+      acquireLock: async () => true,
+      renewLock: async () => { renewCount++; return false; },
+      releaseLock: async () => undefined,
+    }, 'direct-inventory-lost-lease-test', async (assertLease) => {
+      await new Promise((resolve) => setTimeout(resolve, 55));
+      assertLease();
+      continuedPastBoundary = true;
+    }, 90),
+    /lease could not be renewed/
+  );
+  assert.equal(renewCount, 1);
+  assert.equal(continuedPastBoundary, false);
 });
 
 test('Direct Inventory does not start or release a lease held by another worker', async () => {
@@ -711,6 +753,7 @@ test('Direct Inventory does not start or release a lease held by another worker'
   let releaseCalled = false;
   const result = await withDirectInventoryWorkerLease({
     acquireLock: async () => false,
+    renewLock: async () => { throw new Error('Must not renew an unacquired lease'); },
     releaseLock: async () => { releaseCalled = true; },
   }, 'direct-inventory:blocked-run', async () => {
     runCalled = true;
@@ -727,6 +770,7 @@ test('Direct Inventory releases its shared worker lease when the batch throws', 
   await assert.rejects(
     withDirectInventoryWorkerLease({
       acquireLock: async () => true,
+      renewLock: async () => true,
       releaseLock: async (holderId) => {
         assert.equal(holderId, 'direct-inventory:error-run');
         releaseCalled = true;

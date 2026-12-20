@@ -482,7 +482,8 @@ async function startServer(): Promise<void> {
         });
       }
       const leaseHolderId = `direct-inventory:${process.env.GITHUB_RUN_ID || 'local'}:${randomUUID()}`;
-      const leaseResult = await withDirectInventoryWorkerLease(neonStore, leaseHolderId, async () => {
+      const leaseResult = await withDirectInventoryWorkerLease(neonStore, leaseHolderId, async (assertLease) => {
+        assertLease();
         const previousReports = await neonStore.loadDirectInventoryQaReports();
         const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
         const result = await runDirectInventoryTestAndRepair({
@@ -490,6 +491,7 @@ async function startServer(): Promise<void> {
           bridge: createQaBridge(session),
           localBaseUrl: 'http://127.0.0.1:' + port,
           autoRepair: req.body?.autoRepair === true,
+          assertLease,
           maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
           priorityGameIds,
           persistReports: (reports) => neonStore.saveDirectInventoryQaReports(reports),

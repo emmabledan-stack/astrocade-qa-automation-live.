@@ -367,11 +367,13 @@ export function selectUnresolvedBugPriorityGameIds(
     .map((candidate) => candidate.gameId);
 }
 
-// Must exceed direct-inventory-qa.yml's 350-minute job timeout so a hard-killed run cannot expose an active batch.
-export const DIRECT_INVENTORY_WORKER_LEASE_TTL_MS = 355 * 60 * 1000;
+// Short crash-recovery window; the live batch renews this lease while it is running.
+export const DIRECT_INVENTORY_WORKER_LEASE_TTL_MS = 3 * 60 * 1000;
+export const DIRECT_INVENTORY_WORKER_LEASE_HEARTBEAT_MS = 60 * 1000;
 
 export interface DirectInventoryWorkerLeaseStore {
   acquireLock(holderId: string, ttlMs: number): Promise<boolean>;
+  renewLock(holderId: string, ttlMs: number): Promise<boolean>;
   releaseLock(holderId: string): Promise<void>;
 }
 
@@ -387,14 +389,46 @@ export type DirectInventoryWorkerLeaseResult<T> =
 export async function withDirectInventoryWorkerLease<T>(
   store: DirectInventoryWorkerLeaseStore,
   holderId: string,
-  run: () => Promise<T>,
+  run: (assertLease: () => void) => Promise<T>,
   ttlMs = DIRECT_INVENTORY_WORKER_LEASE_TTL_MS
 ): Promise<DirectInventoryWorkerLeaseResult<T>> {
   const acquired = await store.acquireLock(holderId, ttlMs);
   if (!acquired) return { acquired: false };
+
+  let leaseLostReason: string | null = null;
+  let renewalInFlight: Promise<void> | null = null;
+  const assertLease = (): void => {
+    if (leaseLostReason) throw new Error(leaseLostReason);
+  };
+  const heartbeatMs = Math.max(25, Math.min(DIRECT_INVENTORY_WORKER_LEASE_HEARTBEAT_MS, Math.floor(ttlMs / 3)));
+  const heartbeat = setInterval(() => {
+    if (renewalInFlight || leaseLostReason) return;
+    renewalInFlight = (async () => {
+      let renewed = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          renewed = await store.renewLock(holderId, ttlMs);
+          if (renewed) break;
+        } catch {
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+      if (!renewed) {
+        leaseLostReason = 'Direct Inventory stopped safely because its durable worker lease could not be renewed.';
+      }
+    })().finally(() => {
+      renewalInFlight = null;
+    });
+  }, heartbeatMs);
+  heartbeat.unref?.();
+
   try {
-    return { acquired: true, value: await run() };
+    const value = await run(assertLease);
+    assertLease();
+    return { acquired: true, value };
   } finally {
+    clearInterval(heartbeat);
+    if (renewalInFlight) await renewalInFlight;
     await store.releaseLock(holderId);
   }
 }
@@ -520,10 +554,12 @@ async function testOne(params: {
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair: boolean;
+  assertLease?: () => void;
   repairAttempt?: number;
   priorRepairRecords?: NonNullable<GameQaReport['repairAttempts']>;
 }): Promise<GameQaReport> {
   const { game, bridge, localBaseUrl, autoRepair } = params;
+  params.assertLease?.();
   const repairAttempt = params.repairAttempt ?? 0;
   const priorRepairRecords = params.priorRepairRecords ?? [];
   const pullStartedAt = Date.now();
@@ -671,6 +707,7 @@ async function testOne(params: {
     ...(report.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
     ...(report.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}${step.evidence ? ` Evidence: ${step.evidence}` : ''}`),
   ].map(sanitizeDiagnosticText).filter((evidence) => evidence.trim().length > 0);
+  params.assertLease?.();
   const saveStartedAt = Date.now();
   console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'save_private_draft' }));
   try {
@@ -887,6 +924,7 @@ export function getDirectInventoryReports(): Record<string, GameQaReport> {
 
 export async function runDirectInventoryTestAndRepair(params: {
   games: GameInventoryItem[];
+  assertLease?: () => void;
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair?: boolean;
@@ -950,6 +988,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     let processedCount = 0;
 
     for (const game of selected) {
+      params.assertLease?.();
       processedCount++;
       const gameStartedAt = Date.now();
       console.info('[DirectInventory] game_started', JSON.stringify({
@@ -966,7 +1005,9 @@ export async function runDirectInventoryTestAndRepair(params: {
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
           autoRepair: params.autoRepair === true,
+          assertLease: params.assertLease,
         });
+        params.assertLease?.();
         reports[game.id] = report;
         runReports.push(report);
         console.info('[DirectInventory] game_processed', JSON.stringify({
