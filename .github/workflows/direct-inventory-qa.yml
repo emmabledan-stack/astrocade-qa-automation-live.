@@ -90,6 +90,9 @@ jobs:
           npm ci
           npx playwright-core install --with-deps chromium
 
+      - name: Fail on critical npm advisories
+        run: npm audit --audit-level=critical
+
       - name: Build app
         run: npm run build
 
