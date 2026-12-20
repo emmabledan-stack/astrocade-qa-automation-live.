@@ -1448,9 +1448,9 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
     assert.equal(resolveWorkerMaxBatchSize(undefined), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(0), DEFAULT_WORKER_MAX_BATCH_SIZE);
     assert.equal(resolveWorkerMaxBatchSize(-5), DEFAULT_WORKER_MAX_BATCH_SIZE);
-    assert.equal(resolveWorkerMaxBatchSize(999), 10);
-    assert.equal(resolveWorkerMaxBatchSize(25), 10);
-    assert.equal(MAX_WORKER_BATCH_SIZE, 10);
+    assert.equal(resolveWorkerMaxBatchSize(999), 25);
+    assert.equal(resolveWorkerMaxBatchSize(25), 25);
+    assert.equal(MAX_WORKER_BATCH_SIZE, 25);
     assert.equal(resolveWorkerMaxBatchSize(3), 3);
     assert.equal(resolveWorkerMaxRunMinutes(undefined), 55);
     assert.equal(resolveWorkerMaxRunMinutes(60), 60);
@@ -1560,12 +1560,12 @@ test('Controlled batch limits bound processing per run, checkpoint cleanly as pa
   }
 });
 
-test('Worker completes a full 10-private-draft batch when the 10-game limit is configured', async () => {
+test('Worker completes a full 25-private-draft batch when the 25-game limit is configured', async () => {
   const dir = createTempStoreDir();
   try {
-    const drafts: GameInventoryItem[] = Array.from({ length: 10 }, (_, index) => ({
+    const drafts: GameInventoryItem[] = Array.from({ length: 25 }, (_, index) => ({
       id: `twenty-five-draft-${index + 1}`,
-      title: `Ten Draft ${index + 1}`,
+      title: `Twenty-Five Draft ${index + 1}`,
       publishedStatus: 'Unpublished',
       draftStatus: 'Has Draft',
       playCount: 0,
@@ -1591,9 +1591,9 @@ test('Worker completes a full 10-private-draft batch when the 10-game limit is c
 
     const worker = new AutomationWorker({
       ...buildMockDeps({ dir, bridge }),
-      maxBatchSize: 10,
+      maxBatchSize: 25,
       maxRunMinutes: 55,
-      maxRepairsPerBatch: 10,
+      maxRepairsPerBatch: 25,
     });
     const result = await worker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
@@ -1603,15 +1603,15 @@ test('Worker completes a full 10-private-draft batch when the 10-game limit is c
 
     assert.equal(result.accepted, true);
     assert.equal(result.state.workerStatus, 'idle');
-    assert.equal(result.state.maxBatchSize, 10);
-    assert.equal(result.state.gamesTested, 10);
-    assert.equal(result.state.gamesPassed, 10);
+    assert.equal(result.state.maxBatchSize, 25);
+    assert.equal(result.state.gamesTested, 25);
+    assert.equal(result.state.gamesPassed, 25);
     assert.equal(result.state.remainingQueueCount, 0);
-    assert.equal(result.state.lastBatch?.processedInBatch, 10);
+    assert.equal(result.state.lastBatch?.processedInBatch, 25);
     assert.equal(result.state.publishingBlocked, true);
     assert.equal(result.state.separatePublishingActive, false);
-    assert.equal(pulledOrder.length, 10);
-    assert.equal(new Set(pulledOrder).size, 10);
+    assert.equal(pulledOrder.length, 25);
+    assert.equal(new Set(pulledOrder).size, 25);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
