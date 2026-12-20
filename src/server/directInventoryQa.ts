@@ -242,6 +242,7 @@ export function selectUnresolvedBugPriorityGameIds(
     .map((candidate) => candidate.gameId);
 }
 
+// Must exceed direct-inventory-qa.yml's 120-minute job timeout so a hard-killed run cannot expose an active batch.
 export const DIRECT_INVENTORY_WORKER_LEASE_TTL_MS = 125 * 60 * 1000;
 
 export interface DirectInventoryWorkerLeaseStore {
