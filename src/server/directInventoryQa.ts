@@ -15,6 +15,31 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
+export function createSkippedRepairRecord(
+  proposal: {
+    method: 'deterministic' | 'ai_assisted' | 'none';
+    providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
+    rootCause: string;
+    summary: string;
+    reasonIfSkipped?: string;
+  },
+  timestamp = new Date().toISOString()
+) {
+  return {
+    attempted: true,
+    eligiblePrivateDraft: true,
+    applied: false,
+    savedToAstrocade: false,
+    method: 'none' as const,
+    provider: proposal.providerUsed,
+    rootCause: proposal.rootCause,
+    summary: proposal.summary,
+    patchedFiles: [],
+    reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.',
+    timestamp,
+  };
+}
+
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
   saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
@@ -469,18 +494,10 @@ async function testOne(params: {
           summary: 'Independent Chromium gameplay verification passed against the previously saved patch; no additional patch was generated.',
           patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true };
         return { ...report, repairRecord: lastSaved, repairAttempts: [...priorRepairRecords, verificationOnly],
-          retestReport: { ran: true, passed: true, summary: 'A fresh independent Chromium gameplay run passed against the previously saved repair.', testedAt: report.testedAt },
-          finalStatus: 'REPAIRED_RETEST_PASSED' };
-      }
-    }
-    return priorRepairRecords.length ? { ...report, repairRecord: report.repairRecord ?? priorRepairRecords[priorRepairRecords.length - 1], repairAttempts: priorRepairRecords } : report;
-  }
-
-  const proposal = await generateTargetedPrivateDraftRepair({
-    game,
-    filesMap: originalFiles,
-    bugs: report.bugsDiscovered,
-    consoleErrors: report.consoleErrors,
+          retestReport: { ran: true, passed: true, summary: 'A fresh in  if (!proposal.canSafelyRepair) {
+    const skipped = createSkippedRepairRecord(proposal);
+    return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
+  }rs: report.consoleErrors,
     pageErrors: report.pageErrors,
     reviewReasons: report.reviewReasons ?? [],
     gameplaySteps: report.featuresTested ?? [],
