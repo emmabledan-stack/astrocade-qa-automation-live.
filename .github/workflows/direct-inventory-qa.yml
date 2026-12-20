@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Routine runs inspect up to 10 eligible private drafts"
+        description: "Routine runs inspect up to 25 eligible private drafts"
         required: true
         type: choice
-        options: ["5", "10"]
-        default: "10"
+        options: ["5", "10", "25"]
+        default: "25"
       allow_smaller_batch:
-        description: "Allow a smaller manual test batch; the hard maximum is 10 drafts"
+        description: "Allow a smaller manual test batch; the hard maximum is 25 drafts"
         required: false
         type: boolean
         default: false
