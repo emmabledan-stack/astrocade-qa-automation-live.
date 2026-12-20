@@ -286,7 +286,7 @@ export function discoverCanvasActionRegions(
 ): SourceCanvasActionRegion[] {
   const combined = Object.values(filesMap).join('\n');
   const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?["']?type["']?\s*:\s*(['"])([^'"]+)\1/i);
-  const canvasSize = combined.match(/\b[A-Za-z_$][\w$]*\.width\s*=\s*(\d+)\s*;\s*[A-Za-z_$][\w$]*\.height\s*=\s*(\d+)/);
+  const canvasSize = combined.match(/\b([A-Za-z_$][\w$]*)\.width\s*=\s*(\d+)\s*;\s*\1\.height\s*=\s*(\d+)/);
   const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
   const hitHeightMatch = combined.match(/\bpy\s*(?:<=|<)\s*by\s*\+\s*(\d+(?:\.\d+)?)/i);
   if (!typeMatch || !canvasSize || !rangesDeclaration || !hitHeightMatch) return [];
@@ -294,8 +294,8 @@ export function discoverCanvasActionRegions(
 
   const gameType = typeMatch[2].trim();
   if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
-  const canvasWidth = Number(canvasSize[1]);
-  const canvasHeight = Number(canvasSize[2]);
+  const canvasWidth = Number(canvasSize[2]);
+  const canvasHeight = Number(canvasSize[3]);
   const hitHeight = Number(hitHeightMatch[1]);
   if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || !Number.isFinite(hitHeight) || canvasWidth <= 0 || canvasHeight <= 0 || hitHeight <= 0) return [];
 
