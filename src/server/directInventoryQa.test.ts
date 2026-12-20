@@ -243,11 +243,14 @@ test('direct inventory selection rotates across the eligible private-draft catal
     playCount: 0,
     isPrivateDraft: true,
   })).reverse();
-  const halfDayMs = 12 * 60 * 60 * 1000;
-  const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
-  const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
-  const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
-  const fourth = selectRotatingEligibleGames(games, 10, halfDayMs * 3).map((game) => game.id);
+  const twoHourMs = 2 * 60 * 60 * 1000;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const scheduledStageMs = (stageIndex: number) =>
+    Math.floor(stageIndex / 2) * dayMs + (stageIndex % 2) * twoHourMs;
+  const first = selectRotatingEligibleGames(games, 10, scheduledStageMs(0)).map((game) => game.id);
+  const second = selectRotatingEligibleGames(games, 10, scheduledStageMs(1)).map((game) => game.id);
+  const third = selectRotatingEligibleGames(games, 10, scheduledStageMs(2)).map((game) => game.id);
+  const fourth = selectRotatingEligibleGames(games, 10, scheduledStageMs(3)).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
   assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25']);
@@ -263,11 +266,11 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }));
   const covered = new Set<string>();
   for (let slot = 0; slot < 43; slot++) {
-    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, slot * halfDayMs)) {
+    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, scheduledStageMs(slot))) {
       covered.add(game.id);
     }
   }
-  assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
+  assert.equal(covered.size, 426, '43 scheduled midnight/02:00 stages should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
   assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the safe default');
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the safe default');
@@ -276,7 +279,10 @@ test('direct inventory selection rotates across the eligible private-draft catal
 
 test('rotation windows cover each catalogue exactly once before restarting across supported limits', async () => {
   const { selectRotatingEligibleGames } = await import('./directInventoryQa');
-  const halfDayMs = 12 * 60 * 60 * 1000;
+  const twoHourMs = 2 * 60 * 60 * 1000;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const scheduledStageMs = (stageIndex: number) =>
+    Math.floor(stageIndex / 2) * dayMs + (stageIndex % 2) * twoHourMs;
   for (let catalogueSize = 1; catalogueSize <= 80; catalogueSize++) {
     const games = Array.from({ length: catalogueSize }, (_, index) => ({
       id: `property-${String(index).padStart(3, '0')}`,
@@ -289,17 +295,53 @@ test('rotation windows cover each catalogue exactly once before restarting acros
     for (let limit = 1; limit <= 10; limit++) {
       const windows = Math.ceil(catalogueSize / limit);
       const visited = Array.from({ length: windows }, (_, slot) =>
-        selectRotatingEligibleGames(games, limit, slot * halfDayMs).map((game) => game.id)
+        selectRotatingEligibleGames(games, limit, scheduledStageMs(slot)).map((game) => game.id)
       ).flat();
       assert.equal(visited.length, catalogueSize, `catalogue size ${catalogueSize}, window ${limit}`);
       assert.equal(new Set(visited).size, catalogueSize, `no overlap for catalogue size ${catalogueSize}, window ${limit}`);
       assert.deepEqual(
-        selectRotatingEligibleGames(games, limit, windows * halfDayMs).map((game) => game.id),
+        selectRotatingEligibleGames(games, limit, scheduledStageMs(windows)).map((game) => game.id),
         selectRotatingEligibleGames(games, limit, 0).map((game) => game.id),
         `rotation restarts only after full coverage for catalogue size ${catalogueSize}, window ${limit}`
       );
     }
   }
+});
+
+test('midnight and 02:00 London stages select different windows across daylight-saving changes', async () => {
+  const { selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const games = Array.from({ length: 26 }, (_, index) => ({
+    id: `dst-${String(index).padStart(2, '0')}`,
+    title: `DST Game ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+
+  // The actual scheduled start offsets also select distinct windows.
+  const winterMidnight = Date.UTC(2026, 11, 20, 0, 11);
+  const winterTwoAm = Date.UTC(2026, 11, 20, 2, 19);
+  assert.notDeepEqual(
+    selectRotatingEligibleGames(games, 10, winterMidnight).map((game) => game.id),
+    selectRotatingEligibleGames(games, 10, winterTwoAm).map((game) => game.id)
+  );
+
+  // UK spring transition: midnight is 00:00 UTC and 02:00 London is 01:00 UTC.
+  const springMidnight = Date.UTC(2026, 2, 29, 0, 0);
+  const springTwoAm = Date.UTC(2026, 2, 29, 1, 0);
+  assert.notDeepEqual(
+    selectRotatingEligibleGames(games, 10, springMidnight).map((game) => game.id),
+    selectRotatingEligibleGames(games, 10, springTwoAm).map((game) => game.id)
+  );
+
+  // UK autumn transition: midnight is 23:00 UTC on the previous date; 02:00 GMT is 02:00 UTC.
+  const autumnMidnight = Date.UTC(2026, 9, 24, 23, 0);
+  const autumnTwoAm = Date.UTC(2026, 9, 25, 2, 0);
+  assert.notDeepEqual(
+    selectRotatingEligibleGames(games, 10, autumnMidnight).map((game) => game.id),
+    selectRotatingEligibleGames(games, 10, autumnTwoAm).map((game) => game.id)
+  );
 });
 
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
