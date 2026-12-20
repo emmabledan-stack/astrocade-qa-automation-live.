@@ -79,6 +79,7 @@ jobs:
           if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (default model will be used)"; fi
+          if [ -n "${OPENROUTER_FALLBACK_MODEL:-}" ]; then echo "OPENROUTER_FALLBACK_MODEL_CONFIGURED=true"; else echo "OPENROUTER_FALLBACK_MODEL_CONFIGURED=false (default fallback model will be used)"; fi
           if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "::warning::THETA_ENABLE_FALLBACK=false"; fi
           if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
@@ -227,6 +228,7 @@ jobs:
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+          OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
