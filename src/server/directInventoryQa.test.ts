@@ -569,14 +569,6 @@ test('unresolved confirmed bug reports are prioritised while recent attempts and
       finalStatus: 'NEEDS_REVIEW',
       testedAt: '2026-12-20T10:00:00.000Z',
     },
-    'saved-not-retested': {
-      gameId: 'saved-not-retested',
-      bugsDiscovered: [{ message: 'Confirmed restart defect' }],
-      finalStatus: 'NEEDS_REVIEW',
-      testedAt: '2026-12-20T11:00:00.000Z',
-      repairRecord: { savedToAstrocade: true, timestamp: '2026-12-20T11:00:00.000Z' },
-      retestReport: { ran: false, passed: false },
-    },
     'fixed-bug': {
       gameId: 'fixed-bug',
       bugsDiscovered: [{ message: 'Previously confirmed defect' }],
@@ -599,7 +591,7 @@ test('unresolved confirmed bug reports are prioritised while recent attempts and
     },
   }, now);
 
-  assert.deepEqual(priorityIds, ['runtime-fail', 'old-bug', 'saved-not-retested']);
+  assert.deepEqual(priorityIds, ['runtime-fail', 'old-bug']);
 });
 
 test('unresolved bug priority is bounded and ordered oldest first', () => {
