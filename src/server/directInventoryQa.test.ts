@@ -11,6 +11,24 @@ import {
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
 
+test('repair context prioritises the game entrypoint when helper modules exceed the file-count budget', () => {
+  const files = {
+    'helpers/one.js': 'const one = 1;',
+    'helpers/two.js': 'const two = 2;',
+    'helpers/three.js': 'const three = 3;',
+    'helpers/four.js': 'const four = 4;',
+    'helpers/five.js': 'const five = 5;',
+    'helpers/six.js': 'const six = 6;',
+    'helpers/seven.js': 'const seven = 7;',
+    'helpers/eight.js': 'const eight = 8;',
+    'game.js': 'function updateScore(){ score += 1; }',
+  };
+  const selected = selectCompleteRepairSourceFiles(files, 9000, 8);
+  assert.equal(selected.included[0]?.[0], 'game.js');
+  assert.equal(selected.included.some(([name]) => name === 'game.js'), true);
+  assert.equal(selected.excluded.includes('helpers/eight.js'), true);
+});
+
 test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
   const report = (overrides: Record<string, unknown> = {}) => ({
     gameId: 'game-1',
