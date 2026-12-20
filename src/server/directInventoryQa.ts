@@ -498,6 +498,7 @@ async function testOne(params: {
   const repairAttempt = params.repairAttempt ?? 0;
   const priorRepairRecords = params.priorRepairRecords ?? [];
   const pullStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'pull_game' }));
   const pulled = await bridge.pullGameForQa(game.id);
   const pullDurationMs = Date.now() - pullStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
@@ -513,6 +514,7 @@ async function testOne(params: {
 
   const originalFiles = pulled.filesMap ?? {};
   const sourceStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'source_preflight' }));
   const sourceDiagnostics = inspectSourceDeterministically(originalFiles);
   const sourceDurationMs = Date.now() - sourceStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
@@ -593,6 +595,7 @@ async function testOne(params: {
   }
 
   const diagnosisStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'repair_diagnosis' }));
   const proposal = await generateTargetedPrivateDraftRepair({
     game,
     filesMap: originalFiles,
