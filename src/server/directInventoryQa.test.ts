@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectCompleteRepairSourceFiles } from './repairService';
+import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
 import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget } from './directInventoryQa';
 
 test('repair context includes only complete files and never silently truncates a large source file', () => {
@@ -29,6 +29,70 @@ test('repair context respects aggregate character and file-count limits without 
   assert.deepEqual(selected.included.map(([name]) => name), ['one.js', 'two.js']);
   assert.deepEqual(selected.excluded, ['three.js', 'four.js']);
   assert.equal(selected.included.reduce((sum, [, source]) => sum + source.length, 0), 8000);
+});
+
+
+test('deterministic canvas HUD repair rounds fractional score and harvest labels only with confirmed overlap evidence', () => {
+  const source = [
+    "function ui(){",
+    "text('SCORE '+score,35,110,22,'#fff','left');",
+    "text('FINAL SCORE  '+score,360,560,30);",
+    "text('HARVEST '+s.harvest+'/4',360,900,26);",
+    "}",
+  ].join('\\n');
+  const bug = {
+    id: 'hud-overlap',
+    severity: 'major',
+    category: 'feature_failure',
+    message: 'Canvas HUD text overlap',
+    evidence: '"SCORE 5.0668" overlaps "LEVEL 1"',
+  } as any;
+
+  const repair = createDeterministicCanvasHudRepair(
+    { 'game.js': source, 'asset_map.json': '{}' },
+    [bug]
+  );
+
+  assert.equal(repair?.canSafelyRepair, true);
+  assert.equal(repair?.method, 'deterministic');
+  assert.match(repair?.patchedFilesMap['game.js'] || '', /SCORE '\+Math\.round\(score\)/);
+  assert.match(repair?.patchedFilesMap['game.js'] || '', /FINAL SCORE  '\+Math\.round\(score\)/);
+  assert.match(repair?.patchedFilesMap['game.js'] || '', /HARVEST '\+Math\.round\(s\.harvest\*100\)\+'%'/);
+  assert.equal(repair?.patchedFilesMap['asset_map.json'], '{}', 'unrelated assets remain byte-for-byte unchanged');
+});
+
+test('deterministic canvas HUD repair makes the exact terminal overlay opaque when text collisions are confirmed', () => {
+  const source = "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}";
+  const bug = {
+    id: 'overlay-overlap',
+    severity: 'major',
+    category: 'feature_failure',
+    message: 'Canvas text labels overlap',
+    evidence: '"GREENHOUSE" overlaps "SAVE THE STATION"; "RADIO ROOM" is occluded by foreground overlay',
+  } as any;
+  const repair = createDeterministicCanvasHudRepair({ 'game.js': source }, [bug]);
+  assert.equal(repair?.canSafelyRepair, true);
+  assert.equal(repair?.patchedFilesMap['game.js'], "function draw(){x.fillStyle='#071321';x.fillRect(60,450,600,370);}");
+});
+
+test('deterministic canvas HUD repair never changes source for inconclusive or unrelated findings', () => {
+  const source = "function ui(){text('SCORE '+score,35,110,22,'#fff','left');}";
+  const inconclusive = {
+    id: 'score-review',
+    severity: 'minor',
+    category: 'feature_failure',
+    message: 'Scoring progression',
+    evidence: 'Score was not observable; canvas HUD may be present.',
+  } as any;
+  const unrelated = {
+    id: 'other',
+    severity: 'major',
+    category: 'feature_failure',
+    message: 'A gameplay input failed',
+    evidence: 'Player movement did not change.',
+  } as any;
+  assert.equal(createDeterministicCanvasHudRepair({ 'game.js': source }, [inconclusive]), null);
+  assert.equal(createDeterministicCanvasHudRepair({ 'game.js': source }, [unrelated]), null);
 });
 
 test('direct inventory persistence verification accepts identical file maps regardless of key order', () => {
