@@ -1028,7 +1028,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               });
             }
             return true;
-          } catch {
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error('[Astrocade host harness] run("play") threw:', message);
             return false;
           }
         })
@@ -1844,7 +1846,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                   });
                 }
                 return true;
-              } catch {
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                console.error('[Astrocade host harness] run("play") threw:', message);
                 return false;
               }
             })
