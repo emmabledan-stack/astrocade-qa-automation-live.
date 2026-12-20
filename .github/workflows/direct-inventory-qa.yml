@@ -170,16 +170,15 @@ jobs:
               }
               const choice = payload?.choices?.[0];
               const message = choice?.message;
-              let content = message?.content;
-              if (typeof content === 'string') content = content.trim();
-              else if (Array.isArray(content)) {
-                content = content.filter(part => part && typeof part.text === 'string').map(part => part.text).join('').trim();
-              } else if (content && typeof content === 'object') {
-                if (typeof content.text === 'string') content = content.text.trim();
-                else if (Array.isArray(content.parts)) {
-                  content = content.parts.filter(part => part && typeof part.text === 'string').map(part => part.text).join('').trim();
-                } else content = '';
-              } else content = '';
+              const extractText = value => {
+                if (typeof value === 'string') return value;
+                if (Array.isArray(value)) return value.map(extractText).filter(Boolean).join('');
+                if (!value || typeof value !== 'object') return '';
+                if (typeof value.text === 'string') return value.text;
+                if (Array.isArray(value.parts)) return value.parts.map(extractText).filter(Boolean).join('');
+                return '';
+              };
+              const content = extractText(message?.content).trim();
               let parsed;
               try { parsed = JSON.parse(content); }
               catch { parsed = null; }
