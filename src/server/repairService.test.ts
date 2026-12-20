@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
@@ -61,4 +61,26 @@ test('syntax diagnostics include the actual parser message and source position',
 
 test('valid JavaScript has no syntax diagnostic', () => {
   assert.equal(getJavaScriptSyntaxDiagnostic('game.js', 'const answer = 42;'), null);
+});
+
+
+test('repair context includes complete medium-sized game entrypoints without truncation', () => {
+  const gameJs = 'x'.repeat(11_156);
+  const selected = selectCompleteRepairSourceFiles({
+    'README.md': 'r'.repeat(394),
+    'asset_map.json': '{}',
+    'game.js': gameJs,
+    'game_config.json': '{"persistent_storage_config":{"leaderboard":{"sort_ascending":false}}}',
+    'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
+  });
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 13_000);
+  assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], gameJs);
+  assert.equal(selected.excluded.length, 0);
+});
+
+test('repair context still excludes a file that exceeds the complete-source budget', () => {
+  const oversized = 'x'.repeat(REPAIR_SOURCE_CONTEXT_MAX_CHARS + 1);
+  const selected = selectCompleteRepairSourceFiles({ 'game.js': oversized, 'index.html': '<canvas></canvas>' });
+  assert.deepEqual(selected.included.map(([name]) => name), ['index.html']);
+  assert.deepEqual(selected.excluded, ['game.js']);
 });
