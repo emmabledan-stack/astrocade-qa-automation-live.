@@ -438,3 +438,64 @@ test('malformed repair JSON from one backup triggers the next configured provide
     assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' });
   } finally { restoreProviders(); }
 });
+
+
+test('OpenRouter falls through to the free-model router after pinned free routes are unavailable', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (sentModels.length === 1) {
+      return new Response(JSON.stringify({ error: { message: 'Temporary upstream unavailable.' } }), { status: 502 });
+    }
+    if (sentModels.length === 2) {
+      return new Response(JSON.stringify({ error: { message: 'Free route rate limited.' } }), { status: 429 });
+    }
+    return new Response(JSON.stringify({
+      model: 'z-ai/glm-5.3:free',
+      choices: [{ finish_reason: 'stop', message: { content: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Reviewed","patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'nvidia/nemotron-3.5-lightning:free',
+      systemInstruction: 'Return strict repair JSON.',
+      contents: 'Analyse the confirmed QA failure.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, [
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-26b-a4b-it:free',
+      'openrouter/free',
+    ]);
+    assert.equal(result.model, 'z-ai/glm-5.3:free');
+    assert.match(result.result, /"canSafelyRepair":false/);
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+
+test('repair fallback skips OpenRouter after its primary attempt and proceeds to Groq', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'test' },
+      {
+        openrouter: async () => { order.push('openrouter'); throw new Error('must not be retried'); },
+        groq: async () => { order.push('groq'); return { model: 'groq-test', result: 'groq-backup' }; },
+        theta: async () => { order.push('theta'); throw new Error('Theta should not run after Groq succeeds'); },
+      },
+      { skipOpenRouter: true },
+    );
+    assert.deepEqual(order, ['groq']);
+    assert.equal(result.provider, 'groq');
+  } finally { restoreProviders(); }
+});
