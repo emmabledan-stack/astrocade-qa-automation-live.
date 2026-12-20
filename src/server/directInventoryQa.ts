@@ -6,6 +6,15 @@ import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
 import { generateTargetedPrivateDraftRepair, getJavaScriptSyntaxDiagnostic } from './repairService.ts';
 
+const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
   saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
@@ -153,14 +162,9 @@ export function selectRotatingEligibleGames(
   const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
   const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
-  const londonParts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/London',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(Number.isFinite(nowMs) ? nowMs : Date.now()));
+  const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
+    new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
+  );
   const part = (type: Intl.DateTimeFormatPartTypes) => londonParts.find((item) => item.type === type)?.value;
   const year = Number(part('year'));
   const month = Number(part('month'));
