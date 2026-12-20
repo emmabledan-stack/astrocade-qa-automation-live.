@@ -26,9 +26,9 @@ export interface DirectInventoryWorkerAssessment {
 
 /**
  * Direct Inventory is queue-independent, but it must never overlap the legacy
- * durable worker. The Neon lease is authoritative; persisted run/current-game
- * fields without a lease are treated as inconsistent and fail closed rather
- * than being interpreted as proof that a worker is live or idle.
+ * durable worker. A paused historical run record is safe only when its worker
+ * is also paused, the durable lease is free, and no game/queue item is running.
+ * All other orphaned run records fail closed.
  */
 export function assessDirectInventoryWorkerLease(
   snapshot: DirectInventoryWorkerSnapshot
@@ -51,7 +51,15 @@ export function assessDirectInventoryWorkerLease(
     return { safe: false, reason: 'durable_worker_lease_held' };
   }
 
-  if (snapshot.activeRun !== null && snapshot.activeRun !== undefined) {
+  const workerStatus = snapshot.workerStatus;
+  const activeRun = snapshot.activeRun;
+  const pausedHistoricalRun =
+    activeRun !== null &&
+    typeof activeRun === 'object' &&
+    (activeRun as { status?: unknown }).status === 'paused' &&
+    workerStatus === 'paused';
+
+  if (activeRun !== null && activeRun !== undefined && !pausedHistoricalRun) {
     return { safe: false, reason: 'active_run_without_durable_lease' };
   }
 
@@ -59,11 +67,10 @@ export function assessDirectInventoryWorkerLease(
     return { safe: false, reason: 'current_game_without_durable_lease' };
   }
 
-  if (Array.isArray(snapshot.remainingQueue) && snapshot.remainingQueue.some((item) => item.status === 'running')) {
+  if (snapshot.remainingQueue.some((item) => item.status === 'running')) {
     return { safe: false, reason: 'running_queue_item_without_durable_lease' };
   }
 
-  const workerStatus = snapshot.workerStatus;
   if (workerStatus === 'running') {
     return { safe: false, reason: 'worker_running_without_durable_lease' };
   }
