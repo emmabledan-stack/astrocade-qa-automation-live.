@@ -59,6 +59,87 @@ export function selectCompleteRepairSourceFiles(
   }
   return { included, excluded };
 }
+/**
+ * Applies narrowly-scoped, source-proven canvas HUD fixes without asking an AI
+ * model to rewrite a complete game file. This is intentionally limited to exact
+ * source patterns and confirmed canvas text-overlap evidence.
+ */
+export function createDeterministicCanvasHudRepair(
+  filesMap: Record<string, string>,
+  bugs: GameBugReport[]
+): ProposedDraftRepair | null {
+  const evidence = bugs.map((bug) => `${bug.message} ${bug.evidence}`).join('\n');
+  if (!/canvas|hud|text/i.test(evidence) || !/(?:overlap|collid|occluded)/i.test(evidence)) {
+    return null;
+  }
+
+  const updatedFilesMap = { ...filesMap };
+  const patchedFileRecords: PatchedFileRecord[] = [];
+  const causes: string[] = [];
+
+  for (const [fileName, original] of Object.entries(filesMap)) {
+    let updated = original;
+
+    const scoreOverlap = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /score[\s\S]{0,180}level/i.test(itemEvidence) && /score\s+\d+\.\d+/i.test(itemEvidence);
+    });
+    if (scoreOverlap) {
+      updated = updated.replace(
+        "text('SCORE '+score,",
+        "text('SCORE '+Math.round(score),"
+      );
+      updated = updated.replace(
+        "text('FINAL SCORE  '+score,",
+        "text('FINAL SCORE  '+Math.round(score),"
+      );
+      updated = updated.replace(
+        "text('HARVEST '+s.harvest+'/4'",
+        "text('HARVEST '+Math.round(s.harvest*100)+'%'"
+      );
+      if (updated !== original) {
+        causes.push('Fractional canvas score/harvest values are rounded for display so long floating-point strings cannot collide with neighbouring HUD labels.');
+      }
+    }
+
+    const terminalOverlayCollision = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /greenhouse[\s\S]{0,180}save the station/i.test(itemEvidence) && /radio room[\s\S]{0,180}(?:occluded|collid)/i.test(itemEvidence);
+    });
+    const translucentOverlay = "x.fillStyle='#000b';x.fillRect(60,450,600,370);";
+    if (terminalOverlayCollision && updated.includes(translucentOverlay)) {
+      updated = updated.replace(
+        translucentOverlay,
+        "x.fillStyle='#071321';x.fillRect(60,450,600,370);"
+      );
+      if (updated !== original && !causes.some((cause) => cause.startsWith('The terminal overlay'))) {
+        causes.push('The terminal overlay is made opaque so underlying room labels cannot show through and collide with modal text.');
+      }
+    }
+
+    if (updated !== original) {
+      updatedFilesMap[fileName] = updated;
+      patchedFileRecords.push({
+        name: fileName,
+        summary: 'Corrected a confirmed canvas HUD text overlap without changing gameplay state or controls.',
+        originalBytes: Buffer.byteLength(original, 'utf8'),
+        patchedBytes: Buffer.byteLength(updated, 'utf8'),
+      });
+    }
+  }
+
+  if (patchedFileRecords.length === 0) return null;
+
+  return {
+    canSafelyRepair: true,
+    method: 'deterministic',
+    rootCause: causes.join(' '),
+    summary: 'Applied exact source-pattern canvas HUD formatting/contrast fixes; gameplay mechanics and assets were preserved.',
+    patchedFilesMap: updatedFilesMap,
+    patchedFileRecords,
+  };
+}
+
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
@@ -171,6 +252,9 @@ export async function generateTargetedPrivateDraftRepair(input: {
       reasonIfSkipped: 'Missing source files.',
     };
   }
+
+  const deterministicHudRepair = createDeterministicCanvasHudRepair(filesMap, bugs);
+  if (deterministicHudRepair) return deterministicHudRepair;
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) {
