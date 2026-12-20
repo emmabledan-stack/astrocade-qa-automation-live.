@@ -74,12 +74,20 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
-          echo "Configured AI repair providers (credentials hidden):"
-          [ -n "${GEMINI_API_KEY:-}" ] && echo "Gemini: yes" || echo "Gemini: no"
-          [ -n "${OPENROUTER_API_KEY:-}" ] && echo "OpenRouter: yes" || echo "OpenRouter: no"
-          [ -n "${GROQ_API_KEY:-}" ] && echo "Groq: yes" || echo "Groq: no"
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then echo "Theta: yes"; else echo "Theta: no"; fi
-          echo "All configured backups are eligible for ordered fallback; unused backups are not called after a provider succeeds."
+          echo "AI_PROVIDER_READINESS (credential values are never printed):"
+          if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (default model will be used)"; fi
+          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "::warning::THETA_ENABLE_FALLBACK=false"; fi
+          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
+          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "::warning::THETA_MODEL_CONFIGURED=false"; fi
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
+            echo "THETA_FALLBACK_CONFIGURED=true"
+          else
+            echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
+          fi
+          echo "Fallback order: Gemini -> OpenRouter -> Groq -> enabled Theta. Providers after the first valid response are not called."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -267,7 +275,14 @@ jobs:
               provider: report.repairRecord.provider || 'not_recorded',
               reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
               summary: String(report.repairRecord.summary || '').slice(0, 240),
-            } : null,
+            } : {
+              attempted: false,
+              applied: false,
+              savedToAstrocade: false,
+              provider: 'not_recorded',
+              reasonIfSkipped: 'REPORTING_GAP: no repairRecord was emitted for this tested game.',
+              summary: 'Repair outcome missing; this is not counted as a verified skip or repair.',
+            },
             retest: report.retestReport ? {
               ran: report.retestReport.ran,
               passed: report.retestReport.passed,
