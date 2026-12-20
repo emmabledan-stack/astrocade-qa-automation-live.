@@ -1022,7 +1022,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             // session-lifetime promise or the inventory worker can hang forever.
             const result = win.run('play');
             if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-              void Promise.resolve(result).catch(() => undefined);
+              void Promise.resolve(result).catch((error) => {
+                const message = error instanceof Error ? error.message : String(error);
+                console.error('[Astrocade host harness] run("play") rejected:', message);
+              });
             }
             return true;
           } catch {
@@ -1835,7 +1838,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               try {
                 const result = win.run('play');
                 if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-                  void Promise.resolve(result).catch(() => undefined);
+                  void Promise.resolve(result).catch((error) => {
+                    const message = error instanceof Error ? error.message : String(error);
+                    console.error('[Astrocade host harness] run("play") rejected:', message);
+                  });
                 }
                 return true;
               } catch {
