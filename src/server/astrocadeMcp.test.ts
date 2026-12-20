@@ -490,6 +490,14 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   assert.equal(restored.session.checks.mcp_connect.status, 'passed');
   assert.equal(restored.session.checks.save_draft.status, 'failed');
   assert.match(restored.session.checks.save_draft.detail, /did not expose save_draft/i);
+
+  // If Astrocade supplies a continuation token but the discovered schema does not expose a cursor argument,
+  // do not silently accept the first page as a complete inventory.
+  restored.session.games = [];
+  restored.session.hasFetchedInventory = false;
+  await assert.rejects(() => fetchMyGames(restored.session), /did not advertise a supported pagination argument/);
+  assert.equal(restored.session.hasFetchedInventory, false);
+  assert.deepEqual(restored.session.games, []);
 });
 
 test('hydrateDownloadedGameFiles replaces placeholder entrypoint with downloaded Astrocade source', async () => {
