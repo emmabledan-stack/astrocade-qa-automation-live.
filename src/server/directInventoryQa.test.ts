@@ -57,7 +57,7 @@ test('deterministic canvas HUD repair rounds fractional score and harvest labels
   assert.equal(repair?.method, 'deterministic');
   assert.match(repair?.patchedFilesMap['game.js'] || '', /SCORE '\+Math\.round\(score\)/);
   assert.match(repair?.patchedFilesMap['game.js'] || '', /FINAL SCORE  '\+Math\.round\(score\)/);
-  assert.match(repair?.patchedFilesMap['game.js'] || '', /HARVEST '\+Math\.round\(s\.harvest\*100\)\+'%'/);
+  assert.match(repair?.patchedFilesMap['game.js'] || '', /HARVEST '\+Math\.round\(s\.harvest\)\+'\/4'/);
   assert.equal(repair?.patchedFilesMap['asset_map.json'], '{}', 'unrelated assets remain byte-for-byte unchanged');
 });
 
