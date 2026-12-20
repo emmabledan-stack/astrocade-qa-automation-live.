@@ -29,6 +29,8 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+export const REPAIR_OPENROUTER_TIMEOUT_MS = 40_000;
+export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 60_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -472,7 +474,7 @@ Rules:
           contents: prompt,
           jsonMode: true,
           maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
-          timeoutMs: 75_000,
+          timeoutMs: REPAIR_OPENROUTER_TIMEOUT_MS,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
             if (!candidate.canSafelyRepair || !candidate.patches?.length) {
@@ -575,7 +577,7 @@ Rules:
           contents: prompt,
           jsonMode: true,
           maxTokens: fallbackMaxTokens,
-          timeoutMs: 75_000,
+          timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
         }, undefined, { skipOpenRouter: true });
         modelUsed = `${fallback.provider}:${fallback.model}`;
