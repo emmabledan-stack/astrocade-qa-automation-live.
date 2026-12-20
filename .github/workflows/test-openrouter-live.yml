@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   openrouter-live-test:
-    name: Real OpenRouter API request (no Astrocade changes)
+    name: Real OpenRouter repair-JSON request (no Astrocade changes)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -36,19 +36,19 @@ jobs:
           fi
           echo "OPENROUTER_API_KEY is present."
 
-      - name: Test configured and fallback OpenRouter models
+      - name: Test configured, fallback, and dynamic free OpenRouter routes
         shell: bash
         run: |
           set -euo pipefail
           MODEL="${INPUT_MODEL:-${CONFIGURED_MODEL:-openrouter/free}}"
           FALLBACK_MODEL="${FALLBACK_MODEL:-google/gemma-4-26b-a4b-it:free}"
           export MODEL FALLBACK_MODEL
-          echo "Testing OpenRouter primary and fallback model routes (model IDs only; credentials are never printed)."
+          echo "Testing OpenRouter repair-JSON output (model IDs only; credentials are never printed)."
           node <<'NODE'
           const started = Date.now();
-          const models = [...new Set([process.env.MODEL, process.env.FALLBACK_MODEL].filter(Boolean))];
+          const models = [...new Set([process.env.MODEL, process.env.FALLBACK_MODEL, 'openrouter/free'].filter(Boolean))];
           const apiKey = process.env.OPENROUTER_API_KEY;
-          const prompt = 'Reply with exactly this text and nothing else: OPENROUTER_LIVE_TEST_OK';
+          const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity preflight, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OpenRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
           const extractText = value => {
             if (typeof value === 'string') return value;
             if (Array.isArray(value)) return value.map(extractText).filter(Boolean).join('');
@@ -58,7 +58,7 @@ jobs:
             return '';
           };
           (async () => {
-            let lastFailure = 'No OpenRouter model returned the expected assistant text.';
+            let lastFailure = 'No OpenRouter model returned the required repair JSON object.';
             for (let index = 0; index < models.length; index++) {
               const model = models[index];
               let response;
@@ -69,15 +69,19 @@ jobs:
                     Authorization: `Bearer ${apiKey}`,
                     'Content-Type': 'application/json',
                     'HTTP-Referer': 'https://github.com/emmabledan-stack/astrocade-qa-automation-live.',
-                    'X-Title': 'Astrocade QA OpenRouter Live Connectivity Test'
+                    'X-Title': 'Astrocade QA OpenRouter Live Repair-JSON Test'
                   },
                   body: JSON.stringify({
                     model,
-                    messages: [{ role: 'user', content: prompt }],
+                    messages: [
+                      { role: 'system', content: 'Return valid JSON only. Do not include markdown fences or prose.' },
+                      { role: 'user', content: prompt }
+                    ],
+                    response_format: { type: 'json_object' },
                     temperature: 0,
-                    max_tokens: 256
+                    max_tokens: 512
                   }),
-                  signal: AbortSignal.timeout(90000)
+                  signal: AbortSignal.timeout(40_000)
                 });
               } catch (error) {
                 lastFailure = `OpenRouter network request failed for ${model}: ${error.message}`;
@@ -89,50 +93,49 @@ jobs:
               let payload;
               try { payload = JSON.parse(raw); }
               catch {
-                lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for model ${model}.`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response`);
+                lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for ${model}.`;
+                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response status=${response.status}`);
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
               if (!response.ok) {
-                const message = payload?.error?.message || JSON.stringify(payload?.error || payload).slice(0, 500);
-                lastFailure = `OpenRouter HTTP ${response.status} for model ${model}: ${message}`;
+                lastFailure = `OpenRouter HTTP ${response.status} for ${model}.`;
                 console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} status=${response.status}`);
-                const modelSpecific400 = response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported|no endpoints/i.test(message);
+                const modelSpecific400 = response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported|no endpoints/i.test(String(payload?.error?.message ?? ''));
                 if (index < models.length - 1 && (response.status === 402 || response.status === 404 || response.status === 429 || response.status >= 500 || modelSpecific400)) continue;
                 throw new Error(lastFailure);
               }
               const choice = payload?.choices?.[0];
               const message = choice?.message;
               const content = extractText(message?.content).trim();
-              const normalized = content.replace(/^["']|["']$/g, '');
-              if (normalized !== 'OPENROUTER_LIVE_TEST_OK') {
-                const diagnostics = {
-                  responseId: payload?.id || null,
-                  model: payload?.model || model,
-                  finishReason: choice?.finish_reason ?? null,
-                  contentType: Array.isArray(message?.content) ? 'array' : typeof message?.content,
-                  hasReasoningField: Boolean(message?.reasoning),
-                  usage: payload?.usage || null
-                };
-                lastFailure = `Model ${model} returned no usable expected text: ${JSON.stringify(diagnostics)}`;
+              let parsed;
+              try { parsed = JSON.parse(content); }
+              catch { parsed = null; }
+              const valid = parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+                parsed.canSafelyRepair === false &&
+                typeof parsed.rootCause === 'string' &&
+                typeof parsed.summary === 'string' &&
+                Array.isArray(parsed.patches) &&
+                parsed.patches.length === 0;
+              if (!valid) {
+                lastFailure = `Model ${model} did not return the required repair JSON shape (finish_reason=${choice?.finish_reason || 'unknown'}).`;
                 console.log(`OPENROUTER_MODEL_ATTEMPT=UNUSABLE model=${model} finish_reason=${choice?.finish_reason || 'unknown'} has_reasoning=${Boolean(message?.reasoning)}`);
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
-              console.log('LIVE_OPENROUTER_TEST=PASS');
+              console.log('LIVE_OPENROUTER_REPAIR_JSON_TEST=PASS');
               console.log(`MODEL=${payload.model || model}`);
               console.log(`HTTP_STATUS=${response.status}`);
               console.log(`REQUEST_ID=${payload.id || 'not-provided'}`);
               console.log(`LATENCY_MS=${Date.now() - started}`);
               console.log(`PROMPT_TOKENS=${payload.usage?.prompt_tokens ?? 'not-provided'}`);
               console.log(`COMPLETION_TOKENS=${payload.usage?.completion_tokens ?? 'not-provided'}`);
-              console.log('VALIDATED_RESPONSE=OPENROUTER_LIVE_TEST_OK');
+              console.log('VALIDATED_REPAIR_JSON=true');
               return;
             }
             throw new Error(lastFailure);
           })().catch(error => {
-            console.error(`LIVE_OPENROUTER_TEST=FAIL: ${error.message}`);
+            console.error(`LIVE_OPENROUTER_REPAIR_JSON_TEST=FAIL: ${error.message}`);
             process.exitCode = 1;
           });
           NODE
