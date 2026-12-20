@@ -507,7 +507,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(lazyWebglReport.realGameplayExecuted, true);
-    assert.equal(lazyWebglReport.pageErrors.some((error) => /Astrocade local runtime globals were not initialised/i.test(error)), false);
+    assert.equal(lazyWebglReport.pageErrors.length, 0);
     assert.equal(
       lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
       false
