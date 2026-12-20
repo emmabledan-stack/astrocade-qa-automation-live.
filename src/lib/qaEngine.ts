@@ -288,9 +288,30 @@ export function discoverCanvasActionRegions(
   const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?["']?type["']?\s*:\s*(['"])([^'"]+)\1/i);
   const canvasSize = combined.match(/\b([A-Za-z_$][\w$]*)\.width\s*=\s*(\d+)\s*;\s*\1\.height\s*=\s*(\d+)/);
   const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
+  const loopMatch = combined.match(/for\s*\(\s*(?:const|let|var)\s*\[\s*[A-Za-z_$][\w$]*\s*,\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\]\s+of\s+ranges\s*\)/i);
+  if (!typeMatch || !canvasSize || !rangesDeclaration || !loopMatch) return [];
+
+  const [, xName, yName, widthName] = loopMatch;
+  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\  const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
   const hitHeightMatch = combined.match(/\bpy\s*(?:<=|<)\s*by\s*\+\s*(\d+(?:\.\d+)?)/i);
   if (!typeMatch || !canvasSize || !rangesDeclaration || !hitHeightMatch) return [];
   if (!/\bof\s+ranges\b/i.test(combined) || !/\bpx\s*>=\s*bx/i.test(combined) || !/\bpy\s*>=\s*by/i.test(combined)) return [];
+
+  const gameType = typeMatch[2].trim();
+  if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
+  const canvasWidth = Number(canvasSize[2]);
+  const canvasHeight = Number(canvasSize[3]);
+  const hitHeight = Number(hitHeightMatch[1]);');
+  const xIdentifier = escapeRegExp(xName);
+  const yIdentifier = escapeRegExp(yName);
+  const widthIdentifier = escapeRegExp(widthName);
+  const hitHeightMatch = combined.match(new RegExp('\\\\bpy\\\\s*(?:<=|<)\\\\s*' + yIdentifier + '\\\\s*\\\\+\\\\s*(\\\\d+(?:\\\\.\\\\d+)?)', 'i'));
+  const hasXHitBounds =
+    new RegExp('\\\\bpx\\\\s*>=\\\\s*' + xIdentifier + '\\\\b', 'i').test(combined) &&
+    new RegExp('\\\\bpx\\\\s*<=\\\\s*' + xIdentifier + '\\\\s*\\\\+\\\\s*' + widthIdentifier + '\\\\b', 'i').test(combined);
+  const hasYHitBounds =
+    new RegExp('\\\\bpy\\\\s*>=\\\\s*' + yIdentifier + '\\\\b', 'i').test(combined);
+  if (!hitHeightMatch || !hasXHitBounds || !hasYHitBounds) return [];
 
   const gameType = typeMatch[2].trim();
   if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
