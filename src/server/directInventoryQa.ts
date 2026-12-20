@@ -113,6 +113,70 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
   };
 }
 
+export function createSourceDiagnosticReport(
+  game: GameInventoryItem,
+  playableUrl: string | undefined,
+  issues: string[],
+  durationMs: number,
+  pullDurationMs = 0
+): GameQaReport {
+  const testedAt = new Date().toISOString();
+  const safeIssues = issues.map(sanitizeDiagnosticText);
+  return {
+    gameId: game.id,
+    title: game.title,
+    isPrivateDraft: true,
+    publishedStatus: game.publishedStatus,
+    draftStatus: game.draftStatus,
+    playableUrl,
+    gameCategory: 'generic',
+    executionMode: 'failed_to_launch',
+    // Gameplay is intentionally not launched when source syntax/configuration is already broken.
+    realGameplayExecuted: false,
+    loadingResult: 'failed',
+    controlsTested: [],
+    featuresTested: [
+      {
+        id: 'inventory_pull',
+        name: 'Retrieve complete private-draft source',
+        passed: true,
+        status: 'passed',
+        detail: 'The private draft source was retrieved and its strict identity gate passed.',
+        durationMs: Math.max(0, pullDurationMs),
+      },
+      {
+        id: 'source_diagnostics',
+        name: 'Fast deterministic source diagnostics',
+        passed: false,
+        status: 'failed',
+        detail: safeIssues.join(' '),
+        evidence: safeIssues.join(' | '),
+        durationMs: Math.max(0, durationMs),
+      },
+    ],
+    screenshots: [],
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    bugsDiscovered: safeIssues.map((issue, index) => ({
+      id: `source-diagnostic-${index + 1}`,
+      severity: 'major' as const,
+      category: 'runtime_error' as const,
+      message: issue,
+      evidence: 'Detected by deterministic source validation before launching Chromium.',
+    })),
+    reviewReasons: [
+      'Chromium gameplay was deferred because deterministic source validation already found a repairable source error.',
+      ...safeIssues,
+    ],
+    repairRecord: null,
+    retestReport: null,
+    finalStatus: 'NEEDS_REVIEW',
+    testedAt,
+    durationMs: Math.max(0, pullDurationMs) + Math.max(0, durationMs),
+  };
+}
+
 export function inspectSourceDeterministically(filesMap: Record<string, string>): { passed: boolean; issues: string[] } {
   const issues: string[] = [];
   for (const [fileName, content] of Object.entries(filesMap)) {
@@ -425,39 +489,52 @@ async function testOne(params: {
   const { game, bridge, localBaseUrl, autoRepair } = params;
   const repairAttempt = params.repairAttempt ?? 0;
   const priorRepairRecords = params.priorRepairRecords ?? [];
+  const pullStartedAt = Date.now();
   const pulled = await bridge.pullGameForQa(game.id);
+  const pullDurationMs = Date.now() - pullStartedAt;
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
     throw new Error(gate.reason);
   }
 
   const originalFiles = pulled.filesMap ?? {};
-  let report = await runRealGameplayTest({
-    game,
-    filesMap: originalFiles,
-    playableUrl: pulled.playableUrl ?? game.playableUrl,
-    localBaseUrl,
-    saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
-  });
-
+  const sourceStartedAt = Date.now();
   const sourceDiagnostics = inspectSourceDeterministically(originalFiles);
-  report.featuresTested = [
-    ...(report.featuresTested ?? []),
-    {
-      id: 'source_diagnostics',
-      name: 'Deterministic source / configuration diagnostics',
-      passed: sourceDiagnostics.passed,
-      status: sourceDiagnostics.passed ? 'passed' : 'failed',
-      detail: sourceDiagnostics.passed
-        ? 'JavaScript and JSON source files passed deterministic syntax checks.'
-        : sourceDiagnostics.issues.join(' '),
-      evidence: sourceDiagnostics.issues.join(' | ') || undefined,
-      durationMs: 0,
-    },
-  ];
-  if (!sourceDiagnostics.passed) {
-    report.reviewReasons = [...(report.reviewReasons ?? []), ...sourceDiagnostics.issues];
-    if (report.finalStatus === 'PASS') report.finalStatus = 'NEEDS_REVIEW';
+  const sourceDurationMs = Date.now() - sourceStartedAt;
+  const playableUrl = pulled.playableUrl ?? game.playableUrl;
+  // Fail fast on deterministic source errors. Avoid spending browser time trying
+  // to launch code already proven syntactically invalid; after saving a repair,
+  // the existing independent Chromium retest remains mandatory.
+  let report = sourceDiagnostics.passed
+    ? await runRealGameplayTest({
+        game,
+        filesMap: originalFiles,
+        playableUrl,
+        localBaseUrl,
+        saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
+      })
+    : createSourceDiagnosticReport(game, playableUrl, sourceDiagnostics.issues, sourceDurationMs, pullDurationMs);
+
+  if (sourceDiagnostics.passed) {
+    report.featuresTested = [
+      ...(report.featuresTested ?? []),
+      {
+        id: 'inventory_pull',
+        name: 'Retrieve complete private-draft source',
+        passed: true,
+        status: 'passed',
+        detail: 'The private draft source was retrieved and its strict identity gate passed.',
+        durationMs: pullDurationMs,
+      },
+      {
+        id: 'source_diagnostics',
+        name: 'Fast deterministic source diagnostics',
+        passed: true,
+        status: 'passed',
+        detail: 'JavaScript and JSON source files passed deterministic syntax checks.',
+        durationMs: sourceDurationMs,
+      },
+    ];
   }
 
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
