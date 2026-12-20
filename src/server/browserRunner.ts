@@ -375,9 +375,15 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
             }
           }
           const dataUrl = c.toDataURL('image/png');
-          // toDataURL is safe for both 2D and WebGL canvases and provides a
-          // non-invasive visual-presence signal when pixel reads are unavailable.
-          if (dataUrl.length > 1800) canvasHasVisuals = true;
+          // toDataURL is safe for both 2D and WebGL canvases. Compare against a
+          // same-sized detached blank canvas instead of guessing from byte length;
+          // an untouched large canvas can have a surprisingly large PNG payload.
+          if (contextType !== '2d') {
+            const blankCanvas = document.createElement('canvas');
+            blankCanvas.width = c.width;
+            blankCanvas.height = c.height;
+            if (dataUrl !== blankCanvas.toDataURL('image/png')) canvasHasVisuals = true;
+          }
           let h = 0x811c9dc5;
           for (let i = 0; i < dataUrl.length; i++) {
             h ^= dataUrl.charCodeAt(i);
