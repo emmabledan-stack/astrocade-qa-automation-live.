@@ -29,7 +29,7 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
-export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 9000;
+export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
 export function selectCompleteRepairSourceFiles(
