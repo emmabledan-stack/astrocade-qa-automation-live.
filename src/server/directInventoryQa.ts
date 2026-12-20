@@ -909,7 +909,7 @@ export async function runDirectInventoryTestAndRepair(params: {
         });
         reports[game.id] = report;
         runReports.push(report);
-        console.info('[DirectInventory] game_completed', JSON.stringify({
+        console.info('[DirectInventory] game_processed', JSON.stringify({
           processedCount,
           eligibleCount: eligible.length,
           durationMs: Date.now() - gameStartedAt,
@@ -929,6 +929,11 @@ export async function runDirectInventoryTestAndRepair(params: {
             break;
           }
         }
+        console.info('[DirectInventory] reports_persisted', JSON.stringify({
+          processedCount,
+          eligibleCount: eligible.length,
+          durable: Boolean(params.persistReports),
+        }));
         if (params.autoRepair === true &&
             runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length >= repairTargetCount) {
           break;
