@@ -39,6 +39,43 @@ test('Groq fallback discovers an available model and sends a JSON-mode request',
   assert.equal(sent.messages[1].content, 'Check this confirmed mobile HUD overlap.');
 });
 
+
+test('Groq retries another available model when the first model fails strict repair validation', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'llama-3.3-70b-versatile', active: true },
+          { id: 'llama-3.1-8b-instant', active: true },
+        ],
+      }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body));
+    attemptedModels.push(body.model);
+    const content = body.model === 'llama-3.3-70b-versatile'
+      ? 'not valid repair JSON'
+      : '{"canSafelyRepair":true,"patches":[{"fileName":"index.html","updatedContent":"<html></html>"}]}';
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Repair the confirmed source defect.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+    validateResult: (raw) => {
+      const parsed = JSON.parse(String(raw)) as { canSafelyRepair?: boolean };
+      if (parsed.canSafelyRepair !== true) throw new Error('Repair schema validation failed');
+    },
+  });
+
+  assert.deepEqual(attemptedModels, ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+  assert.equal(result.model, 'llama-3.1-8b-instant');
+  assert.match(result.result, /canSafelyRepair/);
+});
+
 test('Groq quota exhaustion is surfaced immediately without retrying', async () => {
   let calls = 0;
   const fakeFetch = (async (input: RequestInfo | URL) => {

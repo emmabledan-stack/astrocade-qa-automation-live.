@@ -119,8 +119,9 @@ export async function generateWithGroqFallback<T = string>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    let model = request.model?.trim() || process.env.GROQ_MODEL?.trim() || '';
-    if (!model) {
+    const configuredModel = request.model?.trim() || process.env.GROQ_MODEL?.trim() || '';
+    let available: string[] = [];
+    try {
       const modelsResponse = await fetchImpl(`${baseUrl}/models`, {
         method: 'GET',
         headers,
@@ -128,7 +129,7 @@ export async function generateWithGroqFallback<T = string>(
       });
       const modelsPayload = await readJsonResponse(modelsResponse);
       const listed = Array.isArray(modelsPayload.data) ? modelsPayload.data : [];
-      const available = listed
+      available = listed
         .filter((entry): entry is Record<string, unknown> =>
           Boolean(entry && typeof entry === 'object') &&
           (entry as Record<string, unknown>).active !== false &&
@@ -136,47 +137,84 @@ export async function generateWithGroqFallback<T = string>(
         )
         .map((entry) => String(entry.id))
         .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|guard|safeguard)/i.test(id));
-      const preference = [
-        'llama-3.3-70b-versatile',
-        'openai/gpt-oss-120b',
-        'qwen/qwen3-32b',
-        'llama-3.1-8b-instant',
-      ];
-      model = preference.find((candidate) => available.includes(candidate)) || available[0] || '';
+    } catch (error) {
+      // A pinned model remains usable even if Groq's model-list endpoint is temporarily unavailable.
+      if (!configuredModel) throw error;
     }
 
-    if (!model) {
+    const preference = [
+      'llama-3.3-70b-versatile',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3-32b',
+      'llama-3.1-8b-instant',
+    ];
+    const candidates = [...new Set([
+      configuredModel,
+      ...preference.filter((candidate) => available.includes(candidate)),
+      ...available,
+    ].filter(Boolean))].slice(0, 4);
+    if (candidates.length === 0) {
       throw new GroqProviderError(503, 'Groq did not report an available chat-completions model.');
     }
 
     const messages = toChatMessages(request.contents, request.systemInstruction);
-    const body: Record<string, unknown> = {
-      model,
-      messages,
-      temperature: 0.1,
-      max_tokens: request.maxTokens ?? 4096,
-    };
-    if (request.jsonMode) body.response_format = { type: 'json_object' };
+    let lastError: unknown;
+    for (let index = 0; index < candidates.length; index++) {
+      const model = candidates[index];
+      try {
+        const body: Record<string, unknown> = {
+          model,
+          messages,
+          temperature: 0.1,
+          max_tokens: request.maxTokens ?? 4096,
+        };
+        if (request.jsonMode) body.response_format = { type: 'json_object' };
 
-    const response = await fetchImpl(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const payload = await readJsonResponse(response);
-    const choices = Array.isArray(payload.choices) ? payload.choices : [];
-    const first = choices[0] && typeof choices[0] === 'object'
-      ? choices[0] as Record<string, unknown>
-      : {};
-    const message = first.message && typeof first.message === 'object'
-      ? first.message as Record<string, unknown>
-      : {};
-    const text = typeof message.content === 'string' ? message.content.trim() : '';
-    if (!text) {
-      throw new GroqProviderError(502, 'Groq returned an empty chat-completions response.');
+        const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        const payload = await readJsonResponse(response);
+        const choices = Array.isArray(payload.choices) ? payload.choices : [];
+        const first = choices[0] && typeof choices[0] === 'object'
+          ? choices[0] as Record<string, unknown>
+          : {};
+        const message = first.message && typeof first.message === 'object'
+          ? first.message as Record<string, unknown>
+          : {};
+        const responseText = typeof message.content === 'string' ? message.content.trim() : '';
+        if (!responseText) {
+          throw new GroqProviderError(502, 'Groq returned an empty chat-completions response.');
+        }
+        try {
+          request.validateResult?.(responseText);
+        } catch {
+          throw new GroqProviderError(502, 'Groq model returned output that failed the required repair-response validation.');
+        }
+        return { model, result: responseText as T };
+      } catch (error) {
+        const normalized = error instanceof GroqProviderError
+          ? error
+          : controller.signal.aborted
+            ? new GroqProviderError(504, `Groq request timed out after ${timeoutMs}ms.`)
+            : new GroqProviderError(503, error instanceof Error ? error.message : String(error));
+        lastError = normalized;
+        const retryable = normalized.status === 404 || normalized.status >= 500;
+        console.info('[groq-model-attempt]', JSON.stringify({
+          model,
+          outcome: 'failed',
+          status: normalized.status,
+          retryable,
+          attempt: index + 1,
+        }));
+        // Quota and credential errors are provider-wide: let the outer provider
+        // cascade move to OpenRouter/Theta rather than wasting calls on other models.
+        if (!retryable || index === candidates.length - 1) throw normalized;
+      }
     }
-    return { model, result: text as T };
+    throw lastError instanceof Error ? lastError : new GroqProviderError(502, 'All Groq model attempts failed.');
   } catch (error) {
     if (error instanceof GroqProviderError) throw error;
     if (controller.signal.aborted) {
