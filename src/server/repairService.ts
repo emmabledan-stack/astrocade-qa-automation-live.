@@ -42,7 +42,8 @@ export function claimOpenRouterPrimaryRepairAttempt(
   enabled: boolean,
   configured: boolean
 ): boolean {
-  if (!enabled || !configured || state.used) return false;
+  // OpenRouter is the primary repair provider for every eligible repair, not a one-time probe.
+  if (!enabled || !configured) return false;
   state.used = true;
   return true;
 }
