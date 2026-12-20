@@ -716,7 +716,7 @@ test('Direct Inventory places eligible unresolved bug IDs first without touching
 
 test('Direct Inventory run enforces the 25-game routine cap instead of truncating to ten', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
-  const games = Array.from({ length: 30 }, (_, index) => ({
+  const games = Array.from({ length: 50 }, (_, index) => ({
     id: `draft-${String(index).padStart(2, '0')}`,
     title: `Draft ${index}`,
     publishedStatus: 'Unpublished',
