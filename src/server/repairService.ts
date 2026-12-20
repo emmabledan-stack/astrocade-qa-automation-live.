@@ -68,7 +68,7 @@ export function createDeterministicCanvasHudRepair(
   filesMap: Record<string, string>,
   bugs: GameBugReport[]
 ): ProposedDraftRepair | null {
-  const evidence = bugs.map((bug) => `${bug.message} ${bug.evidence}`).join('\\n');
+  const evidence = bugs.map((bug) => `${bug.message} ${bug.evidence}`).join('\n');
   if (!/canvas|hud|text/i.test(evidence) || !/(?:overlap|collid|occluded)/i.test(evidence)) {
     return null;
   }
@@ -80,7 +80,7 @@ export function createDeterministicCanvasHudRepair(
   for (const [fileName, original] of Object.entries(filesMap)) {
     let updated = original;
 
-    const scoreOverlap = /score[\\s\\S]{0,180}(?:level|overlap|collid)|(?:level|overlap|collid)[\\s\\S]{0,180}score/i.test(evidence);
+    const scoreOverlap = /score[\s\S]{0,180}(?:level|overlap|collid)|(?:level|overlap|collid)[\s\S]{0,180}score/i.test(evidence);
     if (scoreOverlap) {
       updated = updated.replace(
         "text('SCORE '+score,",
