@@ -258,6 +258,21 @@ test('OpenRouter adapter accepts text-block-array content returned by the live-t
   assert.equal(result.result, '{"canSafelyRepair":true}');
 });
 
+test('OpenRouter adapter extracts object-shaped text content returned by compatible gateways', async () => {
+  const fakeFetch = (async () => new Response(JSON.stringify({
+    model: 'google/gemma-4-26b-a4b-it:free',
+    choices: [{ message: { content: { type: 'text', text: '{"canSafelyRepair":false}' } } }],
+  }), { status: 200 })) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    systemInstruction: 'Return valid JSON only.',
+    contents: 'Analyse confirmed QA evidence.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.result, '{"canSafelyRepair":false}');
+});
+
 test('OpenRouter retries a reasoning-only primary model using the configured text-capable fallback', async () => {
   const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
   process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
