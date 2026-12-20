@@ -153,7 +153,25 @@ export function selectRotatingEligibleGames(
   const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
   const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
-  const slot = Math.floor(nowMs / (12 * 60 * 60 * 1000));
+  const londonParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(Number.isFinite(nowMs) ? nowMs : Date.now()));
+  const part = (type: Intl.DateTimeFormatPartTypes) => londonParts.find((item) => item.type === type)?.value;
+  const year = Number(part('year'));
+  const month = Number(part('month'));
+  const day = Number(part('day'));
+  const hour = Number(part('hour'));
+  if (![year, month, day, hour].every(Number.isFinite)) return [];
+  const londonDayIndex = Math.floor(Date.UTC(year, month - 1, day) / (24 * 60 * 60 * 1000));
+  // Midnight and 02:00 Europe/London are coordinated stages. A London-local
+  // two-hour slot makes them select different catalogue windows even across
+  // daylight-saving transitions, without changing either schedule.
+  const slot = londonDayIndex * 12 + Math.floor(hour / 2);
   // Finish the short final window before returning to the first window. Using
   // (slot * limit) % length wrapped the final window and repeated early IDs
   // before the full catalogue had been inspected.
