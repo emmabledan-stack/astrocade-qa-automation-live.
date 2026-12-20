@@ -306,12 +306,12 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
-          if (summary.status === 'failed' || summary.errors.length > 0) {
-            console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
-            process.exit(1);
-          }
           if (summary.repairTargetMet !== true || summary.repairedCount < 10) {
             console.error(`Verified repair minimum not met: ${summary.repairedCount}/10. The run must inspect all eligible private drafts and cannot be marked successful below ten independently verified saves and gameplay retests.`);
+            process.exit(1);
+          }
+          if (summary.status === 'failed' || summary.errors.length > 0) {
+            console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
             process.exit(1);
           }
           if (summary.status === 'partial') {
