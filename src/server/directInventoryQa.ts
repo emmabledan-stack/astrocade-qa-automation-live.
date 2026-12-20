@@ -609,7 +609,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
     // Prioritise unresolved confirmed defects, then fill remaining slots from the rotating catalogue.
-    // Five is the verified-repair reporting target and early-stop ceiling, never a minimum requirement.
+    // Five is the verified-repair reporting target and repair-attempt ceiling, never a minimum requirement.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
     const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
@@ -676,7 +676,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     return {
       runId, startedAt, completedAt,
       // A run is partial only when execution errors or quota-deferred diagnostics remain.
-      // The repair target is an early-stop ceiling, never a minimum number of defects or successful repairs.
+      // The repair target caps verified repair attempts; it is never a minimum number of defects or successful repairs.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
