@@ -98,6 +98,10 @@ export function mergeRetestDiagnostics(
   };
 }
 
+export function hasUnresolvedDirectInventoryOutcomes(reports: Array<Pick<GameQaReport, 'finalStatus'>>): boolean {
+  return reports.some((report) => report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW');
+}
+
 export function summarizeDirectInventoryReports(reports: GameQaReport[]): DirectInventoryReportMetrics {
   return {
     // A report is only emitted after pull_game succeeds and strict draft identity is verified.
@@ -774,14 +778,18 @@ export async function runDirectInventoryTestAndRepair(params: {
     if (params.autoRepair === true && !repairTargetMet) {
       errors.push(`Verified repair minimum not met: ${repairedCount}/${repairTargetCount} independently saved and gameplay-retested repairs. Scanned ${processedCount} of ${eligible.length} eligible private drafts.`);
     }
+    const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
-    const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
+    if (hasUnresolvedDirectInventoryOutcomes(runReports)) {
+      errors.push(`Unresolved QA outcomes remain: ${failedCount} FAIL and ${needsReviewCount} NEEDS_REVIEW report(s). These must be repaired or explicitly cleared before the run can be green.`);
+    }
     const deferredCount = countQuotaDeferredReports(runReports);
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      // Auto-repair runs cannot complete until the minimum verified repair count is met.
+      // Auto-repair runs cannot complete until the repair target is met and all inspected
+      // games have a resolved QA outcome; failures and manual-review outcomes block green.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
