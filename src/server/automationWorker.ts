@@ -501,6 +501,27 @@ export class AutomationWorker {
     let recovered = itemsRecovered;
     const ambiguityReason = this.assessRecoveryAmbiguity(interruptedRepairIds);
 
+    // A previous process can persist workerStatus='paused' while leaving its
+    // activeRun record at 'running' (for example, after a hard runner shutdown).
+    // With no live durable lease, no running queue item, and the queue normalized
+    // above, reconcile only the stale run metadata. Preserve every queue item.
+    const staleRunOnPausedWorker =
+      this.state.workerStatus === 'paused' &&
+      this.state.activeRun?.status === 'running' &&
+      !this.state.queue.some((item) => item.status === 'running');
+
+    if (staleRunOnPausedWorker && this.state.activeRun) {
+      this.state.activeRun.status = 'paused';
+      this.state.activeRun.updatedAt = new Date().toISOString();
+      this.state.activeRun.summary =
+        ambiguityReason ??
+        'Reconciled stale running run metadata during startup; worker remains paused and queued work is preserved.';
+      if (ambiguityReason) {
+        this.state.activeRun.errorMessage = ambiguityReason;
+      }
+      recovered = true;
+    }
+
     if (this.state.workerStatus === 'running' || interruptedRepairIds.length > 0) {
       this.state.workerStatus = 'paused';
       if (this.state.activeRun) {
