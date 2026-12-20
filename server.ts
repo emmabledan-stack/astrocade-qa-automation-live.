@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -37,7 +38,12 @@ import {
 } from './src/server/neonStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
-import { getDirectInventoryReports, runDirectInventoryTestAndRepair, selectUnresolvedBugPriorityGameIds } from './src/server/directInventoryQa.ts';
+import {
+  getDirectInventoryReports,
+  runDirectInventoryTestAndRepair,
+  selectUnresolvedBugPriorityGameIds,
+  withDirectInventoryWorkerLease,
+} from './src/server/directInventoryQa.ts';
 import { readScreenshotBuffer } from './src/server/qaStore.ts';
 import {
   loadRepairAuditStore,
@@ -467,22 +473,29 @@ async function startServer(): Promise<void> {
       const neonStore = defaultDurableStore instanceof NeonPostgresDurableStore
         ? defaultDurableStore as NeonPostgresDurableStore
         : null;
-      const previousReports = neonStore ? await neonStore.loadDirectInventoryQaReports() : {};
-      const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
-      const result = await runDirectInventoryTestAndRepair({
-        games,
-        bridge: createQaBridge(session),
-        localBaseUrl: 'http://127.0.0.1:' + port,
-        autoRepair: req.body?.autoRepair === true,
-        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 10,
-        priorityGameIds,
-        persistReports: neonStore
-          ? (reports) => neonStore.saveDirectInventoryQaReports(reports)
-          : undefined,
-      });
-      let durableReportsSaved = false;
-      let durableReportsError: string | undefined;
-      if (neonStore) {
+      if (!neonStore) {
+        return res.status(503).json({
+          error: 'Durable Neon worker lease is unavailable; no Direct Inventory batch was started.',
+          batchStarted: false,
+          publishingBlocked: true,
+          separatePublishingActive: false,
+        });
+      }
+      const leaseHolderId = `direct-inventory:${process.env.GITHUB_RUN_ID || 'local'}:${randomUUID()}`;
+      const leaseResult = await withDirectInventoryWorkerLease(neonStore, leaseHolderId, async () => {
+        const previousReports = await neonStore.loadDirectInventoryQaReports();
+        const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
+        const result = await runDirectInventoryTestAndRepair({
+          games,
+          bridge: createQaBridge(session),
+          localBaseUrl: 'http://127.0.0.1:' + port,
+          autoRepair: req.body?.autoRepair === true,
+          maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 10,
+          priorityGameIds,
+          persistReports: (reports) => neonStore.saveDirectInventoryQaReports(reports),
+        });
+        let durableReportsSaved = false;
+        let durableReportsError: string | undefined;
         try {
           await neonStore.saveDirectInventoryQaReports(getDirectInventoryReports());
           durableReportsSaved = true;
@@ -490,14 +503,28 @@ async function startServer(): Promise<void> {
           durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
           console.error('[DirectInventory] Durable report persistence failed:', durableReportsError);
         }
+        return {
+          result,
+          durableReportsSaved,
+          durableReportsError,
+          reports: getDirectInventoryReports(),
+        };
+      });
+      if (!leaseResult.acquired) {
+        const lockHolder = await neonStore.getLockHolder().catch(() => null);
+        return res.status(409).json({
+          error: 'Another worker holds the shared daily_worker lease. Direct Inventory did not start.',
+          lockHolder,
+          batchStarted: false,
+          publishingBlocked: true,
+          separatePublishingActive: false,
+        });
       }
       res.json({
-        result,
-        durableReportsSaved,
-        durableReportsError,
-        reports: getDirectInventoryReports(),
+        ...leaseResult.value,
         queueIndependent: true,
         publishingBlocked: true,
+        separatePublishingActive: false,
         state: serializeSessionState(session),
         sessionId: session.id,
       });

@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
-import { DIRECT_INVENTORY_REPAIR_TARGET, fileMapsExactlyMatch, hasMetDirectInventoryRepairTarget, selectUnresolvedBugPriorityGameIds, summarizeDirectInventoryReports } from './directInventoryQa';
+import {
+  DIRECT_INVENTORY_REPAIR_TARGET,
+  DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
+  fileMapsExactlyMatch,
+  hasMetDirectInventoryRepairTarget,
+  selectUnresolvedBugPriorityGameIds,
+  summarizeDirectInventoryReports,
+  withDirectInventoryWorkerLease,
+} from './directInventoryQa';
 
 test('direct inventory reports distinct retrieval, gameplay, bug, patch, persistence and retest counts', () => {
   const report = (overrides: Record<string, unknown> = {}) => ({
@@ -552,6 +560,61 @@ test('repair-target telemetry does not turn healthy or inconclusive drafts into 
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
 
+
+test('Direct Inventory atomically acquires the shared worker lease and releases it after the batch', async () => {
+  const events: string[] = [];
+  const result = await withDirectInventoryWorkerLease({
+    acquireLock: async (holderId, ttlMs) => {
+      events.push(`acquire:${holderId}:${ttlMs}`);
+      return true;
+    },
+    releaseLock: async (holderId) => { events.push(`release:${holderId}`); },
+  }, 'direct-inventory:test-run', async () => {
+    events.push('batch-started');
+    return 'completed';
+  });
+
+  assert.deepEqual(result, { acquired: true, value: 'completed' });
+  assert.deepEqual(events, [
+    `acquire:direct-inventory:test-run:${DIRECT_INVENTORY_WORKER_LEASE_TTL_MS}`,
+    'batch-started',
+    'release:direct-inventory:test-run',
+  ]);
+  assert.equal(DIRECT_INVENTORY_WORKER_LEASE_TTL_MS, 125 * 60 * 1000);
+});
+
+test('Direct Inventory does not start or release a lease held by another worker', async () => {
+  let runCalled = false;
+  let releaseCalled = false;
+  const result = await withDirectInventoryWorkerLease({
+    acquireLock: async () => false,
+    releaseLock: async () => { releaseCalled = true; },
+  }, 'direct-inventory:blocked-run', async () => {
+    runCalled = true;
+    return 'should-not-run';
+  });
+
+  assert.deepEqual(result, { acquired: false });
+  assert.equal(runCalled, false);
+  assert.equal(releaseCalled, false);
+});
+
+test('Direct Inventory releases its shared worker lease when the batch throws', async () => {
+  let releaseCalled = false;
+  await assert.rejects(
+    withDirectInventoryWorkerLease({
+      acquireLock: async () => true,
+      releaseLock: async (holderId) => {
+        assert.equal(holderId, 'direct-inventory:error-run');
+        releaseCalled = true;
+      },
+    }, 'direct-inventory:error-run', async () => {
+      throw new Error('injected batch failure');
+    }),
+    /injected batch failure/
+  );
+  assert.equal(releaseCalled, true);
+});
 
 test('unresolved confirmed bug reports are prioritised while recent attempts and verified fixes cool down', () => {
   const now = Date.parse('2026-12-20T12:00:00.000Z');
