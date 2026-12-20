@@ -14,6 +14,7 @@ const originalEnv = {
 };
 
 function configureProviders() {
+  delete process.env.OPENROUTER_API_KEY;
   process.env.GROQ_API_KEY = 'test-groq-key';
   process.env.THETA_ENABLE_FALLBACK = 'true';
   process.env.THETA_API_KEY = 'test-theta-key';
