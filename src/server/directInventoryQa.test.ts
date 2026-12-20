@@ -243,11 +243,11 @@ test('direct inventory selection rotates across the eligible private-draft catal
     playCount: 0,
     isPrivateDraft: true,
   })).reverse();
-  const halfDayMs = 12 * 60 * 60 * 1000;
+  const twoHourMs = 2 * 60 * 60 * 1000;
   const first = selectRotatingEligibleGames(games, 10, 0).map((game) => game.id);
-  const second = selectRotatingEligibleGames(games, 10, halfDayMs).map((game) => game.id);
-  const third = selectRotatingEligibleGames(games, 10, halfDayMs * 2).map((game) => game.id);
-  const fourth = selectRotatingEligibleGames(games, 10, halfDayMs * 3).map((game) => game.id);
+  const second = selectRotatingEligibleGames(games, 10, twoHourMs).map((game) => game.id);
+  const third = selectRotatingEligibleGames(games, 10, twoHourMs * 2).map((game) => game.id);
+  const fourth = selectRotatingEligibleGames(games, 10, twoHourMs * 3).map((game) => game.id);
   assert.deepEqual(first, Array.from({ length: 10 }, (_, i) => `game-${String(i).padStart(2, '0')}`));
   assert.deepEqual(second, Array.from({ length: 10 }, (_, i) => `game-${String(i + 10).padStart(2, '0')}`));
   assert.deepEqual(third, ['game-20','game-21','game-22','game-23','game-24','game-25']);
@@ -263,11 +263,11 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }));
   const covered = new Set<string>();
   for (let slot = 0; slot < 43; slot++) {
-    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, slot * halfDayMs)) {
+    for (const game of selectRotatingEligibleGames(largeCatalogue, 10, slot * twoHourMs)) {
       covered.add(game.id);
     }
   }
-  assert.equal(covered.size, 426, '43 scheduled half-day slots should cover the full 426-draft catalogue');
+  assert.equal(covered.size, 426, '43 scheduled two-hour London slots should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
   assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the safe default');
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the safe default');
@@ -276,7 +276,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
 
 test('rotation windows cover each catalogue exactly once before restarting across supported limits', async () => {
   const { selectRotatingEligibleGames } = await import('./directInventoryQa');
-  const halfDayMs = 12 * 60 * 60 * 1000;
+  const twoHourMs = 2 * 60 * 60 * 1000;
   for (let catalogueSize = 1; catalogueSize <= 80; catalogueSize++) {
     const games = Array.from({ length: catalogueSize }, (_, index) => ({
       id: `property-${String(index).padStart(3, '0')}`,
@@ -289,12 +289,12 @@ test('rotation windows cover each catalogue exactly once before restarting acros
     for (let limit = 1; limit <= 10; limit++) {
       const windows = Math.ceil(catalogueSize / limit);
       const visited = Array.from({ length: windows }, (_, slot) =>
-        selectRotatingEligibleGames(games, limit, slot * halfDayMs).map((game) => game.id)
+        selectRotatingEligibleGames(games, limit, slot * twoHourMs).map((game) => game.id)
       ).flat();
       assert.equal(visited.length, catalogueSize, `catalogue size ${catalogueSize}, window ${limit}`);
       assert.equal(new Set(visited).size, catalogueSize, `no overlap for catalogue size ${catalogueSize}, window ${limit}`);
       assert.deepEqual(
-        selectRotatingEligibleGames(games, limit, windows * halfDayMs).map((game) => game.id),
+        selectRotatingEligibleGames(games, limit, windows * twoHourMs).map((game) => game.id),
         selectRotatingEligibleGames(games, limit, 0).map((game) => game.id),
         `rotation restarts only after full coverage for catalogue size ${catalogueSize}, window ${limit}`
       );
