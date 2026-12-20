@@ -781,6 +781,36 @@ test('Direct Inventory run enforces the 25-game routine cap instead of truncatin
   assert.equal(result.reports.length, 25);
 });
 
+test('Direct Inventory uses the 25-game default for a non-finite batch limit', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 50 }, (_, index) => ({
+    id: `invalid-limit-${String(index).padStart(2, '0')}`,
+    title: `Draft ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let testedCount = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    maxGames: Number.NaN,
+    runTestOne: async ({ game }) => {
+      testedCount++;
+      return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any;
+    },
+  });
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
+});
+
 test('Direct Inventory awaits durable report persistence after each completed game', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = ['draft-a', 'draft-b'].map((id) => ({
