@@ -58,6 +58,14 @@ test('a running worker status without a lease is not assumed safe', () => {
   );
 });
 
+test('incomplete worker snapshots fail closed instead of assuming the lease is free', () => {
+  const { lockHolderId, ...missingLease } = safeSnapshot;
+  assert.equal(
+    assessDirectInventoryWorkerLease(missingLease).reason,
+    'worker_snapshot_incomplete'
+  );
+});
+
 test('unknown worker status or invalid queue count fails closed', () => {
   assert.equal(
     assessDirectInventoryWorkerLease({ ...safeSnapshot, workerStatus: 'unknown' }).reason,
