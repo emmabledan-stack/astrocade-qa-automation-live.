@@ -687,6 +687,10 @@ const diagnostics = mergeRetestDiagnostics(report, retest);
     const history = [...priorRepairRecords, saved];
     const finalReport: GameQaReport = {
       ...retest,
+      // Preserve the initial source/pull/diagnosis timings alongside the independent
+      // gameplay retest so a report explains the whole repair path, not only Chromium.
+      featuresTested: [...(report.featuresTested ?? []), ...(retest.featuresTested ?? [])],
+      durationMs: report.durationMs + diagnosisDurationMs + retest.durationMs,
       bugsDiscovered: diagnostics.bugsDiscovered,
       reviewReasons: diagnostics.reviewReasons,
       repairRecord: saved,
