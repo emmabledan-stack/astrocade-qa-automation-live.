@@ -58,7 +58,12 @@ export async function generateWithOpenRouterFallback<T = string>(
   // return no message.content. Retry once on a known text-capable free model before
   // handing control to Groq/Theta, so one unsuitable route does not waste the run.
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
-  const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
+  // Keep a final free-only router in the chain. A pinned free model can be
+  // unavailable or rate-limited even while other free routes are healthy.
+  // openrouter/free selects an available free model and filters for requested
+  // structured-output support; it never falls back to paid models.
+  const freeRouterModel = 'openrouter/free';
+  const models = [...new Set([primaryModel, fallbackModel, freeRouterModel].filter(Boolean))];
   let lastError: unknown;
 
   for (let index = 0; index < models.length; index++) {
