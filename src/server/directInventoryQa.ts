@@ -274,7 +274,7 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
   return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
@@ -609,8 +609,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
     // Prioritise unresolved confirmed defects, then fill remaining slots from the rotating catalogue.
-    // Five is the verified-repair reporting target and early-stop ceiling, never a minimum requirement.
-    const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 25)));
+    // Ten is the verified-repair reporting target and early-stop ceiling, never a minimum requirement.
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
+    const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
@@ -636,11 +637,13 @@ export async function runDirectInventoryTestAndRepair(params: {
       processedCount++;
       try {
         const runGameTest = params.runTestOne ?? testOne;
+        const verifiedRepairsBefore = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
+        const allowRepairForThisGame = params.autoRepair === true && verifiedRepairsBefore < repairTargetCount;
         const report = await runGameTest({
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
-          autoRepair: params.autoRepair === true,
+          autoRepair: allowRepairForThisGame,
         });
         reports[game.id] = report;
         runReports.push(report);
@@ -654,8 +657,6 @@ export async function runDirectInventoryTestAndRepair(params: {
             break;
           }
         }
-        const verifiedRepairs = runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length;
-        if (params.autoRepair === true && verifiedRepairs >= repairTargetCount) break;
       } catch (error) {
         skippedCount++;
         errors.push(game.id + ': ' + sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)));
