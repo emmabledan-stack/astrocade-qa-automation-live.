@@ -53,48 +53,91 @@ export async function generateWithOpenRouterFallback<T = string>(
   if (!apiKey) throw new OpenRouterProviderError(401, 'OPENROUTER_API_KEY is not configured.');
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 30_000;
-  const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-Title': 'Astrocade QA Automation',
-      },
-      body: JSON.stringify({
+  const primaryModel = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+  // Some free models spend their entire completion budget on hidden reasoning and
+  // return no message.content. Retry once on a known text-capable free model before
+  // handing control to Groq/Theta, so one unsuitable route does not waste the run.
+  const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
+  const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
+  let lastError: unknown;
+
+  for (let index = 0; index < models.length; index++) {
+    const model = models[index];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      console.info('[openrouter-model-attempt]', JSON.stringify({ model, outcome: 'started', attempt: index + 1 }));
+      const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Title': 'Astrocade QA Automation',
+        },
+        body: JSON.stringify({
+          model,
+          messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+          temperature: 0.1,
+          max_tokens: request.maxTokens ?? 8192,
+          ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      });
+      const raw = await response.text();
+      let payload: Record<string, unknown>;
+      try { payload = JSON.parse(raw) as Record<string, unknown>; }
+      catch {
+        throw new OpenRouterProviderError(502, 'OpenRouter returned a non-JSON response.');
+      }
+      if (!response.ok) {
+        const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
+        throw new OpenRouterProviderError(
+          response.status,
+          typeof err.message === 'string' ? err.message : `OpenRouter request failed (HTTP ${response.status}).`
+        );
+      }
+      const choices = Array.isArray(payload.choices) ? payload.choices : [];
+      const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
+      const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
+      const text = collectOpenRouterText(message.content).trim();
+      if (!text) {
+        throw new OpenRouterProviderError(
+          502,
+          `OpenRouter model ${model} returned no usable text (finish_reason=${String(first.finish_reason ?? 'unknown')}).`
+        );
+      }
+      try {
+        request.validateResult?.(text);
+      } catch {
+        throw new OpenRouterProviderError(502, `OpenRouter model ${model} returned text that failed the required response validation.`);
+      }
+      const actualModel = typeof payload.model === 'string' ? payload.model : model;
+      console.info('[openrouter-model-attempt]', JSON.stringify({ model: actualModel, outcome: 'succeeded', attempt: index + 1 }));
+      return { model: actualModel, result: text as T };
+    } catch (error) {
+      const normalized = controller.signal.aborted
+        ? new OpenRouterProviderError(504, `OpenRouter timed out after ${timeoutMs}ms.`)
+        : error instanceof OpenRouterProviderError
+          ? error
+          : new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
+      lastError = normalized;
+      const retryable = normalized.status === 402 || normalized.status === 404 || normalized.status === 429 || normalized.status >= 500 ||
+        (normalized.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(normalized.message));
+      console.info('[openrouter-model-attempt]', JSON.stringify({
         model,
-        messages: toOpenRouterMessages(request.contents, request.systemInstruction),
-        temperature: 0.1,
-        max_tokens: request.maxTokens ?? 8192,
-        ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-      }),
-      signal: controller.signal,
-    });
-    const raw = await response.text();
-    let payload: Record<string, unknown>;
-    try { payload = JSON.parse(raw) as Record<string, unknown>; }
-    catch { throw new OpenRouterProviderError(response.status || 502, 'OpenRouter returned a non-JSON response.'); }
-    if (!response.ok) {
-      const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
-      throw new OpenRouterProviderError(response.status, typeof err.message === 'string' ? err.message : `OpenRouter request failed (HTTP ${response.status}).`);
+        outcome: 'failed',
+        status: normalized.status,
+        retryable,
+        attempt: index + 1,
+      }));
+      if (!retryable || index === models.length - 1) throw normalized;
+    } finally {
+      clearTimeout(timer);
     }
-    const choices = Array.isArray(payload.choices) ? payload.choices : [];
-    const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
-    const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
-    const text = typeof message.content === 'string' ? message.content.trim() : '';
-    if (!text) throw new OpenRouterProviderError(502, 'OpenRouter returned an empty chat-completions response.');
-    return { model: typeof payload.model === 'string' ? payload.model : model, result: text as T };
-  } catch (error) {
-    if (error instanceof OpenRouterProviderError) throw error;
-    if (controller.signal.aborted) throw new OpenRouterProviderError(504, `OpenRouter timed out after ${timeoutMs}ms.`);
-    throw new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All OpenRouter model attempts failed.');
 }
 
 export interface AiProviderFallbackResult<T = string> {

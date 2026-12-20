@@ -14,7 +14,7 @@ import {
 } from './geminiRetry.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
+import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -31,6 +31,23 @@ export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
+
+export interface OpenRouterRepairProbeState {
+  used: boolean;
+}
+
+/** Claims a single OpenRouter-first repair attempt per fresh upgrade-worker process. */
+export function claimOpenRouterPrimaryRepairAttempt(
+  state: OpenRouterRepairProbeState,
+  enabled: boolean,
+  configured: boolean
+): boolean {
+  if (!enabled || !configured || state.used) return false;
+  state.used = true;
+  return true;
+}
+
+const openRouterPrimaryRepairProbeState: OpenRouterRepairProbeState = { used: false };
 
 export function selectCompleteRepairSourceFiles(
   filesMap: Record<string, string>,
@@ -386,116 +403,180 @@ Rules:
       patches?: Array<{ fileName: string; updatedContent: string }>;
     }
 
+    const validateRepairPayload = (raw: string): ParsedRepairPayload => {
+      let payload: unknown;
+      try { payload = JSON.parse(raw); }
+      catch { throw new InvalidGeminiResponseError('AI provider returned malformed repair JSON.'); }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new InvalidGeminiResponseError('AI provider returned a non-object JSON repair payload.');
+      }
+      const repairPayload = payload as Partial<ParsedRepairPayload>;
+      if (typeof repairPayload.canSafelyRepair !== 'boolean' ||
+          typeof repairPayload.rootCause !== 'string' ||
+          typeof repairPayload.summary !== 'string' ||
+          !Array.isArray(repairPayload.patches) ||
+          repairPayload.patches.some((patch) => !patch || typeof patch !== 'object' ||
+            typeof patch.fileName !== 'string' || typeof patch.updatedContent !== 'string' ||
+            !repairableFileNames.has(patch.fileName))) {
+        throw new InvalidGeminiResponseError('AI provider returned repair JSON that does not match the required complete-source repair schema.');
+      }
+      if (repairPayload.canSafelyRepair && repairPayload.patches.length === 0) {
+        throw new InvalidGeminiResponseError('AI provider claimed a safe repair but returned no patches.');
+      }
+      for (const patch of repairPayload.patches) {
+        const original = filesMap[patch.fileName];
+        if (original === undefined || !patch.updatedContent.trim()) {
+          throw new InvalidGeminiResponseError('AI provider returned an empty patch or targeted a missing source file.');
+        }
+        if (patch.updatedContent === original) {
+          throw new InvalidGeminiResponseError('AI provider returned a no-op patch with no source changes.');
+        }
+        if (patch.updatedContent.trim().length < original.trim().length * 0.5) {
+          throw new InvalidGeminiResponseError('AI provider returned a patch that removes too much existing source.');
+        }
+        const syntaxDiagnostic = getJavaScriptSyntaxDiagnostic(patch.fileName, patch.updatedContent);
+        if (syntaxDiagnostic) {
+          throw new InvalidGeminiResponseError(`AI provider returned a patch with invalid source syntax: ${syntaxDiagnostic}`);
+        }
+      }
+      return repairPayload as ParsedRepairPayload;
+    };
+
     let modelUsed = '';
-    let parsed: ParsedRepairPayload;
-    try {
-      const generated =
-      await generateWithGeminiModelFallback<ParsedRepairPayload>(
-        async (model) => {
-          if (!ai) throw new Error('Gemini is not configured.');
-          const response = await ai.models.generateContent({
-            model,
-            contents: prompt,
-            config: {
-              systemInstruction:
-                'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  canSafelyRepair: { type: Type.BOOLEAN },
-                  rootCause: { type: Type.STRING },
-                  summary: { type: Type.STRING },
-                  reasonIfSkipped: { type: Type.STRING },
-                  patches: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        fileName: { type: Type.STRING },
-                        updatedContent: { type: Type.STRING },
+    let parsed: ParsedRepairPayload | undefined;
+    const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
+    const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
+      openRouterPrimaryRepairProbeState,
+      process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && fallbackMaxTokens >= 512,
+      Boolean(process.env.OPENROUTER_API_KEY?.trim())
+    );
+
+    // The upgrade workflow can explicitly probe OpenRouter on the first
+    // confirmed AI-repair candidate. This proves the real repair adapter is
+    // used, while retaining Gemini and the normal provider cascade as backups.
+    if (useOpenRouterPrimary && fallbackMaxTokens >= 512) {
+      const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+      console.info('[ai-provider-attempt]', JSON.stringify({
+        provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary-probe',
+      }));
+      try {
+        const generated = await generateWithOpenRouterFallback<string>({
+          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+          contents: prompt,
+          jsonMode: true,
+          maxTokens: fallbackMaxTokens,
+          timeoutMs: 75_000,
+          validateResult: (raw) => {
+            const candidate = validateRepairPayload(String(raw));
+            if (!candidate.canSafelyRepair || !candidate.patches?.length) {
+              throw new InvalidGeminiResponseError('OpenRouter did not produce a safe, actionable patch; continue with Gemini.');
+            }
+          },
+        });
+        parsed = validateRepairPayload(generated.result);
+        modelUsed = `openrouter:${generated.model}`;
+        console.info('[ai-provider-attempt]', JSON.stringify({
+          provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary-probe',
+        }));
+      } catch (openRouterError) {
+        console.info('[ai-provider-attempt]', JSON.stringify({
+          provider: 'openrouter',
+          outcome: 'failed',
+          model: configuredModel,
+          phase: 'repair-primary-probe',
+          errorType: openRouterError instanceof Error ? openRouterError.name : 'UnknownError',
+        }));
+      }
+    }
+
+    if (!parsed) {
+      try {
+        const generated =
+        await generateWithGeminiModelFallback<ParsedRepairPayload>(
+          async (model) => {
+            if (!ai) throw new Error('Gemini is not configured.');
+            const response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: {
+                systemInstruction:
+                  'You are a careful game QA engineer. Return strict JSON matching the schema. Never invent features or strip existing gameplay.',
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    canSafelyRepair: { type: Type.BOOLEAN },
+                    rootCause: { type: Type.STRING },
+                    summary: { type: Type.STRING },
+                    reasonIfSkipped: { type: Type.STRING },
+                    patches: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          fileName: { type: Type.STRING },
+                          updatedContent: { type: Type.STRING },
+                        },
+                        required: ['fileName', 'updatedContent'],
                       },
-                      required: ['fileName', 'updatedContent'],
                     },
                   },
+                  required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
                 },
-                required: ['canSafelyRepair', 'rootCause', 'summary', 'patches'],
               },
-            },
-          });
+            });
 
-          const rawText = response.text?.trim() ?? '';
-          if (!rawText) {
-            throw new InvalidGeminiResponseError(
-              `Gemini repair model "${model}" returned empty response.`
-            );
-          }
-          try {
-            const obj = JSON.parse(rawText) as ParsedRepairPayload;
-            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+            const rawText = response.text?.trim() ?? '';
+            if (!rawText) {
               throw new InvalidGeminiResponseError(
-                `Gemini repair model "${model}" returned non-object JSON.`
+                `Gemini repair model "${model}" returned empty response.`
               );
             }
-            return obj;
-          } catch (parseErr) {
-            if (parseErr instanceof InvalidGeminiResponseError) throw parseErr;
-            throw new InvalidGeminiResponseError(
-              `Gemini repair model "${model}" returned malformed JSON.`
-            );
-          }
-        },
-        {
-          models: candidateModels,
-          onModelFailed: (record, classified) => {
-            aiBrainService.recordExternalModelFailure(
-              record.model,
-              classified.message,
-              classified.category === 'model_not_found'
-            );
+            try {
+              const obj = JSON.parse(rawText) as ParsedRepairPayload;
+              if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+                throw new InvalidGeminiResponseError(
+                  `Gemini repair model "${model}" returned non-object JSON.`
+                );
+              }
+              return obj;
+            } catch (parseErr) {
+              if (parseErr instanceof InvalidGeminiResponseError) throw parseErr;
+              throw new InvalidGeminiResponseError(
+                `Gemini repair model "${model}" returned malformed JSON.`
+              );
+            }
           },
-          onModelNotFound: () => aiBrainService.refreshAfterModelNotFound(),
+          {
+            models: candidateModels,
+            onModelFailed: (record, classified) => {
+              aiBrainService.recordExternalModelFailure(
+                record.model,
+                classified.message,
+                classified.category === 'model_not_found'
+              );
+            },
+            onModelNotFound: () => aiBrainService.refreshAfterModelNotFound(),
+          }
+        );
+        modelUsed = generated.model;
+        parsed = generated.result;
+      } catch (geminiError) {
+        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
+        if (fallbackMaxTokens < 512) {
+          throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
         }
-      );
-      modelUsed = generated.model;
-      parsed = generated.result;
-    } catch (geminiError) {
-      if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
-      const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
-      if (fallbackMaxTokens < 512) {
-        throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
+        const fallback = await generateWithAiFallback<string>({
+          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+          contents: prompt,
+          jsonMode: true,
+          maxTokens: fallbackMaxTokens,
+          timeoutMs: 75_000,
+          validateResult: (raw) => { validateRepairPayload(String(raw)); },
+        });
+        modelUsed = `${fallback.provider}:${fallback.model}`;
+        parsed = validateRepairPayload(fallback.result);
       }
-      const fallback = await generateWithAiFallback<string>({
-        systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
-        contents: prompt,
-        jsonMode: true,
-        // Groq enforces an 8k tokens-per-minute request budget on this
-        // fallback model. Reserve headroom for the prompt instead of always
-        // requesting 8192 completion tokens and being rejected before inference.
-        maxTokens: fallbackMaxTokens,
-        timeoutMs: 75_000,
-        validateResult: (raw) => {
-          let payload: unknown;
-          try { payload = JSON.parse(String(raw)); }
-          catch { throw new InvalidGeminiResponseError('Secondary AI provider returned malformed repair JSON.'); }
-          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-            throw new InvalidGeminiResponseError('Secondary AI provider returned a non-object JSON repair payload.');
-          }
-          const repairPayload = payload as Partial<ParsedRepairPayload>;
-          if (typeof repairPayload.canSafelyRepair !== 'boolean' || typeof repairPayload.rootCause !== 'string' ||
-              typeof repairPayload.summary !== 'string' || !Array.isArray(repairPayload.patches) ||
-              repairPayload.patches.some((patch) => !patch || typeof patch !== 'object' ||
-                typeof patch.fileName !== 'string' || typeof patch.updatedContent !== 'string')) {
-            throw new InvalidGeminiResponseError('Secondary AI provider returned repair JSON that does not match the required repair schema.');
-          }
-        },
-      });
-      const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
-      if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
-        throw new Error('Secondary provider returned a non-object JSON repair payload.');
-      }
-      modelUsed = `${fallback.provider}:${fallback.model}`;
-      parsed = fallbackPayload;
     }
     const providerUsed = getRepairProvider(modelUsed);
     if (providerUsed === 'gemini') {

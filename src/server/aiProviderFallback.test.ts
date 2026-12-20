@@ -243,6 +243,148 @@ test('OpenRouter adapter sends JSON mode and returns the selected model response
   assert.deepEqual(sentBodies[0]?.response_format, { type: 'json_object' });
 });
 
+test('OpenRouter adapter accepts text-block-array content returned by the live-tested API shape', async () => {
+  const fakeFetch = (async () => new Response(JSON.stringify({
+    model: 'liquid/lfm-3-1.7b:free',
+    choices: [{ message: { content: [{ type: 'text', text: '{"canSafelyRepair":true}' }] } }],
+  }), { status: 200 })) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    systemInstruction: 'Return valid JSON only.',
+    contents: 'Analyse confirmed QA evidence.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.result, '{"canSafelyRepair":true}');
+});
+
+test('OpenRouter adapter extracts object-shaped text content returned by compatible gateways', async () => {
+  const fakeFetch = (async () => new Response(JSON.stringify({
+    model: 'google/gemma-4-26b-a4b-it:free',
+    choices: [{ message: { content: { type: 'text', text: '{"canSafelyRepair":false}' } } }],
+  }), { status: 200 })) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    systemInstruction: 'Return valid JSON only.',
+    contents: 'Analyse confirmed QA evidence.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.result, '{"canSafelyRepair":false}');
+});
+
+test('OpenRouter retries a reasoning-only primary model using the configured text-capable fallback', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (sentModels.length === 1) {
+      return new Response(JSON.stringify({
+        model: body.model,
+        choices: [{ finish_reason: 'length', message: { content: null, reasoning: 'Internal reasoning only.' } }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ finish_reason: 'stop', message: { content: '{"canSafelyRepair":true}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'nvidia/nemotron-3.5-lightning:free',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Analyse confirmed QA evidence.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, [
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-26b-a4b-it:free',
+    ]);
+    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.result, '{"canSafelyRepair":true}');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+test('OpenRouter retries a compatible fallback model when primary model rejects JSON response_format', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (sentModels.length === 1) {
+      return new Response(JSON.stringify({
+        error: { message: 'Model does not support response_format json_object.' },
+      }), { status: 400 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'unsupported/json-mode-model:free',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Connectivity regression test.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, [
+      'unsupported/json-mode-model:free',
+      'google/gemma-4-26b-a4b-it:free',
+    ]);
+    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.result, '{"canSafelyRepair":false}');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+test('OpenRouter retries a fallback model after primary model credit exhaustion', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (sentModels.length === 1) {
+      return new Response(JSON.stringify({
+        error: { message: 'Insufficient credits for this model route.' },
+      }), { status: 402 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'paid/primary-route',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Connectivity regression test.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, ['paid/primary-route', 'google/gemma-4-26b-a4b-it:free']);
+    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.result, '{"canSafelyRepair":false}');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
 test('OpenRouter adapter refuses missing credentials without making a request', async () => {
   let calls = 0;
   const fakeFetch = (async () => {
