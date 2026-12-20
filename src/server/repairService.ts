@@ -36,13 +36,13 @@ export interface OpenRouterRepairProbeState {
   used: boolean;
 }
 
-/** Claims a single OpenRouter-first repair attempt per fresh upgrade-worker process. */
+/** OpenRouter is the first AI repair provider for every eligible repair candidate. */
 export function claimOpenRouterPrimaryRepairAttempt(
   state: OpenRouterRepairProbeState,
-  enabled: boolean,
+  _enabled: boolean,
   configured: boolean
 ): boolean {
-  if (!enabled || !configured || state.used) return false;
+  if (!configured) return false;
   state.used = true;
   return true;
 }
@@ -453,14 +453,14 @@ Rules:
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
     const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
       openRouterPrimaryRepairProbeState,
-      process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && fallbackMaxTokens >= 512,
+      true,
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
 
-    // The upgrade workflow can explicitly probe OpenRouter on the first
-    // confirmed AI-repair candidate. This proves the real repair adapter is
-    // used, while retaining Gemini and the normal provider cascade as backups.
-    if (useOpenRouterPrimary && fallbackMaxTokens >= 512) {
+    // OpenRouter is the primary AI repair provider for every eligible repair.
+    // Do not gate it on the Groq TPM budget or an opt-in workflow flag: those
+    // limits apply only to the Groq backup. Gemini remains the next fallback.
+    if (useOpenRouterPrimary) {
       const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
       console.info('[ai-provider-attempt]', JSON.stringify({
         provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary-probe',
@@ -470,7 +470,7 @@ Rules:
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: fallbackMaxTokens,
+          maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
           timeoutMs: 75_000,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
@@ -568,7 +568,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
+        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         if (fallbackMaxTokens < 512) {
           throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
         }
@@ -579,7 +579,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: 75_000,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        });
+        }, undefined, { skipOpenRouter: true });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
