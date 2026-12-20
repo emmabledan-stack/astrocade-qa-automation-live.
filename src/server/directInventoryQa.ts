@@ -501,7 +501,11 @@ export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   const reportNeedsRepair = report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW';
   return reportNeedsRepair && (
     hasFailedDeterministicSourceDiagnostic ||
-    (report.realGameplayExecuted === true && (hasConfirmedBug || hasFailedGameplayStep))
+    // Bugs in bugsDiscovered are already confirmed by the QA engine. A failed
+    // load, parser, page/runtime or network check can be actionable even when
+    // gameplay never started; only inconclusive reviewReasons must be excluded.
+    hasConfirmedBug ||
+    (report.realGameplayExecuted === true && hasFailedGameplayStep)
   );
 }
 
@@ -657,7 +661,7 @@ async function testOne(params: {
 
   if (!proposal.canSafelyRepair) {
     const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
-      method: 'none' as const, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
+      method: 'none' as const, provider: proposal.providerUsed, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
       reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.', timestamp: new Date().toISOString() };
     return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }

@@ -317,6 +317,14 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
   try {
     const probe = await frame.evaluate(() => {
       const canvases = Array.from(document.querySelectorAll('canvas'));
+      const win = window as unknown as {
+        __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+        __qaCanvasTexts?: Map<
+          string,
+          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+        >;
+        __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
+      };
       let sig = '';
       let canvasHasVisuals = false;
       let center: { x: number; y: number } | null = null;
@@ -337,7 +345,13 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
           };
         }
         try {
-          const ctx = c.getContext('2d', { willReadFrequently: true });
+          // Only read pixels from a 2D context the game itself already created.
+          // Calling getContext('2d') on an unused canvas can permanently reserve
+          // it and break a later THREE.WebGLRenderer on mobile viewport changes.
+          const contextType = win.__qaCanvasContextTypes?.get(c);
+          const ctx = contextType === '2d'
+            ? c.getContext('2d', { willReadFrequently: true })
+            : null;
           if (ctx && c.width > 0 && c.height > 0) {
             const sampleW = Math.min(32, c.width);
             const sampleH = Math.min(32, c.height);
@@ -361,6 +375,15 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
             }
           }
           const dataUrl = c.toDataURL('image/png');
+          // toDataURL is safe for both 2D and WebGL canvases. Compare against a
+          // same-sized detached blank canvas instead of guessing from byte length;
+          // an untouched large canvas can have a surprisingly large PNG payload.
+          if (contextType !== '2d') {
+            const blankCanvas = document.createElement('canvas');
+            blankCanvas.width = c.width;
+            blankCanvas.height = c.height;
+            if (dataUrl !== blankCanvas.toDataURL('image/png')) canvasHasVisuals = true;
+          }
           let h = 0x811c9dc5;
           for (let i = 0; i < dataUrl.length; i++) {
             h ^= dataUrl.charCodeAt(i);
@@ -400,13 +423,6 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         .join(' | ')
         .slice(0, 1200);
 
-      const win = window as unknown as {
-        __qaCanvasTexts?: Map<
-          string,
-          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
-        >;
-        __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
-      };
       const now = Date.now();
       const recent = win.__qaCanvasTexts
         ? Array.from(win.__qaCanvasTexts.values()).filter((e) => now - e.ts < 1500)
@@ -649,6 +665,22 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     /\.(html|htm|js|mjs)$/i.test(f)
   );
   const sandbox = hasBundleHtmlOrJs ? registerSandboxBundle(filesMap) : null;
+  const parseBundleJson = (basename: string): Record<string, unknown> | undefined => {
+    const entry = Object.entries(filesMap).find(
+      ([name]) => name.split(/[\\/]/).pop()?.toLowerCase() === basename.toLowerCase()
+    );
+    if (!entry) return undefined;
+    try {
+      const parsed = JSON.parse(entry[1]);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const gameConfig = parseBundleJson('game_config.json');
+  const assetMap = parseBundleJson('asset_map.json');
 
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
@@ -665,7 +697,56 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       hasTouch: true,
       isMobile: false,
     });
+    // The creator runtime supplies these globals for real Astrocade games.
+    // The local sandbox serves the raw bundle, so recreate the safe read-only
+    // subset needed by legacy inline games before their scripts execute.
+    await context.addInitScript(
+      ({ config, assets }: {
+        config?: Record<string, unknown>;
+        assets?: Record<string, unknown>;
+      }) => {
+        const win = window as unknown as {
+          gameConfig?: Record<string, unknown>;
+          lib?: {
+            getAsset?: (name: string) => unknown;
+            log?: (...args: unknown[]) => void;
+            [key: string]: unknown;
+          };
+        };
+        if (!win.gameConfig && config) win.gameConfig = config;
+        const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
+        if (typeof lib.getAsset !== 'function') {
+          lib.getAsset = (name: string) => assets?.[name] ?? null;
+        }
+        if (typeof lib.log !== 'function') {
+          lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+        }
+        win.lib = lib;
+      },
+      { config: gameConfig, assets: assetMap }
+    );
     await context.addInitScript(() => {
+      // Track which context a game itself creates. QA must never claim a 2D
+      // context on an uninitialised canvas that may later be used for WebGL.
+      const win = window as unknown as {
+        __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
+      };
+      const contextTypes = new WeakMap<HTMLCanvasElement, string>();
+      win.__qaCanvasContextTypes = contextTypes;
+      const canvasProto = HTMLCanvasElement.prototype as unknown as {
+        getContext: (type: string, ...args: unknown[]) => RenderingContext | null;
+        __qaContextTrackingPatched?: boolean;
+      };
+      if (!canvasProto.__qaContextTrackingPatched) {
+        const originalGetContext = canvasProto.getContext;
+        canvasProto.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+          const context = originalGetContext.call(this, type, ...args);
+          if (context) contextTypes.set(this as HTMLCanvasElement, String(type).toLowerCase());
+          return context;
+        };
+        canvasProto.__qaContextTrackingPatched = true;
+      }
+
       const proto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
       if (!proto || (proto as unknown as { __qaPatched?: boolean }).__qaPatched) return;
       const origFillText = proto.fillText;
@@ -932,13 +1013,26 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       // Astrocade host-harness games expose window.run(mode) and wait for window.run('play') before rendering
       const harnessTriggered = await gameFrame
-        .evaluate(async () => {
+        .evaluate(() => {
           const win = window as unknown as { run?: (mode: string) => unknown };
-          if (typeof win.run === 'function') {
-            await win.run('play');
+          if (typeof win.run !== 'function') return false;
+          try {
+            // The Astrocade host harness may return a promise that remains pending
+            // for the entire gameplay session. Trigger play, but never await that
+            // session-lifetime promise or the inventory worker can hang forever.
+            const result = win.run('play');
+            if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+              void Promise.resolve(result).catch((error) => {
+                const message = error instanceof Error ? error.message : String(error);
+                console.error('[Astrocade host harness] run("play") rejected:', message);
+              });
+            }
             return true;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error('[Astrocade host harness] run("play") threw:', message);
+            return false;
           }
-          return false;
         })
         .catch(() => false);
       if (harnessTriggered) {
@@ -1040,14 +1134,19 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               return r.width > 20 && r.height > 20;
             });
             if (!canvas) return { watching: false, repeatReady: false, panes: [] as Array<{ text: string; x: number; y: number; luma: number }> };
-            const ctx = canvas.getContext('2d');
-            const rect = canvas.getBoundingClientRect();
             const win = window as unknown as {
+              __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
               __qaCanvasTexts?: Map<
                 string,
                 { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
               >;
             };
+            // The sequence-memory probe only reads pixels from a game-owned 2D
+            // canvas; never create a 2D context on an unknown/WebGL canvas.
+            const ctx = win.__qaCanvasContextTypes?.get(canvas) === '2d'
+              ? canvas.getContext('2d')
+              : null;
+            const rect = canvas.getBoundingClientRect();
             if (!ctx || !win.__qaCanvasTexts) {
               return { watching: false, repeatReady: false, panes: [] };
             }
@@ -1678,6 +1777,47 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             hasTouch: true,
             isMobile: true,
           });
+          // Mobile runs use a separate BrowserContext, so install the same
+          // Astrocade runtime globals and non-invasive canvas context tracker.
+          await mobileContext.addInitScript(
+            ({ config, assets }: {
+              config?: Record<string, unknown>;
+              assets?: Record<string, unknown>;
+            }) => {
+              const win = window as unknown as {
+                gameConfig?: Record<string, unknown>;
+                lib?: {
+                  getAsset?: (name: string) => unknown;
+                  log?: (...args: unknown[]) => void;
+                  [key: string]: unknown;
+                };
+              };
+              if (!win.gameConfig && config) win.gameConfig = config;
+              const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
+              if (typeof lib.getAsset !== 'function') lib.getAsset = (name: string) => assets?.[name] ?? null;
+              if (typeof lib.log !== 'function') lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+              win.lib = lib;
+            },
+            { config: gameConfig, assets: assetMap }
+          );
+          await mobileContext.addInitScript(() => {
+            const win = window as unknown as { __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string> };
+            const contextTypes = new WeakMap<HTMLCanvasElement, string>();
+            win.__qaCanvasContextTypes = contextTypes;
+            const proto = HTMLCanvasElement.prototype as unknown as {
+              getContext: (type: string, ...args: unknown[]) => RenderingContext | null;
+              __qaContextTrackingPatched?: boolean;
+            };
+            if (!proto.__qaContextTrackingPatched) {
+              const originalGetContext = proto.getContext;
+              proto.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+                const context = originalGetContext.call(this, type, ...args);
+                if (context) contextTypes.set(this, String(type).toLowerCase());
+                return context;
+              };
+              proto.__qaContextTrackingPatched = true;
+            }
+          });
           const mobilePage = await mobileContext.newPage();
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
@@ -1694,13 +1834,25 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await mobilePage.goto(targetMobileUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
           await mobilePage.waitForTimeout(500);
           await mobilePage
-            .evaluate(async () => {
+            .evaluate(() => {
               const win = window as unknown as { run?: (mode: string) => unknown };
-              if (typeof win.run === 'function') {
-                await win.run('play');
+              if (typeof win.run !== 'function') return false;
+              try {
+                const result = win.run('play');
+                if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+                  void Promise.resolve(result).catch((error) => {
+                    const message = error instanceof Error ? error.message : String(error);
+                    console.error('[Astrocade host harness] run("play") rejected:', message);
+                  });
+                }
+                return true;
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                console.error('[Astrocade host harness] run("play") threw:', message);
+                return false;
               }
             })
-            .catch(() => undefined);
+            .catch(() => false);
           await mobilePage.waitForTimeout(500);
 
           let mobileTarget = await findGameTargetFrame(mobilePage);

@@ -440,6 +440,83 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(passReport.featuresTested.some((s) => s.id === 'pause_resume' && s.passed));
     assert.ok(passReport.featuresTested.some((s) => s.id === 'restart' && s.passed));
 
+    // The lazy WebGL fixture below also returns a never-resolving play promise.
+
+    // QA must not create a 2D context on an unused canvas before a game lazily
+    // creates WebGL after a mobile viewport resize.
+    const lazyWebglHtml = `<!doctype html>
+      <html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+      <body style="margin:0;background:#07111f;color:white">
+        <button id="start">Start</button>
+        <div id="status">Ready</div>
+        <canvas id="game" width="480" height="320" style="width:100%;height:300px"></canvas>
+        <script>
+          let gl = null;
+          const canvas = document.getElementById('game');
+          const status = document.getElementById('status');
+          const levels = window.gameConfig?.levels;
+          const successAsset = lib.getAsset('success_sfx');
+          if (!Array.isArray(levels) || !successAsset?.url) {
+            throw new Error('Astrocade local runtime globals were not initialised');
+          }
+          document.body.dataset.runtime = 'ready';
+          function initMobileRenderer() {
+            if (gl) return;
+            gl = canvas.getContext('webgl') || canvas.getContext('webgl2');
+            if (!gl) {
+              status.textContent = 'WebGL failed';
+              console.error('WebGL context could not be created');
+              return;
+            }
+            gl.clearColor(0.04, 0.25, 0.42, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            status.textContent = 'WebGL ready';
+            document.body.dataset.webgl = 'ready';
+          }
+          document.getElementById('start').addEventListener('click', () => {
+            status.textContent = 'Playing';
+            document.body.dataset.started = 'yes';
+            setTimeout(initMobileRenderer, 2200);
+          });
+          window.run = (mode) => {
+            if (mode === 'play') {
+              status.textContent = 'Playing';
+              document.body.dataset.started = 'yes';
+              setTimeout(initMobileRenderer, 2200);
+            }
+            return new Promise(() => {});
+          };
+          window.addEventListener('resize', () => {});
+        </script>
+      </body></html>`;
+    const lazyWebglReport = await runRealGameplayTest({
+      game: {
+        id: 'lazy-webgl-context-regression',
+        title: 'Lazy WebGL Context Regression',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: {
+        'index.html': lazyWebglHtml,
+        'game_config.json': JSON.stringify({ levels: [{ topic: 'QA fixture' }] }),
+        'asset_map.json': JSON.stringify({ success_sfx: { url: 'https://example.test/success.mp3', type: 'audio' } }),
+      },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(lazyWebglReport.realGameplayExecuted, true);
+    assert.equal(lazyWebglReport.pageErrors.length, 0, `Unexpected page errors: ${JSON.stringify(lazyWebglReport.pageErrors)}`);
+    assert.equal(
+      lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
+      false
+    );
+    assert.equal(
+      lazyWebglReport.pageErrors.some((error) => /WebGL context could not be created/i.test(error)),
+      false
+    );
+
     // 2. Working Private Draft WITHOUT Pause or Restart controls -> must still PASS (Pause/Restart N/A)
     const privateDraftPass = await runRealGameplayTest({
       game: {
