@@ -9,6 +9,8 @@ export interface GroqFallbackRequest {
   apiKey?: string;
   model?: string;
   fetchImpl?: typeof fetch;
+  /** Validate provider output before marking the provider successful; thrown errors trigger the next backup. */
+  validateResult?: (result: unknown) => void;
 }
 
 export interface GroqFallbackResult<T = string> {

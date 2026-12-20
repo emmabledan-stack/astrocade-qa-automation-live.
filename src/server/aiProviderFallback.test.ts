@@ -271,3 +271,22 @@ test('OpenRouter, Groq and enabled Theta are each attempted in order when each p
     assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
   } finally { restoreProviders(); }
 });
+
+
+test('malformed repair JSON from one backup triggers the next configured provider', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'Return JSON', contents: 'repair' , validateResult: (raw) => {
+      const parsed = JSON.parse(String(raw));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected JSON object');
+    } }, {
+      openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
+      groq: async () => { order.push('groq'); return { model: 'groq-bad', result: '[]' }; },
+      theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false}' }; },
+    });
+    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
+    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false}' });
+  } finally { restoreProviders(); }
+});

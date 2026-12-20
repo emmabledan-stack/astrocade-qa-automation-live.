@@ -461,6 +461,14 @@ Rules:
         // requesting 8192 completion tokens and being rejected before inference.
         maxTokens: fallbackMaxTokens,
         timeoutMs: 75_000,
+        validateResult: (raw) => {
+          let payload: unknown;
+          try { payload = JSON.parse(String(raw)); }
+          catch { throw new InvalidGeminiResponseError('Secondary AI provider returned malformed repair JSON.'); }
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            throw new InvalidGeminiResponseError('Secondary AI provider returned a non-object JSON repair payload.');
+          }
+        },
       });
       const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
       if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {
