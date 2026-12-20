@@ -629,6 +629,8 @@ async function testOne(params: {
     ...(report.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
     ...(report.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}${step.evidence ? ` Evidence: ${step.evidence}` : ''}`),
   ].map(sanitizeDiagnosticText).filter((evidence) => evidence.trim().length > 0);
+  const saveStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'save_private_draft' }));
   try {
     await bridge.saveDraftForQa({
       game,
@@ -637,16 +639,38 @@ async function testOne(params: {
       syncToken: pulled.syncToken,
       confirmedBugEvidence,
     });
+    console.info('[DirectInventory] stage_complete', JSON.stringify({
+      stage: 'save_private_draft',
+      durationMs: Date.now() - saveStartedAt,
+      saved: true,
+    }));
   } catch (error) {
+    console.error('[DirectInventory] stage_failed', JSON.stringify({
+      stage: 'save_private_draft',
+      durationMs: Date.now() - saveStartedAt,
+      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    }));
     const failedSave = createRepairSaveFailureReport(report, proposal, error);
     return { ...failedSave, repairAttempts: [...priorRepairRecords, ...(failedSave.repairRecord ? [failedSave.repairRecord] : [])] };
   }
 
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
   let repulled: PulledGameDetails;
+  const verifyStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'verify_persisted_files' }));
   try {
     repulled = await bridge.pullGameForQa(game.id);
+    console.info('[DirectInventory] stage_complete', JSON.stringify({
+      stage: 'verify_persisted_files',
+      durationMs: Date.now() - verifyStartedAt,
+      pulled: true,
+    }));
   } catch (error) {
+    console.error('[DirectInventory] stage_failed', JSON.stringify({
+      stage: 'verify_persisted_files',
+      durationMs: Date.now() - verifyStartedAt,
+      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    }));
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
@@ -696,6 +720,8 @@ async function testOne(params: {
     };
   }
 
+  const retestStartedAt = Date.now();
+  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'independent_chromium_retest' }));
   try {
     const rawRetest = await runRealGameplayTest({
       game,
@@ -705,6 +731,11 @@ async function testOne(params: {
       saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory retest ' + label, buffer),
     });
     const retest = normalizeTitleScreenMotionRetest(rawRetest);
+    console.info('[DirectInventory] stage_complete', JSON.stringify({
+      stage: 'independent_chromium_retest',
+      durationMs: Date.now() - retestStartedAt,
+      finalStatus: retest.finalStatus,
+    }));
     const passed = retest.finalStatus === 'PASS';
 const diagnostics = mergeRetestDiagnostics(report, retest);
     const saved = {
