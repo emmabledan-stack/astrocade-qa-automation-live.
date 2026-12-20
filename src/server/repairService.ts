@@ -36,7 +36,7 @@ export interface OpenRouterRepairProbeState {
   used: boolean;
 }
 
-/** Claims a single OpenRouter-first repair attempt per fresh upgrade-worker process. */
+/** Marks that OpenRouter has been attempted; each eligible repair gets its own primary attempt. */
 export function claimOpenRouterPrimaryRepairAttempt(
   state: OpenRouterRepairProbeState,
   enabled: boolean,
