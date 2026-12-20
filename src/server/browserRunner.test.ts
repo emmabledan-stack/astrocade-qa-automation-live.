@@ -507,7 +507,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(lazyWebglReport.realGameplayExecuted, true);
-    assert.equal(lazyWebglReport.pageErrors.length, 0);
+    assert.equal(lazyWebglReport.pageErrors.length, 0, `Unexpected page errors: ${JSON.stringify(lazyWebglReport.pageErrors)}`);
     assert.equal(
       lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
       false
