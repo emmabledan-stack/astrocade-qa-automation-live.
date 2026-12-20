@@ -738,7 +738,7 @@ async function testOne(params: {
       finalStatus: retest.finalStatus,
     }));
     const passed = retest.finalStatus === 'PASS';
-const diagnostics = mergeRetestDiagnostics(report, retest);
+    const diagnostics = mergeRetestDiagnostics(report, retest);
     const saved = {
       attempted: true,
       eligiblePrivateDraft: true,
@@ -797,6 +797,11 @@ const diagnostics = mergeRetestDiagnostics(report, retest);
     }
     return finalReport;
   } catch (error) {
+    console.error('[DirectInventory] stage_failed', JSON.stringify({
+      stage: 'independent_chromium_retest',
+      durationMs: Date.now() - retestStartedAt,
+      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    }));
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
