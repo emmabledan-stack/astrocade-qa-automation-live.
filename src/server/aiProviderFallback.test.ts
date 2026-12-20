@@ -34,6 +34,24 @@ function restoreProviders() {
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
 }
 
+test('Groq is skipped when its token budget cannot fit the prompt and Theta still runs', async () => {
+  configureProviders();
+  try {
+    let groqCalls = 0;
+    let thetaCalls = 0;
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'test', contents: 'oversized prompt', maxTokens: 0 },
+      {
+        groq: async () => { groqCalls++; throw new Error('Groq must be skipped for an oversized prompt'); },
+        theta: async () => { thetaCalls++; return { model: 'test-service-alias', result: 'theta-after-budget-skip' }; },
+      }
+    );
+    assert.equal(result.provider, 'theta');
+    assert.equal(groqCalls, 0);
+    assert.equal(thetaCalls, 1);
+  } finally { restoreProviders(); }
+});
+
 test('Groq quota exhaustion falls through to Theta', async () => {
   configureProviders();
   try {

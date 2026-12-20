@@ -14,16 +14,16 @@ test('OpenRouter primary repair is enabled for every eligible repair when config
   assert.equal(state.used, true);
 });
 
-test('OpenRouter primary eligibility is independent of the Groq fallback token budget', () => {
+test('OpenRouter primary eligibility is independent of the Groq fallback token budget on every repair', () => {
   const oversizedPrompt = 'x'.repeat(REPAIR_FALLBACK_TPM_BUDGET * 4);
   assert.equal(getRepairFallbackMaxTokens(oversizedPrompt), 0);
 
-  // Even when the Groq backup cannot fit the prompt in its TPM budget,
-  // a configured and enabled OpenRouter primary remains eligible.
-  assert.equal(
-    claimOpenRouterPrimaryRepairAttempt({ used: false }, true, true),
-    true
-  );
+  // The same worker may repair many games. A zero Groq budget must not
+  // suppress OpenRouter, including after an earlier game's primary attempt.
+  const state = { used: false };
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  assert.equal(state.used, true);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
