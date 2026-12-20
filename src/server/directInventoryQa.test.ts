@@ -317,12 +317,12 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
-test('direct inventory targets ten fully verified repairs per run', () => {
+test('direct inventory caps repair attempts at ten without requiring ten defects', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, '10 is a maximum repair-attempt target, not a completion requirement');
 });
 
 
-test('Direct Inventory only meets its repair target after ten verified repairs in auto-repair mode', () => {
+test('repair-target telemetry does not turn healthy or inconclusive drafts into required repairs', () => {
   assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
