@@ -153,6 +153,18 @@ jobs:
           fi
           node -e "const x=require('/tmp/astrocade-mcp-connect.json').state||{}; const names=(x.discoveredTools||[]).map(t=>t.name); const required=['list_my_games','pull_game','save_draft']; console.log('Astrocade MCP status after handshake:',x.mcpStatus,'tools discovered:',names.length); const missing=required.filter(n=>!names.includes(n)); if(x.mcpStatus!=='connected'||missing.length){ console.error('MCP handshake incomplete. Missing required tools:',missing.join(', ')||'none'); process.exit(1); } console.log('MCP handshake and required QA tool discovery verified.');"
 
+      - name: Verify durable worker lease and queue before Direct Inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          CODE="$(curl --silent --show-error --output /tmp/automation-status.json --write-out '%{http_code}' \
+            http://127.0.0.1:3000/api/automation/status)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Worker lease preflight could not read the durable automation status (HTTP $CODE). No Direct Inventory batch will start."
+            exit 1
+          fi
+          npx tsx scripts/verify-direct-inventory-worker-lease.ts /tmp/automation-status.json
+
       - name: Enforce immediate repair mode
         shell: bash
         env:
