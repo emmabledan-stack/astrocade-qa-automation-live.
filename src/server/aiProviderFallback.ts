@@ -145,6 +145,7 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('openrouter', 'started', { model });
     try {
       const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      request.validateResult?.(result.result);
       recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
       return { provider: 'openrouter', model: result.model, result: result.result as T };
     } catch (error) {
@@ -164,6 +165,7 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
+      request.validateResult?.(result.result);
       recordProviderAttempt('groq', 'succeeded', { model: result.model });
       return { provider: 'groq', ...result };
     } catch (error) {
@@ -192,6 +194,7 @@ export async function generateWithAiFallback<T = string>(
         timeoutMs: request.timeoutMs,
         model: process.env.THETA_MODEL,
       });
+      request.validateResult?.(result.result);
       recordProviderAttempt('theta', 'succeeded', { model: result.model });
       return { provider: 'theta', model: result.model, result: result.result as T };
     } catch (error) {

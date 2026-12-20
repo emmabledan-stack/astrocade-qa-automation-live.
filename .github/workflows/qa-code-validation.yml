@@ -29,17 +29,19 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
+          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
+          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK }}
         run: |
           set -euo pipefail
-          if [ -n "${OPENROUTER_API_KEY:-}" ]; then
-            echo "OPENROUTER_API_KEY_PRESENT=true"
+          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
+          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
+          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
+            echo "THETA_FALLBACK_CONFIGURED=true"
           else
-            echo "::warning::OPENROUTER_API_KEY_PRESENT=false (repository secret unavailable to this workflow run)"
-          fi
-          if [ -n "${OPENROUTER_MODEL:-}" ]; then
-            echo "OPENROUTER_MODEL_CONFIGURED=true"
-          else
-            echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"
+            echo "::warning::THETA_FALLBACK_CONFIGURED=false (explicit enable flag, key, and model alias are all required)"
           fi
 
       - name: Install dependencies

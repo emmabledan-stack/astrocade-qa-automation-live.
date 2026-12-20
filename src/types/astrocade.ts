@@ -186,6 +186,8 @@ export interface DraftRepairRecord {
   patchedFiles: PatchedFileRecord[];
   reasonIfSkipped?: string;
   timestamp: string;
+  retestRan?: boolean;
+  retestPassed?: boolean;
 }
 
 export interface GameQaReport {
@@ -209,6 +211,7 @@ export interface GameQaReport {
   bugsDiscovered: GameBugReport[];
   reviewReasons?: string[];
   repairRecord: DraftRepairRecord | null;
+  repairAttempts?: DraftRepairRecord[];
   retestReport: {
     ran: boolean;
     passed: boolean;

@@ -255,3 +255,44 @@ test('OpenRouter adapter refuses missing credentials without making a request', 
   );
   assert.equal(calls, 0);
 });
+
+
+test('OpenRouter, Groq and enabled Theta are each attempted in order when each preceding backup fails', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+      groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
+      theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
+    });
+    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
+    assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
+  } finally { restoreProviders(); }
+});
+
+
+test('malformed repair JSON from one backup triggers the next configured provider', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'Return JSON', contents: 'repair' , validateResult: (raw) => {
+      const parsed = JSON.parse(String(raw));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected JSON object');
+      const payload = parsed as Record<string, unknown>;
+      if (typeof payload.canSafelyRepair !== 'boolean' || typeof payload.rootCause !== 'string' ||
+          typeof payload.summary !== 'string' || !Array.isArray(payload.patches) ||
+          payload.patches.some((patch) => !patch || typeof patch !== 'object' ||
+            typeof (patch as Record<string, unknown>).fileName !== 'string' ||
+            typeof (patch as Record<string, unknown>).updatedContent !== 'string')) throw new Error('Expected repair schema');
+    } }, {
+      openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
+      groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
+      theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
+    });
+    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
+    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false}' });
+  } finally { restoreProviders(); }
+});

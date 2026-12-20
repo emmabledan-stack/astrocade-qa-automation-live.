@@ -1184,7 +1184,11 @@ export async function fetchMyGames(
     const seenCursors = new Set<string>();
     let cursor: string | null = null;
     const maxPages = 50;
+    const paginationArgKey = supportedProps.length === 0
+      ? 'pagination_token'
+      : ['pagination_token', 'paginationToken', 'cursor', 'page_token', 'pageToken'].find((key) => supportedProps.includes(key)) ?? null;
     const inventoryStartedAt = Date.now();
+    let inventoryExhausted = false;
 
     for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
       const args: Record<string, unknown> = {};
@@ -1192,7 +1196,10 @@ export async function fetchMyGames(
         args.page_size = 100;
       }
       if (cursor) {
-        args.pagination_token = cursor;
+        if (!paginationArgKey) {
+          throw new Error('MCP_INVENTORY_INCOMPLETE: list_my_games returned a continuation token but did not advertise a supported pagination argument.');
+        }
+        args[paginationArgKey] = cursor;
       }
 
       const inventoryRemainingMs = MCP_INVENTORY_TOTAL_TIMEOUT_MS - (Date.now() - inventoryStartedAt);
@@ -1220,11 +1227,19 @@ export async function fetchMyGames(
         }
       }
 
-      if (!parsed.nextPaginationToken || seenCursors.has(parsed.nextPaginationToken)) {
+      if (!parsed.nextPaginationToken) {
+        inventoryExhausted = true;
         break;
+      }
+      if (seenCursors.has(parsed.nextPaginationToken)) {
+        throw new Error('MCP_INVENTORY_INCOMPLETE: list_my_games repeated a pagination cursor; the full inventory could not be verified.');
       }
       seenCursors.add(parsed.nextPaginationToken);
       cursor = parsed.nextPaginationToken;
+    }
+
+    if (!inventoryExhausted) {
+      throw new Error(`MCP_INVENTORY_INCOMPLETE: list_my_games exceeded the ${maxPages}-page safety limit before the inventory was exhausted.`);
     }
 
     session.games = allGames;

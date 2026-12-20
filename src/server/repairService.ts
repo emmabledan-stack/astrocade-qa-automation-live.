@@ -461,6 +461,21 @@ Rules:
         // requesting 8192 completion tokens and being rejected before inference.
         maxTokens: fallbackMaxTokens,
         timeoutMs: 75_000,
+        validateResult: (raw) => {
+          let payload: unknown;
+          try { payload = JSON.parse(String(raw)); }
+          catch { throw new InvalidGeminiResponseError('Secondary AI provider returned malformed repair JSON.'); }
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            throw new InvalidGeminiResponseError('Secondary AI provider returned a non-object JSON repair payload.');
+          }
+          const repairPayload = payload as Partial<ParsedRepairPayload>;
+          if (typeof repairPayload.canSafelyRepair !== 'boolean' || typeof repairPayload.rootCause !== 'string' ||
+              typeof repairPayload.summary !== 'string' || !Array.isArray(repairPayload.patches) ||
+              repairPayload.patches.some((patch) => !patch || typeof patch !== 'object' ||
+                typeof patch.fileName !== 'string' || typeof patch.updatedContent !== 'string')) {
+            throw new InvalidGeminiResponseError('Secondary AI provider returned repair JSON that does not match the required repair schema.');
+          }
+        },
       });
       const fallbackPayload = JSON.parse(fallback.result) as ParsedRepairPayload;
       if (!fallbackPayload || typeof fallbackPayload !== 'object' || Array.isArray(fallbackPayload)) {

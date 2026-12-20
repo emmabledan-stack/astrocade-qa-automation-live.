@@ -98,16 +98,11 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     inspectedCount: reports.length,
     testedCount: reports.filter((report) => report.realGameplayExecuted).length,
     confirmedBugCount: reports.reduce((total, report) => total + (report.bugsDiscovered ?? []).length, 0),
-    repairAttemptedCount: reports.filter((report) => report.repairRecord?.attempted === true).length,
-    patchAppliedCount: reports.filter((report) => report.repairRecord?.applied === true).length,
-    savedVerifiedCount: reports.filter((report) => report.repairRecord?.savedToAstrocade === true).length,
-    retestedCount: reports.filter((report) => report.retestReport?.ran === true).length,
-    successfulRetestCount: reports.filter(
-      (report) =>
-        report.retestReport?.ran === true &&
-        report.retestReport.passed === true &&
-        report.finalStatus === 'REPAIRED_RETEST_PASSED'
-    ).length,
+    repairAttemptedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted).length : Number(x.repairRecord?.attempted === true)), 0),
+    patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.applied).length : Number(x.repairRecord?.attempted === true && x.repairRecord.applied)), 0),
+    savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.savedToAstrocade).length : Number(x.repairRecord?.attempted === true && x.repairRecord.savedToAstrocade)), 0),
+    retestedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan).length : Number(x.retestReport?.ran === true)), 0),
+    successfulRetestCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan && a.retestPassed).length : Number(x.retestReport?.ran === true && x.retestReport.passed === true && x.finalStatus === 'REPAIRED_RETEST_PASSED')), 0),
   };
 }
 
@@ -406,13 +401,23 @@ export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   );
 }
 
+export function shouldRetrySavedRepair(report: GameQaReport, attempt: number, maxAttempts = 3): boolean {
+  return Number.isInteger(attempt) && attempt >= 0 && Number.isInteger(maxAttempts) && maxAttempts > 0 &&
+    attempt + 1 < maxAttempts && report.repairRecord?.savedToAstrocade === true &&
+    report.retestReport?.ran === true && report.retestReport.passed === false && needsDiagnosticRepairAttempt(report);
+}
+
 async function testOne(params: {
   game: GameInventoryItem;
   bridge: DirectInventoryBridge;
   localBaseUrl: string;
   autoRepair: boolean;
+  repairAttempt?: number;
+  priorRepairRecords?: NonNullable<GameQaReport['repairAttempts']>;
 }): Promise<GameQaReport> {
   const { game, bridge, localBaseUrl, autoRepair } = params;
+  const repairAttempt = params.repairAttempt ?? 0;
+  const priorRepairRecords = params.priorRepairRecords ?? [];
   const pulled = await bridge.pullGameForQa(game.id);
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
@@ -449,7 +454,19 @@ async function testOne(params: {
   }
 
   if (!autoRepair || !needsDiagnosticRepairAttempt(report) || !isPrivateDraftEligible(game)) {
-    return report;
+    if (priorRepairRecords.length && report.finalStatus === 'PASS' && report.realGameplayExecuted) {
+      const lastSaved = [...priorRepairRecords].reverse().find((a) => a.savedToAstrocade);
+      if (lastSaved) {
+        const verificationOnly = { attempted: false, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+          method: 'none' as const, provider: lastSaved.provider,
+          summary: 'Independent Chromium gameplay verification passed against the previously saved patch; no additional patch was generated.',
+          patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true };
+        return { ...report, repairRecord: lastSaved, repairAttempts: [...priorRepairRecords, verificationOnly],
+          retestReport: { ran: true, passed: true, summary: 'A fresh independent Chromium gameplay run passed against the previously saved repair.', testedAt: report.testedAt },
+          finalStatus: 'REPAIRED_RETEST_PASSED' };
+      }
+    }
+    return priorRepairRecords.length ? { ...report, repairRecord: report.repairRecord ?? priorRepairRecords[priorRepairRecords.length - 1], repairAttempts: priorRepairRecords } : report;
   }
 
   const proposal = await generateTargetedPrivateDraftRepair({
@@ -463,22 +480,10 @@ async function testOne(params: {
   });
 
   if (!proposal.canSafelyRepair) {
-    return {
-      ...report,
-      finalStatus: 'NEEDS_REVIEW',
-      repairRecord: {
-        attempted: true,
-        eligiblePrivateDraft: true,
-        applied: false,
-        savedToAstrocade: false,
-        method: 'none',
-        rootCause: proposal.rootCause,
-        summary: proposal.summary,
-        patchedFiles: [],
-        reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.',
-        timestamp: new Date().toISOString(),
-      },
-    };
+    const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+      method: 'none' as const, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
+      reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.', timestamp: new Date().toISOString() };
+    return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }
 
   // saveDraftForQa performs a fresh live-inventory visibility check and requires the fresh pull_game sync token.
@@ -495,7 +500,8 @@ async function testOne(params: {
       confirmedBugEvidence,
     });
   } catch (error) {
-    return createRepairSaveFailureReport(report, proposal, error);
+    const failedSave = createRepairSaveFailureReport(report, proposal, error);
+    return { ...failedSave, repairAttempts: [...priorRepairRecords, ...(failedSave.repairRecord ? [failedSave.repairRecord] : [])] };
   }
 
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
@@ -519,6 +525,10 @@ async function testOne(params: {
         reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         timestamp: new Date().toISOString(),
       },
+      repairAttempts: [...priorRepairRecords, { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+        method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
+        summary: 'Save returned, but follow-up pull failed; persistence was not verified.', patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)), timestamp: new Date().toISOString() }],
     };
   }
 
@@ -541,6 +551,10 @@ async function testOne(params: {
         reasonIfSkipped: persistedSnapshot.detail,
         timestamp: new Date().toISOString(),
       },
+      repairAttempts: [...priorRepairRecords, { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+        method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
+        summary: 'Save returned, but persisted files did not exactly match the proposed patch.', patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: persistedSnapshot.detail, timestamp: new Date().toISOString() }],
     };
   }
 
@@ -554,24 +568,28 @@ async function testOne(params: {
     });
     const retest = normalizeTitleScreenMotionRetest(rawRetest);
     const passed = retest.finalStatus === 'PASS';
-    const diagnostics = mergeRetestDiagnostics(report, retest);
-
-    return {
+const diagnostics = mergeRetestDiagnostics(report, retest);
+    const saved = {
+      attempted: true,
+      eligiblePrivateDraft: true,
+      applied: true,
+      savedToAstrocade: true,
+      method: proposal.method,
+      provider: proposal.providerUsed,
+      rootCause: proposal.rootCause,
+      summary: proposal.summary,
+      patchedFiles: proposal.patchedFileRecords,
+      timestamp: new Date().toISOString(),
+      retestRan: true,
+      retestPassed: passed,
+    };
+    const history = [...priorRepairRecords, saved];
+    const finalReport: GameQaReport = {
       ...retest,
       bugsDiscovered: diagnostics.bugsDiscovered,
       reviewReasons: diagnostics.reviewReasons,
-      repairRecord: {
-        attempted: true,
-        eligiblePrivateDraft: true,
-        applied: true,
-        savedToAstrocade: true,
-        method: proposal.method,
-        provider: proposal.providerUsed,
-        rootCause: proposal.rootCause,
-        summary: proposal.summary,
-        patchedFiles: proposal.patchedFileRecords,
-        timestamp: new Date().toISOString(),
-      },
+      repairRecord: saved,
+      repairAttempts: history,
       retestReport: {
         ran: true,
         passed,
@@ -586,6 +604,24 @@ async function testOne(params: {
       },
       finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
     };
+    if (shouldRetrySavedRepair(finalReport, repairAttempt)) {
+      // Re-pull and run fresh gameplay before allowing another evidence-led minimal patch.
+      try {
+        return await testOne({ ...params, repairAttempt: repairAttempt + 1, priorRepairRecords: history });
+      } catch (retryError) {
+        return {
+          ...finalReport,
+          finalStatus: 'NEEDS_REVIEW',
+          reviewReasons: [
+            ...(finalReport.reviewReasons ?? []),
+            'Follow-up repair cycle stopped safely: ' +
+              sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError)),
+          ],
+          repairAttempts: history,
+        };
+      }
+    }
+    return finalReport;
   } catch (error) {
     return {
       ...report,
@@ -603,12 +639,12 @@ async function testOne(params: {
         reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         timestamp: new Date().toISOString(),
       },
-      retestReport: {
-        ran: false,
-        passed: false,
-        summary: 'Retest could not complete after exact persisted-file verification.',
-        testedAt: new Date().toISOString(),
-      },
+      retestReport: { ran: false, passed: false, summary: 'Retest could not complete after exact persisted-file verification.', testedAt: new Date().toISOString() },
+      repairAttempts: [...priorRepairRecords, { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true,
+        method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
+        summary: 'Saved patch, but post-save gameplay retest could not complete.', patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)), timestamp: new Date().toISOString(),
+        retestRan: false, retestPassed: false }],
     };
   }
 }

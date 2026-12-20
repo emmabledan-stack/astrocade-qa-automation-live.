@@ -403,20 +403,28 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
     resolveGate = resolve;
   });
 
+  const inventoryCalls: Array<Record<string, unknown>> = [];
+  let repeatCursor = false;
   const fakeClient = {
     close: async () => {
       closeCalls++;
     },
-    callTool: async () => ({
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            games: [{ id: 'g-1', title: 'Restored Arcade', publishedStatus: 'draft', draftStatus: 'private' }],
-          }),
-        },
-      ],
-    }),
+    callTool: async (request: { name: string; arguments?: Record<string, unknown> }) => {
+      if (request.name !== 'list_my_games') return { content: [{ type: 'text', text: '{}' }] };
+      const args = request.arguments ?? {};
+      inventoryCalls.push(args);
+      const firstPage = !args.pagination_token;
+      const payload = firstPage
+        ? { games: [
+            { id: 'g-1', title: 'Restored Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+            { id: 'g-2', title: 'Second Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+          ], pagination_token: 'page-two' }
+        : { games: [
+            { id: 'g-2', title: 'Second Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+            { id: 'g-3', title: 'Third Arcade', publishedStatus: 'draft', draftStatus: 'private' },
+          ], ...(repeatCursor ? { pagination_token: 'page-two' } : {}) };
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }] };
+    },
   } as unknown as Client;
 
   const connectTransport = async () => {
@@ -426,7 +434,7 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
       client: fakeClient,
       mcpSessionId: 'mcp-sess-abc12345',
       tools: [
-        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {} } } },
+        { name: 'list_my_games', description: 'List games', inputSchema: { properties: { page_size: {}, pagination_token: {} } } },
         { name: 'pull_game', description: 'Pull game', inputSchema: { properties: { game_id: {} } } },
         { name: 'save_draft', description: 'Save an eligible private draft', inputSchema: { properties: { game_id: {}, files: {}, sync_token: {} } } },
       ],
@@ -456,12 +464,26 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
 
   // Inventory loads automatically using the connected MCP client
   const games = await fetchMyGames(restored.session);
-  assert.equal(games.length, 1);
+  assert.equal(games.length, 3, 'all pages should be loaded and duplicate game IDs deduplicated');
   assert.equal(games[0].title, 'Restored Arcade');
+  assert.equal(games[2].title, 'Third Arcade');
+  assert.equal(inventoryCalls.length, 2);
+  assert.equal(inventoryCalls[0]?.page_size, 100);
+  assert.equal(inventoryCalls[1]?.page_size, 100);
+  assert.equal(inventoryCalls[1]?.pagination_token, 'page-two');
   const serialized = serializeSessionState(restored.session);
   assert.equal(serialized.inventoryLoaded, true);
   assert.equal(serialized.mcpStatus, 'connected');
   assert.equal(serialized.oauthExpired, false);
+
+  // A repeated cursor must not make a partial inventory look complete.
+  repeatCursor = true;
+  restored.session.games = [];
+  restored.session.hasFetchedInventory = false;
+  await assert.rejects(() => fetchMyGames(restored.session!), /repeated a pagination cursor/);
+  assert.equal(restored.session.hasFetchedInventory, false);
+  assert.deepEqual(restored.session.games, []);
+  repeatCursor = false;
 
   // A connected MCP session without save_draft must explicitly show repair persistence as unavailable.
   await connectAndDiscoverMcp(restored.session, {
@@ -478,6 +500,14 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   assert.equal(restored.session.checks.mcp_connect.status, 'passed');
   assert.equal(restored.session.checks.save_draft.status, 'failed');
   assert.match(restored.session.checks.save_draft.detail, /did not expose save_draft/i);
+
+  // If Astrocade supplies a continuation token but the discovered schema does not expose a cursor argument,
+  // do not silently accept the first page as a complete inventory.
+  restored.session.games = [];
+  restored.session.hasFetchedInventory = false;
+  await assert.rejects(() => fetchMyGames(restored.session!), /did not advertise a supported pagination argument/);
+  assert.equal(restored.session.hasFetchedInventory, false);
+  assert.deepEqual(restored.session.games, []);
 });
 
 test('hydrateDownloadedGameFiles replaces placeholder entrypoint with downloaded Astrocade source', async () => {
