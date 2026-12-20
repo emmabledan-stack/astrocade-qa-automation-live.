@@ -242,6 +242,37 @@ export function selectUnresolvedBugPriorityGameIds(
     .map((candidate) => candidate.gameId);
 }
 
+export const DIRECT_INVENTORY_WORKER_LEASE_TTL_MS = 125 * 60 * 1000;
+
+export interface DirectInventoryWorkerLeaseStore {
+  acquireLock(holderId: string, ttlMs: number): Promise<boolean>;
+  releaseLock(holderId: string): Promise<void>;
+}
+
+export type DirectInventoryWorkerLeaseResult<T> =
+  | { acquired: false }
+  | { acquired: true; value: T };
+
+/**
+ * Atomically reserve the existing daily_worker lease for the whole Direct
+ * Inventory batch. The route's earlier status preflight is diagnostic only;
+ * this atomic claim closes the race with another worker starting afterwards.
+ */
+export async function withDirectInventoryWorkerLease<T>(
+  store: DirectInventoryWorkerLeaseStore,
+  holderId: string,
+  run: () => Promise<T>,
+  ttlMs = DIRECT_INVENTORY_WORKER_LEASE_TTL_MS
+): Promise<DirectInventoryWorkerLeaseResult<T>> {
+  const acquired = await store.acquireLock(holderId, ttlMs);
+  if (!acquired) return { acquired: false };
+  try {
+    return { acquired: true, value: await run() };
+  } finally {
+    await store.releaseLock(holderId);
+  }
+}
+
 export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
