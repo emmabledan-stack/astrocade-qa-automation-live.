@@ -501,6 +501,7 @@ async function testOne(params: {
   const pulled = await bridge.pullGameForQa(game.id);
   const pullDurationMs = Date.now() - pullStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
+    gameId: game.id,
     stage: 'pull_game',
     durationMs: pullDurationMs,
     fileCount: Object.keys(pulled.filesMap ?? {}).length,
@@ -515,6 +516,7 @@ async function testOne(params: {
   const sourceDiagnostics = inspectSourceDeterministically(originalFiles);
   const sourceDurationMs = Date.now() - sourceStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
+    gameId: game.id,
     stage: 'source_preflight',
     durationMs: sourceDurationMs,
     issueCount: sourceDiagnostics.issues.length,
@@ -527,7 +529,7 @@ async function testOne(params: {
   // the existing independent Chromium retest remains mandatory.
   const gameplayStartedAt = Date.now();
   if (sourceDiagnostics.passed) {
-    console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'initial_chromium_gameplay' }));
+    console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'initial_chromium_gameplay' }));
   }
   let report = sourceDiagnostics.passed
     ? await runRealGameplayTest({
@@ -539,7 +541,12 @@ async function testOne(params: {
       })
     : createSourceDiagnosticReport(game, playableUrl, sourceDiagnostics.issues, sourceDurationMs, pullDurationMs);
   if (sourceDiagnostics.passed) {
+    // Include pull and deterministic preflight work in the whole-game duration.
+    report.durationMs += pullDurationMs + sourceDurationMs;
+  }
+  if (sourceDiagnostics.passed) {
     console.info('[DirectInventory] stage_complete', JSON.stringify({
+      gameId: game.id,
       stage: 'initial_chromium_gameplay',
       durationMs: Date.now() - gameplayStartedAt,
       finalStatus: report.finalStatus,
@@ -597,6 +604,7 @@ async function testOne(params: {
   });
   const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
+    gameId: game.id,
     stage: 'repair_diagnosis',
     durationMs: diagnosisDurationMs,
     provider: proposal.providerUsed ?? proposal.method,
@@ -604,6 +612,7 @@ async function testOne(params: {
   }));
   report = {
     ...report,
+    durationMs: report.durationMs + diagnosisDurationMs,
     featuresTested: [
       ...(report.featuresTested ?? []),
       {
@@ -631,7 +640,7 @@ async function testOne(params: {
     ...(report.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}${step.evidence ? ` Evidence: ${step.evidence}` : ''}`),
   ].map(sanitizeDiagnosticText).filter((evidence) => evidence.trim().length > 0);
   const saveStartedAt = Date.now();
-  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'save_private_draft' }));
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'save_private_draft' }));
   try {
     await bridge.saveDraftForQa({
       game,
@@ -641,6 +650,7 @@ async function testOne(params: {
       confirmedBugEvidence,
     });
     console.info('[DirectInventory] stage_complete', JSON.stringify({
+      gameId: game.id,
       stage: 'save_private_draft',
       durationMs: Date.now() - saveStartedAt,
       saved: true,
@@ -658,10 +668,11 @@ async function testOne(params: {
   // Never test the in-memory proposal as proof of a saved repair. Re-pull and compare every persisted file.
   let repulled: PulledGameDetails;
   const verifyStartedAt = Date.now();
-  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'verify_persisted_files' }));
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'verify_persisted_files' }));
   try {
     repulled = await bridge.pullGameForQa(game.id);
     console.info('[DirectInventory] stage_complete', JSON.stringify({
+      gameId: game.id,
       stage: 'verify_persisted_files',
       durationMs: Date.now() - verifyStartedAt,
       pulled: true,
@@ -698,6 +709,12 @@ async function testOne(params: {
   const persistedFiles = repulled.filesMap ?? {};
   const persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
   if (!persistedSnapshot.verified) {
+    console.error('[DirectInventory] stage_failed', JSON.stringify({
+      gameId: game.id,
+      stage: 'verify_persisted_files',
+      durationMs: Date.now() - verifyStartedAt,
+      detail: sanitizeDiagnosticText(persistedSnapshot.detail),
+    }));
     return {
       ...report,
       finalStatus: 'NEEDS_REVIEW',
@@ -722,7 +739,7 @@ async function testOne(params: {
   }
 
   const retestStartedAt = Date.now();
-  console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'independent_chromium_retest' }));
+  console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'independent_chromium_retest' }));
   try {
     const rawRetest = await runRealGameplayTest({
       game,
@@ -733,6 +750,7 @@ async function testOne(params: {
     });
     const retest = normalizeTitleScreenMotionRetest(rawRetest);
     console.info('[DirectInventory] stage_complete', JSON.stringify({
+      gameId: game.id,
       stage: 'independent_chromium_retest',
       durationMs: Date.now() - retestStartedAt,
       finalStatus: retest.finalStatus,
@@ -759,7 +777,7 @@ async function testOne(params: {
       // Preserve the initial source/pull/diagnosis timings alongside the independent
       // gameplay retest so a report explains the whole repair path, not only Chromium.
       featuresTested: [...(report.featuresTested ?? []), ...(retest.featuresTested ?? [])],
-      durationMs: report.durationMs + diagnosisDurationMs + retest.durationMs,
+      durationMs: report.durationMs + retest.durationMs,
       bugsDiscovered: diagnostics.bugsDiscovered,
       reviewReasons: diagnostics.reviewReasons,
       repairRecord: saved,
@@ -900,6 +918,8 @@ export async function runDirectInventoryTestAndRepair(params: {
       processedCount++;
       const gameStartedAt = Date.now();
       console.info('[DirectInventory] game_started', JSON.stringify({
+        gameId: game.id,
+        title: game.title,
         processedCount,
         eligibleCount: eligible.length,
         autoRepair: params.autoRepair === true,
@@ -915,6 +935,8 @@ export async function runDirectInventoryTestAndRepair(params: {
         reports[game.id] = report;
         runReports.push(report);
         console.info('[DirectInventory] game_processed', JSON.stringify({
+          gameId: game.id,
+          title: game.title,
           processedCount,
           eligibleCount: eligible.length,
           durationMs: Date.now() - gameStartedAt,
@@ -946,6 +968,8 @@ export async function runDirectInventoryTestAndRepair(params: {
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
         console.error('[DirectInventory] game_error', JSON.stringify({
+          gameId: game.id,
+          title: game.title,
           processedCount,
           eligibleCount: eligible.length,
           durationMs: Date.now() - gameStartedAt,
