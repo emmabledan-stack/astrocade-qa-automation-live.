@@ -91,11 +91,11 @@ jobs:
 
       - name: Check out existing app
         if: steps.london-time.outputs.skip == 'false'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         if: steps.london-time.outputs.skip == 'false'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
