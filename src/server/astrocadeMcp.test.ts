@@ -480,7 +480,7 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   repeatCursor = true;
   restored.session.games = [];
   restored.session.hasFetchedInventory = false;
-  await assert.rejects(() => fetchMyGames(restored.session), /repeated a pagination cursor/);
+  await assert.rejects(() => fetchMyGames(restored.session!), /repeated a pagination cursor/);
   assert.equal(restored.session.hasFetchedInventory, false);
   assert.deepEqual(restored.session.games, []);
   repeatCursor = false;
@@ -505,7 +505,7 @@ test('concurrent connectAndDiscoverMcp deduplicates handshakes and preserves act
   // do not silently accept the first page as a complete inventory.
   restored.session.games = [];
   restored.session.hasFetchedInventory = false;
-  await assert.rejects(() => fetchMyGames(restored.session), /did not advertise a supported pagination argument/);
+  await assert.rejects(() => fetchMyGames(restored.session!), /did not advertise a supported pagination argument/);
   assert.equal(restored.session.hasFetchedInventory, false);
   assert.deepEqual(restored.session.games, []);
 });
