@@ -493,6 +493,10 @@ async function testOne(params: {
         reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         timestamp: new Date().toISOString(),
       },
+      repairAttempts: [...priorRepairRecords, { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+        method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
+        summary: 'Save returned, but follow-up pull failed; persistence was not verified.', patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)), timestamp: new Date().toISOString() }],
     };
   }
 
@@ -515,6 +519,10 @@ async function testOne(params: {
         reasonIfSkipped: persistedSnapshot.detail,
         timestamp: new Date().toISOString(),
       },
+      repairAttempts: [...priorRepairRecords, { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
+        method: proposal.method, provider: proposal.providerUsed, rootCause: proposal.rootCause,
+        summary: 'Save returned, but persisted files did not exactly match the proposed patch.', patchedFiles: proposal.patchedFileRecords,
+        reasonIfSkipped: persistedSnapshot.detail, timestamp: new Date().toISOString() }],
     };
   }
 
