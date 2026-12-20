@@ -18,6 +18,8 @@ export interface AdaptiveInputAction {
   fromYRatio?: number;
   toXRatio?: number;
   toYRatio?: number;
+  xRatio?: number;
+  yRatio?: number;
   label: string;
   delayMs: number;
 }
@@ -238,6 +240,116 @@ export function discoverDomActionSelectors(filesMap: Record<string, string> = {}
   return Array.from(selectors).slice(0, 4);
 }
 
+
+export interface SourceCanvasActionRegion {
+  name: string;
+  xRatio: number;
+  yRatio: number;
+}
+
+function findMatchingDelimiterEnd(
+  source: string,
+  openIndex: number,
+  openChar: '{' | '[',
+  closeChar: '}' | ']'
+): number {
+  let depth = 0;
+  let quote: string | null = null;
+  let escaped = false;
+  for (let index = openIndex; index < source.length; index++) {
+    const char = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === String.fromCharCode(96)) {
+      quote = char;
+      continue;
+    }
+    if (char === openChar) depth++;
+    else if (char === closeChar) {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Reads the active G.type branch of a canvas game's source-declared hit ranges.
+ * Coordinates are converted to normalized canvas ratios for desktop and touch.
+ */
+export function discoverCanvasActionRegions(
+  filesMap: Record<string, string> = {}
+): SourceCanvasActionRegion[] {
+  const combined = Object.values(filesMap).join('\n');
+  const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?["']?type["']?\s*:\s*(['"])([^'"]+)\1/i);
+  const canvasSize = combined.match(/\b([A-Za-z_$][\w$]*)\.width\s*=\s*(\d+)\s*;\s*\1\.height\s*=\s*(\d+)/);
+  const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
+  const loopMatch = combined.match(/for\s*\(\s*(?:const|let|var)\s*\[\s*[A-Za-z_][A-Za-z0-9_]*\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]\s+of\s+ranges\s*\)/i);
+  if (!typeMatch || !canvasSize || !rangesDeclaration || !loopMatch) return [];
+
+  const [, xName, yName, widthName] = loopMatch;
+  const hitHeightMatch = combined.match(new RegExp("\\bpy\\s*(?:<=|<)\\s*" + yName + "\\s*\\+\\s*(\\d+(?:\\.\\d+)?)", "i"));
+  const hasXHitBounds =
+    new RegExp("\\bpx\\s*>=\\s*" + xName + "\\b", "i").test(combined) &&
+    new RegExp("\\bpx\\s*<=\\s*" + xName + "\\s*\\+\\s*" + widthName + "\\b", "i").test(combined);
+  const hasYHitBounds = new RegExp("\\bpy\\s*>=\\s*" + yName + "\\b", "i").test(combined);
+  if (!hitHeightMatch || !hasXHitBounds || !hasYHitBounds) return [];
+
+  const gameType = typeMatch[2].trim();
+  if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
+  const canvasWidth = Number(canvasSize[2]);
+  const canvasHeight = Number(canvasSize[3]);
+  const hitHeight = Number(hitHeightMatch[1]);
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || !Number.isFinite(hitHeight) || canvasWidth <= 0 || canvasHeight <= 0 || hitHeight <= 0) return [];
+
+  const rangesObjectStart = combined.indexOf('{', rangesDeclaration.index);
+  const rangesObjectEnd = findMatchingDelimiterEnd(combined, rangesObjectStart, '{', '}');
+  if (rangesObjectStart < 0 || rangesObjectEnd < 0) return [];
+  const rangesBody = combined.slice(rangesObjectStart + 1, rangesObjectEnd);
+  const property = new RegExp('(?:^|[,\\n])\\s*' + gameType + '\\s*:\\s*\\[', 'i').exec(rangesBody);
+  if (!property) return [];
+  const localArrayStart = property.index + property[0].lastIndexOf('[');
+  const localArrayEnd = findMatchingDelimiterEnd(rangesBody, localArrayStart, '[', ']');
+  if (localArrayStart < 0 || localArrayEnd < 0) return [];
+  const actionSource = rangesBody.slice(localArrayStart + 1, localArrayEnd);
+  const tuplePattern = /\[\s*(['"])([^'"]+)\1\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\]/g;
+  const regions: SourceCanvasActionRegion[] = [];
+  for (const match of actionSource.matchAll(tuplePattern)) {
+    const x = Number(match[3]);
+    const y = Number(match[4]);
+    const width = Number(match[5]);
+    const xRatio = (x + width / 2) / canvasWidth;
+    const yRatio = (y + hitHeight / 2) / canvasHeight;
+    if (!Number.isFinite(xRatio) || !Number.isFinite(yRatio) || xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) continue;
+    regions.push({ name: match[2], xRatio, yRatio });
+  }
+  return regions.slice(0, 8);
+}
+
+export function resolveAdaptiveCanvasInputPoint(
+  action: AdaptiveInputAction,
+  canvasRect: { left: number; top: number; width: number; height: number } | null | undefined,
+  fallback: { x: number; y: number }
+): { x: number; y: number } {
+  if (
+    canvasRect &&
+    Number.isFinite(action.xRatio) &&
+    Number.isFinite(action.yRatio) &&
+    canvasRect.width > 0 &&
+    canvasRect.height > 0
+  ) {
+    return {
+      x: Math.round(canvasRect.left + canvasRect.width * (action.xRatio as number)),
+      y: Math.round(canvasRect.top + canvasRect.height * (action.yRatio as number)),
+    };
+  }
+  return fallback;
+}
+
 export function buildAdaptiveTestPlan(
   title: string,
   filesMap: Record<string, string> = {}
@@ -245,6 +357,16 @@ export function buildAdaptiveTestPlan(
   const { category, isSeasideSandcastle } = classifyGameFromSource(title, filesMap);
   const discovered = discoverControlsFromSource(title, filesMap);
   const domActionSelectors = discoverDomActionSelectors(filesMap);
+  const canvasActionRegions = discovered.pointerSupported || discovered.touchSupported
+    ? discoverCanvasActionRegions(filesMap)
+    : [];
+  const sourceCanvasInputs: AdaptiveInputAction[] = canvasActionRegions.map((region, index) => ({
+    type: discovered.touchSupported && (!discovered.pointerSupported || index === 0) ? 'tap' : 'click',
+    xRatio: region.xRatio,
+    yRatio: region.yRatio,
+    label: 'Source-derived canvas control (' + region.name + ')',
+    delayMs: 380,
+  }));
 
   const startSelectors = [
     ...(/(?:id\s*=\s*['"]start['"]|\$\(\s*['"]#start['"])/i.test(Object.values(filesMap).join('\n')) ? ['#start'] : []),
@@ -366,8 +488,12 @@ export function buildAdaptiveTestPlan(
     restartKeys,
     gameplayInputs: [
       { type: 'wait', label: 'Observe initial loop', delayMs: 350 },
-      ...(discovered.touchSupported ? [{ type: 'tap' as const, label: 'Source-identified touch/pointer action', delayMs: 380 }] : []),
-      ...(discovered.pointerSupported ? [{ type: 'click' as const, label: 'Source-identified pointer action', delayMs: 380 }] : []),
+      ...(sourceCanvasInputs.length > 0
+        ? sourceCanvasInputs
+        : [
+            ...(discovered.touchSupported ? [{ type: 'tap' as const, label: 'Source-identified touch/pointer action', delayMs: 380 }] : []),
+            ...(discovered.pointerSupported ? [{ type: 'click' as const, label: 'Source-identified pointer action', delayMs: 380 }] : []),
+          ]),
       ...(/(?:addEventListener\s*\(\s*['"]pointermove['"]|onpointermove\s*=)/i.test(sourceForHandlers) ? [{ type: 'drag' as const, fromXRatio: 0.42, fromYRatio: 0.5, toXRatio: 0.68, toYRatio: 0.5, label: 'Source-identified pointer drag', delayMs: 420 }] : []),
       ...resolvedKeys,
     ],

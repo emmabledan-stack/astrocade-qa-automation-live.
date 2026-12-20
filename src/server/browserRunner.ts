@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 import {
   buildAdaptiveTestPlan,
+  resolveAdaptiveCanvasInputPoint,
   evaluateGameQaOutcome,
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
@@ -1218,7 +1219,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             controlsTested.add('touch');
             pointerDispatched++;
             const errsBefore = pageErrors.length + consoleErrors.length;
-            await page.touchscreen.tap(targetPoint.x, targetPoint.y);
+            const actionPoint = resolveAdaptiveCanvasInputPoint(action, lastState.probe.canvasRect, targetPoint);
+            await page.touchscreen.tap(actionPoint.x, actionPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
             recordScoreObservation(nextState);
@@ -1239,7 +1241,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             controlsTested.add('pointer');
             pointerDispatched++;
             const errsBefore = pageErrors.length + consoleErrors.length;
-            await page.mouse.click(targetPoint.x, targetPoint.y);
+            const actionPoint = resolveAdaptiveCanvasInputPoint(action, lastState.probe.canvasRect, targetPoint);
+            await page.mouse.click(actionPoint.x, actionPoint.y);
             await page.waitForTimeout(action.delayMs);
             const nextState = await captureSurfaceState(page, gameFrame);
             recordScoreObservation(nextState);
