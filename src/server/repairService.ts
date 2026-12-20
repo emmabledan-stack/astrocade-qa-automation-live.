@@ -29,6 +29,11 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+
+/** OpenRouter has its own output allowance; the Groq TPM estimate applies only to Groq fallback. */
+export function getOpenRouterPrimaryMaxTokens(_prompt: string): number {
+  return REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
+}
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -471,7 +476,7 @@ Rules:
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
+          maxTokens: getOpenRouterPrimaryMaxTokens(prompt),
           timeoutMs: 75_000,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
