@@ -190,7 +190,8 @@ jobs:
               try { payload = JSON.parse(raw); }
               catch {
                 lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for model ${model}.`;
-                if (index < models.length - 1 && (response.status === 404 || response.status === 429 || response.status >= 500)) continue;
+                if (index < models.length - 1 && (response.status === 404 || response.status === 429 || response.status >= 500 ||
+                  (response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(lastFailure)))) continue;
                 throw new Error(lastFailure);
               }
               if (!response.ok) {
