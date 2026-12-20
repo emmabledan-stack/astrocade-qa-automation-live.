@@ -500,6 +500,11 @@ async function testOne(params: {
   const pullStartedAt = Date.now();
   const pulled = await bridge.pullGameForQa(game.id);
   const pullDurationMs = Date.now() - pullStartedAt;
+  console.info('[DirectInventory] stage_complete', JSON.stringify({
+    stage: 'pull_game',
+    durationMs: pullDurationMs,
+    fileCount: Object.keys(pulled.filesMap ?? {}).length,
+  }));
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
     throw new Error(gate.reason);
@@ -509,10 +514,20 @@ async function testOne(params: {
   const sourceStartedAt = Date.now();
   const sourceDiagnostics = inspectSourceDeterministically(originalFiles);
   const sourceDurationMs = Date.now() - sourceStartedAt;
+  console.info('[DirectInventory] stage_complete', JSON.stringify({
+    stage: 'source_preflight',
+    durationMs: sourceDurationMs,
+    issueCount: sourceDiagnostics.issues.length,
+    initialBrowserSkipped: !sourceDiagnostics.passed,
+  }));
   const playableUrl = pulled.playableUrl ?? game.playableUrl;
   // Fail fast on deterministic source errors. Avoid spending browser time trying
   // to launch code already proven syntactically invalid; after saving a repair,
   // the existing independent Chromium retest remains mandatory.
+  const gameplayStartedAt = Date.now();
+  if (sourceDiagnostics.passed) {
+    console.info('[DirectInventory] stage_started', JSON.stringify({ stage: 'initial_chromium_gameplay' }));
+  }
   let report = sourceDiagnostics.passed
     ? await runRealGameplayTest({
         game,
@@ -522,6 +537,14 @@ async function testOne(params: {
         saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
       })
     : createSourceDiagnosticReport(game, playableUrl, sourceDiagnostics.issues, sourceDurationMs, pullDurationMs);
+  if (sourceDiagnostics.passed) {
+    console.info('[DirectInventory] stage_complete', JSON.stringify({
+      stage: 'initial_chromium_gameplay',
+      durationMs: Date.now() - gameplayStartedAt,
+      finalStatus: report.finalStatus,
+      realGameplayExecuted: report.realGameplayExecuted,
+    }));
+  }
 
   if (sourceDiagnostics.passed) {
     report.featuresTested = [
@@ -572,6 +595,12 @@ async function testOne(params: {
     gameplaySteps: report.featuresTested ?? [],
   });
   const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
+  console.info('[DirectInventory] stage_complete', JSON.stringify({
+    stage: 'repair_diagnosis',
+    durationMs: diagnosisDurationMs,
+    provider: proposal.providerUsed ?? proposal.method,
+    canSafelyRepair: proposal.canSafelyRepair,
+  }));
   report = {
     ...report,
     featuresTested: [
@@ -832,6 +861,12 @@ export async function runDirectInventoryTestAndRepair(params: {
 
     for (const game of selected) {
       processedCount++;
+      const gameStartedAt = Date.now();
+      console.info('[DirectInventory] game_started', JSON.stringify({
+        processedCount,
+        eligibleCount: eligible.length,
+        autoRepair: params.autoRepair === true,
+      }));
       try {
         const runGameTest = params.runTestOne ?? testOne;
         const report = await runGameTest({
@@ -842,6 +877,16 @@ export async function runDirectInventoryTestAndRepair(params: {
         });
         reports[game.id] = report;
         runReports.push(report);
+        console.info('[DirectInventory] game_completed', JSON.stringify({
+          processedCount,
+          eligibleCount: eligible.length,
+          durationMs: Date.now() - gameStartedAt,
+          finalStatus: report.finalStatus,
+          realGameplayExecuted: report.realGameplayExecuted,
+          provider: report.repairRecord?.provider ?? report.repairAttempts?.[report.repairAttempts.length - 1]?.provider,
+          savedToAstrocade: report.repairRecord?.savedToAstrocade === true,
+          retestPassed: report.retestReport?.passed === true,
+        }));
         persistReports(reports);
         if (params.persistReports) {
           try {
@@ -858,6 +903,12 @@ export async function runDirectInventoryTestAndRepair(params: {
         }
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
+        console.error('[DirectInventory] game_error', JSON.stringify({
+          processedCount,
+          eligibleCount: eligible.length,
+          durationMs: Date.now() - gameStartedAt,
+          error: reason,
+        }));
         skippedGames.push({ gameId: game.id, title: game.title, reason });
         errors.push(game.id + ': ' + reason);
       }
