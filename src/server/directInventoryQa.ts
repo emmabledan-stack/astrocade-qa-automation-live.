@@ -661,7 +661,7 @@ async function testOne(params: {
 
   if (!proposal.canSafelyRepair) {
     const skipped = { attempted: true, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false,
-      method: 'none' as const, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
+      method: 'none' as const, provider: proposal.providerUsed, rootCause: proposal.rootCause, summary: proposal.summary, patchedFiles: [],
       reasonIfSkipped: proposal.reasonIfSkipped || 'No safe targeted patch was generated.', timestamp: new Date().toISOString() };
     return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }
