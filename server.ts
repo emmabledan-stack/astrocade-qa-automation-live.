@@ -519,6 +519,7 @@ async function startServer(): Promise<void> {
         ...leaseResult.value,
         queueIndependent: true,
         publishingBlocked: true,
+        separatePublishingActive: false,
         state: serializeSessionState(session),
         sessionId: session.id,
       });
