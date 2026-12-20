@@ -102,6 +102,38 @@ const SEASIDE_FIXTURE_HTML = `<!doctype html>
   </body>
 </html>`;
 
+const LAZY_WEBGL_CONTEXT_HTML = `<!doctype html>
+<html>
+  <body style="margin:0;background:#0f172a;color:#fff">
+    <button id="start" type="button">Start</button>
+    <div id="status">Waiting</div>
+    <canvas id="stage" width="320" height="240"></canvas>
+    <script>
+      const canvas = document.getElementById('stage');
+      let claimedContextType = null;
+      const nativeGetContext = canvas.getContext.bind(canvas);
+      canvas.getContext = function(type, options) {
+        if (type === '2d' || type === 'webgl' || type === 'webgl2') {
+          if (claimedContextType && claimedContextType !== type) {
+            document.body.dataset.contextConflict = 'true';
+            throw new Error('Canvas has an existing context of a different type');
+          }
+          claimedContextType = type;
+          if (type === 'webgl' || type === 'webgl2') {
+            return { clearColor() {}, clear() {}, COLOR_BUFFER_BIT: 16384 };
+          }
+        }
+        return nativeGetContext(type, options);
+      };
+      document.getElementById('start').addEventListener('click', () => {
+        const gl = canvas.getContext('webgl');
+        if (!gl) throw new Error('WebGL context unavailable');
+        document.getElementById('status').textContent = 'WebGL Ready';
+      });
+    </script>
+  </body>
+</html>`;
+
 const BROKEN_DRAFT_HTML = `<!doctype html>
 <html>
   <body>
@@ -477,6 +509,31 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       'not_applicable'
     );
     assert.ok(privateDraftPass.featuresTested.some((s) => s.id === 'scoring' && s.passed));
+
+    // Inspecting a lazy WebGL canvas must not claim it as 2D before Start.
+    const lazyWebglReport = await runRealGameplayTest({
+      game: {
+        id: 'lazy-webgl-context',
+        title: 'Lazy WebGL Context Draft',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': LAZY_WEBGL_CONTEXT_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(lazyWebglReport.realGameplayExecuted, true);
+    assert.equal(lazyWebglReport.pageErrors.length, 0, JSON.stringify(lazyWebglReport.pageErrors));
+    assert.ok(
+      lazyWebglReport.featuresTested.some((step) => step.id === 'start' && step.status === 'passed'),
+      JSON.stringify(lazyWebglReport.featuresTested.filter((step) => step.id === 'start'), null, 2)
+    );
+    assert.ok(
+      !lazyWebglReport.consoleErrors.some((error) => error.includes('Canvas has an existing context of a different type')),
+      JSON.stringify(lazyWebglReport.consoleErrors, null, 2)
+    );
 
     // 3. Canvas HUD rendered with strokeText: score progression must be read from canvas text, not DOM.
     const strokeTextScoreReport = await runRealGameplayTest({
