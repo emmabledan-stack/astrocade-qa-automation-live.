@@ -950,3 +950,22 @@ test('direct inventory metrics retain every repair and retest attempt for a game
     repairAttemptedCount: 3, patchAppliedCount: 3, savedVerifiedCount: 3, retestedCount: 3, successfulRetestCount: 1,
   });
 });
+
+
+test('a successful follow-up gameplay verification is counted as a retest, not as another repair', () => {
+  const report = {
+    gameId: 'follow-up-pass', title: 'Follow-up Pass', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
+    gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
+    controlsTested: [], featuresTested: [], screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [],
+    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString() },
+    repairAttempts: [
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
+      { attempted: false, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false, method: 'none', provider: 'openrouter', summary: 'Fresh independent gameplay verification passed.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
+    ],
+    retestReport: { ran: true, passed: true, summary: 'Fresh gameplay passed.', testedAt: new Date().toISOString() }, finalStatus: 'REPAIRED_RETEST_PASSED', testedAt: new Date().toISOString(), durationMs: 1,
+  } as unknown as import('../types/astrocade.ts').GameQaReport;
+  assert.deepEqual(summarizeDirectInventoryReports([report]), {
+    retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 0,
+    repairAttemptedCount: 1, patchAppliedCount: 1, savedVerifiedCount: 1, retestedCount: 2, successfulRetestCount: 1,
+  });
+});
