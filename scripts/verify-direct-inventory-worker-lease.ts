@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { assessDirectInventoryWorkerLease } from '../src/lib/directInventoryWorkerLease.ts';
+import { assessDirectInventoryWorkerLease, shouldWaitForExpiredPausedDirectInventoryLease } from '../src/lib/directInventoryWorkerLease.ts';
 
 const statusPath = process.argv[2] ?? '/tmp/automation-status.json';
 const payload = JSON.parse(fs.readFileSync(statusPath, 'utf8')) as {
@@ -41,6 +41,10 @@ console.log(JSON.stringify(summary, null, 2));
 
 if (!assessment.safe) {
   console.error('Direct Inventory preflight blocked. No batch was started and no queue state was modified.');
+  if (shouldWaitForExpiredPausedDirectInventoryLease(automation)) {
+    console.error('A lease is held by a paused worker with no active game or running queue item. This may be a lease left by a hard-stopped runner; recheck after the lease TTL without clearing or modifying it.');
+    process.exit(2);
+  }
   process.exit(1);
 }
 console.log('Durable worker lease is free. Existing queued backlog is preserved; Direct Inventory may proceed.');
