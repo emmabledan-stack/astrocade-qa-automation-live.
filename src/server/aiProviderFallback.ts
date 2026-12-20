@@ -58,7 +58,12 @@ export async function generateWithOpenRouterFallback<T = string>(
   // return no message.content. Retry once on a known text-capable free model before
   // handing control to Groq/Theta, so one unsuitable route does not waste the run.
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
-  const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
+  // Keep a final free-only router in the chain. A pinned free model can be
+  // unavailable or rate-limited even while other free routes are healthy.
+  // openrouter/free selects an available free model and filters for requested
+  // structured-output support; it never falls back to paid models.
+  const freeRouterModel = 'openrouter/free';
+  const models = [...new Set([primaryModel, fallbackModel, freeRouterModel].filter(Boolean))];
   let lastError: unknown;
 
   for (let index = 0; index < models.length; index++) {
@@ -167,10 +172,10 @@ function recordProviderAttempt(
 }
 
 /**
- * Secondary-provider chain. OpenRouter is deliberately the first fallback
- * after Gemini so configured OpenRouter capacity is actually exercised before
- * other secondary providers. Groq and explicitly enabled Theta remain
- * available as subsequent fallbacks.
+ * Secondary-provider chain for callers that have not already attempted
+ * OpenRouter as their primary provider. Repair callers that already tried it
+ * pass skipOpenRouter to avoid spending a second request on the same candidate.
+ * Groq and explicitly enabled Theta remain subsequent fallbacks.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
@@ -178,12 +183,13 @@ export async function generateWithAiFallback<T = string>(
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
-  }
+  },
+  options: { skipOpenRouter?: boolean } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
-  if (openRouterConfigured) {
+  if (openRouterConfigured && !options.skipOpenRouter) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
     recordProviderAttempt('openrouter', 'started', { model });
     try {
@@ -201,7 +207,9 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'openrouter', error });
     }
   } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: 'missing_api_key' });
+    recordProviderAttempt('openrouter', 'skipped', {
+      errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : 'missing_api_key',
+    });
   }
 
   if (process.env.GROQ_API_KEY?.trim()) {
