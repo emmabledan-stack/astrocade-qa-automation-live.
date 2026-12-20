@@ -587,7 +587,7 @@ async function findCanvasLabelPoint(
         if (!win.__qaCanvasTexts) return null;
         const now = Date.now();
         const re = isRegex ? new RegExp(patternStr, 'i') : null;
-        const fresh = Array.from(winTexts.__qaCanvasTexts.values()).filter(
+        const fresh = Array.from(win.__qaCanvasTexts.values()).filter(
           (e) => now - e.ts < 2000 && e.canvasW > 0 && e.canvasH > 0
         );
         const latestTs = fresh.reduce((max, e) => Math.max(max, e.ts), 0);
