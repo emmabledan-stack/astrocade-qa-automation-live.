@@ -127,6 +127,9 @@ test('provider errors classify payment-required and insufficient-credit response
 test('OpenRouter is the first configured secondary fallback after Gemini fails', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  const providerEvents: string[] = [];
+  const originalInfo = console.info;
+  console.info = ((...args: unknown[]) => { providerEvents.push(args.map(String).join(' ')); }) as typeof console.info;
   try {
     let openRouterCalls = 0;
     let groqCalls = 0;
@@ -143,7 +146,12 @@ test('OpenRouter is the first configured secondary fallback after Gemini fails',
     assert.equal(openRouterCalls, 1);
     assert.equal(groqCalls, 0);
     assert.equal(thetaCalls, 0);
-  } finally { restoreProviders(); }
+    assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"started"')));
+    assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"succeeded"')));
+  } finally {
+    console.info = originalInfo;
+    restoreProviders();
+  }
 });
 
 test('Groq and enabled Theta remain available when OpenRouter fails', async () => {
