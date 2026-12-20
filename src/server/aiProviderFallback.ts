@@ -122,7 +122,7 @@ export async function generateWithOpenRouterFallback<T = string>(
           ? error
           : new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
       lastError = normalized;
-      const retryable = normalized.status === 404 || normalized.status === 429 || normalized.status >= 500 ||
+      const retryable = normalized.status === 402 || normalized.status === 404 || normalized.status === 429 || normalized.status >= 500 ||
         (normalized.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(normalized.message));
       console.info('[openrouter-model-attempt]', JSON.stringify({
         model,
