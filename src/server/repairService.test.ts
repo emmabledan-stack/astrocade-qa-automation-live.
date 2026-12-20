@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, validateJavaScriptSyntax } from './repairService';
+import { selectCompleteRepairSourceFiles } from './repairService';
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
@@ -61,4 +62,23 @@ test('syntax diagnostics include the actual parser message and source position',
 
 test('valid JavaScript has no syntax diagnostic', () => {
   assert.equal(getJavaScriptSyntaxDiagnostic('game.js', 'const answer = 42;'), null);
+});
+
+
+test('repair context prioritises the game entrypoint when helper modules exceed the file-count budget', () => {
+  const files = {
+    'helpers/one.js': 'const one = 1;',
+    'helpers/two.js': 'const two = 2;',
+    'helpers/three.js': 'const three = 3;',
+    'helpers/four.js': 'const four = 4;',
+    'helpers/five.js': 'const five = 5;',
+    'helpers/six.js': 'const six = 6;',
+    'helpers/seven.js': 'const seven = 7;',
+    'helpers/eight.js': 'const eight = 8;',
+    'game.js': 'function updateScore(){ score += 1; }',
+  };
+  const selected = selectCompleteRepairSourceFiles(files, 9000, 8);
+  assert.equal(selected.included.some(([name]) => name === 'game.js'), true);
+  assert.equal(selected.included[0]?.[0], 'game.js');
+  assert.equal(selected.excluded.includes('helpers/eight.js'), true);
 });
