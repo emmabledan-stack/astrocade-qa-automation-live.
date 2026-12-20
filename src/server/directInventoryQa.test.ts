@@ -548,16 +548,16 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
-test('direct inventory reports a ten-verified-repair target without requiring ten defects', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, 'ten is the verified-repair reporting target, not a completion requirement');
+test('direct inventory reports a five-verified-repair target without requiring five defects', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5, 'five is the honest verified-repair reporting target, not a completion requirement');
 });
 
 
 test('repair-target telemetry does not turn healthy or inconclusive drafts into required repairs', () => {
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 4), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 5), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 6), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 5), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
 
