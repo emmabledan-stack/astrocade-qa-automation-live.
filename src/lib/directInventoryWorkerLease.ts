@@ -52,7 +52,19 @@ export function assessDirectInventoryWorkerLease(
   }
 
   if (snapshot.activeRun !== null && snapshot.activeRun !== undefined) {
-    return { safe: false, reason: 'active_run_without_durable_lease' };
+    const activeRunStatus =
+      typeof snapshot.activeRun === 'object' && snapshot.activeRun !== null && 'status' in snapshot.activeRun
+        ? String((snapshot.activeRun as { status?: unknown }).status ?? '')
+        : '';
+    const explicitlyPausedRun =
+      activeRunStatus === 'paused' &&
+      snapshot.workerStatus === 'paused' &&
+      snapshot.currentGame === null &&
+      !snapshot.remainingQueue.some((item) => item.status === 'running');
+
+    if (!explicitlyPausedRun) {
+      return { safe: false, reason: 'active_run_without_durable_lease' };
+    }
   }
 
   if (snapshot.currentGame !== null && snapshot.currentGame !== undefined) {

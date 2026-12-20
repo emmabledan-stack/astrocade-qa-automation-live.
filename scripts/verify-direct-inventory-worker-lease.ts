@@ -27,6 +27,10 @@ const summary = {
   workerStatus: automation.workerStatus ?? 'missing',
   durableLeaseHeld: Boolean(automation.lockHolderId),
   activeRunPresent: automation.activeRun !== null && automation.activeRun !== undefined,
+  activeRunStatus:
+    typeof automation.activeRun === 'object' && automation.activeRun !== null && 'status' in automation.activeRun
+      ? String((automation.activeRun as { status?: unknown }).status ?? 'missing')
+      : 'missing',
   currentGamePresent: automation.currentGame !== null && automation.currentGame !== undefined,
   runningQueueItemPresent: Boolean(automation.remainingQueue?.some((item) => item.status === 'running')),
   remainingQueueCount: automation.remainingQueueCount,
