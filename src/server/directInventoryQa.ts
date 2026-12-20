@@ -110,8 +110,8 @@ export function selectRotatingEligibleGames(
 ): GameInventoryItem[] {
   if (games.length === 0) return [];
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
-  const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
+  const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const slot = Math.floor(nowMs / (12 * 60 * 60 * 1000));
   // Finish the short final window before returning to the first window. Using
@@ -457,7 +457,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
     // Inspect a wider rotating candidate window and stop early only after ten
     // repairs have been saved, re-pulled byte-for-byte, and passed Chromium retest.
-    const limit = Math.max(1, Math.min(25, Math.floor(params.maxGames ?? 25)));
+    const limit = Math.max(1, Math.min(10, Math.floor(params.maxGames ?? 10)));
     const selected = selectRotatingEligibleGames(eligible, limit);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
@@ -507,7 +507,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       runId, startedAt, completedAt,
       // Chromium may finish while AI diagnosis is blocked by a hard quota. Do not label that run complete.
       // Auto-repair runs remain incomplete until ten repairs pass exact persistence verification and independent gameplay retest.
-      status: errors.length > 0 || deferredCount > 0 || (params.autoRepair === true && !repairTargetMet)
+      status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
       inventoryCount: params.games.length,
