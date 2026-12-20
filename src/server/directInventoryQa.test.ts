@@ -930,3 +930,23 @@ test('a saved repair that fails real gameplay gets at most two further evidence-
   assert.equal(shouldRetrySavedRepair({ ...base, retestReport: { ...base.retestReport!, passed: true } }, 0), false);
   assert.equal(shouldRetrySavedRepair({ ...base, repairRecord: { ...base.repairRecord!, savedToAstrocade: false } }, 0), false);
 });
+
+
+test('direct inventory metrics retain every repair and retest attempt for a game', () => {
+  const report = {
+    gameId: 'history-game', title: 'History Game', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
+    gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
+    controlsTested: [], featuresTested: [], screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [],
+    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'theta', summary: 'Final repair.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
+    repairAttempts: [
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'First saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'groq', summary: 'Second saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'theta', summary: 'Final saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
+    ],
+    retestReport: { ran: true, passed: true, summary: 'Passed.', testedAt: new Date().toISOString() }, finalStatus: 'REPAIRED_RETEST_PASSED', testedAt: new Date().toISOString(), durationMs: 1,
+  } as unknown as import('../types/astrocade.ts').GameQaReport;
+  assert.deepEqual(summarizeDirectInventoryReports([report]), {
+    retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 0,
+    repairAttemptedCount: 3, patchAppliedCount: 3, savedVerifiedCount: 3, retestedCount: 3, successfulRetestCount: 1,
+  });
+});
