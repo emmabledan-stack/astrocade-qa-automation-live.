@@ -9,6 +9,37 @@ export interface DirectInventoryWorkerSnapshot {
   separatePublishingActive?: boolean;
 }
 
+/**
+ * A paused legacy worker may have been hard-stopped after its last heartbeat.
+ * Its Neon lease remains authoritative until its TTL expires. Direct Inventory
+ * may wait for that lease to expire only when the persisted queue is demonstrably
+ * paused and idle; a running worker, current game, or running queue item is never
+ * treated as a recoverable stale lease.
+ */
+export function shouldWaitForExpiredPausedDirectInventoryLease(
+  snapshot: DirectInventoryWorkerSnapshot
+): boolean {
+  const activeRunStatus =
+    typeof snapshot.activeRun === 'object' && snapshot.activeRun !== null && 'status' in snapshot.activeRun
+      ? String((snapshot.activeRun as { status?: unknown }).status ?? '')
+      : '';
+
+  return (
+    typeof snapshot.lockHolderId === 'string' &&
+    snapshot.lockHolderId.trim().length > 0 &&
+    snapshot.workerStatus === 'paused' &&
+    activeRunStatus === 'paused' &&
+    snapshot.currentGame === null &&
+    Array.isArray(snapshot.remainingQueue) &&
+    !snapshot.remainingQueue.some((item) => item.status === 'running') &&
+    typeof snapshot.remainingQueueCount === 'number' &&
+    Number.isInteger(snapshot.remainingQueueCount) &&
+    snapshot.remainingQueueCount >= 0 &&
+    snapshot.publishingBlocked === true &&
+    snapshot.separatePublishingActive === false
+  );
+}
+
 export interface DirectInventoryWorkerAssessment {
   safe: boolean;
   reason:
