@@ -303,22 +303,6 @@ export function discoverCanvasActionRegions(
   if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
   const canvasWidth = Number(canvasSize[2]);
   const canvasHeight = Number(canvasSize[3]);
-  const hitHeight = Number(hitHeightMatch[1]);');
-  const xIdentifier = escapeRegExp(xName);
-  const yIdentifier = escapeRegExp(yName);
-  const widthIdentifier = escapeRegExp(widthName);
-  const hitHeightMatch = combined.match(new RegExp('\\\\bpy\\\\s*(?:<=|<)\\\\s*' + yIdentifier + '\\\\s*\\\\+\\\\s*(\\\\d+(?:\\\\.\\\\d+)?)', 'i'));
-  const hasXHitBounds =
-    new RegExp('\\\\bpx\\\\s*>=\\\\s*' + xIdentifier + '\\\\b', 'i').test(combined) &&
-    new RegExp('\\\\bpx\\\\s*<=\\\\s*' + xIdentifier + '\\\\s*\\\\+\\\\s*' + widthIdentifier + '\\\\b', 'i').test(combined);
-  const hasYHitBounds =
-    new RegExp('\\\\bpy\\\\s*>=\\\\s*' + yIdentifier + '\\\\b', 'i').test(combined);
-  if (!hitHeightMatch || !hasXHitBounds || !hasYHitBounds) return [];
-
-  const gameType = typeMatch[2].trim();
-  if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
-  const canvasWidth = Number(canvasSize[2]);
-  const canvasHeight = Number(canvasSize[3]);
   const hitHeight = Number(hitHeightMatch[1]);
   if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || !Number.isFinite(hitHeight) || canvasWidth <= 0 || canvasHeight <= 0 || hitHeight <= 0) return [];
 
