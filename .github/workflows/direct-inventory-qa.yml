@@ -34,7 +34,7 @@ concurrency:
 jobs:
   direct-inventory-test-repair:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - name: Validate required secrets without displaying values
         shell: bash
@@ -51,7 +51,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "true"
+          OPENROUTER_REPAIR_PRIMARY: "false"
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -117,6 +117,7 @@ jobs:
         run: npm run build
 
       - name: Live OpenRouter repair-format preflight for the Astrocade upgrade run
+        id: openrouter_preflight
         shell: bash
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -233,6 +234,7 @@ jobs:
               console.log(`OPENROUTER_REQUEST_ID=${payload.id || 'not-provided'}`);
               console.log(`OPENROUTER_LATENCY_MS=${Date.now() - started}`);
               console.log('OPENROUTER_VALIDATED_REPAIR_JSON=true');
+              require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `validated_model=${payload.model || model}\n`);
               return;
             }
             throw new Error(lastFailure);
@@ -268,9 +270,9 @@ jobs:
           THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ steps.openrouter_preflight.outputs.validated_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "true"
+          OPENROUTER_REPAIR_PRIMARY: "false"
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
@@ -347,7 +349,7 @@ jobs:
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
-          curl --silent --show-error --max-time 6900 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
+          curl --silent --show-error --max-time 20400 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
