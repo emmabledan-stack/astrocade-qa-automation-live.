@@ -554,7 +554,16 @@ async function testOne(params: {
       finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW' };
     if (shouldRetrySavedRepair(finalReport, repairAttempt)) {
       // Re-pull and run fresh gameplay before allowing another evidence-led minimal patch.
-      return testOne({ ...params, repairAttempt: repairAttempt + 1, priorRepairRecords: history });
+      try {
+        return await testOne({ ...params, repairAttempt: repairAttempt + 1, priorRepairRecords: history });
+      } catch (retryError) {
+        return {
+          ...finalReport,
+          finalStatus: 'NEEDS_REVIEW',
+          reviewReasons: [...(finalReport.reviewReasons ?? []), 'Follow-up repair cycle stopped safely: ' + sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError))],
+          repairAttempts: history,
+        };
+      }
     }
     return finalReport;
   } catch (error) {
