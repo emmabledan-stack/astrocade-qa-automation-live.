@@ -6,12 +6,27 @@ import {
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
+  createSkippedRepairRecord,
   shouldRetrySavedRepair,
   mergeRetestDiagnostics,
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
+
+test('skipped repair reports retain the provider that returned an unsafe or no-patch decision', () => {
+  const skipped = createSkippedRepairRecord({
+    method: 'ai_assisted',
+    providerUsed: 'openrouter',
+    rootCause: 'The supplied source did not support a safe patch.',
+    summary: 'No patch was applied.',
+    reasonIfSkipped: 'Uncertain repair safety.',
+  }, '2026-12-20T16:00:00.000Z');
+  assert.equal(skipped.provider, 'openrouter');
+  assert.equal(skipped.applied, false);
+  assert.equal(skipped.savedToAstrocade, false);
+  assert.equal(skipped.reasonIfSkipped, 'Uncertain repair safety.');
+});
 
 test('repair context prioritises the game entrypoint when helper modules exceed the file-count budget', () => {
   const files = {
