@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+
+test('OpenRouter primary repair probe is attempted once only when explicitly enabled and configured', () => {
+  const state = { used: false };
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
+  assert.equal(state.used, false);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, false), false);
+  assert.equal(state.used, false);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  assert.equal(state.used, true);
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), false);
+  assert.equal(state.used, true);
+});
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
   assert.equal(validateJavaScriptSyntax('game.js', 'function startGame() { return true; }'), true);
