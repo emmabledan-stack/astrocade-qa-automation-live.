@@ -186,6 +186,29 @@ test('canvas action regions are extracted from the active source type and mapped
   ]);
 });
 
+
+test('source canvas regions use touch-only and pointer-only events without inventing the other modality', () => {
+  const base = [
+    "const G={type:'gate'};",
+    "const c=document.createElement('canvas');c.width=720;c.height=1280;",
+    "const ranges={gate:[['in',63,1080,144],['out',513,1080,144]]}[G.type];",
+    "for(const [name,bx,by,bw] of ranges){if(px>=bx&&px<=bx+bw&&py>=by&&py<=by+80)action(name);}",
+  ];
+  const touchOnly = buildAdaptiveTestPlan('Touch-only gate', {
+    'game.js': [...base, "c.addEventListener('touchstart', hit);"].join('\n'),
+  });
+  const touchActions = touchOnly.gameplayInputs.filter((action) => action.xRatio !== undefined);
+  assert.equal(touchActions.length, 2);
+  assert.ok(touchActions.every((action) => action.type === 'tap'));
+
+  const pointerOnly = buildAdaptiveTestPlan('Mouse-only gate', {
+    'game.js': [...base, "c.addEventListener('mousedown', hit);"].join('\n'),
+  });
+  const pointerActions = pointerOnly.gameplayInputs.filter((action) => action.xRatio !== undefined);
+  assert.equal(pointerActions.length, 2);
+  assert.ok(pointerActions.every((action) => action.type === 'click'));
+});
+
 test('canvas action point resolves against the rendered canvas rectangle and falls back safely', () => {
   const action = { type: 'tap', xRatio: 0.25, yRatio: 0.75, label: 'test', delayMs: 1 } as const;
   assert.deepEqual(
