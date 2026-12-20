@@ -657,6 +657,7 @@ async function testOne(params: {
     }));
   } catch (error) {
     console.error('[DirectInventory] stage_failed', JSON.stringify({
+      gameId: game.id,
       stage: 'save_private_draft',
       durationMs: Date.now() - saveStartedAt,
       error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
@@ -679,6 +680,7 @@ async function testOne(params: {
     }));
   } catch (error) {
     console.error('[DirectInventory] stage_failed', JSON.stringify({
+      gameId: game.id,
       stage: 'verify_persisted_files',
       durationMs: Date.now() - verifyStartedAt,
       error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
@@ -816,6 +818,7 @@ async function testOne(params: {
     return finalReport;
   } catch (error) {
     console.error('[DirectInventory] stage_failed', JSON.stringify({
+      gameId: game.id,
       stage: 'independent_chromium_retest',
       durationMs: Date.now() - retestStartedAt,
       error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
