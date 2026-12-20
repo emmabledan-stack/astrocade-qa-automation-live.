@@ -288,13 +288,16 @@ export function discoverCanvasActionRegions(
   const typeMatch = combined.match(/\b(?:const|let|var)\s+G\s*=\s*\{[\s\S]{0,800}?["']?type["']?\s*:\s*(['"])([^'"]+)\1/i);
   const canvasSize = combined.match(/\b[A-Za-z_$][\w$]*\.width\s*=\s*(\d+)\s*;\s*[A-Za-z_$][\w$]*\.height\s*=\s*(\d+)/);
   const rangesDeclaration = combined.match(/\b(?:const|let|var)\s+ranges\s*=\s*\{/i);
-  if (!typeMatch || !canvasSize || !rangesDeclaration) return [];
+  const hitHeightMatch = combined.match(/\bpy\s*(?:<=|<)\s*by\s*\+\s*(\d+(?:\.\d+)?)/i);
+  if (!typeMatch || !canvasSize || !rangesDeclaration || !hitHeightMatch) return [];
+  if (!/\bof\s+ranges\b/i.test(combined) || !/\bpx\s*>=\s*bx/i.test(combined) || !/\bpy\s*>=\s*by/i.test(combined)) return [];
 
   const gameType = typeMatch[2].trim();
   if (!/^[A-Za-z_$][\w$]*$/.test(gameType)) return [];
   const canvasWidth = Number(canvasSize[1]);
   const canvasHeight = Number(canvasSize[2]);
-  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || canvasWidth <= 0 || canvasHeight <= 0) return [];
+  const hitHeight = Number(hitHeightMatch[1]);
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || !Number.isFinite(hitHeight) || canvasWidth <= 0 || canvasHeight <= 0 || hitHeight <= 0) return [];
 
   const rangesObjectStart = combined.indexOf('{', rangesDeclaration.index);
   const rangesObjectEnd = findMatchingDelimiterEnd(combined, rangesObjectStart, '{', '}');
@@ -313,7 +316,7 @@ export function discoverCanvasActionRegions(
     const y = Number(match[4]);
     const width = Number(match[5]);
     const xRatio = (x + width / 2) / canvasWidth;
-    const yRatio = (y + 40) / canvasHeight;
+    const yRatio = (y + hitHeight / 2) / canvasHeight;
     if (!Number.isFinite(xRatio) || !Number.isFinite(yRatio) || xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) continue;
     regions.push({ name: match[2], xRatio, yRatio });
   }
@@ -351,7 +354,7 @@ export function buildAdaptiveTestPlan(
     ? discoverCanvasActionRegions(filesMap)
     : [];
   const sourceCanvasInputs: AdaptiveInputAction[] = canvasActionRegions.map((region, index) => ({
-    type: index === 0 && discovered.touchSupported ? 'tap' : 'click',
+    type: discovered.touchSupported && (!discovered.pointerSupported || index === 0) ? 'tap' : 'click',
     xRatio: region.xRatio,
     yRatio: region.yRatio,
     label: 'Source-derived canvas control (' + region.name + ')',
