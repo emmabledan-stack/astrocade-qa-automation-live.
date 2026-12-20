@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
@@ -12,6 +12,12 @@ test('OpenRouter primary repair is enabled for every eligible repair when config
   assert.equal(state.used, true);
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
   assert.equal(state.used, true);
+});
+
+test('OpenRouter primary output budget stays independent of the Groq TPM fallback budget', () => {
+  const oversizedPrompt = 'x'.repeat(REPAIR_FALLBACK_TPM_BUDGET * 4);
+  assert.equal(getRepairFallbackMaxTokens(oversizedPrompt), 0);
+  assert.equal(getOpenRouterPrimaryMaxTokens(oversizedPrompt), 6000);
 });
 
 test('OpenRouter primary eligibility is independent of the Groq fallback token budget on every repair', () => {
