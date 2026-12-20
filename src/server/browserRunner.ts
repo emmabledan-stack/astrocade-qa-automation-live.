@@ -932,13 +932,21 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       // Astrocade host-harness games expose window.run(mode) and wait for window.run('play') before rendering
       const harnessTriggered = await gameFrame
-        .evaluate(async () => {
+        .evaluate(() => {
           const win = window as unknown as { run?: (mode: string) => unknown };
-          if (typeof win.run === 'function') {
-            await win.run('play');
+          if (typeof win.run !== 'function') return false;
+          try {
+            // The Astrocade host harness may return a promise that remains pending
+            // for the entire gameplay session. Trigger play, but never await that
+            // session-lifetime promise or the inventory worker can hang forever.
+            const result = win.run('play');
+            if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+              void Promise.resolve(result).catch(() => undefined);
+            }
             return true;
+          } catch {
+            return false;
           }
-          return false;
         })
         .catch(() => false);
       if (harnessTriggered) {
