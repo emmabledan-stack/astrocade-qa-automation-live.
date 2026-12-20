@@ -163,7 +163,7 @@ test('Groq and enabled Theta remain available when OpenRouter fails', async () =
       { systemInstruction: 'test', contents: 'test' },
       {
         openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
-        groq: async () => { order.push('groq'); return { model: 'groq-test', result: 'groq-after-openrouter' }; },
+        groq: async <T = string>() => { order.push('groq'); return { model: 'groq-test', result: 'groq-after-openrouter' as T }; },
         theta: async () => { order.push('theta'); throw new Error('Theta must not run after Groq succeeds'); },
       }
     );
