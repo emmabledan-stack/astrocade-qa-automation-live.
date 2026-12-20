@@ -207,6 +207,8 @@ jobs:
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
+            priorityDraftCount: r.priorityDraftCount,
+            priorityGameIds: r.priorityGameIds,
             retrievedCount: r.retrievedCount,
             inspectedCount: r.inspectedCount,
             testedCount: r.testedCount,
@@ -235,6 +237,7 @@ jobs:
           const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => ({
             gameId: report.gameId,
             title: report.title,
+            priority: Array.isArray(r.priorityGameIds) && r.priorityGameIds.includes(report.gameId),
             finalStatus: report.finalStatus,
             realGameplayExecuted: report.realGameplayExecuted,
             executionMode: report.executionMode,
@@ -272,6 +275,7 @@ jobs:
             '## Per-game diagnostics',
             ...(reportDiagnostics.length ? reportDiagnostics.flatMap(report => [
               `### ${report.title || report.gameId} (${report.gameId})`,
+              `- Selection: ${report.priority ? 'prioritised unresolved confirmed defect' : 'rotating catalogue window'}`,
               `- Result: ${report.finalStatus}; gameplay executed: ${report.realGameplayExecuted}; load: ${report.loadingResult}; mode: ${report.executionMode}`,
               ...(report.reviewReasons.map(reason => `- Review: ${reason}`)),
               ...(report.failedOrInconclusiveSteps.map(step => `- ${step.status} ${step.id}: ${step.detail}`)),
