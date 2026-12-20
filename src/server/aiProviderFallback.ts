@@ -172,10 +172,10 @@ function recordProviderAttempt(
 }
 
 /**
- * Secondary-provider chain. OpenRouter is deliberately the first fallback
- * after Gemini so configured OpenRouter capacity is actually exercised before
- * other secondary providers. Groq and explicitly enabled Theta remain
- * available as subsequent fallbacks.
+ * Secondary-provider chain used after the Gemini attempt. The repair service
+ * makes OpenRouter the primary provider and passes skipOpenRouter=true here
+ * after that attempt; this helper retains OpenRouter only for other callers.
+ * Groq and explicitly enabled Theta remain subsequent fallbacks.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
