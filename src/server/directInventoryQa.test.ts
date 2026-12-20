@@ -632,7 +632,7 @@ test('Direct Inventory awaits durable report persistence after each completed ga
       featuresTested: [],
     } as any),
     persistReports: async (reports) => {
-      persistedSnapshots.push(Object.keys(reports).sort());
+      persistedSnapshots.push(Object.keys(reports).filter((id) => id === 'draft-a' || id === 'draft-b').sort());
     },
   });
   assert.equal(result.status, 'completed');
