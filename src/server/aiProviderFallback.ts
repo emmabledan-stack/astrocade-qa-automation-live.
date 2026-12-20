@@ -183,12 +183,13 @@ export async function generateWithAiFallback<T = string>(
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
-  }
+  },
+  options: { skipOpenRouter?: boolean } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
-  if (openRouterConfigured) {
+  if (openRouterConfigured && !options.skipOpenRouter) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
     recordProviderAttempt('openrouter', 'started', { model });
     try {
@@ -206,7 +207,9 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'openrouter', error });
     }
   } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: 'missing_api_key' });
+    recordProviderAttempt('openrouter', 'skipped', {
+      errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : 'missing_api_key',
+    });
   }
 
   if (process.env.GROQ_API_KEY?.trim()) {
