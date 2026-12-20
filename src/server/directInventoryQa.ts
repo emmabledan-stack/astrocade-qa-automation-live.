@@ -200,11 +200,11 @@ export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 export function selectUnresolvedBugPriorityGameIds(
   previousReports: Record<string, unknown>,
   nowMs = Date.now(),
-  limit = 10,
+  limit = 1000,
   cooldownMs = UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS
 ): string[] {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const boundedLimit = Math.max(1, Math.min(10, Number.isFinite(limit) ? Math.floor(limit) : 10));
+  const boundedLimit = Math.max(1, Math.min(1000, Number.isFinite(limit) ? Math.floor(limit) : 1000));
   const boundedCooldown = Math.max(0, Number.isFinite(cooldownMs) ? cooldownMs : UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS);
   const candidates: Array<{ gameId: string; lastActivityAt: number }> = [];
 
