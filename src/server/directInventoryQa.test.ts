@@ -9,6 +9,7 @@ import {
   shouldRetrySavedRepair,
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
+  createSkippedRepairRecord,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
 
@@ -443,6 +444,22 @@ test('provider quota exhaustion is recorded for reporting without pausing later 
   assert.equal(getRepairProviderQuotaDeferralReason({ repairRecord: null } as any), null);
   assert.equal(countQuotaDeferredReports([report]), 1);
   assert.equal(countQuotaDeferredReports([{ repairRecord: null } as any]), 0);
+});
+
+test('skipped repair records retain the selected AI provider and omitted-source evidence', () => {
+  const skipped = createSkippedRepairRecord({
+    canSafelyRepair: false,
+    method: 'none',
+    providerUsed: 'openrouter',
+    rootCause: 'The complete entrypoint was not included.',
+    summary: 'Repair withheld safely.',
+    patchedFilesMap: {},
+    patchedFileRecords: [],
+    reasonIfSkipped: 'game.js exceeds the complete-source context limit.',
+  } as any);
+  assert.equal(skipped.provider, 'openrouter');
+  assert.equal(skipped.method, 'none');
+  assert.match(skipped.reasonIfSkipped, /complete-source context limit/);
 });
 
 test('failed Astrocade draft saves are retained as explicit unverified repair records', async () => {
