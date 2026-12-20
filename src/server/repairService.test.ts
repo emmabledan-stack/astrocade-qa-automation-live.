@@ -78,9 +78,23 @@ test('repair context includes complete medium-sized game entrypoints without tru
   assert.equal(selected.excluded.length, 0);
 });
 
-test('repair context still excludes a file that exceeds the complete-source budget', () => {
+test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
   const oversized = 'x'.repeat(REPAIR_SOURCE_CONTEXT_MAX_CHARS + 1);
-  const selected = selectCompleteRepairSourceFiles({ 'game.js': oversized, 'index.html': '<canvas></canvas>' });
-  assert.deepEqual(selected.included.map(([name]) => name), ['index.html']);
-  assert.deepEqual(selected.excluded, ['game.js']);
+  const files = { 'game.js': oversized, 'index.html': '<canvas></canvas>', 'helpers/input.js': 'function move() {}' };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.deepEqual(selected.included, []);
+  assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
+});
+
+test('nested game.js entrypoint stays ahead of companion files in complete repair context', () => {
+  const gameJs = 'x'.repeat(11_156);
+  const selected = selectCompleteRepairSourceFiles({
+    'README.md': 'r'.repeat(394),
+    'src/game.js': gameJs,
+    'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
+    'helpers/controls.js': 'function move() {}',
+  });
+  assert.equal(selected.included[0]?.[0], 'src/game.js');
+  assert.equal(selected.included[0]?.[1], gameJs);
+  assert.equal(selected.excluded.length, 0);
 });
