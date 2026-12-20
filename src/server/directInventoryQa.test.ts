@@ -326,6 +326,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
   assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 25, 'non-finite limits fall back to the 25-game routine default');
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 25, 'infinite limits fall back to the 25-game routine default');
+  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, 25, 'explicit limits cannot exceed the 25-game hard cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
 });
 
@@ -547,16 +548,16 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
-test('direct inventory reports a five-verified-repair target without requiring five defects', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5, 'five is the honest verified-repair reporting target, not a completion requirement');
+test('direct inventory reports a ten-verified-repair target without requiring ten defects', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10, 'ten is the verified-repair reporting target, not a completion requirement');
 });
 
 
 test('repair-target telemetry does not turn healthy or inconclusive drafts into required repairs', () => {
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 4), false);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 5), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 6), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(false, 5), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
 
@@ -745,6 +746,36 @@ test('Direct Inventory run enforces the 25-game routine cap instead of truncatin
     },
   });
 
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
+});
+
+test('Direct Inventory run enforces the 25-game routine cap instead of truncating to ten', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 50 }, (_, index) => ({
+    id: `draft-${String(index).padStart(2, '0')}`,
+    title: `Draft ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let testedCount = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: false,
+    maxGames: 30,
+    runTestOne: async ({ game }) => {
+      testedCount++;
+      return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any;
+    },
+  });
   assert.equal(testedCount, 25);
   assert.equal(result.testedCount, 25);
   assert.equal(result.reports.length, 25);
