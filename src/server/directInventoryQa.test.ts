@@ -588,6 +588,18 @@ test('confirmed bug or failed gameplay step can still trigger a targeted repair 
 });
 
 
+test('unresolved failed and manual-review outcomes cannot be reported as green', async () => {
+  const { hasUnresolvedDirectInventoryOutcomes } = await import('./directInventoryQa');
+  assert.equal(hasUnresolvedDirectInventoryOutcomes([{ finalStatus: 'PASS' } as any]), false);
+  assert.equal(hasUnresolvedDirectInventoryOutcomes([{ finalStatus: 'REPAIRED_RETEST_PASSED' } as any]), false);
+  assert.equal(hasUnresolvedDirectInventoryOutcomes([{ finalStatus: 'FAIL' } as any]), true);
+  assert.equal(hasUnresolvedDirectInventoryOutcomes([{ finalStatus: 'NEEDS_REVIEW' } as any]), true);
+  assert.equal(hasUnresolvedDirectInventoryOutcomes([
+    { finalStatus: 'REPAIRED_RETEST_PASSED' } as any,
+    { finalStatus: 'NEEDS_REVIEW' } as any,
+  ]), true);
+});
+
 test('direct inventory requires ten independently verified repairs for completion', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
