@@ -454,14 +454,14 @@ Rules:
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
     const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
       openRouterPrimaryRepairProbeState,
-      process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && fallbackMaxTokens >= 512,
+      process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
 
-    // The upgrade workflow can explicitly probe OpenRouter on the first
-    // confirmed AI-repair candidate. This proves the real repair adapter is
-    // used, while retaining Gemini and the normal provider cascade as backups.
-    if (useOpenRouterPrimary && fallbackMaxTokens >= 512) {
+    // OpenRouter is the primary AI repair provider for every eligible repair.
+    // The Groq TPM budget applies only to the secondary Groq fallback; it must
+    // never suppress the OpenRouter primary attempt for a long repair prompt.
+    if (useOpenRouterPrimary) {
       const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
       console.info('[ai-provider-attempt]', JSON.stringify({
         provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary-probe',
