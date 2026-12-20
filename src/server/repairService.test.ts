@@ -98,6 +98,37 @@ test('repair context never silently omits an oversized main game.js and sends he
   assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
 });
 
+test('repair context prioritises index.html before helper JavaScript when it is the game entrypoint', () => {
+  const files: Record<string, string> = {
+    'helpers/input.js': 'function move() {}',
+    'helpers/audio.js': 'function playSound() {}',
+    'index.html': '<canvas id="game"></canvas><script>function start(){}</script>',
+    'README.md': 'Game notes',
+  };
+  const selected = selectCompleteRepairSourceFiles(files, 13_000, 2);
+  assert.deepEqual(selected.included.map(([name]) => name), ['index.html', 'helpers/input.js']);
+  assert.ok(selected.excluded.includes('helpers/audio.js'));
+});
+
+test('repair context never silently omits an oversized index.html and sends helpers instead', () => {
+  const oversized = 'x'.repeat(REPAIR_SOURCE_CONTEXT_MAX_CHARS + 1);
+  const files = { 'index.html': oversized, 'helpers/input.js': 'function move() {}' };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.deepEqual(selected.included, []);
+  assert.deepEqual(selected.excluded, ['index.html', 'helpers/input.js']);
+});
+
+test('repair context skips rather than omitting either core entrypoint when their combined source exceeds budget', () => {
+  const files = {
+    'game.js': 'g'.repeat(7_000),
+    'index.html': 'h'.repeat(7_000),
+    'helpers/input.js': 'function move() {}',
+  };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.deepEqual(selected.included, []);
+  assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
+});
+
 test('nested game.js entrypoint stays ahead of companion files in complete repair context', () => {
   const gameJs = 'x'.repeat(11_156);
   const selected = selectCompleteRepairSourceFiles({
