@@ -1,5 +1,5 @@
-import { generateWithGroqFallback, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
-import { generateWithThetaFallback, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
+import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
+import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
 
 export class OpenRouterProviderError extends Error {
