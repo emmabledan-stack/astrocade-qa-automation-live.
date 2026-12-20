@@ -98,6 +98,10 @@ export function mergeRetestDiagnostics(
   };
 }
 
+export function hasUnresolvedDirectInventoryOutcomes(reports: Array<Pick<GameQaReport, 'finalStatus'>>): boolean {
+  return reports.some((report) => report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW');
+}
+
 export function summarizeDirectInventoryReports(reports: GameQaReport[]): DirectInventoryReportMetrics {
   return {
     // A report is only emitted after pull_game succeeds and strict draft identity is verified.
@@ -182,12 +186,12 @@ export function createRepairSaveFailureReport(
  * retest only the first page of drafts. The two configured London-time slots
  * should fall in separate 12-hour UTC buckets in both GMT and BST.
  */
-export function selectRotatingEligibleGames(
+function getRotatingEligibleWindow(
   games: GameInventoryItem[],
   limit: number,
   nowMs = Date.now()
-): GameInventoryItem[] {
-  if (games.length === 0) return [];
+): { ordered: GameInventoryItem[]; start: number; count: number } | null {
+  if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
   const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
   const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
@@ -200,22 +204,43 @@ export function selectRotatingEligibleGames(
   const month = Number(part('month'));
   const day = Number(part('day'));
   const hour = Number(part('hour'));
-  if (![year, month, day, hour].every(Number.isFinite)) return [];
+  if (![year, month, day, hour].every(Number.isFinite)) return null;
   const londonDayIndex = Math.floor(Date.UTC(year, month - 1, day) / (24 * 60 * 60 * 1000));
-  // There are two scheduled QA stages per London-local day: midnight and 02:00.
-  // Number them consecutively so the two stages select different windows and
-  // the next day's midnight continues with the following window. Using all 12
-  // two-hour clock slots would skip catalogue windows because only two runs
-  // actually execute each day.
+  // There are two scheduled London-local QA stages per day: midnight and the daytime stage.
+  // Number them consecutively so the two stages select different windows and the next
+  // day's midnight continues with the following window.
   const stage = hour < 2 ? 0 : 1;
   const slot = londonDayIndex * 2 + stage;
-  // Finish the short final window before returning to the first window. Using
-  // (slot * limit) % length wrapped the final window and repeated early IDs
-  // before the full catalogue had been inspected.
+  // Finish the short final window before returning to the first window.
   const windowIndex = slot % windowsPerCycle;
   const start = windowIndex * boundedLimit;
   const count = Math.min(boundedLimit, ordered.length - start);
-  return ordered.slice(start, start + count);
+  return { ordered, start, count };
+}
+
+/** Full-inventory scan order for auto-repair runs, rotated to avoid restarting at the oldest ID. */
+export function rotateEligibleGamesForRepair(
+  games: GameInventoryItem[],
+  limit: number,
+  nowMs = Date.now()
+): GameInventoryItem[] {
+  const window = getRotatingEligibleWindow(games, limit, nowMs);
+  if (!window) return [];
+  return [...window.ordered.slice(window.start), ...window.ordered.slice(0, window.start)];
+}
+
+/**
+ * Select a deterministic rotating window so repeated test-only runs do not
+ * retest only the first page of drafts.
+ */
+export function selectRotatingEligibleGames(
+  games: GameInventoryItem[],
+  limit: number,
+  nowMs = Date.now()
+): GameInventoryItem[] {
+  const window = getRotatingEligibleWindow(games, limit, nowMs);
+  if (!window) return [];
+  return window.ordered.slice(window.start, window.start + window.count);
 }
 
 export const UNRESOLVED_BUG_PRIORITY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -700,7 +725,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const rotating = selectRotatingEligibleGames(eligible, limit);
     const prioritySet = new Set(priorityEligible.map((game) => game.id));
     const remainingEligible = params.autoRepair === true
-      ? [...eligible].sort((a, b) => a.id.localeCompare(b.id))
+      ? rotateEligibleGamesForRepair(eligible, limit)
       : rotating;
     const selected = [
       ...priorityEligible,
@@ -774,14 +799,18 @@ export async function runDirectInventoryTestAndRepair(params: {
     if (params.autoRepair === true && !repairTargetMet) {
       errors.push(`Verified repair minimum not met: ${repairedCount}/${repairTargetCount} independently saved and gameplay-retested repairs. Scanned ${processedCount} of ${eligible.length} eligible private drafts.`);
     }
+    const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
-    const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
+    if (hasUnresolvedDirectInventoryOutcomes(runReports)) {
+      errors.push(`Unresolved QA outcomes remain: ${failedCount} FAIL and ${needsReviewCount} NEEDS_REVIEW report(s). These must be repaired or explicitly cleared before the run can be green.`);
+    }
     const deferredCount = countQuotaDeferredReports(runReports);
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      // Auto-repair runs cannot complete until the minimum verified repair count is met.
+      // Auto-repair runs cannot complete until the repair target is met and all inspected
+      // games have a resolved QA outcome; failures and manual-review outcomes block green.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',
