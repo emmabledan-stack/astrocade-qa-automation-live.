@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
+  createRepairProposalReviewReport,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
@@ -442,6 +443,32 @@ test('provider quota exhaustion is recorded for reporting without pausing later 
   assert.equal(getRepairProviderQuotaDeferralReason({ repairRecord: null } as any), null);
   assert.equal(countQuotaDeferredReports([report]), 1);
   assert.equal(countQuotaDeferredReports([{ repairRecord: null } as any]), 0);
+});
+
+test('unsafe AI repair proposals retain the actual provider and method in diagnostics', () => {
+  const original = {
+    gameId: 'draft-provider',
+    title: 'Provider Attribution Draft',
+    finalStatus: 'FAIL',
+    repairRecord: null,
+    bugsDiscovered: [{ id: 'bug-provider', severity: 'major', category: 'feature_failure', message: 'Confirmed defect', evidence: 'Reproducible failure' }],
+  } as any;
+  const proposal = {
+    canSafelyRepair: false,
+    method: 'none',
+    providerUsed: 'openrouter',
+    rootCause: 'The source context did not include the full entrypoint.',
+    summary: 'Repair withheld because the full source was not supplied.',
+    patchedFilesMap: {},
+    patchedFileRecords: [],
+    reasonIfSkipped: 'game.js exceeds the safe complete-source context budget.',
+  } as any;
+  const result = createRepairProposalReviewReport(original, proposal);
+  assert.equal(result.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(result.repairRecord?.provider, 'openrouter');
+  assert.equal(result.repairRecord?.method, 'none');
+  assert.match(result.repairRecord?.reasonIfSkipped || '', /complete-source context budget/);
+  assert.equal(original.repairRecord, null, 'the original report must not be mutated');
 });
 
 test('failed Astrocade draft saves are retained as explicit unverified repair records', async () => {
