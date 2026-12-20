@@ -75,6 +75,19 @@ test('deterministic canvas HUD repair makes the exact terminal overlay opaque wh
   assert.equal(repair?.patchedFilesMap['game.js'], "function draw(){x.fillStyle='#071321';x.fillRect(60,450,600,370);}");
 });
 
+
+test('deterministic canvas HUD repair ignores unrelated canvas overlaps', () => {
+  const source = "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}";
+  const bug = {
+    id: 'different-overlap',
+    severity: 'major',
+    category: 'feature_failure',
+    message: 'Canvas text labels overlap',
+    evidence: '"INVENTORY" overlaps "MAP KEY"; unrelated to the terminal modal',
+  } as any;
+  assert.equal(createDeterministicCanvasHudRepair({ 'game.js': source }, [bug]), null);
+});
+
 test('deterministic canvas HUD repair never changes source for inconclusive or unrelated findings', () => {
   const source = "function ui(){text('SCORE '+score,35,110,22,'#fff','left');}";
   const inconclusive = {
