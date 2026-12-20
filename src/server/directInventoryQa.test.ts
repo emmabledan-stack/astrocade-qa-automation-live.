@@ -135,6 +135,50 @@ test('deterministic canvas HUD repair makes the exact terminal overlay opaque wh
 });
 
 
+test('deterministic HUD repairs recognise the exact confirmed overlap evidence from manual run 50586845744', () => {
+  const scoreSource = [
+    "function ui(){",
+    "text('SCORE '+score,35,110,22,'#fff','left');",
+    "text('FINAL SCORE  '+score,360,560,30);",
+    "text('HARVEST '+s.harvest+'/4',360,900,26);",
+    "}",
+  ].join('\n');
+  const windFarmBug = {
+    id: 'wind-farm-hud',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "SCORE 5.066800000000005" overlaps "LEVEL 1" by 68px at y=110',
+    evidence: '"SCORE 5.066800000000005" overlaps "LEVEL 1" by 68px at y=110',
+  } as any;
+  const greenhouseBug = {
+    id: 'four-season-hud',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "SCORE 1.4000999999999995" overlaps "LEVEL 1" by 83px at y=110; "SCORE 9.249600000000019" overlaps "LEVEL 1" by 68px at y=110',
+    evidence: '"SCORE 1.4000999999999995" overlaps "LEVEL 1" by 83px at y=110; "SCORE 9.249600000000019" overlaps "LEVEL 1" by 68px at y=110',
+  } as any;
+  const windFarmRepair = createDeterministicCanvasHudRepair({ 'game.js': scoreSource }, [windFarmBug]);
+  const greenhouseRepair = createDeterministicCanvasHudRepair({ 'game.js': scoreSource }, [greenhouseBug]);
+  assert.equal(windFarmRepair?.canSafelyRepair, true);
+  assert.equal(greenhouseRepair?.canSafelyRepair, true);
+  assert.match(windFarmRepair?.patchedFilesMap['game.js'] || '', /Math\.round\(score\)/);
+  assert.match(greenhouseRepair?.patchedFilesMap['game.js'] || '', /Math\.round\(score\)/);
+
+  const tundraBug = {
+    id: 'tundra-overlay',
+    severity: 'major',
+    category: 'hud',
+    message: 'HUD & canvas text layout overlap check: Detected overlapping canvas text labels: "GREENHOUSE" overlaps "SAVE THE STATION" by 131px at y=548; "RADIO ROOM" collides with / is occluded by foreground sprite/rect at y=718; "GREENHOUSE" overlaps "FAILED" by 7px at y=548',
+    evidence: '"GREENHOUSE" overlaps "SAVE THE STATION" by 131px at y=548; "RADIO ROOM" collides with / is occluded by foreground sprite/rect at y=718; "GREENHOUSE" overlaps "FAILED" by 7px at y=548',
+  } as any;
+  const tundraRepair = createDeterministicCanvasHudRepair(
+    { 'game.js': "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}" },
+    [tundraBug]
+  );
+  assert.equal(tundraRepair?.canSafelyRepair, true);
+  assert.match(tundraRepair?.patchedFilesMap['game.js'] || '', /#071321/);
+});
+
 test('deterministic canvas HUD repair ignores unrelated canvas overlaps', () => {
   const source = "function draw(){x.fillStyle='#000b';x.fillRect(60,450,600,370);}";
   const bug = {
