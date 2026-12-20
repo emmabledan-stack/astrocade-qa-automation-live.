@@ -114,6 +114,21 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
+function recordProviderAttempt(
+  provider: 'openrouter' | 'groq' | 'theta',
+  outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
+  details: { model?: string; status?: number; errorType?: string } = {},
+): void {
+  // Structured, secret-free evidence is written to the GitHub Actions server log.
+  console.info('[ai-provider-attempt]', JSON.stringify({ provider, outcome, ...details }));
+}
+
+/**
+ * Secondary-provider chain. OpenRouter is deliberately the first fallback
+ * after Gemini so configured OpenRouter capacity is actually exercised before
+ * other secondary providers. Groq and explicitly enabled Theta remain
+ * available as subsequent fallbacks.
+ */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
   adapters: AiFallbackAdapters = {
@@ -123,14 +138,44 @@ export async function generateWithAiFallback<T = string>(
   }
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
+  const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+
+  if (openRouterConfigured) {
+    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+    recordProviderAttempt('openrouter', 'started', { model });
+    try {
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
+      return { provider: 'openrouter', model: result.model, result: result.result as T };
+    } catch (error) {
+      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
+      recordProviderAttempt('openrouter', 'failed', {
+        model,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'openrouter', error });
+    }
+  } else {
+    recordProviderAttempt('openrouter', 'skipped', { errorType: 'missing_api_key' });
+  }
 
   if (process.env.GROQ_API_KEY?.trim()) {
+    recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
+      recordProviderAttempt('groq', 'succeeded', { model: result.model });
       return { provider: 'groq', ...result };
     } catch (error) {
+      const status = error instanceof GroqProviderError ? error.status : undefined;
+      recordProviderAttempt('groq', 'failed', {
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
       failures.push({ provider: 'groq', error });
     }
+  } else {
+    recordProviderAttempt('groq', 'skipped', { errorType: 'missing_api_key' });
   }
 
   const thetaConfigured =
@@ -139,6 +184,7 @@ export async function generateWithAiFallback<T = string>(
     Boolean(process.env.THETA_MODEL?.trim());
 
   if (thetaConfigured) {
+    recordProviderAttempt('theta', 'started', { model: process.env.THETA_MODEL });
     try {
       const result = await adapters.theta({
         systemInstruction: request.systemInstruction,
@@ -146,20 +192,19 @@ export async function generateWithAiFallback<T = string>(
         timeoutMs: request.timeoutMs,
         model: process.env.THETA_MODEL,
       });
+      recordProviderAttempt('theta', 'succeeded', { model: result.model });
       return { provider: 'theta', model: result.model, result: result.result as T };
     } catch (error) {
+      const status = error instanceof ThetaProviderError ? error.status : undefined;
+      recordProviderAttempt('theta', 'failed', {
+        model: process.env.THETA_MODEL,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
       failures.push({ provider: 'theta', error });
     }
-  }
-
-  if (process.env.OPENROUTER_API_KEY?.trim()) {
-    try {
-      const openRouterAdapter = adapters.openrouter ?? generateWithOpenRouterFallback;
-      const result = await openRouterAdapter(request);
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
-    } catch (error) {
-      failures.push({ provider: 'openrouter', error });
-    }
+  } else {
+    recordProviderAttempt('theta', 'skipped', { errorType: 'not_enabled_or_not_configured' });
   }
 
   if (failures.length === 1) throw failures[0].error;
@@ -173,5 +218,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set GROQ_API_KEY, enable Theta, or configure OPENROUTER_API_KEY.');
+  throw new Error('No secondary AI provider is configured. Set OPENROUTER_API_KEY, GROQ_API_KEY, or enable Theta (with model).');
 }
