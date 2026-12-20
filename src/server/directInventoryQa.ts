@@ -562,7 +562,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       savedVerifiedCount: reportMetrics.savedVerifiedCount,
       retestedCount: reportMetrics.retestedCount,
       successfulRetestCount: reportMetrics.successfulRetestCount,
-      testedCount, passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
+      passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };
