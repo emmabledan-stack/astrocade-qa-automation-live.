@@ -609,7 +609,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
     // Prioritise unresolved confirmed defects, then fill remaining slots from the rotating catalogue.
-    // Ten is an early-stop ceiling on independently verified repairs, never a minimum requirement.
+    // Five is the verified-repair reporting target and early-stop ceiling, never a minimum requirement.
     const limit = Math.max(1, Math.min(10, Math.floor(params.maxGames ?? 10)));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
