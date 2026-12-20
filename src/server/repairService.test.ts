@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
@@ -17,6 +17,8 @@ test('OpenRouter primary repair is enabled for every eligible repair when config
 test('OpenRouter primary eligibility is independent of the Groq fallback token budget on every repair', () => {
   const oversizedPrompt = 'x'.repeat(REPAIR_FALLBACK_TPM_BUDGET * 4);
   assert.equal(getRepairFallbackMaxTokens(oversizedPrompt), 0);
+  assert.equal(getOpenRouterPrimaryMaxTokens(), REPAIR_FALLBACK_MAX_OUTPUT_TOKENS);
+  assert.ok(getOpenRouterPrimaryMaxTokens() >= 512);
 
   // The same worker may repair many games. A zero Groq budget must not
   // suppress OpenRouter, including after an earlier game's primary attempt.
