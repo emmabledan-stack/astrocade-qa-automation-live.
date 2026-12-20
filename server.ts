@@ -37,7 +37,7 @@ import {
 } from './src/server/neonStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
-import { getDirectInventoryReports, runDirectInventoryTestAndRepair } from './src/server/directInventoryQa.ts';
+import { getDirectInventoryReports, runDirectInventoryTestAndRepair, selectUnresolvedBugPriorityGameIds } from './src/server/directInventoryQa.ts';
 import { readScreenshotBuffer } from './src/server/qaStore.ts';
 import {
   loadRepairAuditStore,
@@ -467,12 +467,15 @@ async function startServer(): Promise<void> {
       const neonStore = defaultDurableStore instanceof NeonPostgresDurableStore
         ? defaultDurableStore as NeonPostgresDurableStore
         : null;
+      const previousReports = neonStore ? await neonStore.loadDirectInventoryQaReports() : {};
+      const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports);
       const result = await runDirectInventoryTestAndRepair({
         games,
         bridge: createQaBridge(session),
         localBaseUrl: 'http://127.0.0.1:' + port,
         autoRepair: req.body?.autoRepair === true,
-        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 25,
+        maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 10,
+        priorityGameIds,
         persistReports: neonStore
           ? (reports) => neonStore.saveDirectInventoryQaReports(reports)
           : undefined,
