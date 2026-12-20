@@ -161,8 +161,8 @@ export function selectRotatingEligibleGames(
 ): GameInventoryItem[] {
   if (games.length === 0) return [];
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
+  const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
