@@ -174,8 +174,11 @@ jobs:
               if (typeof content === 'string') content = content.trim();
               else if (Array.isArray(content)) {
                 content = content.filter(part => part && typeof part.text === 'string').map(part => part.text).join('').trim();
-              } else if (content && typeof content === 'object' && typeof content.text === 'string') {
-                content = content.text.trim();
+              } else if (content && typeof content === 'object') {
+                if (typeof content.text === 'string') content = content.text.trim();
+                else if (Array.isArray(content.parts)) {
+                  content = content.parts.filter(part => part && typeof part.text === 'string').map(part => part.text).join('').trim();
+                } else content = '';
               } else content = '';
               let parsed;
               try { parsed = JSON.parse(content); }
