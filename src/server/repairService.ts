@@ -95,7 +95,7 @@ export function createDeterministicCanvasHudRepair(
       );
       updated = updated.replace(
         "text('HARVEST '+s.harvest+'/4'",
-        "text('HARVEST '+Math.round(s.harvest*100)+'%'"
+        "text('HARVEST '+Math.round(s.harvest)+'/4'"
       );
       if (updated !== original) {
         causes.push('Fractional canvas score/harvest values are rounded for display so long floating-point strings cannot collide with neighbouring HUD labels.');
