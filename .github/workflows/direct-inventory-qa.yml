@@ -34,7 +34,7 @@ concurrency:
 jobs:
   direct-inventory-test-repair:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 360
     steps:
       - name: Validate required secrets without displaying values
         shell: bash
@@ -348,8 +348,11 @@ jobs:
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
+          # The inventory scan may need nearly six hours to reach ten verified repairs.
+          # Allow an additional 10 minutes beyond the former 340-minute request cap,
+          # while retaining a ten-minute job-level buffer for setup overhead, report upload, and cleanup.
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
-          curl --silent --show-error --max-time 20400 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
+          curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
             -H 'accept: application/json' \
             -H 'content-type: application/json' \
