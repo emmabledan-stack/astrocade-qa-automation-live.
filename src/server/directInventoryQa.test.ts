@@ -302,6 +302,34 @@ test('rotation windows cover each catalogue exactly once before restarting acros
   }
 });
 
+test('midnight and 02:00 London stages select different windows across daylight-saving changes', async () => {
+  const { selectRotatingEligibleGames } = await import('./directInventoryQa');
+  const games = Array.from({ length: 26 }, (_, index) => ({
+    id: `dst-${String(index).padStart(2, '0')}`,
+    title: `DST Game ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+
+  // UK spring transition: midnight is 00:00 UTC and 02:00 London is 01:00 UTC.
+  const springMidnight = Date.UTC(2026, 2, 29, 0, 0);
+  const springTwoAm = Date.UTC(2026, 2, 29, 1, 0);
+  assert.notDeepEqual(
+    selectRotatingEligibleGames(games, 10, springMidnight).map((game) => game.id),
+    selectRotatingEligibleGames(games, 10, springTwoAm).map((game) => game.id)
+  );
+
+  // UK autumn transition: midnight is 23:00 UTC on the previous date; 02:00 GMT is 02:00 UTC.
+  const autumnMidnight = Date.UTC(2026, 9, 24, 23, 0);
+  const autumnTwoAm = Date.UTC(2026, 9, 25, 2, 0);
+  assert.notDeepEqual(
+    selectRotatingEligibleGames(games, 10, autumnMidnight).map((game) => game.id),
+    selectRotatingEligibleGames(games, 10, autumnTwoAm).map((game) => game.id)
+  );
+});
+
 test('quota-deferred reports are counted separately so the run cannot be marked fully complete', async () => {
   const { countQuotaDeferredReports } = await import('./directInventoryQa');
   const deferred = {
