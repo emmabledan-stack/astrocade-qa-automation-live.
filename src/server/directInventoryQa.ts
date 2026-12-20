@@ -60,7 +60,7 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     retrievedCount: reports.length,
     inspectedCount: reports.length,
     testedCount: reports.filter((report) => report.realGameplayExecuted).length,
-    confirmedBugCount: reports.reduce((total, report) => total + report.bugsDiscovered.length, 0),
+    confirmedBugCount: reports.reduce((total, report) => total + (report.bugsDiscovered ?? []).length, 0),
     repairAttemptedCount: reports.filter((report) => report.repairRecord?.attempted === true).length,
     patchAppliedCount: reports.filter((report) => report.repairRecord?.applied === true).length,
     savedVerifiedCount: reports.filter((report) => report.repairRecord?.savedToAstrocade === true).length,
