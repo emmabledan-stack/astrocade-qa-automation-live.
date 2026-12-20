@@ -568,7 +568,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) throw geminiError;
+        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         if (fallbackMaxTokens < 512) {
           throw new Error('Repair prompt is too large to fit safely within the secondary-provider token budget; no patch was generated or saved.');
         }
@@ -579,7 +579,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: 75_000,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        });
+        }, undefined, { skipOpenRouter: true });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
