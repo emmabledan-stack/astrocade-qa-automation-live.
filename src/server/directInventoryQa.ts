@@ -168,10 +168,13 @@ export function selectRotatingEligibleGames(
   const hour = Number(part('hour'));
   if (![year, month, day, hour].every(Number.isFinite)) return [];
   const londonDayIndex = Math.floor(Date.UTC(year, month - 1, day) / (24 * 60 * 60 * 1000));
-  // Midnight and 02:00 Europe/London are coordinated stages. A London-local
-  // two-hour slot makes them select different catalogue windows even across
-  // daylight-saving transitions, without changing either schedule.
-  const slot = londonDayIndex * 12 + Math.floor(hour / 2);
+  // There are two scheduled QA stages per London-local day: midnight and 02:00.
+  // Number them consecutively so the two stages select different windows and
+  // the next day's midnight continues with the following window. Using all 12
+  // two-hour clock slots would skip catalogue windows because only two runs
+  // actually execute each day.
+  const stage = hour < 2 ? 0 : 1;
+  const slot = londonDayIndex * 2 + stage;
   // Finish the short final window before returning to the first window. Using
   // (slot * limit) % length wrapped the final window and repeated early IDs
   // before the full catalogue had been inspected.
