@@ -243,6 +243,21 @@ test('OpenRouter adapter sends JSON mode and returns the selected model response
   assert.deepEqual(sentBodies[0]?.response_format, { type: 'json_object' });
 });
 
+test('OpenRouter adapter accepts text-block-array content returned by the live-tested API shape', async () => {
+  const fakeFetch = (async () => new Response(JSON.stringify({
+    model: 'liquid/lfm-3-1.7b:free',
+    choices: [{ message: { content: [{ type: 'text', text: '{"canSafelyRepair":true}' }] } }],
+  }), { status: 200 })) as typeof fetch;
+  const result = await generateWithOpenRouterFallback<string>({
+    apiKey: 'test-openrouter-key',
+    systemInstruction: 'Return valid JSON only.',
+    contents: 'Analyse confirmed QA evidence.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(result.result, '{"canSafelyRepair":true}');
+});
+
 test('OpenRouter adapter refuses missing credentials without making a request', async () => {
   let calls = 0;
   const fakeFetch = (async () => {
