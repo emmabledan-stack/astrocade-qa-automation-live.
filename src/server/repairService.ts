@@ -34,6 +34,7 @@ export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
 export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
+export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -506,7 +507,7 @@ Rules:
           contents: prompt,
           jsonMode: true,
           maxTokens: fallbackMaxTokens,
-          timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
+          timeoutMs: REPAIR_CLOUDFLARE_TIMEOUT_MS,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
             if (!candidate.canSafelyRepair || !candidate.patches?.length) {
