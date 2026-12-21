@@ -32,9 +32,7 @@ const openRouterFailureDetails = (response, payload) => {
 async function openrouter(){
  const k=process.env.OPENROUTER_API_KEY?.trim();
  if(!k)return record('openrouter',false,'missing_key');
- const primary=process.env.OPENROUTER_MODEL?.trim()||'openrouter/free';
- const fallback=process.env.OPENROUTER_FALLBACK_MODEL?.trim()||'google/gemma-4-26b-a4b-it:free';
- const models=[...new Set([primary,fallback,'openrouter/free'].filter(Boolean))];
+ const models=['openrouter/free'];
  const attempts=[];
  for(const model of models){
   try {
@@ -146,14 +144,14 @@ async function theta(){
  finally{try{await client?.close();}catch{}}
 }
 // Sequential live probes prove the approved fallback order; each provider is checked independently.
-await cloudflare(); await gemini(); await groq(); await theta(); await openrouter();
-for(const p of ['cloudflare','gemini','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['cloudflare','gemini','groq','theta','openrouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+await openrouter(); await cloudflare(); await gemini(); await groq(); await theta();
+for(const p of ['openrouter','cloudflare','gemini','groq','theta']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
+const order=['openrouter','cloudflare','gemini','groq','theta'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
-const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback model-chain JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
+const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter primary model-chain JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.error('No repair provider passed preflight. Game testing and game changes are blocked.');process.exit(1);}
-console.log('OPENROUTER_FALLBACK_MODEL_CHAIN_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
+console.log('OPENROUTER_PRIMARY_MODEL_CHAIN_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
 console.log('REPAIR_PROVIDER_ORDER='+order.join(' -> '));
 console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+healthy.join(' -> '));
