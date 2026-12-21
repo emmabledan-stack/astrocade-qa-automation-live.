@@ -428,7 +428,7 @@ export class AutomationWorker {
   private repairQueueOrderIndexesForExplicitResume(): boolean {
     const activeRun = this.state.activeRun;
     const priorError = activeRun?.errorMessage ?? '';
-    if (!activeRun || !priorError.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')) {
+    if (!activeRun || activeRun.status !== 'paused' || this.state.queue.length === 0 || !priorError.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')) {
       return false;
     }
 
@@ -440,11 +440,13 @@ export class AutomationWorker {
     }
 
     const seenOrderIndices = new Set<number>();
-    const hasInvalidOrderIndex = this.state.queue.some((item) => {
-      const invalid = !Number.isInteger(item.orderIndex) || item.orderIndex < 1 || seenOrderIndices.has(item.orderIndex);
+    let hasInvalidOrderIndex = false;
+    for (const item of this.state.queue) {
+      if (!Number.isInteger(item.orderIndex) || item.orderIndex < 1 || seenOrderIndices.has(item.orderIndex)) {
+        hasInvalidOrderIndex = true;
+      }
       seenOrderIndices.add(item.orderIndex);
-      return invalid;
-    });
+    }
 
     if (hasInvalidOrderIndex) {
       const stableQueue = [...this.state.queue].sort((a, b) => {
@@ -495,12 +497,13 @@ export class AutomationWorker {
       return 'Ambiguous recovery: active/paused run record exists with empty queue; paused without resetting inventory.';
     }
 
+    const persistedRecoveryError = this.state.activeRun?.errorMessage;
     if (
       this.state.workerStatus === 'paused' &&
-      this.state.activeRun?.errorMessage?.startsWith('Ambiguous recovery:') &&
-      !this.state.activeRun.errorMessage.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')
+      persistedRecoveryError?.startsWith('Ambiguous recovery:') &&
+      !persistedRecoveryError.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')
     ) {
-      return this.state.activeRun.errorMessage;
+      return persistedRecoveryError;
     }
 
     if (hasPendingQueue) {
@@ -716,7 +719,11 @@ export class AutomationWorker {
     // From this point onward, every durable state save must be fenced by this lease.
     this.lockHolderId = holderId;
     const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
-    if (params.resumeStoppedQueue === true && this.state.workerStatus === 'paused') {
+    if (
+      params.resumeStoppedQueue === true &&
+      this.state.workerStatus === 'paused' &&
+      interruptedRepairIds.length === 0
+    ) {
       const orderMetadataRepaired = this.repairQueueOrderIndexesForExplicitResume();
       if (orderMetadataRepaired) await this.persist();
     }
