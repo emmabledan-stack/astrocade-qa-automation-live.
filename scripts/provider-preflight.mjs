@@ -30,9 +30,9 @@ const openRouterFailureDetails = (response, payload) => {
 async function openrouter(){
  const k=process.env.OPENROUTER_API_KEY?.trim();
  if(!k)return record('openrouter',false,'missing_key');
- const primary=process.env.OPENROUTER_MODEL?.trim()||'openrouter/free';
- const fallback=process.env.OPENROUTER_FALLBACK_MODEL?.trim()||'google/gemma-4-26b-a4b-it:free';
- const models=[...new Set([primary,fallback,'openrouter/free'].filter(Boolean))];
+ // The batch gate requires proof from the dynamic free router itself.
+ // A pinned model succeeding must never mask openrouter/free returning 429.
+ const models=['openrouter/free'];
  const attempts=[];
  for(const model of models){
   try {
@@ -42,8 +42,8 @@ async function openrouter(){
     const actual=p.model||model;
     attempts.push(model+':PASS');
     console.log('OPENROUTER_MODEL_PROBE model='+model+' status=PASS');
-    record('openrouter',true,'live_json_completion_passed; '+attempts.join(', '),actual);
-    put('validated_openrouter_model',model);
+    record('openrouter',true,'openrouter_free_router_json_proof_passed; '+attempts.join(', '),actual);
+    put('validated_openrouter_model','openrouter/free');
     return;
    }
    const status=r.ok?'HTTP_'+r.status+'_invalid_json':openRouterFailureDetails(r,p);
@@ -55,7 +55,7 @@ async function openrouter(){
    console.log('OPENROUTER_MODEL_PROBE model='+model+' status='+status);
   }
  }
- record('openrouter',false,'all_configured_routes_failed; '+attempts.join(', '));
+ record('openrouter',false,'required_openrouter_free_router_proof_failed; '+attempts.join(', '));
 }
 async function cloudflare(){const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim(),model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);try{const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},max_completion_tokens:256,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})},30000);const p=await r.json().catch(()=>({}));const s=typeof p?.result?.response==='string'?p.result.response.trim():(typeof p?.result?.choices?.[0]?.message?.content==='string'?p.result.choices[0].message.content.trim():(typeof p?.result?.response?.choices?.[0]?.message?.content==='string'?p.result.response.choices[0].message.content.trim():''));if(!r.ok||p.success===false||!valid(s)){const resultObj=p?.result&&typeof p.result==='object'?p.result:{};const responseObj=resultObj.response&&typeof resultObj.response==='object'?resultObj.response:{};const choice=resultObj.choices?.[0]||responseObj.choices?.[0]||p?.choices?.[0]||{};const message=choice.message||{};const shape=JSON.stringify({topKeys:Object.keys(p||{}),resultKeys:Object.keys(resultObj||{}),responseType:typeof resultObj.response,choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),contentType:typeof message.content,contentLength:typeof message.content==='string'?message.content.length:0}).slice(0,400);const msg=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?String(p.errors[0].message).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').slice(0,160):'http_'+r.status+'_or_invalid_json; response_shape='+shape;return record('cloudflare',false,'live_inference_failed: '+msg,model);}record('cloudflare',true,'live_json_inference_passed',model);put('validated_cloudflare_model',model);}catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}}
 async function gemini(){
@@ -106,4 +106,5 @@ const lines=['### Live repair-provider preflight','','| Priority | Provider | St
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.error('No repair provider passed preflight. Game testing and game changes are blocked.');process.exit(1);}
 console.log('OPENROUTER_MODEL_CHAIN_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
-console.log('REPAIR_PROVIDER_ORDER='+healthy.join(' -> '));
+console.log('REPAIR_PROVIDER_ORDER=openrouter -> cloudflare -> gemini -> groq -> theta');
+console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+(healthy.join(' -> ')||'none'));
