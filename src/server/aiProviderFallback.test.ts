@@ -580,10 +580,10 @@ test('OpenRouter falls through to the free-model router after pinned free routes
   }
 });
 
-test('provider preflight defaults to enabled outside workflow runs', () => {
-  for (const provider of ['OPENROUTER', 'GROQ', 'THETA'] as const) {
+test('provider preflight fails closed when no live proof is present', () => {
+  for (const provider of ['OPENROUTER', 'GROQ', 'THETA', 'CLOUDFLARE'] as const) {
     delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
-    assert.equal(isProviderPreflightHealthy(provider), true);
+    assert.equal(isProviderPreflightHealthy(provider), false);
   }
 });
 
