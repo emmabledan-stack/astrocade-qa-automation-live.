@@ -70,7 +70,7 @@ async function cloudflare(){
   });
   const payload=await r.json().catch(()=>({}));
   const output=chatText(payload);
-  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),content:typeof output==='string'?output.slice(0,180):''}).replace(/\\s+/g,' ').slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
+  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
   record('cloudflare',true,'live_json_completion_passed',model);
   put('validated_cloudflare_model',model);
  }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
