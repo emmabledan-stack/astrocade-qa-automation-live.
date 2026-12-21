@@ -333,7 +333,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
     }
     const validatedGeminiModel = process.env.GEMINI_MODEL?.trim();
     if (validatedGeminiModel) {
-      const discoveredMatch = candidateModels.find((model) => model.replace(/^models\\//, '') === validatedGeminiModel);
+      const discoveredMatch = candidateModels.find((model) => model.replace(/^models\//, '') === validatedGeminiModel);
       const preferredGeminiModel = discoveredMatch ?? validatedGeminiModel;
       candidateModels = [preferredGeminiModel, ...candidateModels.filter((model) => model !== preferredGeminiModel)];
     }
