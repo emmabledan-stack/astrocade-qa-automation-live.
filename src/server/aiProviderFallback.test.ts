@@ -570,7 +570,7 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
-    const result = await generateWithAiFallback('test' as never, {
+    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       groq: async () => ({ model: 'test-groq', result: 'groq-result' }),
       theta: async () => ({ model: 'test-theta', result: 'theta-result' }),
     });
