@@ -12,6 +12,9 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  groqPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ,
+  thetaPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA,
+  openrouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
 };
 
 function configureProviders() {
@@ -20,6 +23,9 @@ function configureProviders() {
   process.env.THETA_ENABLE_FALLBACK = 'true';
   process.env.THETA_API_KEY = 'test-theta-key';
   process.env.THETA_MODEL = 'test-service-alias';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ = 'true';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = 'true';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
 }
 
 function restoreProviders() {
@@ -33,7 +39,36 @@ function restoreProviders() {
   else process.env.THETA_MODEL = originalEnv.thetaModel;
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.groqPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ;
+  else process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ = originalEnv.groqPreflight;
+  if (originalEnv.thetaPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA;
+  else process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = originalEnv.thetaPreflight;
+  if (originalEnv.openrouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
+  else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = originalEnv.openrouterPreflight;
 }
+
+test('provider eligibility fails closed until a live preflight explicitly passes', () => {
+  const previous = {
+    groq: process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ,
+    theta: process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA,
+    openrouter: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
+  };
+  try {
+    delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ;
+    process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = 'false';
+    process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
+    assert.equal(isProviderPreflightHealthy('GROQ'), false);
+    assert.equal(isProviderPreflightHealthy('THETA'), false);
+    assert.equal(isProviderPreflightHealthy('OPENROUTER'), true);
+  } finally {
+    if (previous.groq === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ;
+    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ = previous.groq;
+    if (previous.theta === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA;
+    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = previous.theta;
+    if (previous.openrouter === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
+    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = previous.openrouter;
+  }
+});
 
 test('Groq is skipped when its token budget cannot fit the prompt and Theta still runs', async () => {
   configureProviders();
@@ -267,6 +302,7 @@ test('OpenRouter works as the only configured secondary provider', async () => {
   delete process.env.THETA_API_KEY;
   delete process.env.THETA_MODEL;
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
   try {
     let groqCalls = 0;
     let thetaCalls = 0;
