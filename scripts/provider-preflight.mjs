@@ -10,7 +10,7 @@ const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.ch
 const openRouterFailureDetails = (response, payload) => {
  const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
  const rawMessage = typeof error.message === 'string' ? error.message : '';
- const message = rawMessage.replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/\\s+/g,' ').trim().slice(0,180);
+ const message = rawMessage.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/\s+/g,' ').trim().slice(0,180);
  const code = typeof error.code === 'string' || typeof error.code === 'number' ? String(error.code).slice(0,48) : '';
  const headers = [
   ['retry_after','retry-after'],
