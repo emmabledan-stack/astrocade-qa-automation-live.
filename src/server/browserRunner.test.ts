@@ -31,6 +31,13 @@ const SEASIDE_FIXTURE_HTML = `<!doctype html>
       const resumeBtn = document.getElementById('resume-btn');
       const restartBtn = document.getElementById('restart-btn');
 
+      // Exercise platform-only lib APIs during the local host-harness play call.
+      window.run = async (mode) => {
+        if (mode !== 'play') return;
+        lib.showGameParameters({ name: 'QA fixture', params: [] });
+        document.body.dataset.touchControls = String(lib.shouldUseTouchControls());
+      };
+
       let running = false;
       let paused = false;
       let score = 0;
@@ -417,6 +424,11 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passReport.loadingResult, 'loaded');
     assert.equal(passReport.realGameplayExecuted, true);
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(
+      passReport.pageErrors.some((error) => /showGameParameters|shouldUseTouchControls/.test(error)),
+      false,
+      'The local Astrocade host shim must provide editor-parameter and touch-detection APIs in desktop and mobile contexts.'
+    );
     assert.equal(
       passReport.finalStatus,
       'PASS',
