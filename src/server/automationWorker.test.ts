@@ -2265,7 +2265,6 @@ test('worker defers further Gemini diagnosis after explicit quota exhaustion and
 test('uniquely identified persisted queue with duplicate order indices is re-numbered in stored array order and safely resumes', async () => {
   const dir = createTempStoreDir();
   try {
-    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
     const drafts: GameInventoryItem[] = [
       { id: 'order-recovery-first', title: 'Order Recovery First', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
       { id: 'order-recovery-second', title: 'Order Recovery Second', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
