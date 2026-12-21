@@ -185,7 +185,7 @@ export async function generateWithCloudflareFallback<T = string>(
     try {
       request.validateResult?.(result);
     } catch {
-      throw new CloudflareProviderError(502, 'Cloudflare response failed repair-schema validation.');
+      throw new CloudflareProviderError(422, 'Cloudflare response failed repair-schema validation.');
     }
 
     console.info('[cloudflare-model-attempt]', JSON.stringify({ model, outcome: 'succeeded' }));

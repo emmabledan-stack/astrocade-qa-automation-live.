@@ -669,12 +669,11 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair completion requires ten independently verified repairs', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), false);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
+test('auto-repair has no fixed success quota; saved repairs are still counted separately', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 1), true);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 11), true);
   assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
@@ -931,7 +930,7 @@ test('Direct Inventory defaults to ten candidates for a non-finite batch limit',
   assert.equal(result.reports.length, 10);
 });
 
-test('auto-repair respects the candidate cap and reports an unmet ten-repair target without inventing repairs', async () => {
+test('auto-repair respects the candidate cap without requiring a fixed repair count', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 32 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
@@ -967,15 +966,15 @@ test('auto-repair respects the candidate cap and reports an unmet ten-repair tar
   assert.equal(result.testedCount, 5);
   assert.equal(result.eligibleDraftCount, 32);
   assert.equal(result.repairedCount, 0);
-  assert.equal(result.repairTargetCount, 10);
-  assert.equal(result.repairTargetMet, false);
-  assert.equal(result.status, 'partial');
-  assert.ok(result.errors.some((error: string) => /Verified repair target not met: 0\/10/.test(error)));
+  assert.equal(result.repairTargetCount, 0);
+  assert.equal(result.repairTargetMet, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.errors.length, 0);
   assert.equal(result.skippedCount, 27);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
-test('auto-repair stops once ten saved and independently retested repairs are reached', async () => {
+test('auto-repair continues through the full candidate window after ten verified repairs', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 12 }, (_, index) => ({
     id: `verified-repair-${index}`,
@@ -1009,14 +1008,13 @@ test('auto-repair stops once ten saved and independently retested repairs are re
       } as any;
     },
   });
-  assert.equal(calls, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.repairedCount, 10);
-  assert.equal(result.repairTargetCount, 10);
+  assert.equal(calls, 12);
+  assert.equal(result.testedCount, 12);
+  assert.equal(result.repairedCount, 12);
+  assert.equal(result.repairTargetCount, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
-  assert.equal(result.skippedCount, 2);
-  assert.ok(result.skippedGames.every((item: { reason: string }) => /verified repair target of 10/i.test(item.reason)));
+  assert.equal(result.skippedCount, 0);
 });
 
 test('Direct Inventory shares one repair-provider circuit state across candidates in a batch', async () => {

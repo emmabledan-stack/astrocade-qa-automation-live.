@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
@@ -67,6 +67,17 @@ test('repair fallback completion budget leaves room under the Groq TPM ceiling',
     assert.ok(estimatedInputTokens + maxTokens <= REPAIR_FALLBACK_TPM_BUDGET);
   }
   assert.equal(getRepairFallbackMaxTokens('x'.repeat(30_000)), 0);
+});
+
+test('provider output budgets reject complete-source patches that cannot fit provider limits', () => {
+  assert.equal(REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, 24_000);
+  const smallPrompt = 'p'.repeat(6_000);
+  const smallSource = 's'.repeat(6_000);
+  const cloudflareTokens = getCloudflareRepairMaxTokens(smallPrompt, smallSource);
+  assert.ok(cloudflareTokens >= 512);
+  assert.ok(Math.ceil(smallPrompt.length / 3.6) + cloudflareTokens + 512 <= REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS);
+  assert.equal(getCloudflareRepairMaxTokens('p'.repeat(110_000), 's'.repeat(108_000)), 0);
+  assert.equal(getRepairFallbackMaxTokens('p'.repeat(18_000), 40_000), 0);
 });
 
 test('repair reports attribute the actual model provider', () => {
