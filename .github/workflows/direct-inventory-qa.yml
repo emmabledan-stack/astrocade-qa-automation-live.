@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Candidate cap for test-only runs; auto-repair always checks 25 drafts to target 10 verified fixes"
+        description: "Maximum eligible private unpublished drafts to inspect; this is a candidate cap, not a repair quota"
         required: true
         type: choice
-        options: ["10", "25"]
-        default: "25"
+        options: ["5", "10"]
+        default: "10"
       allow_smaller_batch:
         description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
         required: false
@@ -259,7 +259,7 @@ jobs:
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
-          MAX_GAMES: ${{ inputs.auto_repair && '25' || inputs.max_games || '25' }}
+          MAX_GAMES: ${{ inputs.max_games || '10' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
@@ -305,7 +305,7 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
-            maxGamesEffective: Number(process.env.MAX_GAMES || 25),
+            maxGamesEffective: Number(process.env.MAX_GAMES || 10),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
