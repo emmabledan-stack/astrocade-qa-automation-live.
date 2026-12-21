@@ -619,7 +619,7 @@ Rules:
               throw new InvalidGeminiResponseError('Fallback provider did not return a safe actionable patch; continue to the next eligible provider.');
             }
           },
-        }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: providerCircuitState });
+        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: providerCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
