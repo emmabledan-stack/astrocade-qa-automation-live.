@@ -347,7 +347,7 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
