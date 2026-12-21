@@ -96,9 +96,21 @@ test('repair context includes complete medium-sized game entrypoints without tru
     'game_config.json': '{"persistent_storage_config":{"leaderboard":{"sort_ascending":false}}}',
     'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
   });
-  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 13_000);
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 40_000);
   assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], gameJs);
   assert.equal(selected.excluded.length, 0);
+});
+
+test('repair context accepts complete core entrypoints larger than the former 13k limit', () => {
+  const files = {
+    'game.js': 'g'.repeat(15_000),
+    'index.html': 'h'.repeat(15_000),
+    'helpers/input.js': 'function move() {}',
+  };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html', 'helpers/input.js']);
+  assert.equal(selected.included[0]?.[1].length, 15_000);
+  assert.equal(selected.included[1]?.[1].length, 15_000);
 });
 
 test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
