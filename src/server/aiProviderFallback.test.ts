@@ -571,7 +571,7 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
     const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      groq: async () => ({ model: 'test-groq', result: 'groq-result' }),
+      groq: async <T = string>() => ({ model: 'test-groq', result: 'groq-result' as T }),
       theta: async () => ({ model: 'test-theta', result: 'theta-result' }),
     });
     assert.equal(result.provider, 'groq');
