@@ -68,7 +68,7 @@ jobs:
             fi
           done
           if [ "$GEMINI_CONFIGURED" != "true" ] && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ] && { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Gemini, Groq, enabled Theta (with model), or OpenRouter."
+            echo "::error::Configure at least one repair provider: OpenRouter, Cloudflare Workers AI, Gemini, Groq, or enabled Theta (with model)."
             exit 1
           fi
           [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
