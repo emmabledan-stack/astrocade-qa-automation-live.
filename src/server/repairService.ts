@@ -569,7 +569,7 @@ Rules:
         console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-first-fallback'}));
       } catch(error) {
         const providerError = error instanceof CloudflareProviderError ? error : null;
-        if (providerError && (providerError.quotaLimited || providerError.authError)) {
+        if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404)) {
           openRouterCircuitState.cloudflareUnavailable = true;
           openRouterCircuitState.cloudflareStatus = providerError.status;
           openRouterCircuitState.cloudflareReason = sanitizeDiagnosticText(providerError.message);
