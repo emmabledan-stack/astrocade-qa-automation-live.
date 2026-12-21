@@ -83,7 +83,10 @@ function resultText(value: unknown): string {
   return '';
 }
 function normalizeJsonText(value: string): string {
-  const trimmed = value.trim().replace(/^\`\`\`(?:json)?\\s*/i, '').replace(/\\s*\`\`\`$/, '').trim();
+  let trimmed = value.trim();
+  if (trimmed.startsWith('```json')) trimmed = trimmed.slice(7).trim();
+  else if (trimmed.startsWith('```')) trimmed = trimmed.slice(3).trim();
+  if (trimmed.endsWith('```')) trimmed = trimmed.slice(0, -3).trim();
   try { JSON.parse(trimmed); return trimmed; } catch {}
   const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
   if (start >= 0 && end > start) {
