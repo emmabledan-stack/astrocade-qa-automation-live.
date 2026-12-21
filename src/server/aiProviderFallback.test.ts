@@ -49,7 +49,7 @@ test('Cloudflare repair adapter uses the same live-tested JSON chat endpoint', a
     assert.equal(body.max_tokens, 4096);
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
     assert.equal(new Headers(init?.headers).get('cf-aig-gateway-id'), 'default');
-    return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: '```json\n{"probe":"ok"}\n```' } }] }), { status: 200 });
+    return new Response(JSON.stringify({ success: true, result: { response: JSON.stringify({ probe: 'ok' }) } }), { status: 200 });
   }) as typeof fetch;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fakeFetch;
