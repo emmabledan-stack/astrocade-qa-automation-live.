@@ -560,3 +560,27 @@ test('provider preflight disables providers that failed their live health probe'
   assert.equal(isProviderPreflightHealthy('THETA'), false);
   for (const provider of ['OPENROUTER', 'GROQ', 'THETA'] as const) delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
 });
+
+test('OpenRouter skip diagnostics distinguish failed preflight from a missing API key', async () => {
+  configureProviders();
+  const previousPreflight = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
+  const previousInfo = console.info;
+  const messages: string[] = [];
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
+  console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
+  try {
+    const result = await generateWithAiFallback('test' as never, {
+      groq: async () => ({ model: 'test-groq', result: 'groq-result' }),
+      theta: async () => ({ model: 'test-theta', result: 'theta-result' }),
+    });
+    assert.equal(result.provider, 'groq');
+    assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"provider_preflight_failed"')));
+    assert.ok(!messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"errorType":"missing_api_key"')));
+  } finally {
+    console.info = previousInfo;
+    if (previousPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
+    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = previousPreflight;
+    restoreProviders();
+  }
+});
