@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getOpenRouterPrimarySkipReason, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+
+test('OpenRouter primary skip reason distinguishes preflight failure, missing key, and batch quota circuit', () => {
+  const state = createOpenRouterRepairProbeState();
+  assert.equal(getOpenRouterPrimarySkipReason(state, false, true), 'provider_preflight_failed_or_disabled');
+  assert.equal(getOpenRouterPrimarySkipReason(state, true, false), 'missing_api_key');
+  state.quotaLimited = true;
+  state.failureStatus = 429;
+  assert.equal(getOpenRouterPrimarySkipReason(state, true, true), 'run_quota_circuit_open');
+  state.quotaLimited = false;
+  assert.equal(getOpenRouterPrimarySkipReason(state, true, true), null);
+});
 
 test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
