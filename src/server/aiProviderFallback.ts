@@ -147,6 +147,9 @@ export async function generateWithOpenRouterFallback<T = string>(
 }
 
 export interface SecondaryProviderCircuitState {
+  cloudflareUnavailable?: boolean;
+  cloudflareStatus?: number;
+  cloudflareReason?: string;
   groqUnavailable?: boolean;
   groqStatus?: number;
   groqReason?: string;
@@ -225,8 +228,50 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
   }
 
-  const cloudflareConfigured = !options.skipCloudflare && isProviderPreflightHealthy('CLOUDFLARE') && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim());
-  if (cloudflareConfigured) { const model=process.env.CLOUDFLARE_MODEL!.trim(); recordProviderAttempt('cloudflare','started',{model}); try { const result=await (adapters.cloudflare??generateWithCloudflareFallback)(request); request.validateResult?.(result.result); recordProviderAttempt('cloudflare','succeeded',{model:result.model}); return {provider:'cloudflare',model:result.model,result:result.result as T}; } catch(error) { const pe=error instanceof CloudflareProviderError?error:null; recordProviderAttempt('cloudflare','failed',{model,...(pe?{status:pe.status}:{}),errorType:error instanceof Error?error.name:'UnknownError'}); failures.push({provider:'cloudflare',error}); } } else { recordProviderAttempt('cloudflare','skipped',{model:process.env.CLOUDFLARE_MODEL,errorType:options.skipCloudflare?'already_attempted_before_gemini':!isProviderPreflightHealthy('CLOUDFLARE')?'provider_preflight_failed':'missing_credentials_or_model'}); }
+  const cloudflareConfigured = !options.skipCloudflare &&
+    isProviderPreflightHealthy('CLOUDFLARE') &&
+    Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
+    Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) &&
+    Boolean(process.env.CLOUDFLARE_MODEL?.trim());
+
+  if (options.circuitState?.cloudflareUnavailable === true) {
+    recordProviderAttempt('cloudflare', 'skipped', {
+      model: process.env.CLOUDFLARE_MODEL,
+      status: options.circuitState.cloudflareStatus,
+      errorType: 'batch_provider_circuit_open',
+    });
+  } else if (cloudflareConfigured) {
+    const model = process.env.CLOUDFLARE_MODEL!.trim();
+    recordProviderAttempt('cloudflare', 'started', { model });
+    try {
+      const result = await (adapters.cloudflare ?? generateWithCloudflareFallback)(request);
+      request.validateResult?.(result.result);
+      recordProviderAttempt('cloudflare', 'succeeded', { model: result.model });
+      return { provider: 'cloudflare', model: result.model, result: result.result as T };
+    } catch (error) {
+      const providerError = error instanceof CloudflareProviderError ? error : null;
+      if (providerError && (providerError.quotaLimited || providerError.authError) && options.circuitState) {
+        options.circuitState.cloudflareUnavailable = true;
+        options.circuitState.cloudflareStatus = providerError.status;
+        options.circuitState.cloudflareReason = providerError.message;
+      }
+      recordProviderAttempt('cloudflare', 'failed', {
+        model,
+        ...(providerError ? { status: providerError.status } : {}),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'cloudflare', error });
+    }
+  } else {
+    recordProviderAttempt('cloudflare', 'skipped', {
+      model: process.env.CLOUDFLARE_MODEL,
+      errorType: options.skipCloudflare
+        ? 'already_attempted_before_gemini'
+        : !isProviderPreflightHealthy('CLOUDFLARE')
+          ? 'provider_preflight_failed'
+          : 'missing_credentials_or_model',
+    });
+  }
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
   if (options.circuitState?.groqUnavailable === true) {
     recordProviderAttempt('groq', 'skipped', {
@@ -304,6 +349,7 @@ export async function generateWithAiFallback<T = string>(
 
   if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
     const deferred = [
+      options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
