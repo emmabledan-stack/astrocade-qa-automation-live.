@@ -65,17 +65,20 @@ async function cloudflare(){
  if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);
  if(!/^@cf\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model))return record('cloudflare',false,'invalid_model_id',model);
  try{
-  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':gateway},body:JSON.stringify({messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],max_tokens:64,temperature:0,options:{rejectIfBusy:true}})},30000);
+  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':gateway},body:JSON.stringify({messages:[{role:'system',content:'Return exactly the requested JSON object. Do not include analysis or any other text.'},{role:'user',content:prompt}],max_tokens:512,temperature:0,options:{rejectIfBusy:true}})},30000);
   const p=await r.json().catch(()=>({}));
   const response=p?.result?.response;
   const choices=Array.isArray(p?.result?.choices)?p.result.choices:(Array.isArray(response?.choices)?response.choices:[]);
-  const content=choices[0]?.message?.content;
-  const s=typeof response==='string'?response.trim():(typeof content==='string'?content.trim():(typeof content?.text==='string'?content.text.trim():(typeof response?.text==='string'?response.text.trim():'')));
+  const choice=choices[0]&&typeof choices[0]==='object'?choices[0]:{};
+  const message=choice?.message&&typeof choice.message==='object'?choice.message:{};
+  const content=message.content;
+  const s=typeof response==='string'?response.trim():(typeof content==='string'?content.trim():(typeof content?.text==='string'?content.text.trim():(Array.isArray(content)?content.map(x=>typeof x?.text==='string'?x.text:'').join('').trim():(typeof message.text==='string'?message.text.trim():(typeof response?.text==='string'?response.text.trim():'')))));
   if(!r.ok||p.success===false||!valid(s)){
    const errors=Array.isArray(p.errors)?p.errors.map(x=>typeof x?.message==='string'?x.message:'').filter(Boolean).join('; '):'';
-   const preview=(typeof response==='string'?response:JSON.stringify(content??response??null)).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').slice(0,180);
+   const preview=(typeof response==='string'?response:JSON.stringify(content??message.text??null)).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').slice(0,180);
    const resultKeys=p?.result&&typeof p.result==='object'?Object.keys(p.result).join(','):'none';
-   const detail='http_'+r.status+'; success='+String(p.success)+'; result_keys='+resultKeys+'; choices='+choices.length+'; content_type='+typeof content+'; errors='+(errors||'none')+'; response_preview='+(preview||'empty');
+   const completionTokens=p?.result?.usage?.completion_tokens??'unknown';
+   const detail='http_'+r.status+'; success='+String(p.success)+'; result_keys='+resultKeys+'; choices='+choices.length+'; finish_reason='+String(choice?.finish_reason??'unknown')+'; message_keys='+Object.keys(message||{}).join(',')+'; content_type='+typeof content+'; completion_tokens='+completionTokens+'; errors='+(errors||'none')+'; response_preview='+(preview||'empty');
    return record('cloudflare',false,'live_inference_failed: '+detail,model);
   }
   record('cloudflare',true,'live_json_inference_passed',model);
