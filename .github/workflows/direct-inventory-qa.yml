@@ -17,7 +17,7 @@ on:
         description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
         required: false
         type: boolean
-        default: false
+        default: true
       auto_repair:
         description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
         required: true
@@ -138,6 +138,19 @@ jobs:
           THETA_ENABLE_FALLBACK: 'true'
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
+
+      - name: Require exact OpenRouter primary proof before app startup
+        if: ${{ steps.provider_preflight.outputs.openrouter_proof != 'PASS' || steps.provider_preflight.outputs.openrouter_healthy != 'true' || steps.provider_preflight.outputs.openrouter_http_status != '200' || steps.provider_preflight.outputs.openrouter_actual_model == '' || steps.provider_preflight.outputs.openrouter_request_id == '' }}
+        shell: bash
+        run: |
+          echo "::error::The exact openrouter/free route must return HTTP 200, valid Astrocade repair JSON, an actual model name, and a request ID. No app startup, OAuth/MCP, worker lease, or Astrocade access will begin."
+          exit 1
+
+      - name: Record verified OpenRouter primary proof
+        if: ${{ steps.provider_preflight.outputs.openrouter_proof == 'PASS' && steps.provider_preflight.outputs.openrouter_healthy == 'true' && steps.provider_preflight.outputs.openrouter_http_status == '200' && steps.provider_preflight.outputs.openrouter_actual_model != '' && steps.provider_preflight.outputs.openrouter_request_id != '' }}
+        shell: bash
+        run: |
+          echo "Verified OpenRouter primary: HTTP 200; model=${{ steps.provider_preflight.outputs.openrouter_actual_model }}; request_id=${{ steps.provider_preflight.outputs.openrouter_request_id }}; valid_repair_json=true."
 
       - name: Start app with legacy queue scheduler disabled
         env:
