@@ -9,6 +9,7 @@ const normalizeJson = value => { const trimmed=String(value||'').trim().replace(
 const validCloudflareModel = model => { const parts=String(model||'').split('/'); return parts.length===3 && parts[0]==='@cf' && /^[A-Za-z0-9._-]+$/.test(parts[1]) && /^[A-Za-z0-9._-]+$/.test(parts[2]); };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
 const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : typeof p?.result?.choices?.[0]?.message?.content==='string' ? p.result.choices[0].message.content.trim() : typeof p?.result?.response==='string' ? p.result.response.trim() : typeof p?.result?.text==='string' ? p.result.text.trim() : typeof p?.result?.generated_text==='string' ? p.result.generated_text.trim() : typeof p?.result==='string' ? p.result.trim() : typeof p?.result?.response?.choices?.[0]?.message?.content==='string' ? p.result.response.choices[0].message.content.trim() : '';
+const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return '';};
 const openRouterFailureDetails = (response, payload) => {
  const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
  const rawMessage = typeof error.message === 'string' ? error.message : '';
@@ -135,10 +136,9 @@ async function theta(){
    const catalogPreview=listingText.slice(0,1200).replaceAll('\\n',' ');
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; catalog_preview='+catalogPreview,model);
   }
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
-  const structured=result?.structuredContent;
-  const output=typeof structured==='string'?structured:(typeof structured?.text==='string'?structured.text:(structured?JSON.stringify(structured):(result?.content||[]).map(x=>x.text||'').join('')));
-  if(result?.isError||!valid(String(output).trim()))return record('theta',false,'inference_failed_or_invalid_json',model);
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return only the requested JSON object. Do not include reasoning or markdown.'},{role:'user',content:prompt}],max_tokens:512,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
+  const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
+  if(result?.isError||!valid(String(output).trim())){const preview=deepText(result?.content??result?.structuredContent??result).slice(0,400);return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_preview='+preview,model);}
   record('theta',true,'live_inference_passed',model);
   put('validated_theta_model',model);
  }catch(e){
