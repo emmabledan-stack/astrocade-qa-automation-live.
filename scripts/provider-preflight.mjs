@@ -73,7 +73,7 @@ async function openrouter(){
     temperature:0,
     max_completion_tokens:256
    })
-  });
+  },120000);
   const payload=await r.json().catch(()=>({}));
   const actualModel=typeof payload?.model==='string'?payload.model.trim():'';
   const requestId=(typeof payload?.id==='string'&&payload.id.trim())||
