@@ -161,7 +161,7 @@ async function theta(){
   collectServiceNames(serviceData);
   // Theta's list_services currently returns Markdown text with service aliases in parentheses.
   if(typeof serviceData==='string'){
-   for(const match of serviceData.matchAll(/\\(([a-z0-9][a-z0-9_-]{1,})\\)/gi))serviceNames.add(match[1]);
+   for(const match of serviceData.matchAll(/\(([a-z0-9][a-z0-9_-]{1,})\)/gi))serviceNames.add(match[1]);
   }
   const normalizeService=value=>String(value).toLowerCase().replace(/[^a-z0-9]/g,'');
   const configuredService=normalizeService(model);
