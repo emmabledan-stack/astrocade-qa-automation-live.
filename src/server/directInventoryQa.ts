@@ -944,8 +944,8 @@ export async function runDirectInventoryTestAndRepair(params: {
   const run = (async (): Promise<DirectInventoryRun> => {
     const startedAt = new Date().toISOString();
     const runId = 'direct-' + Date.now().toString(36);
-    // One shared circuit per batch: after OpenRouter exhausts its free routes
-    // with a quota/rate-limit response, later games skip repeated doomed calls.
+    // One shared circuit per batch: after any provider returns a quota/auth failure,
+    // later games skip repeated doomed calls to that same provider.
     const providerCircuitState = createRepairProviderCircuitState();
     const reports = loadReports();
     const eligible = params.games.filter((game) =>
