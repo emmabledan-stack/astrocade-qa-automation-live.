@@ -701,15 +701,18 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     // The local sandbox serves the raw bundle, so recreate the safe read-only
     // subset needed by legacy inline games before their scripts execute.
     await context.addInitScript(
-      ({ config, assets }: {
+      ({ config, assets, isMobile }: {
         config?: Record<string, unknown>;
         assets?: Record<string, unknown>;
+        isMobile?: boolean;
       }) => {
         const win = window as unknown as {
           gameConfig?: Record<string, unknown>;
           lib?: {
             getAsset?: (name: string) => unknown;
             log?: (...args: unknown[]) => void;
+            showGameParameters?: (...args: unknown[]) => void;
+            shouldUseTouchControls?: () => boolean;
             [key: string]: unknown;
           };
         };
@@ -721,9 +724,18 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         if (typeof lib.log !== 'function') {
           lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
         }
+        // The local QA sandbox does not load Astrocade's injected lib.js.
+        // These safe shims prevent platform-only API calls from being
+        // misreported as game crashes; real host implementations are preserved.
+        if (typeof lib.showGameParameters !== 'function') {
+          lib.showGameParameters = () => undefined;
+        }
+        if (typeof lib.shouldUseTouchControls !== 'function') {
+          lib.shouldUseTouchControls = () => isMobile === true;
+        }
         win.lib = lib;
       },
-      { config: gameConfig, assets: assetMap }
+      { config: gameConfig, assets: assetMap, isMobile: false }
     );
     await context.addInitScript(() => {
       // Track which context a game itself creates. QA must never claim a 2D
@@ -1780,15 +1792,18 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           // Mobile runs use a separate BrowserContext, so install the same
           // Astrocade runtime globals and non-invasive canvas context tracker.
           await mobileContext.addInitScript(
-            ({ config, assets }: {
+            ({ config, assets, isMobile }: {
               config?: Record<string, unknown>;
               assets?: Record<string, unknown>;
+              isMobile?: boolean;
             }) => {
               const win = window as unknown as {
                 gameConfig?: Record<string, unknown>;
                 lib?: {
                   getAsset?: (name: string) => unknown;
                   log?: (...args: unknown[]) => void;
+                  showGameParameters?: (...args: unknown[]) => void;
+                  shouldUseTouchControls?: () => boolean;
                   [key: string]: unknown;
                 };
               };
@@ -1796,9 +1811,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
               if (typeof lib.getAsset !== 'function') lib.getAsset = (name: string) => assets?.[name] ?? null;
               if (typeof lib.log !== 'function') lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+              if (typeof lib.showGameParameters !== 'function') lib.showGameParameters = () => undefined;
+              if (typeof lib.shouldUseTouchControls !== 'function') lib.shouldUseTouchControls = () => isMobile === true;
               win.lib = lib;
             },
-            { config: gameConfig, assets: assetMap }
+            { config: gameConfig, assets: assetMap, isMobile: true }
           );
           await mobileContext.addInitScript(() => {
             const win = window as unknown as { __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string> };
