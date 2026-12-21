@@ -171,6 +171,11 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
+  // Local development remains backward-compatible; workflow runs explicitly set every flag.
+  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
+}
+
 function recordProviderAttempt(
   provider: 'openrouter' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
@@ -196,8 +201,7 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const providerAllowed = (name: 'OPENROUTER' | 'GROQ' | 'THETA') => process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + name] !== 'false';
-  const openRouterConfigured = providerAllowed('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
   if (openRouterConfigured && !options.skipOpenRouter) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
@@ -226,7 +230,7 @@ export async function generateWithAiFallback<T = string>(
       status: options.circuitState.groqStatus,
       errorType: 'batch_provider_circuit_open',
     });
-  } else if (providerAllowed('GROQ') && process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
+  } else if (isProviderPreflightHealthy('GROQ') && process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
@@ -254,7 +258,7 @@ export async function generateWithAiFallback<T = string>(
   }
 
   const thetaConfigured =
-    providerAllowed('THETA') && process.env.THETA_ENABLE_FALLBACK === 'true' &&
+    isProviderPreflightHealthy('THETA') && process.env.THETA_ENABLE_FALLBACK === 'true' &&
     Boolean(process.env.THETA_API_KEY?.trim()) &&
     Boolean(process.env.THETA_MODEL?.trim());
 
