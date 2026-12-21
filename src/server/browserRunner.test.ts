@@ -767,6 +767,20 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passiveAnimationReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'inconclusive');
     assert.equal(passiveAnimationReport.finalStatus, 'NEEDS_REVIEW');
 
+    // An already-running idle/management game with a live HUD and discovered controls
+    // is active gameplay even when it has no separate start transition.
+    const autoRunningHudReport = await runRealGameplayTest({
+      game: { id: 'auto-running-hud-game', title: 'Auto Running HUD Game', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': `<!doctype html><html><body><canvas id="game" width="360" height="240"></canvas><script>
+        const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let tick=0;
+        function draw(){ctx.fillStyle='#102030';ctx.fillRect(0,0,360,240);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText('Score: 0',12,24);ctx.fillStyle='#facc15';ctx.fillRect(30+(tick%100),90,40,40);tick++;requestAnimationFrame(draw)}
+        canvas.addEventListener('pointerdown',()=>{});draw();
+      </script></body></html>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(autoRunningHudReport.realGameplayExecuted, true, 'A running game with a visible HUD and discovered controls is not a blank menu.');
+
     const dragReport = await runRealGameplayTest({
       game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
       filesMap: { 'index.html': `<!doctype html><canvas id="g" width="360" height="240"></canvas><script>
