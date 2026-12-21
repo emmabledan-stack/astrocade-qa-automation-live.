@@ -328,11 +328,12 @@ export async function generateTargetedPrivateDraftRepair(input: {
   if (deterministicHudRepair) return deterministicHudRepair;
 
   const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
+  const cloudflarePreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false';
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const openRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
