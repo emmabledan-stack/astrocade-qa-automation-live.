@@ -636,7 +636,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(bundleOnlyPrivateDraft.executionMode, 'genuine_browser_bundle');
     assert.equal(bundleOnlyPrivateDraft.finalStatus, 'NEEDS_REVIEW');
-    assert.ok(bundleOnlyPrivateDraft.reviewReasons.some((reason) => /owner-only draft_play_url/i.test(reason)));
+    assert.ok((bundleOnlyPrivateDraft.reviewReasons || []).some((reason) => /owner-only draft_play_url/i.test(reason)));
     assert.equal(publicGameRequests, 0, 'missing draft preview URL must not trigger a public URL fallback');
 
     // 3. Canvas HUD rendered with strokeText: score progression must be read from canvas text, not DOM.
