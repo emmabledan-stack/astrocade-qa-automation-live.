@@ -5,8 +5,9 @@ const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
 const record = (p,ok,detail,model='') => { results.push({p,ok,detail,model}); console.log('PROVIDER_PREFLIGHT provider=' + p + ' status=' + (ok?'HEALTHY':'UNAVAILABLE') + ' detail=' + detail + (model?' model='+model:'')); };
 const fetchT = (url,opts={}) => fetch(url,{...opts,signal:AbortSignal.timeout(12000)});
 const prompt = 'Return exactly this JSON object and no other text: {"probe":"ok"}';
-const valid = s => { try { const x=JSON.parse(s); return x && x.probe==='ok'; } catch { return false; } };
-const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : '';
+const normalizeJson = value => { const trimmed=String(value||'').trim().replace(/^```(?:json)?\\s*/i,'').replace(/\\s*```$/,'').trim(); try { JSON.parse(trimmed); return trimmed; } catch {} const start=trimmed.indexOf('{'),end=trimmed.lastIndexOf('}'); if(start>=0&&end>start){const candidate=trimmed.slice(start,end+1);try{JSON.parse(candidate);return candidate;}catch{}} return ''; };
+const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
+const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : typeof p?.result?.response==='string' ? p.result.response.trim() : typeof p?.result?.response?.choices?.[0]?.message?.content==='string' ? p.result.response.choices[0].message.content.trim() : '';
 const openRouterFailureDetails = (response, payload) => {
  const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
  const rawMessage = typeof error.message === 'string' ? error.message : '';
@@ -69,7 +70,7 @@ async function cloudflare(){
    body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})
   });
   const payload=await r.json().catch(()=>({}));
-  const output=chatText(payload);
+  const output=normalizeJson(chatText(payload));
   if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
   record('cloudflare',true,'live_json_completion_passed',model);
   put('validated_cloudflare_model',model);
