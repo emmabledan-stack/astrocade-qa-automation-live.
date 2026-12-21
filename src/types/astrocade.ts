@@ -198,7 +198,7 @@ export interface GameQaReport {
   draftStatus: string;
   playableUrl?: string;
   gameCategory: GameCategory;
-  executionMode: 'genuine_browser_hosted' | 'genuine_browser_bundle' | 'failed_to_launch';
+  executionMode: 'genuine_browser_hosted' | 'genuine_browser_draft_preview' | 'genuine_browser_bundle' | 'failed_to_launch';
   realGameplayExecuted: boolean;
   loadingResult: 'loaded' | 'failed' | 'timeout';
   controlsTested: string[];

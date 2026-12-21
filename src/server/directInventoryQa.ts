@@ -592,7 +592,10 @@ async function testOne(params: {
     issueSummary: sourceDiagnostics.issues.slice(0, 5).map(sanitizeDiagnosticText),
     initialBrowserSkipped: !sourceDiagnostics.passed,
   }));
-  const playableUrl = pulled.playableUrl ?? game.playableUrl;
+  // Private-draft QA must use pull_game's owner-only draft preview. Never pass
+  // the public published-game URL to the private-draft browser runner or report.
+  const playableUrl = game.isPrivateDraft ? undefined : (pulled.playableUrl ?? game.playableUrl);
+  const draftPlayUrl = game.isPrivateDraft ? pulled.draftPlayUrl : undefined;
   // Fail fast on deterministic source errors. Avoid spending browser time trying
   // to launch code already proven syntactically invalid; after saving a repair,
   // the existing independent Chromium retest remains mandatory.
@@ -605,6 +608,7 @@ async function testOne(params: {
         game,
         filesMap: originalFiles,
         playableUrl,
+        draftPlayUrl,
         localBaseUrl,
         saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory ' + label, buffer),
       })
@@ -620,6 +624,9 @@ async function testOne(params: {
       durationMs: Date.now() - gameplayStartedAt,
       finalStatus: report.finalStatus,
       realGameplayExecuted: report.realGameplayExecuted,
+      executionMode: report.executionMode,
+      privateDraftPreviewUrlAvailable: game.isPrivateDraft ? Boolean(draftPlayUrl) : null,
+      publicPlayableUrlSuppressed: game.isPrivateDraft,
     }));
   }
 
@@ -818,7 +825,8 @@ async function testOne(params: {
     const rawRetest = await runRealGameplayTest({
       game,
       filesMap: persistedFiles,
-      playableUrl: repulled.playableUrl ?? report.playableUrl ?? game.playableUrl,
+      playableUrl: game.isPrivateDraft ? undefined : (repulled.playableUrl ?? report.playableUrl ?? game.playableUrl),
+      draftPlayUrl: game.isPrivateDraft ? repulled.draftPlayUrl : undefined,
       localBaseUrl,
       saveScreenshot: (label, buffer) => saveScreenshotBuffer(game.id, 'Direct inventory retest ' + label, buffer),
     });
@@ -828,6 +836,9 @@ async function testOne(params: {
       stage: 'independent_chromium_retest',
       durationMs: Date.now() - retestStartedAt,
       finalStatus: retest.finalStatus,
+      executionMode: retest.executionMode,
+      privateDraftPreviewUrlAvailable: game.isPrivateDraft ? Boolean(repulled.draftPlayUrl) : null,
+      publicPlayableUrlSuppressed: game.isPrivateDraft,
     }));
     const passed = retest.finalStatus === 'PASS';
     const diagnostics = mergeRetestDiagnostics(report, retest);
