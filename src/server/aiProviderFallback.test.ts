@@ -188,7 +188,7 @@ test('provider errors classify payment-required and insufficient-credit response
   assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
 });
 
-test('OpenRouter is the first configured secondary fallback after Gemini fails', async () => {
+test('OpenRouter is attempted only after Groq and enabled Theta fail', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   const providerEvents: string[] = [];
@@ -208,8 +208,8 @@ test('OpenRouter is the first configured secondary fallback after Gemini fails',
     );
     assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-first-ok' });
     assert.equal(openRouterCalls, 1);
-    assert.equal(groqCalls, 0);
-    assert.equal(thetaCalls, 0);
+    assert.equal(groqCalls, 1);
+    assert.equal(thetaCalls, 1);
     assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"started"')));
     assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"succeeded"')));
   } finally {
@@ -218,7 +218,7 @@ test('OpenRouter is the first configured secondary fallback after Gemini fails',
   }
 });
 
-test('Groq and enabled Theta remain available when OpenRouter fails', async () => {
+test('Groq is attempted before OpenRouter and returns without calling later providers', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
@@ -231,7 +231,7 @@ test('Groq and enabled Theta remain available when OpenRouter fails', async () =
         theta: async () => { order.push('theta'); throw new Error('Theta must not run after Groq succeeds'); },
       }
     );
-    assert.deepEqual(order, ['openrouter', 'groq']);
+    assert.deepEqual(order, ['groq']);
     assert.equal(result.provider, 'groq');
   } finally { restoreProviders(); }
 });
@@ -463,7 +463,7 @@ test('OpenRouter adapter refuses missing credentials without making a request', 
 });
 
 
-test('OpenRouter, Groq and enabled Theta are each attempted in order when each preceding backup fails', async () => {
+test('Groq, enabled Theta and OpenRouter are each attempted in fallback order', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
@@ -473,13 +473,13 @@ test('OpenRouter, Groq and enabled Theta are each attempted in order when each p
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
     });
-    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
+    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
     assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
   } finally { restoreProviders(); }
 });
 
 
-test('malformed repair JSON from one backup triggers the next configured provider', async () => {
+test('malformed Groq repair JSON cascades through Theta and then OpenRouter', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
@@ -496,10 +496,11 @@ test('malformed repair JSON from one backup triggers the next configured provide
     } }, {
       openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
       groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
-      theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
+      theta: async () => { order.push('theta'); throw new ThetaProviderError(503, 'Theta unavailable'); },
     });
-    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
-    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' });
+    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
+    assert.equal(result.provider, 'openrouter');
+    assert.equal(result.model, 'or-bad');
   } finally { restoreProviders(); }
 });
 
