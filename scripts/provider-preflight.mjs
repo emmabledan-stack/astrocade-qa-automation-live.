@@ -67,10 +67,14 @@ async function cloudflare(){
  try{
   const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':gateway},body:JSON.stringify({messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],max_tokens:64,temperature:0,options:{rejectIfBusy:true}})},30000);
   const p=await r.json().catch(()=>({}));
-  const s=typeof p?.result?.response==='string'?p.result.response.trim():(typeof p?.result?.response?.choices?.[0]?.message?.content==='string'?p.result.response.choices[0].message.content.trim():'');
+  const response=p?.result?.response;
+  const s=typeof response==='string'?response.trim():(typeof response?.choices?.[0]?.message?.content==='string'?response.choices[0].message.content.trim():(typeof response?.text==='string'?response.text.trim():''));
   if(!r.ok||p.success===false||!valid(s)){
-   const msg=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?String(p.errors[0].message).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').slice(0,160):'http_'+r.status+'_or_invalid_json';
-   return record('cloudflare',false,'live_inference_failed: '+msg,model);
+   const errors=Array.isArray(p.errors)?p.errors.map(x=>typeof x?.message==='string'?x.message:'').filter(Boolean).join('; '):'';
+   const preview=(typeof response==='string'?response:JSON.stringify(response??null)).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').slice(0,180);
+   const resultKeys=p?.result&&typeof p.result==='object'?Object.keys(p.result).join(','):'none';
+   const detail='http_'+r.status+'; success='+String(p.success)+'; result_keys='+resultKeys+'; response_type='+typeof response+'; errors='+(errors||'none')+'; response_preview='+(preview||'empty');
+   return record('cloudflare',false,'live_inference_failed: '+detail,model);
   }
   record('cloudflare',true,'live_json_inference_passed',model);
   put('validated_cloudflare_model',model);
