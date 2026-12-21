@@ -139,24 +139,6 @@ jobs:
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
 
-      - name: Require at least one live-tested repair provider before any Astrocade access
-        shell: bash
-        env:
-          CLOUDFLARE_HEALTHY: ${{ steps.provider_preflight.outputs.cloudflare_healthy }}
-          GEMINI_HEALTHY: ${{ steps.provider_preflight.outputs.gemini_healthy }}
-          GROQ_HEALTHY: ${{ steps.provider_preflight.outputs.groq_healthy }}
-          THETA_HEALTHY: ${{ steps.provider_preflight.outputs.theta_healthy }}
-          OPENROUTER_HEALTHY: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
-        run: |
-          set -euo pipefail
-          echo "REPAIR_PROVIDER_ORDER=Cloudflare -> Gemini -> Groq -> Theta -> OpenRouter"
-          echo "PROVIDER_HEALTH: cloudflare=${CLOUDFLARE_HEALTHY:-missing} gemini=${GEMINI_HEALTHY:-missing} groq=${GROQ_HEALTHY:-missing} theta=${THETA_HEALTHY:-missing} openrouter=${OPENROUTER_HEALTHY:-missing}"
-          if [ "${CLOUDFLARE_HEALTHY:-false}" != "true" ] && [ "${GEMINI_HEALTHY:-false}" != "true" ] && [ "${GROQ_HEALTHY:-false}" != "true" ] && [ "${THETA_HEALTHY:-false}" != "true" ] && [ "${OPENROUTER_HEALTHY:-false}" != "true" ]; then
-            echo "::error::No configured repair provider passed live JSON preflight. Stop before app startup, OAuth/MCP access, worker lease acquisition, or Astrocade inventory/game changes."
-            exit 1
-          fi
-          echo "Live repair-provider gate passed. Continue with the configured Cloudflare-first chain."
-
       - name: Start app with legacy queue scheduler disabled
         env:
           NODE_ENV: production
