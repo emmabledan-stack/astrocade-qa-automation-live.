@@ -361,18 +361,18 @@ export async function generateTargetedPrivateDraftRepair(input: {
         candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
           capability: 'text_json',
         });
-        // Put the exact model that passed this run's live JSON preflight first.
-        // Discovery may return a different Flash alias that was not the one proven healthy.
-        const preflightedGeminiModel = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI_MODEL?.trim();
-        if (preflightedGeminiModel) {
-          candidateModels = [
-            preflightedGeminiModel,
-            ...candidateModels.filter((model) => model !== preflightedGeminiModel),
-          ];
-        }
       } catch (discoveryError) {
         if (!secondaryProviderConfigured) throw discoveryError;
       }
+    }
+    // Put the exact model that passed this run's live JSON preflight first.
+    // Discovery may return a different Flash alias or fail while the proven model is usable.
+    const preflightedGeminiModel = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI_MODEL?.trim();
+    if (preflightedGeminiModel) {
+      candidateModels = [
+        preflightedGeminiModel,
+        ...candidateModels.filter((model) => model !== preflightedGeminiModel),
+      ];
     }
     if (candidateModels.length === 0 && !secondaryProviderConfigured) {
       return {
