@@ -152,11 +152,13 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider-preflight.outputs.theta_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER: ${{ steps.provider-preflight.outputs.openrouter_healthy }}
           GEMINI_MODEL: ${{ steps.provider-preflight.outputs.validated_gemini_model }}
+          GROQ_MODEL: ${{ steps.provider-preflight.outputs.validated_groq_model }}
+          OPENROUTER_MODEL: ${{ steps.provider-preflight.outputs.validated_openrouter_model }}
           # Repair providers are selected only when their live preflight passed.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
-          THETA_MODEL: ${{ vars.THETA_MODEL }}
+          THETA_MODEL: ${{ steps.provider-preflight.outputs.validated_theta_model }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
