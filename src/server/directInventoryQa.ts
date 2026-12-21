@@ -4,7 +4,7 @@ import { isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpu
 import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
-import { createOpenRouterRepairProbeState, generateTargetedPrivateDraftRepair, getJavaScriptSyntaxDiagnostic, type OpenRouterRepairProbeState } from './repairService.ts';
+import { createRepairProviderCircuitState, generateTargetedPrivateDraftRepair, getJavaScriptSyntaxDiagnostic, type RepairProviderCircuitState } from './repairService.ts';
 
 const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London',
@@ -558,7 +558,7 @@ async function testOne(params: {
   assertLease?: () => void;
   repairAttempt?: number;
   priorRepairRecords?: NonNullable<GameQaReport['repairAttempts']>;
-  openRouterCircuitState?: OpenRouterRepairProbeState;
+  providerCircuitState?: RepairProviderCircuitState;
 }): Promise<GameQaReport> {
   const { game, bridge, localBaseUrl, autoRepair } = params;
   params.assertLease?.();
@@ -671,7 +671,7 @@ async function testOne(params: {
     pageErrors: report.pageErrors,
     reviewReasons: report.reviewReasons ?? [],
     gameplaySteps: report.featuresTested ?? [],
-    openRouterCircuitState: params.openRouterCircuitState,
+    providerCircuitState: params.providerCircuitState,
   });
   const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
@@ -946,7 +946,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const runId = 'direct-' + Date.now().toString(36);
     // One shared circuit per batch: after OpenRouter exhausts its free routes
     // with a quota/rate-limit response, later games skip repeated doomed calls.
-    const openRouterCircuitState = createOpenRouterRepairProbeState();
+    const providerCircuitState = createRepairProviderCircuitState();
     const reports = loadReports();
     const eligible = params.games.filter((game) =>
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
@@ -1011,7 +1011,7 @@ export async function runDirectInventoryTestAndRepair(params: {
           localBaseUrl: params.localBaseUrl,
           autoRepair: params.autoRepair === true,
           assertLease: params.assertLease,
-          openRouterCircuitState,
+          providerCircuitState,
         });
         params.assertLease?.();
         reports[game.id] = report;
