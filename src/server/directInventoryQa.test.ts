@@ -366,8 +366,8 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }
   assert.equal(covered.size, 426, '43 scheduled midnight/02:00 stages should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
-  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the ten-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the ten-game hard cap');
+  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 25, 'non-finite limits fall back to the 25-game default');
+  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 25, 'infinite limits fall back to the 25-game hard cap');
   assert.equal(selectRotatingEligibleGames(games, 100, 0).length, 25, 'explicit limits cannot exceed the 25-game hard cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
 });
@@ -872,7 +872,7 @@ test('Direct Inventory places eligible unresolved bug IDs first without touching
   assert.equal(result.reports.length, 2);
 });
 
-test('test-only Direct Inventory run retains the ten-game hard cap', async () => {
+test('test-only Direct Inventory run retains the 25-game hard cap', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 50 }, (_, index) => ({
     id: `draft-${String(index).padStart(2, '0')}`,
@@ -905,15 +905,15 @@ test('test-only Direct Inventory run retains the ten-game hard cap', async () =>
     },
   });
 
-  assert.equal(testedCount, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.reports.length, 10);
-  assert.equal(result.skippedCount, 40);
-  assert.equal(result.skippedGames.length, 40);
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
+  assert.equal(result.skippedCount, 25);
+  assert.equal(result.skippedGames.length, 25);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
-test('Direct Inventory uses the ten-game hard cap for a non-finite batch limit', async () => {
+test('Direct Inventory uses the 25-game default for a non-finite batch limit', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 50 }, (_, index) => ({ id: `invalid-limit-${String(index).padStart(2, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
   let testedCount = 0;
@@ -923,9 +923,9 @@ test('Direct Inventory uses the ten-game hard cap for a non-finite batch limit',
     localBaseUrl: 'http://127.0.0.1:3000', autoRepair: false, maxGames: Number.NaN,
     runTestOne: async ({ game }) => { testedCount++; return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any; },
   });
-  assert.equal(testedCount, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.reports.length, 10);
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
 });
 
 test('auto-repair respects an explicit smaller candidate cap and does not claim an unmet repair target', async () => {
