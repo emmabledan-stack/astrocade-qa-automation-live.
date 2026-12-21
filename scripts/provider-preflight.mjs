@@ -3,7 +3,7 @@ const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
 const record = (p,ok,detail,model='') => { results.push({p,ok,detail,model}); console.log('PROVIDER_PREFLIGHT provider=' + p + ' status=' + (ok?'HEALTHY':'UNAVAILABLE') + ' detail=' + detail + (model?' model='+model:'')); };
-const fetchT = (url,opts={}) => fetch(url,{...opts,signal:AbortSignal.timeout(12000)});
+const fetchT = (url,opts={},timeoutMs=12000) => fetch(url,{...opts,signal:AbortSignal.timeout(timeoutMs)});
 const prompt = 'Return exactly this JSON object and no other text: {"probe":"ok"}';
 const valid = s => { try { const x=JSON.parse(s); return x && x.probe==='ok'; } catch { return false; } };
 const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : '';
@@ -37,13 +37,44 @@ async function openrouter(){
  }
  record('openrouter',false,'all_configured_routes_failed; '+attempts.join(', '));
 }
+
+async function cloudflare(){
+ const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+ const token=process.env.CLOUDFLARE_API_TOKEN?.trim();
+ if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token');
+ const model=process.env.CLOUDFLARE_AI_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
+ try {
+  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/v1/chat/completions',{
+   method:'POST',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},
+   body:JSON.stringify({
+    model,
+    messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],
+    response_format:{type:'json_object'},
+    temperature:0,
+    max_completion_tokens:64
+   })
+  },30000);
+  const p=await r.json().catch(()=>({}));
+  if(!r.ok||!valid(chatText(p))) {
+   const error=p?.error&&typeof p.error==='object'?p.error:{};
+   const code=error.code===undefined?'':' code_'+String(error.code).slice(0,32);
+   return record('cloudflare',false,'completion_http_'+r.status+'_or_invalid_json'+code,model);
+  }
+  record('cloudflare',true,'live_json_completion_passed',model);
+  put('validated_cloudflare_model',model);
+ }catch(e){
+  record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);
+ }
+}
+
 async function gemini(){ const k=process.env.GEMINI_API_KEY?.trim(); if(!k||k==='MY_GEMINI_API_KEY')return record('gemini',false,'missing_key'); try { const l=await fetchT('https://generativelanguage.googleapis.com/v1beta/models?key='+encodeURIComponent(k)); const d=await l.json().catch(()=>({})); if(!l.ok)return record('gemini',false,'model_list_http_'+l.status); const m=(d.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')&&/flash/i.test(x.name||'')); const chosen=m.find(x=>/gemini-2.5-flash/i.test(x.name))||m[0]; if(!chosen)return record('gemini',false,'no_generate_content_model'); const r=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:64,temperature:0}})}); const p=await r.json().catch(()=>({})); const s=(p.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim(); if(!r.ok||!valid(s))return record('gemini',false,'generation_http_'+r.status+'_or_invalid_json',chosen.name); const model=chosen.name.replace(/^models\//,''); record('gemini',true,'live_json_completion_passed',model); put('validated_gemini_model',model); }catch(e){record('gemini',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
 async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})}); const p=await r.json().catch(()=>({})); if(!r.ok||!valid(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_json',model); record('groq',true,'live_json_completion_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
 async function theta(){ const k=process.env.THETA_API_KEY?.trim(), model=process.env.THETA_MODEL?.trim(); if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model'); let client; const bounded=(promise,ms,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+'_timeout')),ms))]); try { const {Client}=await import('@modelcontextprotocol/sdk/client/index.js'); const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js'); client=new Client({name:'astrocade-provider-preflight',version:'1.0.0'}); const transport=new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim()||'https://controller.thetaedgecloud.com/mcp'),{requestInit:{headers:{Authorization:'Bearer '+k}}}); await bounded(client.connect(transport),10000,'connect'); const tools=await bounded(client.listTools(),10000,'list_tools'); if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model); const r=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference'); const structured=r?.structuredContent; const s=typeof structured==='string'?structured:(typeof structured?.text==='string'?structured.text:(structured?JSON.stringify(structured):(r?.content||[]).map(x=>x.text||'').join(''))); if(r?.isError||!valid(String(s).trim()))return record('theta',false,'inference_failed_or_invalid_json',model); record('theta',true,'live_inference_passed',model); }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}finally{try{await client?.close();}catch{}} }
 // Independent health probes run concurrently; a slow fallback cannot delay OpenRouter proof.
-await Promise.all([openrouter(), gemini(), groq(), theta()]);
-for(const p of ['openrouter','gemini','groq','theta']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['openrouter','gemini','groq','theta'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+await Promise.all([openrouter(), cloudflare(), gemini(), groq(), theta()]);
+for(const p of ['openrouter','cloudflare','gemini','groq','theta']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
+const order=['openrouter','cloudflare','gemini','groq','theta'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
 const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter primary model-chain JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Selected order: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
