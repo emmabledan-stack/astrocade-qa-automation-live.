@@ -80,7 +80,7 @@ async function gemini(){
      const payload=await response.json().catch(()=>({}));
      const output=(payload.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
      if(response.ok&&valid(output)){
-      const model=chosen.name.replace(/^models\\//,'');
+      const model=chosen.name.replace(/^models\//,'');
       console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+(attempt===1?'PASS':'PASS_AFTER_RETRY'));
       record('gemini',true,'live_json_completion_passed',model);
       put('validated_gemini_model',model);
