@@ -58,17 +58,21 @@ function extractResponse(payload: Record<string, unknown>): string {
     : {};
   const response = result.response;
   if (typeof response === 'string') return response.trim();
-  if (response && typeof response === 'object') {
-    const choices = (response as Record<string, unknown>).choices;
-    if (Array.isArray(choices)) {
-      const first = choices[0] && typeof choices[0] === 'object'
-        ? choices[0] as Record<string, unknown>
-        : {};
-      const message = first.message && typeof first.message === 'object'
-        ? first.message as Record<string, unknown>
-        : {};
-      if (typeof message.content === 'string') return message.content.trim();
-    }
+  const choices = Array.isArray(result.choices)
+    ? result.choices
+    : response && typeof response === 'object' && Array.isArray((response as Record<string, unknown>).choices)
+      ? (response as Record<string, unknown>).choices as unknown[]
+      : [];
+  const first = choices[0] && typeof choices[0] === 'object'
+    ? choices[0] as Record<string, unknown>
+    : {};
+  const message = first.message && typeof first.message === 'object'
+    ? first.message as Record<string, unknown>
+    : {};
+  if (typeof message.content === 'string') return message.content.trim();
+  if (message.content !== undefined) return collectText(message.content).trim();
+  if (response && typeof response === 'object' && typeof (response as Record<string, unknown>).text === 'string') {
+    return String((response as Record<string, unknown>).text).trim();
   }
   return '';
 }
