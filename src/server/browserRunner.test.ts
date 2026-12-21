@@ -338,7 +338,21 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
   assert.equal(health.connected, true);
   assert.ok(health.browserVersion);
 
+  let privateDraftPreviewRequests = 0;
+  let publicGameRequests = 0;
   const server = http.createServer((req, res) => {
+    if (req.url === '/draft-preview/private-draft-pass') {
+      privateDraftPreviewRequests++;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(PRIVATE_DRAFT_NO_PAUSE_HTML);
+      return;
+    }
+    if (req.url === '/public-game') {
+      publicGameRequests++;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(SEASIDE_FIXTURE_HTML);
+      return;
+    }
     if (req.url === '/favicon.ico') {
       res.writeHead(204);
       res.end();
@@ -572,11 +586,16 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
         draftStatus: 'Has Draft',
         playCount: 0,
         isPrivateDraft: true,
+        playableUrl: `${localBaseUrl}/public-game`,
       },
       filesMap: { 'index.html': PRIVATE_DRAFT_NO_PAUSE_HTML },
+      draftPlayUrl: `${localBaseUrl}/draft-preview/private-draft-pass`,
       localBaseUrl,
       saveScreenshot: saveShot,
     });
+    assert.equal(privateDraftPass.executionMode, 'genuine_browser_draft_preview');
+    assert.equal(privateDraftPreviewRequests, 1, 'the owner-only draft preview URL must be opened');
+    assert.equal(publicGameRequests, 0, 'private-draft QA must never open the published public URL');
     assert.equal(
       privateDraftPass.finalStatus,
       'PASS',
@@ -600,6 +619,25 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       'not_applicable'
     );
     assert.ok(privateDraftPass.featuresTested.some((s) => s.id === 'scoring' && s.passed));
+
+    const bundleOnlyPrivateDraft = await runRealGameplayTest({
+      game: {
+        id: 'private-draft-bundle-only',
+        title: 'Private Draft Without Preview URL',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+        playableUrl: `${localBaseUrl}/public-game`,
+      },
+      filesMap: { 'index.html': PRIVATE_DRAFT_NO_PAUSE_HTML },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(bundleOnlyPrivateDraft.executionMode, 'genuine_browser_bundle');
+    assert.equal(bundleOnlyPrivateDraft.finalStatus, 'NEEDS_REVIEW');
+    assert.ok(bundleOnlyPrivateDraft.reviewReasons.some((reason) => /owner-only draft_play_url/i.test(reason)));
+    assert.equal(publicGameRequests, 0, 'missing draft preview URL must not trigger a public URL fallback');
 
     // 3. Canvas HUD rendered with strokeText: score progression must be read from canvas text, not DOM.
     const strokeTextScoreReport = await runRealGameplayTest({
