@@ -112,7 +112,7 @@ async function theta(){
   if(!tools.tools.some(t=>t.name==='list_services'))return record('theta',false,'list_services_tool_missing',model);
   if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model);
   const listing=await bounded(client.callTool({name:'list_services',arguments:{category:'text'}}),15000,'list_services');
-  const listingText=deepText(listing?.structuredContent??listing?.content??listing);
+  const listingText=JSON.stringify(listing?.structuredContent??listing?.content??listing);
   if(listing?.isError||!listingText.toLowerCase().includes(model.toLowerCase())){
    const preview=listingText.slice(0,1200);
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; catalog_preview='+preview,model);
