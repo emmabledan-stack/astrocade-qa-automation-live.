@@ -1010,6 +1010,7 @@ test('Cross-process controlSignal pause and maxRunMinutes time budget checkpoint
 test('Cancelled-run orphan with expired lease safely resumes the same daily slot without resetting queue', async () => {
   const dir = createTempStoreDir();
   try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
     const drafts: GameInventoryItem[] = [
       { id: 'orphan-1', title: 'Orphan 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
       { id: 'orphan-2', title: 'Orphan 2', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
