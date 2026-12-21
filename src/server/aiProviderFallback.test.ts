@@ -500,12 +500,12 @@ test('Groq, enabled Theta and OpenRouter are each attempted in fallback order', 
   try {
     const order: string[] = [];
     const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+      openrouter: async () => { order.push('openrouter'); return { model: 'openrouter/free', result: 'openrouter-final-backup' }; },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     });
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
-    assert.equal(result.provider, 'openrouter');
+    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-final-backup' });
   } finally { restoreProviders(); }
 });
 
