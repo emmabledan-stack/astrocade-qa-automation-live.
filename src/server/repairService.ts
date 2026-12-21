@@ -36,7 +36,7 @@ export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
 export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
-export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
+export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 40_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
 /** A provider is successful for repair only when it returns a safe, non-empty patch set. */
