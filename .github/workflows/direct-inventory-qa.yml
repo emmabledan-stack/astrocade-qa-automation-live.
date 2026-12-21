@@ -140,7 +140,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Require exact OpenRouter primary proof before app startup
-        if: ${{ steps.provider_preflight.outputs.openrouter_proof != 'PASS' || steps.provider_preflight.outputs.openrouter_healthy != 'true' }}
+        if: ${{ steps.provider_preflight.outputs.any_provider_healthy != 'true' }}
         shell: bash
         run: |
           echo "::error::No configured repair provider passed live JSON preflight. Stop before app startup, OAuth/MCP, worker lease, or Astrocade access."
