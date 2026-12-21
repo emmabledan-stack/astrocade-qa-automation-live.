@@ -4,7 +4,7 @@ import { isProviderPreflightHealthy } from './aiProviderFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
+import { generateWithCloudflareFallback, CloudflareProviderError, generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 const originalEnv = {
   groq: process.env.GROQ_API_KEY,
@@ -541,6 +541,63 @@ test('OpenRouter falls through to the free-model router after pinned free routes
   } finally {
     if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
     else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+test('Cloudflare Workers AI sends a repair-format JSON request and returns validated text', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  const oldModel = process.env.CLOUDFLARE_AI_MODEL;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
+  process.env.CLOUDFLARE_AI_MODEL = '@cf/zai-org/glm-4.7-flash';
+  let requestedUrl = '';
+  let sentModel = '';
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestedUrl = String(input);
+    const body = JSON.parse(String(init?.body)) as { model: string; response_format?: { type: string } };
+    sentModel = body.model;
+    assert.equal(body.response_format?.type, 'json_object');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token');
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Reviewed","patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithCloudflareFallback<string>({
+      systemInstruction: 'Return strict JSON.',
+      contents: 'Check the repair evidence.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+      validateResult: (raw) => { if (!JSON.parse(raw)) throw new Error('invalid JSON'); },
+    });
+    assert.equal(requestedUrl, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1/chat/completions');
+    assert.equal(sentModel, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(result.model, sentModel);
+    assert.match(result.result, /"canSafelyRepair":false/);
+  } finally {
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
+    if (oldModel === undefined) delete process.env.CLOUDFLARE_AI_MODEL; else process.env.CLOUDFLARE_AI_MODEL = oldModel;
+  }
+});
+
+test('Cloudflare missing credentials fails closed without calling the network', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  let calls = 0;
+  try {
+    await assert.rejects(
+      generateWithCloudflareFallback({ systemInstruction: 'test', contents: 'test', fetchImpl: (async () => { calls++; return new Response('{}'); }) as typeof fetch }),
+      (error: unknown) => error instanceof CloudflareProviderError && error.authError
+    );
+    assert.equal(calls, 0);
+  } finally {
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
   }
 });
 
