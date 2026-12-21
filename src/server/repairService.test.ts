@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
@@ -26,6 +26,17 @@ test('OpenRouter primary eligibility is independent of the Groq fallback token b
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
   assert.equal(state.used, true);
+});
+
+test('OpenRouter quota/rate-limit opens a per-batch circuit and skips later primary attempts', () => {
+  const state = createOpenRouterRepairProbeState();
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
+  state.quotaLimited = true;
+  state.failureStatus = 429;
+  state.failureReason = 'OpenRouter free-route rate limit reached.';
+  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), false);
+  assert.equal(state.failureStatus, 429);
+  assert.match(state.failureReason ?? '', /rate limit/i);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
