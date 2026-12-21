@@ -201,7 +201,8 @@ export async function generateWithGroqFallback<T = string>(
             ? new GroqProviderError(504, `Groq request timed out after ${timeoutMs}ms.`)
             : new GroqProviderError(503, error instanceof Error ? error.message : String(error));
         lastError = normalized;
-        const retryable = normalized.status === 404 || normalized.status >= 500;
+        const retryable = normalized.status === 404 || normalized.status >= 500 ||
+          (normalized.status === 400 && /model|terms acceptance|requires terms|max_tokens|context_window|failed_generation|response.?format|json/i.test(normalized.message));
         console.info('[groq-model-attempt]', JSON.stringify({
           model,
           outcome: 'failed',
