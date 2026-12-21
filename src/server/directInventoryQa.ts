@@ -115,7 +115,12 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.applied).length : Number(x.repairRecord?.attempted === true && x.repairRecord.applied)), 0),
     savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.savedToAstrocade).length : Number(x.repairRecord?.attempted === true && x.repairRecord.savedToAstrocade)), 0),
     retestedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan).length : Number(x.retestReport?.ran === true)), 0),
-    successfulRetestCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan && a.retestPassed).length : Number(x.retestReport?.ran === true && x.retestReport.passed === true && x.finalStatus === 'REPAIRED_RETEST_PASSED')), 0),
+    successfulRetestCount: reports.filter((report) =>
+      report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
+      report.repairRecord?.savedToAstrocade === true &&
+      (report.retestReport?.ran === true && report.retestReport.passed === true ||
+        report.repairAttempts?.some((attempt) => attempt.retestRan && attempt.retestPassed) === true)
+    ).length,
   };
 }
 
