@@ -55,7 +55,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "false"
+          OPENROUTER_REPAIR_PRIMARY: "true"
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -98,7 +98,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          echo "Repair order: Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta -> OpenRouter (final fallback). Only live-preflight-passing providers are eligible."
+          echo "Repair order: OpenRouter primary -> Cloudflare Workers AI first fallback -> Gemini second fallback -> Groq -> enabled Theta. Only live-preflight-passing providers are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -163,7 +163,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_openrouter_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "false"
+          OPENROUTER_REPAIR_PRIMARY: "true"
           ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE: ${{ steps.provider_preflight.outputs.cloudflare_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
