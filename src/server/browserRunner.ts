@@ -636,13 +636,15 @@ export interface RunGameplayTestInput {
   game: GameInventoryItem;
   filesMap: Record<string, string>;
   playableUrl?: string;
+  /** Owner-only URL returned by pull_game for the exact unpublished draft. */
+  draftPlayUrl?: string;
   localBaseUrl: string;
   saveScreenshot: (label: string, pngBuffer: Buffer) => GameScreenshotRef;
 }
 
 export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<GameQaReport> {
   const startedAt = Date.now();
-  const { game, filesMap, playableUrl, localBaseUrl, saveScreenshot } = input;
+  const { game, filesMap, playableUrl, draftPlayUrl, localBaseUrl, saveScreenshot } = input;
   const plan = buildAdaptiveTestPlan(game.title, filesMap);
 
   const consoleErrors: string[] = [];
@@ -972,7 +974,39 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       : undefined;
 
     let launched = false;
+    let privateDraftPreviewLoaded = false;
     const tLoadStart = Date.now();
+
+    // Private drafts must be tested at the owner-only preview URL returned by
+    // pull_game. Never open the public playableUrl for a private draft.
+    if (game.isPrivateDraft && draftPlayUrl) {
+      try {
+        const resp = await page.goto(draftPlayUrl, {
+          waitUntil: 'domcontentloaded',
+          timeout: 15000,
+        });
+        await page.waitForTimeout(1500);
+        const bodyText = await page.evaluate(() => (document.body?.innerText || '').toLowerCase());
+        const statusOk = resp ? resp.status() < 400 : true;
+        const looksBlocked =
+          bodyText.includes('sign in to play') ||
+          bodyText.includes('sign in required') ||
+          bodyText.includes('404') ||
+          bodyText.includes('black hole');
+        if (statusOk && !looksBlocked) {
+          await tryClickFirstSelector(page.mainFrame(), ['button:has-text("Play")']);
+          await page.waitForTimeout(1200);
+          const { probe } = await findGameTargetFrame(page);
+          if (probe.hasCanvas || probe.interactiveCount > 0) {
+            launched = true;
+            privateDraftPreviewLoaded = true;
+            executionMode = 'genuine_browser_draft_preview';
+          }
+        }
+      } catch {
+        // Do not substitute the published URL; use the pulled source bundle only as a limited fallback.
+      }
+    }
 
     if (!game.isPrivateDraft && playableUrl) {
       try {
@@ -1081,7 +1115,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         passed: hasRenderSurface,
         status: hasRenderSurface ? 'passed' : 'failed',
         detail: initialProbe.hasCanvas && initialProbe.canvasHasVisuals
-          ? `Rendered ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_hosted' ? 'hosted URL' : 'pulled game bundle'}).`
+          ? `Rendered ${initialProbe.canvasCount} canvas surface(s) (${executionMode === 'genuine_browser_draft_preview' ? 'Astrocade private-draft preview' : executionMode === 'genuine_browser_hosted' ? 'published hosted URL' : 'pulled game bundle'}).`
           : initialProbe.hasCanvas && !initialProbe.canvasHasVisuals && !hasRenderSurface
             ? 'Canvas element exists but sampled pixels are blank or uniform; refusing to count it as a rendered game.'
             : hasRenderSurface
@@ -1793,7 +1827,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const tMobile = Date.now();
       let mobileContext: Awaited<ReturnType<Browser['newContext']>> | null = null;
       try {
-        const targetMobileUrl = executionMode === 'genuine_browser_hosted' && playableUrl ? playableUrl : sandboxUrl;
+        const targetMobileUrl = executionMode === 'genuine_browser_draft_preview' && draftPlayUrl ? draftPlayUrl : executionMode === 'genuine_browser_hosted' && playableUrl ? playableUrl : sandboxUrl;
         if (targetMobileUrl) {
           mobileContext = await browser.newContext({
             viewport: { width: 390, height: 844 },
@@ -2029,7 +2063,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   }
 
-  const { bugs, reviewReasons, finalStatus } = evaluateGameQaOutcome({
+  const evaluated = evaluateGameQaOutcome({
     loaded: loadingResult === 'loaded',
     infrastructureFailure,
     blankRender,
@@ -2042,6 +2076,17 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     scoreChanged,
     confirmedControlFailures,
   });
+  const bugs = evaluated.bugs;
+  const reviewReasons = [...evaluated.reviewReasons];
+  let finalStatus = evaluated.finalStatus;
+  if (game.isPrivateDraft && !privateDraftPreviewLoaded) {
+    reviewReasons.push(
+      draftPlayUrl
+        ? 'The owner-only private-draft preview could not be opened; only the pulled source bundle was tested. The published game URL was not used.'
+        : 'pull_game did not provide an owner-only draft_play_url; only the pulled source bundle was tested. The published game URL was not used.'
+    );
+    if (finalStatus === 'PASS') finalStatus = 'NEEDS_REVIEW';
+  }
 
   return {
     gameId: game.id,
