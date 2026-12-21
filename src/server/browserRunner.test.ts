@@ -411,6 +411,26 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(blankCanvasReport.loadingResult, 'failed');
     assert.equal(blankCanvasReport.featuresTested.find((step) => step.id === 'load')?.status, 'failed');
 
+    // Canvas games that draw their first visible frame only after the start input
+    // must not be misclassified as blank when active rendering is then observed.
+    const startRenderedGame = await runRealGameplayTest({
+      game: { id: 'canvas-renders-after-start', title: 'Canvas Renders After Start', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': `<!doctype html><html><body style="margin:0"><canvas id="game" width="480" height="720"></canvas><script>
+        const canvas=document.querySelector('canvas');
+        const ctx=canvas.getContext('2d');
+        canvas.addEventListener('pointerdown',()=>{
+          ctx.fillStyle='#102030';ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.fillStyle='#facc15';ctx.fillRect(80,120,160,90);
+          ctx.fillStyle='#ffffff';ctx.font='28px sans-serif';ctx.fillText('GAME READY',90,270);
+        });
+      </script></body></html>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(startRenderedGame.loadingResult, 'loaded');
+    assert.equal(startRenderedGame.featuresTested.find((step) => step.id === 'load')?.status, 'passed');
+    assert.equal(startRenderedGame.bugsDiscovered.some((bug) => bug.id === 'bug-load'), false);
+
     // 1. Working game with Pause & Restart controls
     const seasideGame: GameInventoryItem = {
       id: 'seaside-test-id',
