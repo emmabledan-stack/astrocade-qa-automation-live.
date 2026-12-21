@@ -76,6 +76,39 @@ test('Groq retries another available model when the first model fails strict rep
   assert.match(result.result, /canSafelyRepair/);
 });
 
+test('Groq model discovery excludes Orpheus audio models from text repair candidates', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'canopylabs/orpheus-v1-english', active: true },
+          { id: 'canopylabs/orpheus-arabic-saudi', active: true },
+          { id: 'llama-3.3-70b-versatile', active: true },
+          { id: 'llama-3.1-8b-instant', active: true },
+        ],
+      }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body));
+    attemptedModels.push(body.model);
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":false,"patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Inspect the confirmed source defect.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(result.model, 'llama-3.3-70b-versatile');
+  assert.deepEqual(attemptedModels, ['llama-3.3-70b-versatile']);
+  assert.ok(attemptedModels.every((model) => !/orpheus/i.test(model)));
+});
+
 test('Groq quota exhaustion is surfaced immediately without retrying', async () => {
   let calls = 0;
   const fakeFetch = (async (input: RequestInfo | URL) => {
@@ -100,6 +133,41 @@ test('Groq quota exhaustion is surfaced immediately without retrying', async () 
     }
   );
   assert.equal(calls, 2);
+});
+
+test('Groq retries another chat model after a model-specific 400 response', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'llama-3.3-70b-versatile', active: true },
+          { id: 'llama-3.1-8b-instant', active: true },
+        ],
+      }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body));
+    attemptedModels.push(body.model);
+    if (body.model === 'llama-3.3-70b-versatile') {
+      return new Response(JSON.stringify({
+        error: { message: 'The model requires terms acceptance for this request.' },
+      }), { status: 400 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":false,"patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Inspect the confirmed source defect.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.deepEqual(attemptedModels, ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+  assert.equal(result.model, 'llama-3.1-8b-instant');
 });
 
 test('Groq fallback rejects missing credentials without making network requests', async () => {

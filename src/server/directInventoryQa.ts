@@ -433,10 +433,11 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
 
+/** Auto-repair is a bounded candidate pass, not a quota to manufacture repairs. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -946,9 +947,8 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Repair runs scan the complete eligible private-draft inventory until ten
-    // independently verified repairs have passed, or every eligible draft is exhausted.
-    // Test-only runs retain the bounded rotating window.
+    // Every run is a bounded rotating candidate window. Ten is the default live
+    // candidate cap, not a requirement to produce ten repairs or scan the catalogue.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
     const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
@@ -968,7 +968,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     const selected = [
       ...priorityEligible,
       ...remainingEligible.filter((game) => !prioritySet.has(game.id)),
-    ].slice(0, params.autoRepair === true ? eligible.length : limit);
+    ].slice(0, limit);
     const selectedPriorityGameIds = selected.filter((game) => prioritySet.has(game.id)).map((game) => game.id);
     const runReports: GameQaReport[] = [];
     const errors: string[] = [];
@@ -981,7 +981,7 @@ export async function runDirectInventoryTestAndRepair(params: {
           gameId: game.id,
           title: game.title,
           reason: eligibility.eligible
-            ? 'Not selected in this bounded test-only rotating batch.'
+            ? 'Not selected in this bounded rotating candidate window.'
             : sanitizeDiagnosticText(eligibility.reason || 'Not an eligible private unpublished draft.'),
         };
       });
@@ -1037,10 +1037,6 @@ export async function runDirectInventoryTestAndRepair(params: {
           eligibleCount: eligible.length,
           durable: Boolean(params.persistReports),
         }));
-        if (params.autoRepair === true &&
-            runReports.filter((item) => item.finalStatus === 'REPAIRED_RETEST_PASSED').length >= repairTargetCount) {
-          break;
-        }
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
         console.error('[DirectInventory] game_error', JSON.stringify({
@@ -1070,9 +1066,6 @@ export async function runDirectInventoryTestAndRepair(params: {
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
-    if (params.autoRepair === true && !repairTargetMet) {
-      errors.push(`Verified repair minimum not met: ${repairedCount}/${repairTargetCount} independently saved and gameplay-retested repairs. Scanned ${processedCount} of ${eligible.length} eligible private drafts.`);
-    }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;

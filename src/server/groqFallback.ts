@@ -136,7 +136,7 @@ export async function generateWithGroqFallback<T = string>(
           typeof (entry as Record<string, unknown>).id === 'string'
         )
         .map((entry) => String(entry.id))
-        .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|guard|safeguard)/i.test(id));
+        .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|orpheus|guard|safeguard)/i.test(id));
     } catch (error) {
       // A pinned model remains usable even if Groq's model-list endpoint is temporarily unavailable.
       if (!configuredModel) throw error;
@@ -201,7 +201,8 @@ export async function generateWithGroqFallback<T = string>(
             ? new GroqProviderError(504, `Groq request timed out after ${timeoutMs}ms.`)
             : new GroqProviderError(503, error instanceof Error ? error.message : String(error));
         lastError = normalized;
-        const retryable = normalized.status === 404 || normalized.status >= 500;
+        const retryable = normalized.status === 404 || normalized.status >= 500 ||
+          (normalized.status === 400 && /model|terms acceptance|requires terms|max_tokens|context_window|failed_generation|response.?format|json/i.test(normalized.message));
         console.info('[groq-model-attempt]', JSON.stringify({
           model,
           outcome: 'failed',
