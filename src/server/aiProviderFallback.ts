@@ -1,3 +1,4 @@
+import { generateWithCloudflareFallback, CloudflareProviderError } from './cloudflareFallback.ts';
 import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
@@ -155,12 +156,13 @@ export interface SecondaryProviderCircuitState {
 }
 
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'groq' | 'theta' | 'openrouter';
+  provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter';
   model: string;
   result: T;
 }
 
 export interface AiFallbackAdapters {
+  cloudflare?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
   openrouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
@@ -171,12 +173,12 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
 function recordProviderAttempt(
-  provider: 'openrouter' | 'groq' | 'theta',
+  provider: 'openrouter' | 'cloudflare' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
   details: { model?: string; status?: number; errorType?: string } = {},
 ): void {
@@ -197,9 +199,9 @@ export async function generateWithAiFallback<T = string>(
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
   },
-  options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
+  options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
+  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
   if (openRouterConfigured && !options.skipOpenRouter) {
@@ -223,6 +225,8 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
   }
 
+  const cloudflareConfigured = !options.skipCloudflare && isProviderPreflightHealthy('CLOUDFLARE') && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim());
+  if (cloudflareConfigured) { const model=process.env.CLOUDFLARE_MODEL!.trim(); recordProviderAttempt('cloudflare','started',{model}); try { const result=await (adapters.cloudflare??generateWithCloudflareFallback)(request); request.validateResult?.(result.result); recordProviderAttempt('cloudflare','succeeded',{model:result.model}); return {provider:'cloudflare',model:result.model,result:result.result as T}; } catch(error) { const pe=error instanceof CloudflareProviderError?error:null; recordProviderAttempt('cloudflare','failed',{model,...(pe?{status:pe.status}:{}),errorType:error instanceof Error?error.name:'UnknownError'}); failures.push({provider:'cloudflare',error}); } } else { recordProviderAttempt('cloudflare','skipped',{model:process.env.CLOUDFLARE_MODEL,errorType:options.skipCloudflare?'already_attempted_before_gemini':!isProviderPreflightHealthy('CLOUDFLARE')?'provider_preflight_failed':'missing_credentials_or_model'}); }
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
   if (options.circuitState?.groqUnavailable === true) {
     recordProviderAttempt('groq', 'skipped', {
@@ -316,5 +320,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set OPENROUTER_API_KEY, GROQ_API_KEY, or enable Theta (with model).');
+  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, GROQ_API_KEY, or enable Theta (with model).');
 }
