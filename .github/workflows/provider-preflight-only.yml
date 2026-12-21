@@ -1,5 +1,5 @@
 name: Repair Provider Preflight (No Game Access)
-# PR changes run sequential provider-only live JSON checks; no Astrocade credentials are passed.
+# PR changes run sequential provider-only live JSON checks, including Theta catalog and low-reasoning inference; no Astrocade credentials are passed.
 
 on:
   pull_request:
