@@ -31,9 +31,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          MODEL="${INPUT_MODEL:-${CONFIGURED_MODEL:-openrouter/free}}"
-          FALLBACK_MODEL="${FALLBACK_MODEL:-google/gemma-4-26b-a4b-it:free}"
-          export MODEL FALLBACK_MODEL
           echo "Testing OpenRouter repair-JSON output (model IDs only; credentials are never printed)."
           node <<'NODE'
           const started = Date.now();
