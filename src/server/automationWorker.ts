@@ -419,6 +419,32 @@ export class AutomationWorker {
     return { recovered, interruptedRepairIds };
   }
 
+  /**
+   * Older persisted queues can contain colliding orderIndex values when a fresh
+   * inventory was merged with retained review items. The JSON queue array is the
+   * durable insertion order, so re-number it only when game IDs are unique and
+   * no interrupted repair is present. Never guess around duplicate/missing IDs.
+   */
+  private normalizeInvalidQueueOrderIndices(interruptedRepairIds: string[] = []): boolean {
+    if (interruptedRepairIds.length > 0) return false;
+    const pending = this.state.queue.some((item) => item.status === 'queued' || item.status === 'running');
+    if (!pending) return false;
+    const seenGameIds = new Set<string>();
+    for (const item of this.state.queue) {
+      if (!item.gameId || seenGameIds.has(item.gameId)) return false;
+      seenGameIds.add(item.gameId);
+    }
+    const seenOrderIndices = new Set<number>();
+    const invalidOrder = this.state.queue.some((item) => {
+      const invalid = !Number.isInteger(item.orderIndex) || item.orderIndex < 1 || seenOrderIndices.has(item.orderIndex);
+      seenOrderIndices.add(item.orderIndex);
+      return invalid;
+    });
+    if (!invalidOrder) return false;
+    this.state.queue.forEach((item, index) => { item.orderIndex = index + 1; });
+    return true;
+  }
+
   private assessRecoveryAmbiguity(interruptedRepairIds: string[]): string | null {
     if (interruptedRepairIds.length > 0) {
       return `Ambiguous recovery: worker interrupted mid-repair for game(s) [${interruptedRepairIds.join(', ')}]; paused and marked NEEDS_REVIEW to prevent duplicate save_draft.`;
@@ -488,6 +514,7 @@ export class AutomationWorker {
 
     const { recovered: itemsRecovered, interruptedRepairIds } =
       this.normalizeInterruptedQueueItems();
+    const queueOrderReindexed = this.normalizeInvalidQueueOrderIndices(interruptedRepairIds);
 
     for (const item of this.state.queue) {
       if (interruptedRepairIds.includes(item.gameId)) {
@@ -498,7 +525,15 @@ export class AutomationWorker {
       }
     }
 
-    let recovered = itemsRecovered;
+    let recovered = itemsRecovered || queueOrderReindexed;
+    if (queueOrderReindexed) {
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'queue-order-recovery',
+        action: 'queue_order_reindexed',
+        status: 'recovered',
+        detail: 'Re-numbered invalid or duplicate queue orderIndex values using the persisted queue array order; unique game IDs and no interrupted repair were verified.',
+      });
+    }
     const ambiguityReason = this.assessRecoveryAmbiguity(interruptedRepairIds);
 
     // A previous process can persist workerStatus='paused' while leaving its
@@ -661,6 +696,15 @@ export class AutomationWorker {
     // From this point onward, every durable state save must be fenced by this lease.
     this.lockHolderId = holderId;
     const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
+    const queueOrderReindexed = this.normalizeInvalidQueueOrderIndices(interruptedRepairIds);
+    if (queueOrderReindexed) {
+      this.appendAudit({
+        runId: this.state.activeRun?.runId ?? 'queue-order-recovery',
+        action: 'queue_order_reindexed',
+        status: 'recovered',
+        detail: 'Re-numbered invalid or duplicate queue orderIndex values using the persisted queue array order; unique game IDs and no interrupted repair were verified.',
+      });
+    }
     for (const item of this.state.queue) {
       if (interruptedRepairIds.includes(item.gameId)) {
         await this.deps.store.holdFromReadyToPublish?.(
@@ -1059,9 +1103,9 @@ export class AutomationWorker {
         );
         const retainedReviewIds = new Set(retainedReviewItems.map((item) => item.gameId));
         const newQueueItems = strictPrivateDrafts.filter((item) => !retainedReviewIds.has(item.gameId));
-        this.state.queue = [...newQueueItems, ...retainedReviewItems].sort(
-          (a, b) => a.orderIndex - b.orderIndex
-        );
+        this.state.queue = [...newQueueItems, ...retainedReviewItems]
+          .sort((a, b) => a.orderIndex - b.orderIndex)
+          .map((item, index) => ({ ...item, orderIndex: index + 1 }));
         run.totalGamesInInventory = fullInventory.length;
         run.privateDraftsDiscovered = newQueueItems.length;
         run.updatedAt = new Date().toISOString();
