@@ -35,6 +35,37 @@ function restoreProviders() {
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
 }
 
+test('Cloudflare is the first secondary provider and stops the chain on a valid response', async () => {
+  configureProviders();
+  const previous = {
+    account: process.env.CLOUDFLARE_ACCOUNT_ID,
+    token: process.env.CLOUDFLARE_API_TOKEN,
+    model: process.env.CLOUDFLARE_MODEL,
+    preflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
+  };
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-cloudflare-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'true';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      cloudflare: async () => { order.push('cloudflare'); return { model: 'cloudflare-test', result: 'cloudflare-ok' }; },
+      groq: async () => { order.push('groq'); throw new Error('Groq must not run after Cloudflare succeeds'); },
+      theta: async () => { order.push('theta'); throw new Error('Theta must not run after Cloudflare succeeds'); },
+      openrouter: async () => { order.push('openrouter'); throw new Error('OpenRouter must not run after Cloudflare succeeds'); },
+    });
+    assert.deepEqual(order, ['cloudflare']);
+    assert.equal(result.provider, 'cloudflare');
+  } finally {
+    if (previous.account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = previous.account;
+    if (previous.token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = previous.token;
+    if (previous.model === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = previous.model;
+    if (previous.preflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = previous.preflight;
+    restoreProviders();
+  }
+});
+
 test('Groq is skipped when its token budget cannot fit the prompt and Theta still runs', async () => {
   configureProviders();
   try {
