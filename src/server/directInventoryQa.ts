@@ -15,6 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
+export const DIRECT_INVENTORY_MAX_GAMES = 30;
+
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
   saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
@@ -266,7 +268,7 @@ function getRotatingEligibleWindow(
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
   const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
+  const boundedLimit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
@@ -966,7 +968,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     // Every run is a bounded rotating candidate window. Ten is the default live
     // candidate cap, not a requirement to produce ten repairs or scan the catalogue.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    const limit = Math.max(1, Math.min(10, requestedLimit));
+    const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
