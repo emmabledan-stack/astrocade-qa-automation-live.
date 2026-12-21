@@ -36,8 +36,13 @@ export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
 export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
-export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
+export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 40_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
+
+/** A provider is successful for repair only when it returns a safe, non-empty patch set. */
+export function hasActionableRepairPatch(payload: { canSafelyRepair?: boolean; patches?: unknown[] }): boolean {
+  return payload.canSafelyRepair === true && Array.isArray(payload.patches) && payload.patches.length > 0;
+}
 
 export type RepairProviderCircuitState = SecondaryProviderCircuitState;
 export function createRepairProviderCircuitState(): RepairProviderCircuitState { return {}; }
@@ -563,10 +568,10 @@ Rules:
               );
             }
             try {
-              const obj = JSON.parse(rawText) as ParsedRepairPayload;
-              if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+              const obj = validateRepairPayload(rawText);
+              if (!hasActionableRepairPatch(obj)) {
                 throw new InvalidGeminiResponseError(
-                  `Gemini repair model "${model}" returned non-object JSON.`
+                  `Gemini repair model "${model}" returned no safe actionable patch; continuing to the next eligible provider.`
                 );
               }
               return obj;
@@ -595,6 +600,12 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
+        console.info('[ai-provider-attempt]', JSON.stringify({
+          provider: 'gemini',
+          outcome: 'failed',
+          phase: 'repair-second-fallback',
+          detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
+        }));
         if (!(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
@@ -602,7 +613,12 @@ Rules:
           jsonMode: true,
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
-          validateResult: (raw) => { validateRepairPayload(String(raw)); },
+          validateResult: (raw) => {
+            const candidate = validateRepairPayload(String(raw));
+            if (!hasActionableRepairPatch(candidate)) {
+              throw new InvalidGeminiResponseError('Fallback provider did not return a safe actionable patch; continue to the next eligible provider.');
+            }
+          },
         }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: providerCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
