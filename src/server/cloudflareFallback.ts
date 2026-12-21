@@ -8,8 +8,8 @@ export class CloudflareProviderError extends Error {
 
   constructor(status: number, message: string) {
     const redacted = message
-      .replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
-      .replace(/(api[_-]?key|token|secret)\\s*[:=]\\s*[^\\s,;]+/gi, '$1=[redacted]');
+      .replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]')
+      .replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]');
     super(sanitizeDiagnosticText(redacted).slice(0, 500));
     this.name = 'CloudflareProviderError';
     this.status = status;
@@ -23,11 +23,11 @@ export class CloudflareProviderError extends Error {
 
 function collectText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(collectText).filter(Boolean).join('\\n');
+  if (Array.isArray(value)) return value.map(collectText).filter(Boolean).join('\n');
   if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
   if (typeof record.text === 'string') return record.text;
-  if (Array.isArray(record.parts)) return record.parts.map(collectText).filter(Boolean).join('\\n');
+  if (Array.isArray(record.parts)) return record.parts.map(collectText).filter(Boolean).join('\n');
   return '';
 }
 
@@ -84,7 +84,7 @@ export async function generateWithCloudflareFallback<T = string>(
   if (!accountId || !apiToken) {
     throw new CloudflareProviderError(401, 'Cloudflare account ID or API token is missing.');
   }
-  if (!/^@cf\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/.test(model)) {
+  if (!/^@cf\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model)) {
     throw new CloudflareProviderError(400, 'Cloudflare model ID is invalid.');
   }
 
