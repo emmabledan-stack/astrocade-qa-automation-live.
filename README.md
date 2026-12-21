@@ -198,3 +198,8 @@ bun run start
 | Command | Script | Description |
 |---|---|---|
 
+
+
+## Repair AI provider order
+
+The Direct Inventory repair chain is OpenRouter (primary), Cloudflare Workers AI using `@cf/zai-org/glm-4.7-flash` (first fallback), Gemini (second fallback), Groq, then enabled Theta. Cloudflare requires the `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` GitHub Actions secrets. The workflow performs a live JSON-completion preflight before any game testing; a failed Cloudflare preflight disables that provider for the run, and quota/auth failures open a batch circuit. No provider is considered verified solely because its credentials are present.
