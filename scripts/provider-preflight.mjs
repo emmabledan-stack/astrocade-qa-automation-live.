@@ -14,7 +14,11 @@ async function theta(){ const k=process.env.THETA_API_KEY?.trim(), model=process
 await openrouter(); await gemini(); await groq(); await theta();
 for(const p of ['openrouter','gemini','groq','theta']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
 const order=['openrouter','gemini','groq','theta'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
-const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','Selected order: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
+const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
+put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
+const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','Required OpenRouter free-route JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Selected order: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
+if(!openrouterHealthy){console.error('OPENROUTER_FREE_ROUTE_PROOF=FAIL. Direct Inventory is blocked before app startup and game testing, even if a fallback provider is healthy.');process.exit(1);}
 if(!healthy.length){console.error('No repair provider passed preflight. Game testing and game changes are blocked.');process.exit(1);}
+console.log('OPENROUTER_FREE_ROUTE_PROOF=PASS');
 console.log('REPAIR_PROVIDER_ORDER='+healthy.join(' -> '));
