@@ -176,10 +176,6 @@ export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'TH
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
-  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
-}
-
 function recordProviderAttempt(
   provider: 'openrouter' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
