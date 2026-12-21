@@ -42,6 +42,17 @@ function toCloudflareMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
+function normalizeJsonText(value: string): string {
+  let trimmed = value.trim();
+  if (trimmed.startsWith('```json')) trimmed = trimmed.slice(7).trim();
+  else if (trimmed.startsWith('```')) trimmed = trimmed.slice(3).trim();
+  if (trimmed.endsWith('```')) trimmed = trimmed.slice(0, -3).trim();
+  try { JSON.parse(trimmed); return trimmed; } catch {}
+  const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) { const candidate = trimmed.slice(start, end + 1); try { JSON.parse(candidate); return candidate; } catch {} }
+  return '';
+}
+
 function extractResponse(payload: Record<string, unknown>): string {
   const result = payload.result && typeof payload.result === 'object'
     ? payload.result as Record<string, unknown>
@@ -66,6 +77,10 @@ export async function generateWithCloudflareFallback<T = string>(
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   const model = process.env.CLOUDFLARE_MODEL?.trim() || '@cf/zai-org/glm-4.7-flash';
   if (!accountId || !apiToken) throw new CloudflareProviderError(401, 'Cloudflare account ID or API token is missing.');
+  const modelParts = model.split('/');
+  if (modelParts.length !== 3 || modelParts[0] !== '@cf' || !/^[A-Za-z0-9._-]+$/.test(modelParts[1]) || !/^[A-Za-z0-9._-]+$/.test(modelParts[2])) {
+    throw new CloudflareProviderError(400, 'Cloudflare model ID must use the @cf/vendor/model format.');
+  }
 
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 120_000;
@@ -82,6 +97,7 @@ export async function generateWithCloudflareFallback<T = string>(
           Authorization: 'Bearer ' + apiToken,
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          'cf-aig-gateway-id': process.env.CLOUDFLARE_AI_GATEWAY_ID?.trim() || 'default',
         },
         body: JSON.stringify({
           messages: toCloudflareMessages(request.contents, request.systemInstruction),
@@ -104,7 +120,8 @@ export async function generateWithCloudflareFallback<T = string>(
       throw new CloudflareProviderError(response.status || 502, message);
     }
 
-    const result = extractResponse(payload);
+    const rawResult = extractResponse(payload);
+    const result = request.jsonMode ? normalizeJsonText(rawResult) : rawResult;
     if (!result) throw new CloudflareProviderError(502, 'Cloudflare returned no usable response text.');
     try {
       request.validateResult?.(result);
