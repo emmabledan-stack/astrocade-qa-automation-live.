@@ -307,8 +307,10 @@ export async function generateWithAiFallback<T = string>(
       const result = await adapters.theta({
         systemInstruction: request.systemInstruction,
         contents: request.contents,
-        timeoutMs: request.timeoutMs,
+        timeoutMs: Math.max(request.timeoutMs ?? 0, 60_000),
         model: process.env.THETA_MODEL,
+        maxTokens: request.maxTokens,
+        reasoningEffort: 'low',
       });
       request.validateResult?.(result.result);
       recordProviderAttempt('theta', 'succeeded', { model: result.model });
