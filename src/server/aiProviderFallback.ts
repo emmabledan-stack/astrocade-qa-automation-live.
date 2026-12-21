@@ -309,7 +309,7 @@ export async function generateWithAiFallback<T = string>(
         contents: request.contents,
         timeoutMs: Math.max(request.timeoutMs ?? 0, 60_000),
         model: process.env.THETA_MODEL,
-        maxTokens: request.maxTokens,
+        maxTokens: Math.max(request.maxTokens ?? 0, 512),
         reasoningEffort: 'low',
       });
       request.validateResult?.(result.result);
@@ -338,7 +338,7 @@ export async function generateWithAiFallback<T = string>(
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
     recordProviderAttempt('openrouter', 'started', { model });
     try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)({ ...request, maxTokens: Math.max(request.maxTokens ?? 0, 512) });
       request.validateResult?.(result.result);
       recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
       return { provider: 'openrouter', model: result.model, result: result.result as T };
