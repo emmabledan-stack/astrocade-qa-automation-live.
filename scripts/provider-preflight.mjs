@@ -37,7 +37,7 @@ async function openrouter(){
  const attempts=[];
  for(const model of models){
   try {
-   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512,max_completion_tokens:512})});
+   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],temperature:0,max_tokens:512})});
    const p=await r.json().catch(()=>({}));
    if(r.ok&&valid(chatText(p))){
     const actual=p.model||model;
@@ -64,7 +64,8 @@ async function cloudflare(){
  const model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
  if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);
  try{
-  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/v1/chat/completions',{
+  if(!/^@cf\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/.test(model))return record('cloudflare',false,'invalid_model_id',model);
+  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{
    method:'POST',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json','cf-aig-gateway-id':'default'},
    body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})
