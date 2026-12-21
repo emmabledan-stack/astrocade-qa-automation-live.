@@ -469,9 +469,9 @@ test('Groq, Theta and OpenRouter are each attempted in order when each preceding
   try {
     const order: string[] = [];
     const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+      openrouter: async () => { order.push('openrouter'); return { model: 'openrouter/free', result: 'openrouter-final-backup' }; },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
-      theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
+      theta: async () => { order.push('theta'); throw new ThetaProviderError(503, 'Theta unavailable'); },
     });
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
     assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-final-backup' });
@@ -494,9 +494,9 @@ test('malformed repair JSON from one backup triggers the next configured provide
             typeof (patch as Record<string, unknown>).fileName !== 'string' ||
             typeof (patch as Record<string, unknown>).updatedContent !== 'string')) throw new Error('Expected repair schema');
     } }, {
-      openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
+      openrouter: async () => { order.push('openrouter'); return { model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
       groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
-      theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
+      theta: async () => { order.push('theta'); return { model: 'theta-bad', result: 'not-json' }; },
     });
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
     assert.deepEqual(result, { provider: 'openrouter', model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' });
