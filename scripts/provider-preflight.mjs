@@ -126,21 +126,22 @@ async function theta(){
   const listingText=JSON.stringify(listing?.structuredContent??listing?.content??listing);
   const normalizeServiceName=(value)=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
   const configuredService=normalizeServiceName(model);
-  const catalogAliases=[...listingText.matchAll(/\(([^)]+)\)/g)].map(match=>normalizeServiceName(match[1])).filter(Boolean);
-  const catalogLabels=[...listingText.matchAll(/###\s*([^\n]+)/g)].map(match=>normalizeServiceName(match[1].replace(/\([^)]*\)/g,''))).filter(Boolean);
-  const serviceFound=listingText.toLowerCase().includes(model.toLowerCase())||catalogAliases.includes(configuredService)||catalogLabels.includes(configuredService);
+  const catalogAliasesRaw=[...listingText.matchAll(/\(([^)]+)\)/g)].map(match=>String(match[1]).trim()).filter(Boolean);
+  const matchedAlias=catalogAliasesRaw.find(alias=>normalizeServiceName(alias)===configuredService);
+  const serviceFound=listingText.toLowerCase().includes(model.toLowerCase())||Boolean(matchedAlias);
   if(listing?.isError||!serviceFound){
    const preview=listingText.slice(0,1200);
-   return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliases.join(',')+'; available_labels='+catalogLabels.join(',')+'; catalog_preview='+preview,model);
+   return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliasesRaw.join(',')+'; catalog_preview='+preview,model);
   }
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return only the requested JSON object. Do not include reasoning or markdown.'},{role:'user',content:prompt}],max_tokens:512,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
+  const resolvedModel=matchedAlias??model;
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return only the requested JSON object. Do not include reasoning or markdown.'},{role:'user',content:prompt}],max_tokens:512,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
   const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
   if(result?.isError||!valid(String(output).trim())){
    const preview=deepText(result?.content??result?.structuredContent??result).slice(0,400).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]');
    return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_preview='+preview,model);
   }
-  record('theta',true,'live_inference_passed',model);
-  put('validated_theta_model',model);
+  record('theta',true,'live_inference_passed',resolvedModel);
+  put('validated_theta_model',resolvedModel);
  }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}
  finally{try{await client?.close();}catch{}}
 }
