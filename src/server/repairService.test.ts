@@ -147,7 +147,7 @@ test('repair context skips rather than omitting either core entrypoint when thei
     'index.html': 'h'.repeat(25_000),
     'helpers/input.js': 'function move() {}',
   };
-  const selected = selectCompleteRepairSourceFiles(files);
+  const selected = selectCompleteRepairSourceFiles(files, 13_000);
   assert.deepEqual(selected.included, []);
   assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
 });
