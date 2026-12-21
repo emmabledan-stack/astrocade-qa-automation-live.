@@ -7,6 +7,8 @@ export interface ThetaFallbackRequest {
   timeoutMs?: number;
   apiKey?: string;
   model?: string;
+  maxTokens?: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
 }
 
 export interface ThetaFallbackResult {
@@ -63,14 +65,32 @@ function toMessages(contents: unknown, systemInstruction: string): Array<{ role:
 }
 
 function resultText(value: unknown): string {
-  if (!value || typeof value !== 'object') return collectText(value);
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(resultText).filter(Boolean).join('\\n');
+  if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
-  const structured = record.structuredContent;
-  const direct = collectText(structured);
-  if (direct) return direct;
-  const content = collectText(record.content);
-  if (content) return content;
-  return collectText(value);
+  if (typeof record.text === 'string') return record.text;
+  if (typeof record.content === 'string') return record.content;
+  if (Array.isArray(record.choices)) {
+    const choice = record.choices[0] as Record<string, unknown> | undefined;
+    const message = choice?.message as Record<string, unknown> | undefined;
+    if (typeof message?.content === 'string') return message.content;
+  }
+  for (const key of ['structuredContent', 'result', 'data', 'output', 'response', 'content', 'parts']) {
+    const nested = resultText(record[key]);
+    if (nested) return nested;
+  }
+  return '';
+}
+function normalizeJsonText(value: string): string {
+  const trimmed = value.trim().replace(/^\`\`\`(?:json)?\\s*/i, '').replace(/\\s*\`\`\`$/, '').trim();
+  try { JSON.parse(trimmed); return trimmed; } catch {}
+  const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    const candidate = trimmed.slice(start, end + 1);
+    try { JSON.parse(candidate); return candidate; } catch {}
+  }
+  return '';
 }
 
 export function classifyThetaErrorStatus(message: string): number {
@@ -96,7 +116,7 @@ export async function generateWithThetaFallback(
     new URL(process.env.THETA_MCP_URL?.trim() || 'https://controller.thetaedgecloud.com/mcp'),
     { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }
   );
-  const timeoutMs = request.timeoutMs ?? 45_000;
+  const timeoutMs = request.timeoutMs ?? 60_000;
   const withTimeout = async <T>(promise: Promise<T>, label: string): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -120,11 +140,12 @@ export async function generateWithThetaFallback(
     const inference = await withTimeout(
       client.callTool({
         name: 'infer',
-        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction) }, wait: 30 },
+        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction), max_tokens: request.maxTokens ?? 4096, temperature: 0, reasoning_effort: request.reasoningEffort ?? 'low' }, wait: 60 },
       }),
       'inference'
     );
-    const text = resultText(inference).trim();
+    const rawText = resultText(inference).trim();
+    const text = normalizeJsonText(rawText) || rawText;
     if ((inference as { isError?: boolean }).isError) {
       throw new ThetaProviderError(classifyThetaErrorStatus(text), text || 'Theta inference failed.');
     }
