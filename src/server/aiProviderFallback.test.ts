@@ -44,9 +44,10 @@ test('Cloudflare repair adapter uses the same live-tested JSON chat endpoint', a
   let url = '';
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     url = String(input);
-    const body = JSON.parse(String(init?.body)) as { model: string; max_completion_tokens?: number; response_format?: { type: string } };
+    const body = JSON.parse(String(init?.body)) as { model: string; max_tokens?: number; max_completion_tokens?: number; response_format?: { type: string } };
     assert.equal(body.model, '@cf/zai-org/glm-4.7-flash');
     assert.equal(body.response_format?.type, 'json_object');
+    assert.equal(body.max_tokens, 4096);
     assert.equal(body.max_completion_tokens, 4096);
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
     assert.equal(new Headers(init?.headers).get('cf-aig-gateway-id'), 'default');
