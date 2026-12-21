@@ -1,6 +1,10 @@
 name: Repair Provider Preflight (No Game Access)
 
 on:
+  pull_request:
+    paths:
+      - 'scripts/provider-preflight.mjs'
+      - '.github/workflows/provider-preflight-only.yml'
   push:
     branches: [main]
     paths:
