@@ -663,7 +663,12 @@ Rules:
           jsonMode: true,
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
-          validateResult: (raw) => { validateRepairPayload(String(raw)); },
+          validateResult: (raw) => {
+            const candidate = validateRepairPayload(String(raw));
+            if (!hasActionableRepairPatch(candidate)) {
+              throw new InvalidGeminiResponseError('Fallback provider did not return a safe actionable patch; continue to the next eligible provider.');
+            }
+          },
         }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: providerCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
