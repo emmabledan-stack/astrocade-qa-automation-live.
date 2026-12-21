@@ -13,6 +13,7 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  openrouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
   cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
   cloudflareAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
   cloudflareToken: process.env.CLOUDFLARE_API_TOKEN,
@@ -22,6 +23,7 @@ const originalEnv = {
 
 function configureProviders() {
   delete process.env.OPENROUTER_API_KEY;
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
   // Unit tests must never call real providers unless a test explicitly opts in with a mock.
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.GROQ_API_KEY = 'test-groq-key';
@@ -41,6 +43,7 @@ function restoreProviders() {
   else process.env.THETA_MODEL = originalEnv.thetaModel;
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.openrouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = originalEnv.openrouterPreflight;
   if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
   else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
   if (originalEnv.cloudflareAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = originalEnv.cloudflareAccount;
