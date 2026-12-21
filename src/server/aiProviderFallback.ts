@@ -213,7 +213,10 @@ export async function generateWithOpenRouterFallback<T = string>(
 }
 
 export interface SecondaryProviderCircuitState {
-  cloudflareUnavailable?: boolean;\n  cloudflareStatus?: number;\n  cloudflareReason?: string;\n  groqUnavailable?: boolean;
+  cloudflareUnavailable?: boolean;
+  cloudflareStatus?: number;
+  cloudflareReason?: string;
+  groqUnavailable?: boolean;
   groqStatus?: number;
   groqReason?: string;
   thetaUnavailable?: boolean;
