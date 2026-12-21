@@ -626,6 +626,27 @@ test('Groq, Theta and OpenRouter are attempted in the approved final-fallback or
 });
 
 
+test('OpenRouter quota circuit prevents repeated calls across the same Direct Inventory batch', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  const previousInfo = console.info;
+  const messages: string[] = [];
+  let openrouterCalls = 0;
+  console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
+  try {
+    await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
+      theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+      openrouter: async () => { openrouterCalls++; throw new OpenRouterProviderError(429, 'OpenRouter quota exhausted'); },
+    }, { skipCloudflare: true, circuitState: { openrouterUnavailable: true, openrouterStatus: 429, openrouterReason: 'free quota exhausted' } }), AggregateError);
+    assert.equal(openrouterCalls, 0);
+    assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"batch_provider_circuit_open"')));
+  } finally {
+    console.info = previousInfo;
+    restoreProviders();
+  }
+});
+
 test('malformed repair JSON from one backup triggers the next configured provider', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
