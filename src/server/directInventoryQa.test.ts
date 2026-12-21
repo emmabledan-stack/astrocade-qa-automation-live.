@@ -1255,6 +1255,20 @@ test('a successful follow-up gameplay verification is counted as a retest, not a
 });
 
 
+test('successful retest metrics require a saved Astrocade repair', () => {
+  const report = {
+    gameId: 'unsaved-repair', title: 'Unsaved Repair', isPrivateDraft: true,
+    publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
+    realGameplayExecuted: true, bugsDiscovered: [], repairAttempts: [
+      { attempted: false, applied: false, savedToAstrocade: false, retestRan: true, retestPassed: true },
+    ],
+    repairRecord: { attempted: true, applied: true, savedToAstrocade: false },
+    retestReport: { ran: true, passed: true },
+    finalStatus: 'REPAIRED_RETEST_PASSED',
+  } as any;
+  assert.equal(summarizeDirectInventoryReports([report]).successfulRetestCount, 0);
+});
+
 test('fast source diagnostic report identifies syntax faults without claiming browser gameplay ran', () => {
   const game = {
     id: 'private-draft-1',
