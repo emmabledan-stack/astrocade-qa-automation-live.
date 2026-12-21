@@ -656,7 +656,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: openRouterCircuitState });
+        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: openRouterCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
