@@ -624,6 +624,9 @@ async function testOne(params: {
       durationMs: Date.now() - gameplayStartedAt,
       finalStatus: report.finalStatus,
       realGameplayExecuted: report.realGameplayExecuted,
+      executionMode: report.executionMode,
+      privateDraftPreviewUrlAvailable: game.isPrivateDraft ? Boolean(draftPlayUrl) : null,
+      publicPlayableUrlSuppressed: game.isPrivateDraft,
     }));
   }
 
@@ -833,6 +836,9 @@ async function testOne(params: {
       stage: 'independent_chromium_retest',
       durationMs: Date.now() - retestStartedAt,
       finalStatus: retest.finalStatus,
+      executionMode: retest.executionMode,
+      privateDraftPreviewUrlAvailable: game.isPrivateDraft ? Boolean(repulled.draftPlayUrl) : null,
+      publicPlayableUrlSuppressed: game.isPrivateDraft,
     }));
     const passed = retest.finalStatus === 'PASS';
     const diagnostics = mergeRetestDiagnostics(report, retest);
