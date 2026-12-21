@@ -220,7 +220,7 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'openrouter', error });
     }
   } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : 'missing_api_key' });
+    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
   }
 
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
