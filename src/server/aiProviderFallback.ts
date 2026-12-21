@@ -53,7 +53,7 @@ export class CloudflareProviderError extends Error {
   readonly authError: boolean;
 
   constructor(status: number, message: string) {
-    const safeMessage = message.replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500);
+    const safeMessage = message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500);
     super(safeMessage);
     this.name = 'CloudflareProviderError';
     this.status = status;
@@ -249,6 +249,9 @@ export async function generateWithOpenRouterFallback<T = string>(
 }
 
 export interface SecondaryProviderCircuitState {
+  cloudflareUnavailable?: boolean;
+  cloudflareStatus?: number;
+  cloudflareReason?: string;
   groqUnavailable?: boolean;
   groqStatus?: number;
   groqReason?: string;
@@ -274,7 +277,7 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
