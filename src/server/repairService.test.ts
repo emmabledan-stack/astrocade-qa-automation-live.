@@ -116,7 +116,7 @@ test('repair context accepts complete core entrypoints larger than the former 13
 test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
   const oversized = 'x'.repeat(REPAIR_SOURCE_CONTEXT_MAX_CHARS + 1);
   const files = { 'game.js': oversized, 'index.html': '<canvas></canvas>', 'helpers/input.js': 'function move() {}' };
-  const selected = selectCompleteRepairSourceFiles(files);
+  const selected = selectCompleteRepairSourceFiles(files, 13_000);
   assert.deepEqual(selected.included, []);
   assert.deepEqual(selected.excluded, ['game.js', 'index.html', 'helpers/input.js']);
 });
