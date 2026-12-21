@@ -2261,3 +2261,76 @@ test('worker defers further Gemini diagnosis after explicit quota exhaustion and
     patchedFileRecords: [],
   }), null);
 });
+
+
+test('uniquely identified persisted queue with duplicate order indices is re-numbered in stored array order and safely resumes', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const drafts: GameInventoryItem[] = [
+      { id: 'order-recovery-first', title: 'Order Recovery First', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: 'order-recovery-second', title: 'Order Recovery Second', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+    const pulled: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => drafts,
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        return {
+          id: gameId,
+          title: gameId,
+          retrievalStatus: 'retrieved',
+          fileNames: ['index.html'],
+          filesPreview: [],
+          filesMap: { 'index.html': '<!doctype html><html><body>OK</body></html>' },
+          syncToken: 'sync-' + gameId,
+        };
+      },
+      saveDraftForQa: async () => { throw new Error('Passing drafts must not be saved.'); },
+    };
+    const firstWorker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge, store }),
+      store,
+      maxBatchSize: 1,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+    });
+    const first = await firstWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-21T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(first.accepted, true);
+    assert.equal(first.state.workerStatus, 'paused');
+    assert.equal(first.state.remainingQueueCount, 1);
+
+    const persisted = await store.loadState();
+    persisted.queue[1]!.orderIndex = persisted.queue[0]!.orderIndex;
+    await store.saveState(persisted);
+
+    const recoveredWorker = new AutomationWorker({
+      ...buildMockDeps({ dir, bridge, store }),
+      store,
+      maxBatchSize: 1,
+      runGameplayTest: async ({ game }) => makePassReport(game),
+    });
+    const recovered = await recoveredWorker.recoverOnStartup();
+    assert.equal(recovered.workerStatus, 'paused');
+    const repairedState = await store.loadState();
+    assert.deepEqual(repairedState.queue.map((item) => item.orderIndex), [1, 2]);
+    assert.ok(repairedState.auditHistory.some((entry) => entry.action === 'queue_order_reindexed'));
+
+    const resumed = await recoveredWorker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now: new Date('2026-12-21T05:00:00.000Z'),
+      waitForCompletion: true,
+    });
+    assert.equal(resumed.accepted, true);
+    assert.equal(resumed.state.workerStatus, 'idle');
+    assert.deepEqual(pulled, ['order-recovery-first', 'order-recovery-second']);
+    assert.equal(resumed.state.remainingQueueCount, 0);
+    assert.equal(resumed.state.publishingBlocked, true);
+    assert.equal(resumed.state.separatePublishingActive, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
