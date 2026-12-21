@@ -188,8 +188,8 @@ function recordProviderAttempt(
 
 /**
  * Secondary-provider chain used after the Gemini attempt. The repair service
- * makes OpenRouter the primary provider and passes skipOpenRouter=true here
- * after that attempt; this helper retains OpenRouter only for other callers.
+ * Cloudflare and Gemini have already been attempted by repairService. This
+ * helper tries Groq, Theta, then OpenRouter as the final fallback.
  * Groq and explicitly enabled Theta remain subsequent fallbacks.
  */
 export async function generateWithAiFallback<T = string>(
@@ -277,8 +277,6 @@ export async function generateWithAiFallback<T = string>(
   } else {
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
-
-  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
   const openRouterConfigured = !options.skipOpenRouter && isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
