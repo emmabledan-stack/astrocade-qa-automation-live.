@@ -222,7 +222,7 @@ export interface SecondaryProviderCircuitState {
 }
 
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'groq' | 'theta' | 'openrouter';
+  provider: 'groq' | 'theta' | 'openrouter' | 'cloudflare';
   model: string;
   result: T;
 }
