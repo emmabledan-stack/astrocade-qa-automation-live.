@@ -1549,7 +1549,13 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         }
       }
 
-      realGameplayExecuted = startTransitionObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
+      const autoRunningHudObserved = motionObserved && initialMetrics.score !== null && (
+        plan.discoveredControls.pointerSupported ||
+        plan.discoveredControls.touchSupported ||
+        plan.discoveredControls.actionKeys.length > 0 ||
+        plan.domActionSelectors.length > 0
+      );
+      realGameplayExecuted = startTransitionObserved || autoRunningHudObserved || ((pointerChanged || keyboardChanged) && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported || plan.discoveredControls.actionKeys.length > 0));
       if (!pointerChanged && !pointerErrored && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported) && lastState.probe.canvasRect) {
         const box = lastState.probe.canvasRect;
         const zoneProbes: Array<[number, number]> = [
@@ -2045,8 +2051,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           for (const me of mobileErrors) {
             pageErrors.push(`Mobile viewport error: ${me}`);
           }
-          const mobileHasSurface = mobileTarget.probe.hasCanvas || mobileTarget.probe.interactiveCount > 0;
+          const mobileHasSurface = mobileTarget.probe.hasCanvas || mobileTarget.probe.interactiveCount > 0 || mobileTarget.probe.visibleVisualCount > 0;
           const mobileOk = mobileErrors.length === 0 && mobileHasSurface && mobileInputObserved;
+          // A successful touch interaction in the mobile viewport is direct
+          // evidence of real gameplay, even if the desktop probe missed it.
+          if (mobileOk) realGameplayExecuted = true;
           steps.push({
             id: 'mobile_controls',
             name: 'Mobile portrait viewport & touch controls',
