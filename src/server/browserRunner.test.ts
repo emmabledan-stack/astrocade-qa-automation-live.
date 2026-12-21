@@ -440,6 +440,52 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.ok(passReport.featuresTested.some((s) => s.id === 'pause_resume' && s.passed));
     assert.ok(passReport.featuresTested.some((s) => s.id === 'restart' && s.passed));
 
+    // The local browser must supply the two documented lib APIs that real Astrocade
+    // games call during startup. Missing them used to create false runtime failures.
+    const runtimeLibApiHtml = `<!doctype html><html><body>
+      <canvas id="game" width="360" height="240"></canvas>
+      <script>
+        window.run = (mode) => {
+          if (mode !== 'play') return;
+          lib.showGameParameters({ name: 'QA Runtime API', params: {} });
+          const touch = lib.shouldUseTouchControls();
+          if (!window.__qaGameParameters || typeof touch !== 'boolean') {
+            throw new Error('Astrocade runtime API shim is incomplete');
+          }
+          const canvas = document.querySelector('canvas');
+          const ctx = canvas.getContext('2d');
+          let score = 0;
+          function draw() {
+            ctx.fillStyle = '#102030';
+            ctx.fillRect(0, 0, 360, 240);
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(40 + score * 8, 80, 48, 48);
+          }
+          canvas.addEventListener('pointerdown', () => { score++; draw(); });
+          draw();
+        };
+      </script>
+    </body></html>`;
+    const runtimeLibApiReport = await runRealGameplayTest({
+      game: {
+        id: 'astrocade-runtime-lib-api-shim',
+        title: 'Astrocade Runtime Lib API Shim',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: {
+        'index.html': runtimeLibApiHtml,
+        'game_config.json': JSON.stringify({ difficulty: 1 }),
+      },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(runtimeLibApiReport.pageErrors.length, 0, JSON.stringify(runtimeLibApiReport.pageErrors));
+    assert.equal(runtimeLibApiReport.consoleErrors.length, 0, JSON.stringify(runtimeLibApiReport.consoleErrors));
+    assert.equal(runtimeLibApiReport.realGameplayExecuted, true);
+
     // The lazy WebGL fixture below also returns a never-resolving play promise.
 
     // QA must not create a 2D context on an unused canvas before a game lazily
