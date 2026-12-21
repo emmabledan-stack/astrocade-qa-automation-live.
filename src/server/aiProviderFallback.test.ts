@@ -112,11 +112,11 @@ test('Cloudflare quota opens a batch circuit so later repairs skip it and contin
   const oldToken = process.env.CLOUDFLARE_API_TOKEN;
   const oldModel = process.env.CLOUDFLARE_MODEL;
   const oldPreflight = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
+  configureProviders();
   process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
   process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
   process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'true';
-  configureProviders();
   const circuitState: { cloudflareUnavailable?: boolean; cloudflareStatus?: number; cloudflareReason?: string } = {};
   let cloudflareCalls = 0;
   let groqCalls = 0;
