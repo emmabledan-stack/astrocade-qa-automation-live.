@@ -106,4 +106,5 @@ const lines=['### Live repair-provider preflight','','| Priority | Provider | St
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.error('No repair provider passed preflight. Game testing and game changes are blocked.');process.exit(1);}
 console.log('OPENROUTER_MODEL_CHAIN_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
-console.log('REPAIR_PROVIDER_ORDER='+healthy.join(' -> '));
+console.log('REPAIR_PROVIDER_ORDER=openrouter -> cloudflare -> gemini -> groq -> theta');
+console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+(healthy.join(' -> ')||'none'));
