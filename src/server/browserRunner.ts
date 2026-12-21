@@ -701,22 +701,25 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     // The local sandbox serves the raw bundle, so recreate the safe read-only
     // subset needed by legacy inline games before their scripts execute.
     await context.addInitScript(
-      ({ config, assets, isMobile }: {
+      ({ config, assets }: {
         config?: Record<string, unknown>;
         assets?: Record<string, unknown>;
-        isMobile?: boolean;
       }) => {
         const win = window as unknown as {
           gameConfig?: Record<string, unknown>;
+          mode?: 'edit' | 'play';
+          __qaGameParameters?: unknown;
           lib?: {
             getAsset?: (name: string) => unknown;
             log?: (...args: unknown[]) => void;
-            showGameParameters?: (...args: unknown[]) => void;
+            showGameParameters?: (options: unknown) => void;
             shouldUseTouchControls?: () => boolean;
             [key: string]: unknown;
           };
         };
         if (!win.gameConfig && config) win.gameConfig = config;
+        if (!win.gameConfig) win.gameConfig = {};
+        if (!win.mode) win.mode = 'play';
         const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
         if (typeof lib.getAsset !== 'function') {
           lib.getAsset = (name: string) => assets?.[name] ?? null;
@@ -724,18 +727,26 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         if (typeof lib.log !== 'function') {
           lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
         }
-        // The local QA sandbox does not load Astrocade's injected lib.js.
-        // These safe shims prevent platform-only API calls from being
-        // misreported as game crashes; real host implementations are preserved.
+        // Match the documented Astrocade host API used by creator games.
+        // The settings panel is UI-only in QA; keep its registration observable.
         if (typeof lib.showGameParameters !== 'function') {
-          lib.showGameParameters = () => undefined;
+          lib.showGameParameters = (options: unknown) => {
+            win.__qaGameParameters = options;
+          };
         }
         if (typeof lib.shouldUseTouchControls !== 'function') {
-          lib.shouldUseTouchControls = () => isMobile === true;
+          lib.shouldUseTouchControls = () => {
+            try {
+              return window.matchMedia('(pointer: coarse)').matches ||
+                !window.matchMedia('(hover: hover)').matches;
+            } catch {
+              return false;
+            }
+          };
         }
         win.lib = lib;
       },
-      { config: gameConfig, assets: assetMap, isMobile: false }
+      { config: gameConfig, assets: assetMap }
     );
     await context.addInitScript(() => {
       // Track which context a game itself creates. QA must never claim a 2D
@@ -1792,30 +1803,47 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           // Mobile runs use a separate BrowserContext, so install the same
           // Astrocade runtime globals and non-invasive canvas context tracker.
           await mobileContext.addInitScript(
-            ({ config, assets, isMobile }: {
+            ({ config, assets }: {
               config?: Record<string, unknown>;
               assets?: Record<string, unknown>;
-              isMobile?: boolean;
             }) => {
               const win = window as unknown as {
                 gameConfig?: Record<string, unknown>;
+                mode?: 'edit' | 'play';
+                __qaGameParameters?: unknown;
                 lib?: {
                   getAsset?: (name: string) => unknown;
                   log?: (...args: unknown[]) => void;
-                  showGameParameters?: (...args: unknown[]) => void;
+                  showGameParameters?: (options: unknown) => void;
                   shouldUseTouchControls?: () => boolean;
                   [key: string]: unknown;
                 };
               };
               if (!win.gameConfig && config) win.gameConfig = config;
+              if (!win.gameConfig) win.gameConfig = {};
+              if (!win.mode) win.mode = 'play';
               const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
               if (typeof lib.getAsset !== 'function') lib.getAsset = (name: string) => assets?.[name] ?? null;
               if (typeof lib.log !== 'function') lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
-              if (typeof lib.showGameParameters !== 'function') lib.showGameParameters = () => undefined;
-              if (typeof lib.shouldUseTouchControls !== 'function') lib.shouldUseTouchControls = () => isMobile === true;
+              // Mirror the same documented host APIs in the mobile context.
+              if (typeof lib.showGameParameters !== 'function') {
+                lib.showGameParameters = (options: unknown) => {
+                  win.__qaGameParameters = options;
+                };
+              }
+              if (typeof lib.shouldUseTouchControls !== 'function') {
+                lib.shouldUseTouchControls = () => {
+                  try {
+                    return window.matchMedia('(pointer: coarse)').matches ||
+                      !window.matchMedia('(hover: hover)').matches;
+                  } catch {
+                    return false;
+                  }
+                };
+              }
               win.lib = lib;
             },
-            { config: gameConfig, assets: assetMap, isMobile: true }
+            { config: gameConfig, assets: assetMap }
           );
           await mobileContext.addInitScript(() => {
             const win = window as unknown as { __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string> };
