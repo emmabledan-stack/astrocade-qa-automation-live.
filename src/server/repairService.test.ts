@@ -15,8 +15,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('repair provider order is OpenRouter primary, then Cloudflare, Gemini, Groq and Theta', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['openrouter', 'cloudflare', 'gemini', 'groq', 'theta']);
+test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {

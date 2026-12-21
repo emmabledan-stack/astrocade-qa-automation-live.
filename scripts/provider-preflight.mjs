@@ -146,9 +146,9 @@ async function theta(){
  finally{try{await client?.close();}catch{}}
 }
 // Sequential live probes prove the approved fallback order; each provider is checked independently.
-await openrouter(); await cloudflare(); await gemini(); await groq(); await theta();
+await cloudflare(); await gemini(); await groq(); await theta(); await openrouter();
 for(const p of ['cloudflare','gemini','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['openrouter','cloudflare','gemini','groq','theta'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+const order=['cloudflare','gemini','groq','theta','openrouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
 const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback model-chain JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
