@@ -15,7 +15,7 @@ import {
 import { GroqProviderError } from './groqFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
+import { generateWithAiFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -330,8 +330,9 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
+  const openRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -350,7 +351,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      (process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
+      (openRouterPreflightPassed && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep secondary providers available
@@ -491,74 +492,13 @@ Rules:
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
     const openRouterCircuitState = input.openRouterCircuitState ?? openRouterPrimaryRepairProbeState;
-    const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
-      openRouterCircuitState,
-      process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
-      Boolean(process.env.OPENROUTER_API_KEY?.trim())
-    );
-    if (!useOpenRouterPrimary) {
-      console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'openrouter',
-        outcome: 'skipped',
-        model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
-        phase: 'repair-primary',
-        reason: getOpenRouterPrimarySkipReason(
-          openRouterCircuitState,
-          process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
-          Boolean(process.env.OPENROUTER_API_KEY?.trim())
-        ) ?? 'not_claimed',
-        ...(openRouterCircuitState.quotaLimited === true ? {
-          status: openRouterCircuitState.failureStatus,
-          detail: openRouterCircuitState.failureReason,
-        } : {}),
-      }));
-    }
-
-    // OpenRouter is the primary AI repair provider for every eligible repair.
-    // The Groq TPM budget applies only to the secondary Groq fallback; it must
-    // never suppress the OpenRouter primary attempt for a long repair prompt.
-    if (useOpenRouterPrimary) {
-      const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-      console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary',
-      }));
-      try {
-        const generated = await generateWithOpenRouterFallback<string>({
-          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
-          contents: prompt,
-          jsonMode: true,
-          maxTokens: getOpenRouterPrimaryMaxTokens(),
-          timeoutMs: REPAIR_OPENROUTER_TIMEOUT_MS,
-          validateResult: (raw) => {
-            const candidate = validateRepairPayload(String(raw));
-            if (!candidate.canSafelyRepair || !candidate.patches?.length) {
-              throw new InvalidGeminiResponseError('OpenRouter did not produce a safe, actionable patch; continue with Gemini.');
-            }
-          },
-        });
-        parsed = validateRepairPayload(generated.result);
-        modelUsed = `openrouter:${generated.model}`;
-        console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
-        }));
-      } catch (openRouterError) {
-        const providerError = openRouterError instanceof OpenRouterProviderError ? openRouterError : null;
-        if (providerError?.quotaLimited) {
-          openRouterCircuitState.quotaLimited = true;
-          openRouterCircuitState.failureStatus = providerError.status;
-          openRouterCircuitState.failureReason = sanitizeDiagnosticText(providerError.message);
-        }
-        console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'openrouter',
-          outcome: 'failed',
-          model: configuredModel,
-          phase: 'repair-primary',
-          ...(providerError ? { status: providerError.status, quotaLimited: providerError.quotaLimited } : {}),
-          detail: sanitizeDiagnosticText(openRouterError instanceof Error ? openRouterError.message : String(openRouterError)),
-          errorType: openRouterError instanceof Error ? openRouterError.name : 'UnknownError',
-        }));
-      }
-    }
+    // OpenRouter is deliberately reserved for the final fallback after Groq and Theta.
+    console.info('[ai-provider-attempt]', JSON.stringify({
+      provider: 'openrouter',
+      outcome: 'deferred',
+      phase: 'repair-final-fallback',
+      reason: 'configured_after_groq_and_theta',
+    }));
 
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && openRouterCircuitState.cloudflareUnavailable !== true) {
       const cfModel=process.env.CLOUDFLARE_MODEL.trim();
@@ -670,7 +610,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: openRouterCircuitState });
+        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: openRouterCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
