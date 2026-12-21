@@ -30,7 +30,7 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
-export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
@@ -38,41 +38,7 @@ export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
-export interface OpenRouterRepairProbeState extends SecondaryProviderCircuitState {
-  used: boolean;
-  /** Once every OpenRouter free route in one Direct Inventory batch returns quota/rate-limit, stop hammering it. */
-  quotaLimited?: boolean;
-  failureStatus?: number;
-  failureReason?: string;
-}
-
-export function createOpenRouterRepairProbeState(): OpenRouterRepairProbeState {
-  return { used: false, quotaLimited: false };
-}
-
-/** Claims an OpenRouter attempt unless this batch has already hit a provider quota/rate-limit circuit. */
-export function getOpenRouterPrimarySkipReason(
-  state: OpenRouterRepairProbeState,
-  enabled: boolean,
-  configured: boolean
-): string | null {
-  if (state.quotaLimited === true) return 'run_quota_circuit_open';
-  if (!enabled) return 'provider_preflight_failed_or_disabled';
-  if (!configured) return 'missing_api_key';
-  return null;
-}
-
-export function claimOpenRouterPrimaryRepairAttempt(
-  state: OpenRouterRepairProbeState,
-  enabled: boolean,
-  configured: boolean
-): boolean {
-  if (!enabled || !configured || state.quotaLimited === true) return false;
-  state.used = true;
-  return true;
-}
-
-const openRouterPrimaryRepairProbeState: OpenRouterRepairProbeState = createOpenRouterRepairProbeState();
+const repairProviderCircuitState: SecondaryProviderCircuitState = {};
 
 export function selectCompleteRepairSourceFiles(
   filesMap: Record<string, string>,
@@ -204,10 +170,6 @@ export function createDeterministicCanvasHudRepair(
 }
 
 /** Fixed output allowance for the OpenRouter primary, independent of Groq TPM budgeting. */
-export function getOpenRouterPrimaryMaxTokens(): number {
-  return REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
-}
-
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
@@ -282,7 +244,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   reviewReasons?: string[];
   gameplaySteps?: Array<{ id: string; name: string; status?: string; detail: string; evidence?: string }>;
   /** Shared only by one Direct Inventory batch; quota exhaustion opens a circuit for later candidates. */
-  openRouterCircuitState?: OpenRouterRepairProbeState;
+  openRouterCircuitState?: SecondaryProviderCircuitState;
 }): Promise<ProposedDraftRepair> {
   const { game, filesMap, bugs, consoleErrors, pageErrors, reviewReasons = [], gameplaySteps = [] } = input;
 
@@ -492,7 +454,7 @@ Rules:
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
-    const openRouterCircuitState = input.openRouterCircuitState ?? openRouterPrimaryRepairProbeState;
+    const openRouterCircuitState = input.openRouterCircuitState ?? repairProviderCircuitState;
     // OpenRouter is deliberately reserved for the final fallback after Groq and Theta.
     console.info('[ai-provider-attempt]', JSON.stringify({
       provider: 'openrouter',
