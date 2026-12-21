@@ -1004,6 +1004,7 @@ export async function runDirectInventoryTestAndRepair(params: {
         };
       });
     let processedCount = 0;
+    let verifiedRepairCount = 0;
 
     for (const game of selected) {
       params.assertLease?.();
@@ -1056,6 +1057,22 @@ export async function runDirectInventoryTestAndRepair(params: {
           eligibleCount: eligible.length,
           durable: Boolean(params.persistReports),
         }));
+        if (
+          params.autoRepair === true &&
+          report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
+          report.repairRecord?.savedToAstrocade === true &&
+          report.retestReport?.passed === true
+        ) {
+          verifiedRepairCount++;
+        }
+        if (params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET) {
+          console.info('[DirectInventory] repair_target_met', JSON.stringify({
+            verifiedRepairCount,
+            repairTargetCount: DIRECT_INVENTORY_REPAIR_TARGET,
+            processedCount,
+          }));
+          break;
+        }
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
         console.error('[DirectInventory] game_error', JSON.stringify({
@@ -1077,7 +1094,9 @@ export async function runDirectInventoryTestAndRepair(params: {
       skippedGames.push({
         gameId: game.id,
         title: game.title,
-        reason: 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
+        reason: params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET
+          ? `Not processed because the verified repair target of ${DIRECT_INVENTORY_REPAIR_TARGET} saved and retested games was reached.`
+          : 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
       });
     }
     const skippedCount = skippedGames.length;
