@@ -13,10 +13,13 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
 };
 
 function configureProviders() {
   delete process.env.OPENROUTER_API_KEY;
+  // Unit tests must never call real providers unless a test explicitly opts in with a mock.
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.GROQ_API_KEY = 'test-groq-key';
   process.env.THETA_ENABLE_FALLBACK = 'true';
   process.env.THETA_API_KEY = 'test-theta-key';
@@ -34,6 +37,8 @@ function restoreProviders() {
   else process.env.THETA_MODEL = originalEnv.thetaModel;
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
+  else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
 }
 
 test('Cloudflare Workers AI performs a real-format JSON inference request', async () => {
