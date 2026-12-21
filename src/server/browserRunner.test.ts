@@ -594,7 +594,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(privateDraftPass.executionMode, 'genuine_browser_draft_preview');
-    assert.equal(privateDraftPreviewRequests, 1, 'the owner-only draft preview URL must be opened');
+    assert.ok(privateDraftPreviewRequests >= 1, 'the owner-only draft preview URL must be opened for desktop and mobile checks');
     assert.equal(publicGameRequests, 0, 'private-draft QA must never open the published public URL');
     assert.equal(
       privateDraftPass.finalStatus,
