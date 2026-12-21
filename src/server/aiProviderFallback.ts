@@ -207,12 +207,6 @@ export async function generateWithAiFallback<T = string>(
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
-  if (options.skipOpenRouter || !openRouterConfigured) {
-    recordProviderAttempt('openrouter', 'skipped', {
-      errorType: options.skipOpenRouter ? 'explicitly_skipped_for_this_repair' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key',
-    });
-  }
-
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
     Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
@@ -332,6 +326,12 @@ export async function generateWithAiFallback<T = string>(
     }
   } else {
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
+  }
+
+  if (options.skipOpenRouter || !openRouterConfigured) {
+    recordProviderAttempt('openrouter', 'skipped', {
+      errorType: options.skipOpenRouter ? 'explicitly_skipped_for_this_repair' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key',
+    });
   }
 
   if (openRouterConfigured && !options.skipOpenRouter) {
