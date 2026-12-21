@@ -129,8 +129,8 @@ async function theta(){
   const listing=await bounded(client.callTool({name:'list_services',arguments:{category:'text'}}),15000,'list_services');
   const listingText=listing?.structuredContent?JSON.stringify(listing.structuredContent):(listing?.content||[]).map(x=>x.text||'').join('\n');
   if(listing?.isError||!listingText.toLowerCase().includes(model.toLowerCase())){
-   const names=[...listingText.matchAll(/\"(?:service|name|alias|id)\"\\s*:\\s*\"([^\"]+)\"/gi)].map(match=>match[1]).filter(Boolean).slice(0,20);
-   return record('theta',false,'configured_service_not_found_in_live_service_catalog; available_aliases='+(names.join(',')||'catalog_response_not_parseable'),model);
+   const catalogPreview=listingText.slice(0,300).replaceAll('\\n',' ');
+   return record('theta',false,'configured_service_not_found_in_live_service_catalog; catalog_preview='+catalogPreview,model);
   }
   const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
   const structured=result?.structuredContent;
