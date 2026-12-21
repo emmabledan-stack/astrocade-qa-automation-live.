@@ -146,7 +146,7 @@ async function theta(){
   }
   record('theta',true,'live_inference_passed',model);
  }catch(e){
-  record('theta',String(e?.message||'').includes('_timeout')?'false':'false',String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);
+  record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);
  }finally{
   if(client) await boundedClose(()=>client.close());
   if(transport) await boundedClose(()=>transport.close());
