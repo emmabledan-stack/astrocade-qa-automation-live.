@@ -419,6 +419,60 @@ export class AutomationWorker {
     return { recovered, interruptedRepairIds };
   }
 
+  /**
+   * A previous queue merge could reuse orderIndex values from retained review items.
+   * Only an explicit operator resume may repair that metadata, and only when every
+   * gameId is present/unique and no interrupted repair needs manual inspection.
+   * Queue rows are loaded with order_index ASC, game_id DESC so ties are stable.
+   */
+  private repairQueueOrderIndexesForExplicitResume(): boolean {
+    const activeRun = this.state.activeRun;
+    const priorError = activeRun?.errorMessage ?? '';
+    if (!activeRun || !priorError.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')) {
+      return false;
+    }
+
+    const seenGameIds = new Set<string>();
+    for (const item of this.state.queue) {
+      if (!item.gameId || seenGameIds.has(item.gameId)) return false;
+      seenGameIds.add(item.gameId);
+      if (item.status === 'running' && item.repairAttempted && !item.repairSaved) return false;
+    }
+
+    const seenOrderIndices = new Set<number>();
+    const hasInvalidOrderIndex = this.state.queue.some((item) => {
+      const invalid = !Number.isInteger(item.orderIndex) || item.orderIndex < 1 || seenOrderIndices.has(item.orderIndex);
+      seenOrderIndices.add(item.orderIndex);
+      return invalid;
+    });
+
+    if (hasInvalidOrderIndex) {
+      const stableQueue = [...this.state.queue].sort((a, b) => {
+        const aIndex = Number.isInteger(a.orderIndex) && a.orderIndex >= 1 ? a.orderIndex : Number.MAX_SAFE_INTEGER;
+        const bIndex = Number.isInteger(b.orderIndex) && b.orderIndex >= 1 ? b.orderIndex : Number.MAX_SAFE_INTEGER;
+        if (aIndex !== bIndex) return aIndex - bIndex;
+        // Astrocade IDs are time-sortable ULIDs; descending keeps newer inventory first.
+        return b.gameId.localeCompare(a.gameId);
+      });
+      this.state.queue = stableQueue.map((item, index) => ({ ...item, orderIndex: index + 1 }));
+    }
+
+    delete activeRun.errorMessage;
+    activeRun.updatedAt = new Date().toISOString();
+    activeRun.summary = hasInvalidOrderIndex
+      ? `Repaired queue order metadata for ${this.state.queue.length} item(s) using prior orderIndex and stable gameId order. All game IDs, statuses, attempts, and repair/retest flags were preserved; queue remains paused until this explicit resume is accepted.`
+      : 'Cleared stale queue-order recovery warning after verifying all persisted order indices are unique.';
+    this.appendAudit({
+      runId: activeRun.runId,
+      action: hasInvalidOrderIndex ? 'queue_order_reindexed' : 'queue_order_warning_cleared',
+      status: 'repaired',
+      detail: hasInvalidOrderIndex
+        ? `Reindexed ${this.state.queue.length} queue item(s) to unique sequential orderIndex values. Preserved every gameId, status, attempt count, repair flag, retest flag, and queue item; tie-break for duplicate prior indices was gameId descending.`
+        : 'Verified unique positive queue orderIndex values and cleared the stale persisted ambiguity message; no queue items were changed.',
+    });
+    return true;
+  }
+
   private assessRecoveryAmbiguity(interruptedRepairIds: string[]): string | null {
     if (interruptedRepairIds.length > 0) {
       return `Ambiguous recovery: worker interrupted mid-repair for game(s) [${interruptedRepairIds.join(', ')}]; paused and marked NEEDS_REVIEW to prevent duplicate save_draft.`;
@@ -443,7 +497,8 @@ export class AutomationWorker {
 
     if (
       this.state.workerStatus === 'paused' &&
-      this.state.activeRun?.errorMessage?.startsWith('Ambiguous recovery:')
+      this.state.activeRun?.errorMessage?.startsWith('Ambiguous recovery:') &&
+      !this.state.activeRun.errorMessage.startsWith('Ambiguous recovery: invalid or duplicate orderIndex')
     ) {
       return this.state.activeRun.errorMessage;
     }
@@ -661,6 +716,10 @@ export class AutomationWorker {
     // From this point onward, every durable state save must be fenced by this lease.
     this.lockHolderId = holderId;
     const { interruptedRepairIds } = this.normalizeInterruptedQueueItems();
+    if (params.resumeStoppedQueue === true && this.state.workerStatus === 'paused') {
+      const orderMetadataRepaired = this.repairQueueOrderIndexesForExplicitResume();
+      if (orderMetadataRepaired) await this.persist();
+    }
     for (const item of this.state.queue) {
       if (interruptedRepairIds.includes(item.gameId)) {
         await this.deps.store.holdFromReadyToPublish?.(
@@ -1035,7 +1094,7 @@ export class AutomationWorker {
             strictPrivateDrafts.push({
               gameId: item.id,
               title: item.title,
-              orderIndex: idx + 1,
+              orderIndex: strictPrivateDrafts.length + 1,
               publishedStatus: item.publishedStatus,
               draftStatus: item.draftStatus,
               visibility: 'private_draft',
@@ -1059,9 +1118,13 @@ export class AutomationWorker {
         );
         const retainedReviewIds = new Set(retainedReviewItems.map((item) => item.gameId));
         const newQueueItems = strictPrivateDrafts.filter((item) => !retainedReviewIds.has(item.gameId));
-        this.state.queue = [...newQueueItems, ...retainedReviewItems].sort(
-          (a, b) => a.orderIndex - b.orderIndex
-        );
+        // New private drafts retain the current inventory order; unresolved review
+        // items follow in their persisted relative order. Reindex the combined queue
+        // once so old review indices can never collide with fresh inventory indices.
+        this.state.queue = [...newQueueItems, ...retainedReviewItems].map((item, index) => ({
+          ...item,
+          orderIndex: index + 1,
+        }));
         run.totalGamesInInventory = fullInventory.length;
         run.privateDraftsDiscovered = newQueueItems.length;
         run.updatedAt = new Date().toISOString();
