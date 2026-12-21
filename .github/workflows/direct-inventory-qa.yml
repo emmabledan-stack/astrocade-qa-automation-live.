@@ -51,7 +51,11 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "true"
+          OPENROUTER_REPAIR_PRIMARY: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -116,132 +120,18 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Live OpenRouter repair-format preflight for the Astrocade upgrade run
-        id: openrouter_preflight
+      - name: Live repair-provider health and JSON-format preflight before game testing
+        id: provider_preflight
         shell: bash
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          CONFIGURED_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-          FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: 'true'
-        run: |
-          set -euo pipefail
-          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "ASTROCADE_UPGRADE_OPENROUTER_REPAIR_PREFLIGHT=FAIL"
-            echo "::error::OPENROUTER_API_KEY is missing; refusing to start Direct Inventory without live OpenRouter proof."
-            exit 1
-          fi
-          MODEL="openrouter/free"
-          export MODEL
-          echo "Requiring a real openrouter/free JSON-repair-format response before any Astrocade changes."
-          if node <<'NODE'
-          const started = Date.now();
-          const models = ['openrouter/free'];
-          const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity test, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OpenRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
-          (async () => {
-            let lastFailure = 'No model returned a valid repair JSON object.';
-            for (let index = 0; index < models.length; index++) {
-              const model = models[index];
-              let response;
-              console.log(`OPENROUTER_MODEL_ATTEMPT=STARTED model=${model} attempt=${index + 1}`);
-              try {
-                response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-                  method: 'POST',
-                  headers: {
-                    Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-                    'Content-Type': 'application/json',
-                    'HTTP-Referer': 'https://github.com/emmabledan-stack/astrocade-qa-automation-live.',
-                    'X-Title': 'Astrocade QA Upgrade Run OpenRouter Repair-Format Preflight'
-                  },
-                  body: JSON.stringify({
-                    model,
-                    messages: [
-                      { role: 'system', content: 'Return valid JSON only. Do not include markdown fences or prose.' },
-                      { role: 'user', content: prompt }
-                    ],
-                    response_format: { type: 'json_object' },
-                    temperature: 0,
-                    max_tokens: 512
-                  }),
-                  signal: AbortSignal.timeout(90000)
-                });
-              } catch (error) {
-                lastFailure = `OpenRouter network request failed for model ${model}: ${error.message}`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=network`);
-                if (index < models.length - 1) continue;
-                throw new Error(lastFailure);
-              }
-              const raw = await response.text();
-              let payload;
-              try { payload = JSON.parse(raw); }
-              catch {
-                lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for model ${model}.`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response status=${response.status}`);
-                if (index < models.length - 1) continue;
-                throw new Error(lastFailure);
-              }
-              if (!response.ok) {
-                const message = payload?.error?.message || JSON.stringify(payload?.error || {}).slice(0, 500);
-                lastFailure = `OpenRouter HTTP ${response.status} for model ${model}: ${message}`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} status=${response.status}`);
-                if (index < models.length - 1 && (response.status === 402 || response.status === 404 || response.status === 429 || response.status >= 500 ||
-                  (response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported|no endpoints/i.test(message)))) continue;
-                throw new Error(lastFailure);
-              }
-              const choice = payload?.choices?.[0];
-              const message = choice?.message;
-              const extractText = value => {
-                if (typeof value === 'string') return value;
-                if (Array.isArray(value)) return value.map(extractText).filter(Boolean).join('');
-                if (!value || typeof value !== 'object') return '';
-                if (typeof value.text === 'string') return value.text;
-                if (Array.isArray(value.parts)) return value.parts.map(extractText).filter(Boolean).join('');
-                return '';
-              };
-              const content = extractText(message?.content).trim();
-              let parsed;
-              try { parsed = JSON.parse(content); }
-              catch { parsed = null; }
-              const valid = parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-                parsed.canSafelyRepair === false &&
-                typeof parsed.rootCause === 'string' &&
-                typeof parsed.summary === 'string' &&
-                Array.isArray(parsed.patches) && parsed.patches.length === 0;
-              if (!valid) {
-                const finishReason = choice?.finish_reason || 'unknown';
-                const reasoningOnly = Boolean(message?.reasoning) && !content;
-                lastFailure = `Model ${model} did not return the required repair JSON shape (finish_reason=${finishReason}, reasoning_only=${reasoningOnly}).`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=UNUSABLE model=${model} finish_reason=${finishReason} reasoning_only=${reasoningOnly}`);
-                if (index < models.length - 1) continue;
-                throw new Error(lastFailure);
-              }
-              console.log('ASTROCADE_UPGRADE_OPENROUTER_REPAIR_PREFLIGHT=PASS');
-              console.log(`OPENROUTER_MODEL_ATTEMPT=SUCCESS model=${payload.model || model}`);
-              console.log('OPENROUTER_FREE_ROUTER_PROOF=PASS');
-              console.log(`OPENROUTER_HTTP_STATUS=${response.status}`);
-              console.log(`OPENROUTER_REQUEST_ID=${payload.id || 'not-provided'}`);
-              console.log(`OPENROUTER_LATENCY_MS=${Date.now() - started}`);
-              console.log('OPENROUTER_VALIDATED_REPAIR_JSON=true');
-              require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `validated_model=${payload.model || model}\n`);
-              return;
-            }
-            throw new Error(lastFailure);
-          })().catch(error => {
-            console.error(`ASTROCADE_UPGRADE_OPENROUTER_REPAIR_PREFLIGHT=FAIL: ${error.message}`);
-            process.exitCode = 1;
-          });
-          NODE
-          then
-            echo "Required OpenRouter free-router proof passed; the repair adapter will still log its own actual per-game provider selection."
-          else
-            echo "ASTROCADE_UPGRADE_OPENROUTER_REPAIR_PREFLIGHT=FAIL"
-            echo "::error::Required OpenRouter free-router proof failed. No app startup, worker lease acquisition, or Astrocade game changes are permitted."
-            exit 1
-          fi
+          THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
+        run: node scripts/provider-preflight.mjs
 
       - name: Start app with legacy queue scheduler disabled
         env:
@@ -259,7 +149,7 @@ jobs:
           THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ steps.openrouter_preflight.outputs.validated_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_openrouter_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           OPENROUTER_REPAIR_PRIMARY: "true"
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
