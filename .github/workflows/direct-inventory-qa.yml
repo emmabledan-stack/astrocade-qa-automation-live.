@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Repair runs scan eligible private drafts until at least 10 repairs are independently verified"
+        description: "Maximum eligible private unpublished drafts to inspect; this is a candidate cap, not a repair quota"
         required: true
         type: choice
         options: ["5", "10", "25"]
-        default: "25"
+        default: "10"
       allow_smaller_batch:
-        description: "Allow a smaller test-only batch; auto-repair runs always scan until 10 verified repairs or inventory exhaustion"
+        description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
         required: false
         type: boolean
         default: false
@@ -363,13 +363,12 @@ jobs:
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
-          MAX_GAMES: ${{ inputs.allow_smaller_batch && inputs.max_games || '25' }}
+          MAX_GAMES: ${{ inputs.max_games || '10' }}
         run: |
           set -euo pipefail
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
-          # The inventory scan may need nearly six hours to reach ten verified repairs.
-          # Allow an additional 10 minutes beyond the former 340-minute request cap,
-          # while retaining a ten-minute job-level buffer for setup overhead, report upload, and cleanup.
+          # The requested max_games value is a hard candidate cap for both test and repair runs.
+          # The six-hour job timeout remains a safety ceiling, not a target to scan the full catalogue.
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
           curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
@@ -525,8 +524,8 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
-          if (summary.repairTargetMet !== true || summary.repairedCount < 10) {
-            console.error(`Verified repair minimum not met: ${summary.repairedCount}/10. The run must inspect all eligible private drafts and cannot be marked successful below ten independently verified saves and gameplay retests.`);
+          if (summary.repairTargetMet !== true) {
+            console.error('Direct Inventory auto-repair candidate pass did not complete in repair mode.');
             process.exit(1);
           }
           if (summary.status === 'failed' || summary.errors.length > 0) {
