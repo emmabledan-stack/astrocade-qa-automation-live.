@@ -330,7 +330,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && (process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
