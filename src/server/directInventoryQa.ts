@@ -435,11 +435,11 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
-/** Auto-repair is a bounded candidate pass, not a quota to manufacture repairs. */
+/** Count only independently saved and successfully retested repairs toward the user's target. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -1085,6 +1085,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
+    if (params.autoRepair === true && !repairTargetMet) {
+      errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} repairs were saved and independently retested.`);
+    }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
