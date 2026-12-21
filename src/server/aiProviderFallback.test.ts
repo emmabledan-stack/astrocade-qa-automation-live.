@@ -121,9 +121,9 @@ test('Cloudflare quota opens a batch circuit so later repairs skip it and contin
       cloudflareCalls++;
       throw new CloudflareProviderError(429, 'Daily Neurons allocation reached');
     },
-    groq: async () => {
+    groq: async <T = string>() => {
       groqCalls++;
-      return { model: 'test-groq-model', result: 'groq-result' };
+      return { model: 'test-groq-model', result: 'groq-result' as T };
     },
     theta: async () => ({ model: 'test-theta-model', result: 'theta-result' }),
   };
