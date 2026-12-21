@@ -34,6 +34,7 @@ export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
 export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
+export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -563,7 +564,7 @@ Rules:
       const cfModel=process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-first-fallback'}));
       try {
-        const generated=await generateWithCloudflareFallback<string>({systemInstruction:'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',contents:prompt,jsonMode:true,maxTokens:fallbackMaxTokens,timeoutMs:REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,validateResult:(raw)=>{const candidate=validateRepairPayload(String(raw));if(!candidate.canSafelyRepair||!candidate.patches?.length)throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');}});
+        const generated=await generateWithCloudflareFallback<string>({systemInstruction:'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',contents:prompt,jsonMode:true,maxTokens:fallbackMaxTokens,timeoutMs:REPAIR_CLOUDFLARE_TIMEOUT_MS,validateResult:(raw)=>{const candidate=validateRepairPayload(String(raw));if(!candidate.canSafelyRepair||!candidate.patches?.length)throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');}});
         parsed=validateRepairPayload(generated.result);modelUsed='cloudflare:'+generated.model;
         console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-first-fallback'}));
       } catch(error) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-first-fallback',status:error instanceof CloudflareProviderError?error.status:undefined,detail:sanitizeDiagnosticText(error instanceof Error?error.message:String(error))})); }
