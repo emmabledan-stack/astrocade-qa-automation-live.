@@ -203,7 +203,7 @@ export function createDeterministicCanvasHudRepair(
   };
 }
 
-/** Fixed output allowance for the OpenRouter primary, independent of Groq TPM budgeting. */
+/** Fixed output allowance for the OpenRouter final fallback, independent of Groq TPM budgeting. */
 export function getOpenRouterPrimaryMaxTokens(): number {
   return REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
 }
