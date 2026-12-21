@@ -47,6 +47,17 @@ export function createOpenRouterRepairProbeState(): OpenRouterRepairProbeState {
 }
 
 /** Claims an OpenRouter attempt unless this batch has already hit a provider quota/rate-limit circuit. */
+export function getOpenRouterPrimarySkipReason(
+  state: OpenRouterRepairProbeState,
+  enabled: boolean,
+  configured: boolean
+): string | null {
+  if (state.quotaLimited === true) return 'run_quota_circuit_open';
+  if (!enabled) return 'provider_preflight_failed_or_disabled';
+  if (!configured) return 'missing_api_key';
+  return null;
+}
+
 export function claimOpenRouterPrimaryRepairAttempt(
   state: OpenRouterRepairProbeState,
   enabled: boolean,
@@ -479,13 +490,21 @@ Rules:
       process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
-    if (!useOpenRouterPrimary && openRouterCircuitState.quotaLimited === true) {
+    if (!useOpenRouterPrimary) {
       console.info('[ai-provider-attempt]', JSON.stringify({
         provider: 'openrouter',
         outcome: 'skipped',
-        reason: 'run_quota_circuit_open',
-        status: openRouterCircuitState.failureStatus,
-        detail: openRouterCircuitState.failureReason,
+        model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
+        phase: 'repair-primary',
+        reason: getOpenRouterPrimarySkipReason(
+          openRouterCircuitState,
+          process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
+          Boolean(process.env.OPENROUTER_API_KEY?.trim())
+        ) ?? 'not_claimed',
+        ...(openRouterCircuitState.quotaLimited === true ? {
+          status: openRouterCircuitState.failureStatus,
+          detail: openRouterCircuitState.failureReason,
+        } : {}),
       }));
     }
 
