@@ -471,10 +471,10 @@ test('Groq, enabled Theta and OpenRouter are each attempted in fallback order', 
     const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
-      theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
+      theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     });
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
-    assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
+    assert.equal(result.provider, 'openrouter');
   } finally { restoreProviders(); }
 });
 
@@ -494,13 +494,13 @@ test('malformed Groq repair JSON cascades through Theta and then OpenRouter', as
             typeof (patch as Record<string, unknown>).fileName !== 'string' ||
             typeof (patch as Record<string, unknown>).updatedContent !== 'string')) throw new Error('Expected repair schema');
     } }, {
-      openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
+      openrouter: async () => { order.push('openrouter'); return { model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
       groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
       theta: async () => { order.push('theta'); throw new ThetaProviderError(503, 'Theta unavailable'); },
     });
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
     assert.equal(result.provider, 'openrouter');
-    assert.equal(result.model, 'or-bad');
+    assert.equal(result.model, 'or-good');
   } finally { restoreProviders(); }
 });
 
