@@ -13,6 +13,7 @@ import {
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
 import { GroqProviderError } from './groqFallback.ts';
+import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
 import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
@@ -24,7 +25,7 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'groq' | 'theta' | 'openrouter';
+  providerUsed?: 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter';
 }
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
@@ -214,7 +215,8 @@ export function getRepairFallbackMaxTokens(prompt: string): number {
     : Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens);
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'groq' | 'theta' | 'openrouter' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' {
+  if (modelUsed.startsWith('cloudflare:')) return 'cloudflare';
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
   if (modelUsed.startsWith('openrouter:')) return 'openrouter';
@@ -342,6 +344,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
   try {
     const secondaryProviderConfigured =
+      (process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim())) ||
       (groqPreflightPassed && Boolean(process.env.GROQ_API_KEY?.trim())) ||
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
@@ -556,6 +559,15 @@ Rules:
       }
     }
 
+    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) {
+      const cfModel=process.env.CLOUDFLARE_MODEL.trim();
+      console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-first-fallback'}));
+      try {
+        const generated=await generateWithCloudflareFallback<string>({systemInstruction:'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',contents:prompt,jsonMode:true,maxTokens:fallbackMaxTokens,timeoutMs:REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,validateResult:(raw)=>{const candidate=validateRepairPayload(String(raw));if(!candidate.canSafelyRepair||!candidate.patches?.length)throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');}});
+        parsed=validateRepairPayload(generated.result);modelUsed='cloudflare:'+generated.model;
+        console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-first-fallback'}));
+      } catch(error) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-first-fallback',status:error instanceof CloudflareProviderError?error.status:undefined,detail:sanitizeDiagnosticText(error instanceof Error?error.message:String(error))})); }
+    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-first-fallback',reason:process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model'})); }
     if (!parsed) {
       try {
         if (!apiKey || candidateModels.length === 0) {
@@ -636,7 +648,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+        if (!(process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
@@ -644,7 +656,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: true, circuitState: openRouterCircuitState });
+        }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: openRouterCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
@@ -745,7 +757,7 @@ Rules:
     const providerErrors = err instanceof AggregateError ? Array.from(err.errors) : [err];
     const classifiedErrors = providerErrors.map((providerError) => classifyGeminiError(providerError));
     const classified = classifyGeminiError(err);
-    const providerLabel = err instanceof AggregateError
+    const providerLabel = err instanceof CloudflareProviderError ? 'Cloudflare fallback' : err instanceof AggregateError
       ? 'All configured secondary AI providers'
       : err instanceof GroqProviderError
         ? 'Groq fallback'
@@ -756,12 +768,14 @@ Rules:
             : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : classified.message);
     const isQuotaExhausted = providerErrors.some((providerError, index) =>
+      (providerError instanceof CloudflareProviderError && providerError.quotaLimited) ||
       (providerError instanceof GroqProviderError && providerError.quotaLimited) ||
       (providerError instanceof ThetaProviderError && providerError.quotaLimited) ||
       (providerError instanceof OpenRouterProviderError && providerError.quotaLimited) ||
       classifiedErrors[index]?.isQuotaError === true
     );
     const isAuthFailure = providerErrors.length > 0 && providerErrors.every((providerError, index) =>
+      (providerError instanceof CloudflareProviderError && providerError.authError) ||
       (providerError instanceof GroqProviderError && providerError.authError) ||
       (providerError instanceof ThetaProviderError && providerError.authError) ||
       (providerError instanceof OpenRouterProviderError && providerError.authError) ||
