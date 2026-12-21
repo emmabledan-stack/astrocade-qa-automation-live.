@@ -126,14 +126,18 @@ test('repair context includes the large complete Astrocade HTML bundles seen in 
   assert.equal(selected.excluded.length, 0);
 });
 
-test('repair context includes the complete 127,150-character inventory bundle without truncation', () => {
+test('repair context includes the largest complete Astrocade bundle from the failed inventory batch', () => {
   const files = {
-    'game.js': 'g'.repeat(17_150),
-    'index.html': 'h'.repeat(110_000),
+    'README.md': 'r'.repeat(86),
+    'asset_map.json': 'a'.repeat(14_881),
+    'game.js': 'g'.repeat(148),
+    'game_config.json': 'c'.repeat(3_514),
+    'index.html': 'h'.repeat(108_521),
   };
   const selected = selectCompleteRepairSourceFiles(files);
   assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 150_000);
-  assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html']);
+  assert.equal(selected.included.find(([name]) => name === 'index.html')?.[1].length, 108_521);
+  assert.equal(selected.included.find(([name]) => name === 'asset_map.json')?.[1].length, 14_881);
   assert.equal(selected.included.reduce((total, [, source]) => total + source.length, 0), 127_150);
   assert.deepEqual(selected.excluded, []);
 });
