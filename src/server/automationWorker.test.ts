@@ -1598,6 +1598,77 @@ test('Explicit resume reindexes duplicate queue order values without losing item
   }
 });
 
+test('New inventory plus retained review backlog always receives unique sequential queue indices', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const now = new Date('2026-08-17T04:00:00.000Z'); // next 05:00 Europe/London slot
+    const reviewItem = {
+      gameId: 'retained-review-game',
+      title: 'Retained Review Game',
+      orderIndex: 1,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      visibility: 'private_draft',
+      status: 'needs_review' as const,
+      attempts: 4,
+      repairAttempted: true,
+      repairAttempts: 2,
+      repairSaved: false,
+      retestPassed: false,
+      retestStatus: 'NEEDS_REVIEW' as const,
+      syncTokenVerified: true,
+      publishReadinessStatus: 'needs_review' as const,
+      lastError: 'Previous repair requires manual review.',
+    };
+    await store.saveState({
+      version: 1,
+      workerStatus: 'idle',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-16@05:00-Europe/London',
+      activeRun: null,
+      lastRunReport: null,
+      queue: [reviewItem],
+      auditHistory: [],
+      updatedAt: now.toISOString(),
+    });
+    const inventory = [
+      { id: 'new-private-draft', title: 'New Private Draft', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      { id: reviewItem.gameId, title: reviewItem.title, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+    ];
+    const pulled: string[] = [];
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => inventory,
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        return { id: gameId, title: gameId, retrievalStatus: 'retrieved', fileNames: ['index.html'], filesPreview: [], filesMap: { 'index.html': '<html>OK</html>' }, syncToken: `tok-${gameId}` };
+      },
+      saveDraftForQa: async () => { throw new Error('A passing draft should not be saved.'); },
+    };
+    const worker = new AutomationWorker({ ...buildMockDeps({ dir, bridge }), store });
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now,
+      waitForCompletion: true,
+    });
+    const persistedState = await store.loadState();
+    assert.equal(result.accepted, true);
+    assert.equal(result.state.gamesTested, 1);
+    assert.deepEqual(pulled, ['new-private-draft'], 'retained review item must not be re-queued as fresh work');
+    assert.deepEqual(persistedState.queue.map((item) => item.orderIndex), [1, 2]);
+    assert.deepEqual(persistedState.queue.map((item) => item.gameId), ['new-private-draft', 'retained-review-game']);
+    const retained = persistedState.queue.find((item) => item.gameId === reviewItem.gameId);
+    assert.equal(retained?.status, 'needs_review');
+    assert.equal(retained?.attempts, 4);
+    assert.equal(retained?.repairAttempted, true);
+    assert.equal(retained?.repairSaved, false);
+    assert.equal(retained?.retestPassed, false);
+    assert.equal(retained?.lastError, reviewItem.lastError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Explicit queue-order recovery still refuses duplicate game IDs', async () => {
   const dir = createTempStoreDir();
   try {
