@@ -265,8 +265,8 @@ function getRotatingEligibleWindow(
 ): { ordered: GameInventoryItem[]; start: number; count: number } | null {
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
+  const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
@@ -433,11 +433,11 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
-/** Auto-repair is a bounded candidate pass, not a quota to manufacture repairs. */
+/** An auto-repair run passes only after ten private drafts are saved and independently retested successfully. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -952,10 +952,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Every run is a bounded rotating candidate window. Ten is the default live
-    // candidate cap, not a requirement to produce ten repairs or scan the catalogue.
-    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    const limit = Math.max(1, Math.min(10, requestedLimit));
+    // Every run is a bounded rotating candidate window. Twenty-five candidates give
+    // the run enough opportunities to achieve ten independently verified repairs.
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
+    const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
@@ -1077,6 +1077,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
     if (hasUnresolvedDirectInventoryOutcomes(runReports)) {
       errors.push(`Unresolved QA outcomes remain: ${failedCount} FAIL and ${needsReviewCount} NEEDS_REVIEW report(s). These must be repaired or explicitly cleared before the run can be green.`);
+    }
+    if (params.autoRepair === true && !repairTargetMet) {
+      errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} private drafts passed independent post-save gameplay retest.`);
     }
     const deferredCount = countQuotaDeferredReports(runReports);
     const completedAt = new Date().toISOString();
