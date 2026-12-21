@@ -537,6 +537,10 @@ Rules:
 
     if (!parsed) {
       try {
+        if (!apiKey || candidateModels.length === 0) {
+          console.info('[ai-provider-attempt]', JSON.stringify({ provider: 'gemini', outcome: 'skipped', reason: !geminiPreflightPassed ? 'provider_preflight_failed' : 'no_healthy_models' }));
+          throw new Error('Gemini skipped because its live preflight did not pass or no compatible models were discovered.');
+        }
         const generated =
         await generateWithGeminiModelFallback<ParsedRepairPayload>(
           async (model) => {
