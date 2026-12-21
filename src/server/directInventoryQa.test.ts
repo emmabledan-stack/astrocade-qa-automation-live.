@@ -1012,6 +1012,48 @@ test('Direct Inventory shares one repair-provider circuit state across candidate
   assert.equal(result.repairedCount, 0);
 });
 
+test('Direct Inventory shares the Cloudflare quota/auth circuit across candidates in a batch', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 5 }, (_, index) => ({
+    id: `cloudflare-circuit-${index}`,
+    title: `Cloudflare Circuit Draft ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  const observedStates: boolean[] = [];
+  const stateObjects: object[] = [];
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: true,
+    maxGames: 5,
+    runTestOne: async ({ game, providerCircuitState }) => {
+      assert.ok(providerCircuitState);
+      observedStates.push(providerCircuitState.cloudflareUnavailable === true);
+      stateObjects.push(providerCircuitState);
+      if (game.id === 'cloudflare-circuit-0') providerCircuitState.cloudflareUnavailable = true;
+      return {
+        gameId: game.id,
+        title: game.title,
+        realGameplayExecuted: true,
+        bugsDiscovered: [],
+        finalStatus: 'PASS',
+        featuresTested: [],
+      } as any;
+    },
+  });
+  assert.deepEqual(observedStates, [false, true, true, true, true]);
+  assert.ok(stateObjects.every((state) => state === stateObjects[0]));
+  assert.equal(result.testedCount, 5);
+  assert.equal(result.repairedCount, 0);
+});
+
 test('Direct Inventory records exact per-game reasons when an eligible game throws', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = [
