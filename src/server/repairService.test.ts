@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
@@ -17,6 +17,12 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
 
 test('repair provider order is OpenRouter primary, then Cloudflare, Gemini, Groq and Theta', () => {
   assert.deepEqual(REPAIR_PROVIDER_ORDER, ['openrouter', 'cloudflare', 'gemini', 'groq', 'theta']);
+});
+
+test('non-actionable Gemini JSON is treated as a failed provider result so the fallback chain can continue', () => {
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: false, patches: [] }), false);
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: true, patches: [] }), false);
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: true, patches: [{ fileName: 'game.js', updatedContent: 'startGame()' }] }), true);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
