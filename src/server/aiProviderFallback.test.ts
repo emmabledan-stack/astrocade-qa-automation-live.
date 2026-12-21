@@ -624,12 +624,14 @@ test('provider preflight defaults to enabled outside workflow runs', () => {
 
 test('provider preflight disables providers that failed their live health probe', () => {
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ = 'true';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = 'false';
   assert.equal(isProviderPreflightHealthy('OPENROUTER'), false);
+  assert.equal(isProviderPreflightHealthy('CLOUDFLARE'), false);
   assert.equal(isProviderPreflightHealthy('GROQ'), true);
   assert.equal(isProviderPreflightHealthy('THETA'), false);
-  for (const provider of ['OPENROUTER', 'GROQ', 'THETA'] as const) delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
+  for (const provider of ['OPENROUTER', 'CLOUDFLARE', 'GROQ', 'THETA'] as const) delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
 });
 
 test('OpenRouter skip diagnostics distinguish failed preflight from a missing API key', async () => {
