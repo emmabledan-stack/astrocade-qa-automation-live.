@@ -5,6 +5,7 @@ import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
 import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
+import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const originalEnv = {
   groq: process.env.GROQ_API_KEY,
@@ -12,10 +13,13 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
 };
 
 function configureProviders() {
   delete process.env.OPENROUTER_API_KEY;
+  // Unit tests must never call real providers unless a test explicitly opts in with a mock.
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.GROQ_API_KEY = 'test-groq-key';
   process.env.THETA_ENABLE_FALLBACK = 'true';
   process.env.THETA_API_KEY = 'test-theta-key';
@@ -33,7 +37,119 @@ function restoreProviders() {
   else process.env.THETA_MODEL = originalEnv.thetaModel;
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
+  else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
 }
+
+test('Cloudflare Workers AI performs a real-format JSON inference request', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  const oldModel = process.env.CLOUDFLARE_MODEL;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  let requestUrl = '';
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token');
+    return new Response(JSON.stringify({ success: true, result: { choices: [{ message: { content: '{"probe":"ok"}' } }] } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithCloudflareFallback<string>({
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Return the probe object.',
+      jsonMode: true,
+      maxTokens: 64,
+      timeoutMs: 120_000,
+      fetchImpl: fakeFetch,
+      validateResult: (raw) => {
+        const parsed = JSON.parse(String(raw)) as { probe?: string };
+        assert.equal(parsed.probe, 'ok');
+      },
+    });
+    assert.equal(requestUrl, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/run/@cf/zai-org/glm-4.7-flash');
+    assert.equal(requestBody.max_completion_tokens, 64);
+    assert.equal(requestBody.reasoning_effort, null);
+    assert.deepEqual(requestBody.chat_template_kwargs, { enable_thinking: false });
+    assert.deepEqual(requestBody.response_format, { type: 'json_object' });
+    assert.equal(result.model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(result.result, '{"probe":"ok"}');
+  } finally {
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
+    if (oldModel === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = oldModel;
+  }
+});
+
+test('Cloudflare Workers AI fails closed without credentials and classifies quota/auth failures', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  let calls = 0;
+  try {
+    await assert.rejects(
+      generateWithCloudflareFallback({
+        systemInstruction: 'test',
+        contents: 'test',
+        fetchImpl: (async () => { calls++; return new Response('{}'); }) as typeof fetch,
+      }),
+      (error: unknown) => error instanceof CloudflareProviderError && error.authError
+    );
+    assert.equal(calls, 0);
+  } finally {
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
+  }
+  assert.equal(new CloudflareProviderError(429, 'Daily Neurons allocation reached').quotaLimited, true);
+  assert.equal(new CloudflareProviderError(402, 'Payment required').quotaLimited, true);
+  assert.equal(new CloudflareProviderError(403, 'Workers AI permission missing').authError, true);
+  assert.equal(new CloudflareProviderError(401, 'Bearer private-token rejected').message.includes('private-token'), false);
+});
+
+test('Cloudflare quota opens a batch circuit so later repairs skip it and continue to Groq', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  const oldModel = process.env.CLOUDFLARE_MODEL;
+  const oldPreflight = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
+  configureProviders();
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'true';
+  const circuitState: { cloudflareUnavailable?: boolean; cloudflareStatus?: number; cloudflareReason?: string } = {};
+  let cloudflareCalls = 0;
+  let groqCalls = 0;
+  const adapters = {
+    cloudflare: async () => {
+      cloudflareCalls++;
+      throw new CloudflareProviderError(429, 'Daily Neurons allocation reached');
+    },
+    groq: async <T = string>() => {
+      groqCalls++;
+      return { model: 'test-groq-model', result: 'groq-result' as T };
+    },
+    theta: async () => ({ model: 'test-theta-model', result: 'theta-result' }),
+  };
+  try {
+    const first = await generateWithAiFallback({ systemInstruction: 'test', contents: 'repair' }, adapters, { circuitState });
+    const second = await generateWithAiFallback({ systemInstruction: 'test', contents: 'repair' }, adapters, { circuitState });
+    assert.equal(first.provider, 'groq');
+    assert.equal(second.provider, 'groq');
+    assert.equal(cloudflareCalls, 1);
+    assert.equal(groqCalls, 2);
+    assert.equal(circuitState.cloudflareUnavailable, true);
+    assert.equal(circuitState.cloudflareStatus, 429);
+  } finally {
+    restoreProviders();
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
+    if (oldModel === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = oldModel;
+    if (oldPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = oldPreflight;
+  }
+});
 
 test('Groq is skipped when its token budget cannot fit the prompt and Theta still runs', async () => {
   configureProviders();
