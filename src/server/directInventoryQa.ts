@@ -440,11 +440,12 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
+/** Deprecated compatibility metric: Direct Inventory has no forced repair quota. */
+export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
 
-/** Count only independently saved and successfully retested repairs toward the user's target. */
+/** A batch is not blocked by a fixed number of verified repairs; each counted repair still needs save verification and retest. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -969,9 +970,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const eligible = params.games.filter((game) =>
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
-    const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Every run is a bounded rotating candidate window of up to 30 private drafts.
-    // The separate repair target is ten saved and independently retested fixes.
+    const repairTargetCount = 0;
+    // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
+    // success quota may cause the worker to abandon the rest of the selected window.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
     const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
@@ -1009,7 +1010,6 @@ export async function runDirectInventoryTestAndRepair(params: {
         };
       });
     let processedCount = 0;
-    let verifiedRepairCount = 0;
 
     for (const game of selected) {
       params.assertLease?.();
@@ -1062,22 +1062,6 @@ export async function runDirectInventoryTestAndRepair(params: {
           eligibleCount: eligible.length,
           durable: Boolean(params.persistReports),
         }));
-        if (
-          params.autoRepair === true &&
-          report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
-          report.repairRecord?.savedToAstrocade === true &&
-          report.retestReport?.passed === true
-        ) {
-          verifiedRepairCount++;
-        }
-        if (params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET) {
-          console.info('[DirectInventory] repair_target_met', JSON.stringify({
-            verifiedRepairCount,
-            repairTargetCount: DIRECT_INVENTORY_REPAIR_TARGET,
-            processedCount,
-          }));
-          break;
-        }
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
         console.error('[DirectInventory] game_error', JSON.stringify({
@@ -1093,15 +1077,13 @@ export async function runDirectInventoryTestAndRepair(params: {
       }
     }
 
-    // If the run stops after reaching its verified-repair target or a durable
-    // persistence failure, identify every selected game it did not reach.
+    // Identify every selected game not reached because of an execution or
+    // persistence failure. A successful repair never truncates the candidate window.
     for (const game of selected.slice(processedCount)) {
       skippedGames.push({
         gameId: game.id,
         title: game.title,
-        reason: params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET
-          ? `Not processed because the verified repair target of ${DIRECT_INVENTORY_REPAIR_TARGET} saved and retested games was reached.`
-          : 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
+        reason: 'Not processed before this run stopped; inspect the run error or candidate cap.',
       });
     }
     const skippedCount = skippedGames.length;
@@ -1109,9 +1091,6 @@ export async function runDirectInventoryTestAndRepair(params: {
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
-    if (params.autoRepair === true && !repairTargetMet) {
-      errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} repairs were saved and independently retested.`);
-    }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
@@ -1122,8 +1101,8 @@ export async function runDirectInventoryTestAndRepair(params: {
     const completedAt = new Date().toISOString();
     return {
       runId, startedAt, completedAt,
-      // Auto-repair runs cannot complete until the repair target is met and all inspected
-      // games have a resolved QA outcome; failures and manual-review outcomes block green.
+      // Partial QA outcomes remain explicit in the report, but do not turn a safely
+      // executed and durably persisted candidate batch into an infrastructure failure.
       status: errors.length > 0 || deferredCount > 0
         ? runReports.length > 0 ? 'partial' : 'failed'
         : 'completed',

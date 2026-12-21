@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateWithCloudflareFallback } from './cloudflareFallback.ts';
+import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const envKeys = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_MODEL', 'CLOUDFLARE_AI_GATEWAY_ID'] as const;
 
@@ -65,6 +65,35 @@ test('Cloudflare Workers AI extracts JSON from a nested result.response.content 
       },
     });
     assert.equal(result.result, '{"probe":"nested"}');
+  } finally {
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+
+test('Cloudflare repair-schema rejection is an invalid model response, not a service outage', async () => {
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  try {
+    await assert.rejects(
+      generateWithCloudflareFallback({
+        systemInstruction: 'Return JSON.',
+        contents: 'Return a JSON object.',
+        jsonMode: true,
+        fetchImpl: (async () => new Response(JSON.stringify({
+          success: true,
+          result: { choices: [{ message: { content: '{"safe":false}' } }] },
+        }), { status: 200 })) as typeof fetch,
+        validateResult: () => { throw new Error('Repair schema rejected.'); },
+      }),
+      (error: unknown) => error instanceof CloudflareProviderError && error.status === 422,
+    );
   } finally {
     for (const key of envKeys) {
       const value = previous[key];

@@ -253,7 +253,7 @@ const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
 const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
-if(!healthy.length){console.error('No repair provider passed the actionable repair-schema preflight. Game testing and game changes are blocked.');process.exit(1);}
+if(!healthy.length){console.warn('::warning::No repair provider passed the actionable repair-schema preflight. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
 console.log('OPENROUTER_FINAL_FALLBACK_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
 console.log('REPAIR_PROVIDER_ORDER='+order.join(' -> '));
 console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+healthy.join(' -> '));

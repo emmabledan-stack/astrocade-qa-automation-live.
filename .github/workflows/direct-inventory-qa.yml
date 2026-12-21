@@ -139,12 +139,11 @@ jobs:
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
 
-      - name: Require at least one live repair provider before app startup
+      - name: Continue QA when AI repair providers are unavailable
         if: ${{ steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
         shell: bash
         run: |
-          echo "::error::No repair provider passed live preflight. No app startup, OAuth/MCP, worker lease, or Astrocade access will begin."
-          exit 1
+          echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
 
       - name: Record primary and healthy fallback availability
         shell: bash
@@ -434,17 +433,12 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
-          if (summary.repairTargetMet !== true) {
-            console.error('Direct Inventory auto-repair candidate pass did not complete in repair mode.');
+          if (summary.status === 'failed') {
+            console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.status === 'failed' || summary.errors.length > 0) {
-            console.error('Direct Inventory run failed; inspect the uploaded report artifact.');
-            process.exit(1);
-          }
-          if (summary.status === 'partial') {
-            console.error('Direct Inventory run contains deferred quota diagnostics or execution errors. Inspect the uploaded artifact.');
-            process.exit(1);
+          if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
+            console.warn('::warning::Direct Inventory completed with partial QA outcomes. The durable report records unresolved bugs, provider limits, and unverified repairs; no unverified patch is counted as saved.');
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');

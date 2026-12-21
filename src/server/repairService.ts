@@ -30,6 +30,7 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+export const REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS = 24_000;
 export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
@@ -192,12 +193,25 @@ export function createDeterministicCanvasHudRepair(
 }
 
 /** Bound the secondary-provider output budget without consuming Groq's separate TPM allowance. */
-export function getRepairFallbackMaxTokens(prompt: string): number {
+export function getRepairFallbackMaxTokens(prompt: string, completeSourceChars = 0): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
-  return availableOutputTokens < 512
+  const requiredOutputTokens = completeSourceChars > 0
+    ? Math.max(512, Math.ceil(completeSourceChars / 3.6) + 256)
+    : 512;
+  return availableOutputTokens < 512 || requiredOutputTokens > availableOutputTokens ||
+    requiredOutputTokens > REPAIR_FALLBACK_MAX_OUTPUT_TOKENS
     ? 0
     : Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens);
+}
+
+/** Return zero when Cloudflare cannot fit both the complete prompt and full-file patch in its 24k context. */
+export function getCloudflareRepairMaxTokens(prompt: string, completeSourceContext: string): number {
+  const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
+  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 3.6) + 256);
+  const availableOutputTokens = REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS - estimatedInputTokens - 512;
+  if (requiredOutputTokens > REPAIR_FALLBACK_MAX_OUTPUT_TOKENS || requiredOutputTokens > availableOutputTokens) return 0;
+  return Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens, requiredOutputTokens);
 }
 
 export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' {
@@ -494,10 +508,11 @@ Rules:
 
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
-    const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
+    const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt, sourceContext.length);
+    const cloudflareMaxTokens = getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
     // Cloudflare Workers AI is primary, followed by Gemini, Groq, enabled Theta, and OpenRouter last.
-    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true) {
+    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
       const cfModel = process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]', JSON.stringify({
         provider: 'cloudflare', outcome: 'started', model: cfModel, phase: 'repair-primary',
@@ -507,7 +522,7 @@ Rules:
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,
+          maxTokens: cloudflareMaxTokens,
           timeoutMs: REPAIR_CLOUDFLARE_TIMEOUT_MS,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
@@ -539,9 +554,11 @@ Rules:
         provider: 'cloudflare', outcome: 'skipped', phase: 'repair-primary',
         reason: providerCircuitState.cloudflareUnavailable === true
           ? 'batch_provider_circuit_open'
-          : process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'true'
-            ? 'provider_preflight_failed'
-            : 'missing_credentials_or_model',
+          : cloudflareMaxTokens < 512
+            ? 'prompt_exceeds_cloudflare_context_or_complete_patch_budget'
+            : process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'true'
+              ? 'provider_preflight_failed'
+              : 'missing_credentials_or_model',
         status: providerCircuitState.cloudflareStatus,
       }));
     }
