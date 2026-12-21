@@ -965,8 +965,8 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Every run is a bounded rotating candidate window. Ten is the default live
-    // candidate cap, not a requirement to produce ten repairs or scan the catalogue.
+    // Every run is a bounded rotating candidate window of up to 30 private drafts.
+    // The separate repair target is ten saved and independently retested fixes.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
     const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
