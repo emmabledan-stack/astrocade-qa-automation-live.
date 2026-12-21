@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
@@ -17,6 +17,12 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
 
 test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
   assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+});
+
+test('non-actionable Gemini JSON is treated as a failed provider result so the fallback chain can continue', () => {
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: false, patches: [] }), false);
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: true, patches: [] }), false);
+  assert.equal(hasActionableRepairPatch({ canSafelyRepair: true, patches: [{ fileName: 'game.js', updatedContent: 'startGame()' }] }), true);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
@@ -90,9 +96,21 @@ test('repair context includes complete medium-sized game entrypoints without tru
     'game_config.json': '{"persistent_storage_config":{"leaderboard":{"sort_ascending":false}}}',
     'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
   });
-  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 13_000);
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 40_000);
   assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], gameJs);
   assert.equal(selected.excluded.length, 0);
+});
+
+test('repair context accepts complete core entrypoints larger than the former 13k limit', () => {
+  const files = {
+    'game.js': 'g'.repeat(15_000),
+    'index.html': 'h'.repeat(15_000),
+    'helpers/input.js': 'function move() {}',
+  };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html', 'helpers/input.js']);
+  assert.equal(selected.included[0]?.[1].length, 15_000);
+  assert.equal(selected.included[1]?.[1].length, 15_000);
 });
 
 test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
@@ -125,8 +143,8 @@ test('repair context never silently omits an oversized index.html and sends help
 
 test('repair context skips rather than omitting either core entrypoint when their combined source exceeds budget', () => {
   const files = {
-    'game.js': 'g'.repeat(7_000),
-    'index.html': 'h'.repeat(7_000),
+    'game.js': 'g'.repeat(25_000),
+    'index.html': 'h'.repeat(25_000),
     'helpers/input.js': 'function move() {}',
   };
   const selected = selectCompleteRepairSourceFiles(files);
