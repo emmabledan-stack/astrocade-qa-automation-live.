@@ -119,6 +119,24 @@ jobs:
       - name: Build app
         run: npm run build
 
+      - name: Require successful OpenRouter primary proof before any Astrocade access
+        if: always()
+        shell: bash
+        env:
+          PREFLIGHT_OUTCOME: ${{ steps.provider_preflight.outcome }}
+          OPENROUTER_PROOF: ${{ steps.provider_preflight.outputs.openrouter_proof }}
+          OPENROUTER_HEALTHY: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
+        run: |
+          set -euo pipefail
+          echo "OPENROUTER_PRIMARY_PREFLIGHT_OUTCOME=${PREFLIGHT_OUTCOME:-unknown}"
+          echo "OPENROUTER_PRIMARY_PROOF=${OPENROUTER_PROOF:-missing}"
+          echo "OPENROUTER_PRIMARY_HEALTHY=${OPENROUTER_HEALTHY:-missing}"
+          if [ "${PREFLIGHT_OUTCOME:-}" != "success" ] || [ "${OPENROUTER_PROOF:-}" != "PASS" ] || [ "${OPENROUTER_HEALTHY:-}" != "true" ]; then
+            echo "::error::OpenRouter primary did not return valid repair JSON. Stop before app startup, OAuth/MCP access, worker lease acquisition, or any Astrocade inventory/game changes."
+            exit 1
+          fi
+          echo "OpenRouter primary proof passed. Cloudflare remains the first fallback; Gemini, Groq, and enabled Theta follow."
+          
       - name: Live repair-provider health and JSON-format preflight before game testing
         id: provider_preflight
         shell: bash
