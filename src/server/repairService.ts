@@ -331,6 +331,12 @@ export async function generateTargetedPrivateDraftRepair(input: {
         if (!secondaryProviderConfigured) throw discoveryError;
       }
     }
+    const validatedGeminiModel = process.env.GEMINI_MODEL?.trim();
+    if (validatedGeminiModel) {
+      const discoveredMatch = candidateModels.find((model) => model.replace(/^models\\//, '') === validatedGeminiModel);
+      const preferredGeminiModel = discoveredMatch ?? validatedGeminiModel;
+      candidateModels = [preferredGeminiModel, ...candidateModels.filter((model) => model !== preferredGeminiModel)];
+    }
     if (candidateModels.length === 0 && !secondaryProviderConfigured) {
       return {
         canSafelyRepair: false,
