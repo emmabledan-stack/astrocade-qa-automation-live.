@@ -176,6 +176,10 @@ export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'TH
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
+  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
+}
+
 function recordProviderAttempt(
   provider: 'openrouter' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
@@ -253,7 +257,7 @@ export async function generateWithAiFallback<T = string>(
     }
   } else {
     recordProviderAttempt('groq', 'skipped', {
-      errorType: !providerAllowed('GROQ') ? 'provider_preflight_failed' : !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
+      errorType: !isProviderPreflightHealthy('GROQ') ? 'provider_preflight_failed' : !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
     });
   }
 
@@ -296,7 +300,7 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'theta', error });
     }
   } else {
-    recordProviderAttempt('theta', 'skipped', { errorType: !providerAllowed('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
+    recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
   if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
