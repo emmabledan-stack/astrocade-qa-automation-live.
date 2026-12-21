@@ -58,26 +58,36 @@ function extractResponse(payload: Record<string, unknown>): string {
     ? payload.result as Record<string, unknown>
     : {};
   const response = result.response;
-  if (typeof response === 'string') return response.trim();
+  const responseRecord = response && typeof response === 'object'
+    ? response as Record<string, unknown>
+    : {};
   const choices = Array.isArray(result.choices)
     ? result.choices
-    : response && typeof response === 'object' && Array.isArray((response as Record<string, unknown>).choices)
-      ? (response as Record<string, unknown>).choices as unknown[]
-      : [];
+    : Array.isArray(responseRecord.choices)
+      ? responseRecord.choices
+      : Array.isArray(payload.choices)
+        ? payload.choices
+        : [];
   const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
   const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
-  if (typeof message.content === 'string' && message.content.trim()) return message.content.trim();
-  const contentText = collectText(message.content).trim();
-  if (contentText) return contentText;
-  if (typeof message.output_text === 'string' && message.output_text.trim()) return message.output_text.trim();
-  if (typeof first.text === 'string' && first.text.trim()) return first.text.trim();
-  if (typeof result.output_text === 'string' && result.output_text.trim()) return result.output_text.trim();
-  if (response && typeof response === 'object') {
-    const responseRecord = response as Record<string, unknown>;
-    if (typeof responseRecord.content === 'string' && responseRecord.content.trim()) return responseRecord.content.trim();
-    if (typeof responseRecord.text === 'string' && responseRecord.text.trim()) return responseRecord.text.trim();
-  }
-  return '';
+  const candidates: unknown[] = [
+    typeof response === 'string' ? response : undefined,
+    message.content,
+    collectText(message.content),
+    message.output_text,
+    first.text,
+    result.output_text,
+    result.content,
+    result.text,
+    responseRecord.content,
+    responseRecord.text,
+    payload.output_text,
+    payload.content,
+    payload.text,
+    typeof payload.response === 'string' ? payload.response : undefined,
+  ];
+  const found = candidates.find((value) => typeof value === 'string' && value.trim().length > 0);
+  return typeof found === 'string' ? found.trim() : '';
 }
 
 function describeResponseShape(payload: Record<string, unknown>): string {
