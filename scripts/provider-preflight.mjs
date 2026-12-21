@@ -8,7 +8,7 @@ const prompt = 'Return exactly this JSON object and no other text: {"probe":"ok"
 const normalizeJson = value => { const trimmed=String(value||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim(); try { JSON.parse(trimmed); return trimmed; } catch {} const start=trimmed.indexOf('{'),end=trimmed.lastIndexOf('}'); if(start>=0&&end>start){const candidate=trimmed.slice(start,end+1);try{JSON.parse(candidate);return candidate;}catch{}} return ''; };
 const validCloudflareModel = model => { const parts=String(model||'').split('/'); return parts.length===3 && parts[0]==='@cf' && /^[A-Za-z0-9._-]+$/.test(parts[1]) && /^[A-Za-z0-9._-]+$/.test(parts[2]); };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
-const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : typeof p?.result?.response==='string' ? p.result.response.trim() : typeof p?.result?.response?.choices?.[0]?.message?.content==='string' ? p.result.response.choices[0].message.content.trim() : '';
+const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : typeof p?.result?.response==='string' ? p.result.response.trim() : typeof p?.result?.text==='string' ? p.result.text.trim() : typeof p?.result?.generated_text==='string' ? p.result.generated_text.trim() : typeof p?.result==='string' ? p.result.trim() : typeof p?.result?.response?.choices?.[0]?.message?.content==='string' ? p.result.response.choices[0].message.content.trim() : '';
 const openRouterFailureDetails = (response, payload) => {
  const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
  const rawMessage = typeof error.message === 'string' ? error.message : '';
@@ -73,7 +73,7 @@ async function cloudflare(){
   });
   const payload=await r.json().catch(()=>({}));
   const output=normalizeJson(chatText(payload));
-  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),finish_reason:choice?.finish_reason,stop_reason:choice?.stop_reason,completion_tokens:payload?.usage?.completion_tokens,content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
+  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),resultKeys:payload?.result&&typeof payload.result==='object'?Object.keys(payload.result):[],resultPreview:JSON.stringify(payload?.result||{}).slice(0,400),finish_reason:choice?.finish_reason,stop_reason:choice?.stop_reason,completion_tokens:payload?.usage?.completion_tokens,content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
   record('cloudflare',true,'live_json_completion_passed',model);
   put('validated_cloudflare_model',model);
  }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
