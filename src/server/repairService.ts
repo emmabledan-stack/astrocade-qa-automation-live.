@@ -15,7 +15,7 @@ import {
 import { GroqProviderError } from './groqFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
+import { generateWithAiFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -492,7 +492,7 @@ Rules:
         parsed = validateRepairPayload(generated.result);
         modelUsed = 'cloudflare:' + generated.model;
         console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'cloudflare', outcome: 'succeeded', model: generated.model, phase: 'repair-first-fallback',
+          provider: 'cloudflare', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
         }));
       } catch (error) {
         const providerError = error instanceof CloudflareProviderError ? error : null;
@@ -502,14 +502,14 @@ Rules:
           providerCircuitState.cloudflareReason = sanitizeDiagnosticText(providerError.message);
         }
         console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'cloudflare', outcome: 'failed', model: cfModel, phase: 'repair-first-fallback',
+          provider: 'cloudflare', outcome: 'failed', model: cfModel, phase: 'repair-primary',
           status: providerError?.status, quotaLimited: providerError?.quotaLimited,
           detail: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         }));
       }
     } else if (!parsed) {
       console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'cloudflare', outcome: 'skipped', phase: 'repair-first-fallback',
+        provider: 'cloudflare', outcome: 'skipped', phase: 'repair-primary',
         reason: providerCircuitState.cloudflareUnavailable === true
           ? 'batch_provider_circuit_open'
           : process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'true'
