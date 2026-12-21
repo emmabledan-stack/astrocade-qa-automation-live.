@@ -126,8 +126,8 @@ async function theta(){
   const listingText=JSON.stringify(listing?.structuredContent??listing?.content??listing);
   const normalizeServiceName=(value)=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
   const configuredService=normalizeServiceName(model);
-  const catalogAliases=[...listingText.matchAll(/\\(([^)]+)\\)/g)].map(match=>normalizeServiceName(match[1])).filter(Boolean);
-  const catalogLabels=[...listingText.matchAll(/###\\s*([^\\\\n]+)/g)].map(match=>normalizeServiceName(match[1].replace(/\\([^)]*\\)/g,''))).filter(Boolean);
+  const catalogAliases=[...listingText.matchAll(/\(([^)]+)\)/g)].map(match=>normalizeServiceName(match[1])).filter(Boolean);
+  const catalogLabels=[...listingText.matchAll(/###\s*([^\n]+)/g)].map(match=>normalizeServiceName(match[1].replace(/\([^)]*\)/g,''))).filter(Boolean);
   const serviceFound=listingText.toLowerCase().includes(model.toLowerCase())||catalogAliases.includes(configuredService)||catalogLabels.includes(configuredService);
   if(listing?.isError||!serviceFound){
    const preview=listingText.slice(0,1200);
