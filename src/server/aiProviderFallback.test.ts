@@ -4,6 +4,7 @@ import { isProviderPreflightHealthy } from './aiProviderFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
+import { generateWithCloudflareFallback } from './cloudflareFallback.ts';
 import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 
 const originalEnv = {
@@ -34,6 +35,34 @@ function restoreProviders() {
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
 }
+
+test('Cloudflare repair adapter uses the same live-tested JSON chat endpoint', async () => {
+  const previous = { account: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_API_TOKEN, model: process.env.CLOUDFLARE_MODEL };
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  let url = '';
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    url = String(input);
+    const body = JSON.parse(String(init?.body)) as { model: string; response_format?: { type: string } };
+    assert.equal(body.model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(body.response_format?.type, 'json_object');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
+    return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: '{"probe":"ok"}' } }] }), { status: 200 });
+  }) as typeof fetch;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fakeFetch;
+  try {
+    const result = await generateWithCloudflareFallback<string>({ systemInstruction: 'Return JSON', contents: 'probe', jsonMode: true });
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1/chat/completions');
+    assert.equal(result.result, '{"probe":"ok"}');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previous.account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = previous.account;
+    if (previous.token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = previous.token;
+    if (previous.model === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = previous.model;
+  }
+});
 
 test('Cloudflare is the first secondary provider and stops the chain on a valid response', async () => {
   configureProviders();
