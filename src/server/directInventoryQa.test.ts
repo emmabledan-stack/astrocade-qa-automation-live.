@@ -910,7 +910,7 @@ test('test-only Direct Inventory run retains the 25-game routine cap', async () 
   assert.equal(result.reports.length, 25);
   assert.equal(result.skippedCount, 25);
   assert.equal(result.skippedGames.length, 25);
-  assert.ok(result.skippedGames.every((item: { reason: string }) => /rotating batch/i.test(item.reason)));
+  assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
 test('Direct Inventory uses the 25-game default for a non-finite batch limit', async () => {
