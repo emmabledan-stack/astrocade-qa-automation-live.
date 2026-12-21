@@ -12,7 +12,8 @@ test('Cloudflare Workers AI extracts JSON from the result.choices response shape
   process.env.CLOUDFLARE_AI_GATEWAY_ID = 'test-gateway';
 
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    assert.match(String(input), /\\/accounts\\/test-account\\/ai\\/run\\/@cf\\/zai-org\\/glm-4\\.7-flash$/);
+    const requestUrl = new URL(String(input));
+    assert.equal(requestUrl.pathname, '/client/v4/accounts/test-account/ai/run/@cf/zai-org/glm-4.7-flash');
     assert.equal(init?.method, 'POST');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
     assert.equal(new Headers(init?.headers).get('cf-aig-gateway-id'), 'test-gateway');
