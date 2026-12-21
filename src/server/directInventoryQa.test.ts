@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } from './repairService';
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
+  DIRECT_INVENTORY_MAX_GAMES,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
@@ -1274,4 +1275,9 @@ test('fast source preflight flags empty runnable source files', () => {
   });
   assert.equal(result.passed, false);
   assert.deepEqual(result.issues, ['Runnable source file game.js is empty.']);
+});
+
+
+test('Direct Inventory candidate selection supports a hard maximum of 30 games per run', () => {
+  assert.equal(DIRECT_INVENTORY_MAX_GAMES, 30);
 });
