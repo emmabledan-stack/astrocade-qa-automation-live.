@@ -143,8 +143,8 @@ test('repair context never silently omits an oversized index.html and sends help
 
 test('repair context skips rather than omitting either core entrypoint when their combined source exceeds budget', () => {
   const files = {
-    'game.js': 'g'.repeat(7_000),
-    'index.html': 'h'.repeat(7_000),
+    'game.js': 'g'.repeat(25_000),
+    'index.html': 'h'.repeat(25_000),
     'helpers/input.js': 'function move() {}',
   };
   const selected = selectCompleteRepairSourceFiles(files);
