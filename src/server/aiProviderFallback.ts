@@ -169,7 +169,7 @@ export interface AiFallbackAdapters {
 }
 
 /**
- * Secondary-provider chain. A provider-specific credential, quota, billing,
+ * Fallback chain after Cloudflare and Gemini. A provider-specific credential, quota, billing,
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
@@ -202,28 +202,6 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
-
-  if (openRouterConfigured && !options.skipOpenRouter) {
-    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-    recordProviderAttempt('openrouter', 'started', { model });
-    try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
-      request.validateResult?.(result.result);
-      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
-    } catch (error) {
-      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
-      recordProviderAttempt('openrouter', 'failed', {
-        model,
-        ...(status === undefined ? {} : { status }),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
-      failures.push({ provider: 'openrouter', error });
-    }
-  } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
-  }
 
   const cloudflareConfigured = !options.skipCloudflare && isProviderPreflightHealthy('CLOUDFLARE') && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim());
   if (cloudflareConfigured) { const model=process.env.CLOUDFLARE_MODEL!.trim(); recordProviderAttempt('cloudflare','started',{model}); try { const result=await (adapters.cloudflare??generateWithCloudflareFallback)(request); request.validateResult?.(result.result); recordProviderAttempt('cloudflare','succeeded',{model:result.model}); return {provider:'cloudflare',model:result.model,result:result.result as T}; } catch(error) { const pe=error instanceof CloudflareProviderError?error:null; recordProviderAttempt('cloudflare','failed',{model,...(pe?{status:pe.status}:{}),errorType:error instanceof Error?error.name:'UnknownError'}); failures.push({provider:'cloudflare',error}); } } else { recordProviderAttempt('cloudflare','skipped',{model:process.env.CLOUDFLARE_MODEL,errorType:options.skipCloudflare?'already_attempted_before_gemini':!isProviderPreflightHealthy('CLOUDFLARE')?'provider_preflight_failed':'missing_credentials_or_model'}); }
@@ -301,6 +279,31 @@ export async function generateWithAiFallback<T = string>(
   } else {
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
+
+
+  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
+
+  if (openRouterConfigured && !options.skipOpenRouter) {
+    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+    recordProviderAttempt('openrouter', 'started', { model });
+    try {
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      request.validateResult?.(result.result);
+      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
+      return { provider: 'openrouter', model: result.model, result: result.result as T };
+    } catch (error) {
+      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
+      recordProviderAttempt('openrouter', 'failed', {
+        model,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'openrouter', error });
+    }
+  } else {
+    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
+  }
+
 
   if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
     const deferred = [
