@@ -1,21 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getOpenRouterPrimarySkipReason, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
-
-test('OpenRouter primary skip reason distinguishes preflight failure, missing key, and batch quota circuit', () => {
-  const state = createOpenRouterRepairProbeState();
-  assert.equal(getOpenRouterPrimarySkipReason(state, false, true), 'provider_preflight_failed_or_disabled');
-  assert.equal(getOpenRouterPrimarySkipReason(state, true, false), 'missing_api_key');
-  state.quotaLimited = true;
-  state.failureStatus = 429;
-  assert.equal(getOpenRouterPrimarySkipReason(state, true, true), 'run_quota_circuit_open');
-  state.quotaLimited = false;
-  assert.equal(getOpenRouterPrimarySkipReason(state, true, true), null);
-});
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
-  assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 120_000);
   assert.equal(REPAIR_CLOUDFLARE_TIMEOUT_MS, 120_000);
   assert.equal(REPAIR_GEMINI_TIMEOUT_MS, 20_000);
   assert.equal(REPAIR_GEMINI_MAX_MODELS, 2);
@@ -26,41 +14,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
-  const state = { used: false };
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
-  assert.equal(state.used, false);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, false), false);
-  assert.equal(state.used, false);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  assert.equal(state.used, true);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  assert.equal(state.used, true);
-});
-
-test('OpenRouter primary eligibility is independent of the Groq fallback token budget on every repair', () => {
-  const oversizedPrompt = 'x'.repeat(REPAIR_FALLBACK_TPM_BUDGET * 4);
-  assert.equal(getRepairFallbackMaxTokens(oversizedPrompt), 0);
-  assert.equal(getOpenRouterPrimaryMaxTokens(), REPAIR_FALLBACK_MAX_OUTPUT_TOKENS);
-  assert.ok(getOpenRouterPrimaryMaxTokens() >= 512);
-
-  // The same worker may repair many games. A zero Groq budget must not
-  // suppress OpenRouter, including after an earlier game's primary attempt.
-  const state = { used: false };
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  assert.equal(state.used, true);
-});
-
-test('OpenRouter quota/rate-limit opens a per-batch circuit and skips later primary attempts', () => {
-  const state = createOpenRouterRepairProbeState();
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), true);
-  state.quotaLimited = true;
-  state.failureStatus = 429;
-  state.failureReason = 'OpenRouter free-route rate limit reached.';
-  assert.equal(claimOpenRouterPrimaryRepairAttempt(state, true, true), false);
-  assert.equal(state.failureStatus, 429);
-  assert.match(state.failureReason ?? '', /rate limit/i);
+test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {

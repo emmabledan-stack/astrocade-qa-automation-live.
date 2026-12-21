@@ -13,11 +13,17 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  openrouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
   cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
+  cloudflareAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
+  cloudflareToken: process.env.CLOUDFLARE_API_TOKEN,
+  cloudflareModel: process.env.CLOUDFLARE_MODEL,
+  cloudflareGateway: process.env.CLOUDFLARE_AI_GATEWAY_ID,
 };
 
 function configureProviders() {
   delete process.env.OPENROUTER_API_KEY;
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
   // Unit tests must never call real providers unless a test explicitly opts in with a mock.
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.GROQ_API_KEY = 'test-groq-key';
@@ -37,14 +43,20 @@ function restoreProviders() {
   else process.env.THETA_MODEL = originalEnv.thetaModel;
   if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.openrouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = originalEnv.openrouterPreflight;
   if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
   else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
+  if (originalEnv.cloudflareAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = originalEnv.cloudflareAccount;
+  if (originalEnv.cloudflareToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = originalEnv.cloudflareToken;
+  if (originalEnv.cloudflareModel === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = originalEnv.cloudflareModel;
+  if (originalEnv.cloudflareGateway === undefined) delete process.env.CLOUDFLARE_AI_GATEWAY_ID; else process.env.CLOUDFLARE_AI_GATEWAY_ID = originalEnv.cloudflareGateway;
 }
 
 test('Cloudflare Workers AI performs a real-format JSON inference request', async () => {
   const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const oldToken = process.env.CLOUDFLARE_API_TOKEN;
   const oldModel = process.env.CLOUDFLARE_MODEL;
+  const oldGateway = process.env.CLOUDFLARE_AI_GATEWAY_ID;
   process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
   process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
   process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
@@ -54,6 +66,7 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
     requestUrl = String(input);
     requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token');
+    assert.equal(new Headers(init?.headers).get('cf-aig-gateway-id'), 'default');
     return new Response(JSON.stringify({ success: true, result: { choices: [{ message: { content: '{"probe":"ok"}' } }] } }), { status: 200 });
   }) as typeof fetch;
   try {
@@ -80,7 +93,26 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
     if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
     if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
     if (oldModel === undefined) delete process.env.CLOUDFLARE_MODEL; else process.env.CLOUDFLARE_MODEL = oldModel;
+    if (oldGateway === undefined) delete process.env.CLOUDFLARE_AI_GATEWAY_ID; else process.env.CLOUDFLARE_AI_GATEWAY_ID = oldGateway;
   }
+});
+
+test('Cloudflare is the first secondary provider and stops the chain after a valid response', async () => {
+  configureProviders();
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'true';
+  try {
+    const order: string[] = [];
+    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      cloudflare: async () => { order.push('cloudflare'); return { model: '@cf/zai-org/glm-4.7-flash', result: 'cloudflare-ok' }; },
+      groq: async () => { order.push('groq'); throw new Error('Groq must not run after Cloudflare succeeds'); },
+      theta: async () => { order.push('theta'); throw new Error('Theta must not run after Cloudflare succeeds'); },
+    });
+    assert.deepEqual(order, ['cloudflare']);
+    assert.equal(result.provider, 'cloudflare');
+  } finally { restoreProviders(); }
 });
 
 test('Cloudflare Workers AI fails closed without credentials and classifies quota/auth failures', async () => {
@@ -304,7 +336,7 @@ test('provider errors classify payment-required and insufficient-credit response
   assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
 });
 
-test('OpenRouter is the first configured secondary fallback after Gemini fails', async () => {
+test('OpenRouter is the final configured fallback after Groq and enabled Theta fail', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   const providerEvents: string[] = [];
@@ -324,8 +356,8 @@ test('OpenRouter is the first configured secondary fallback after Gemini fails',
     );
     assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-first-ok' });
     assert.equal(openRouterCalls, 1);
-    assert.equal(groqCalls, 0);
-    assert.equal(thetaCalls, 0);
+    assert.equal(groqCalls, 1);
+    assert.equal(thetaCalls, 1);
     assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"started"')));
     assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"succeeded"')));
   } finally {
@@ -334,7 +366,7 @@ test('OpenRouter is the first configured secondary fallback after Gemini fails',
   }
 });
 
-test('Groq and enabled Theta remain available when OpenRouter fails', async () => {
+test('Groq succeeds before the final OpenRouter fallback is attempted', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
@@ -347,7 +379,7 @@ test('Groq and enabled Theta remain available when OpenRouter fails', async () =
         theta: async () => { order.push('theta'); throw new Error('Theta must not run after Groq succeeds'); },
       }
     );
-    assert.deepEqual(order, ['openrouter', 'groq']);
+    assert.deepEqual(order, ['groq']);
     assert.equal(result.provider, 'groq');
   } finally { restoreProviders(); }
 });
@@ -579,21 +611,41 @@ test('OpenRouter adapter refuses missing credentials without making a request', 
 });
 
 
-test('OpenRouter, Groq and enabled Theta are each attempted in order when each preceding backup fails', async () => {
+test('Groq, Theta and OpenRouter are attempted in the approved final-fallback order', async () => {
   configureProviders();
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
     const order: string[] = [];
-    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+    await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
-      theta: async () => { order.push('theta'); return { model: 'theta-test', result: 'theta-final-backup' }; },
-    });
-    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
-    assert.deepEqual(result, { provider: 'theta', model: 'theta-test', result: 'theta-final-backup' });
+      theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+    }), AggregateError);
+    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
   } finally { restoreProviders(); }
 });
 
+
+test('OpenRouter quota circuit prevents repeated calls across the same Direct Inventory batch', async () => {
+  configureProviders();
+  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  const previousInfo = console.info;
+  const messages: string[] = [];
+  let openrouterCalls = 0;
+  console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
+  try {
+    await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
+      theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+      openrouter: async () => { openrouterCalls++; throw new OpenRouterProviderError(429, 'OpenRouter quota exhausted'); },
+    }, { skipCloudflare: true, circuitState: { openrouterUnavailable: true, openrouterStatus: 429, openrouterReason: 'free quota exhausted' } }), AggregateError);
+    assert.equal(openrouterCalls, 0);
+    assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"batch_provider_circuit_open"')));
+  } finally {
+    console.info = previousInfo;
+    restoreProviders();
+  }
+});
 
 test('malformed repair JSON from one backup triggers the next configured provider', async () => {
   configureProviders();
@@ -610,12 +662,12 @@ test('malformed repair JSON from one backup triggers the next configured provide
             typeof (patch as Record<string, unknown>).fileName !== 'string' ||
             typeof (patch as Record<string, unknown>).updatedContent !== 'string')) throw new Error('Expected repair schema');
     } }, {
-      openrouter: async () => { order.push('openrouter'); return { model: 'or-bad', result: 'not-json' }; },
+      openrouter: async () => { order.push('openrouter'); return { model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
       groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
-      theta: async () => { order.push('theta'); return { model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
+      theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     });
-    assert.deepEqual(order, ['openrouter', 'groq', 'theta']);
-    assert.deepEqual(result, { provider: 'theta', model: 'theta-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' });
+    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
+    assert.equal(result.provider, 'openrouter');
   } finally { restoreProviders(); }
 });
 
@@ -686,11 +738,10 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
-    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      groq: async <T = string>() => ({ model: 'test-groq', result: 'groq-result' as T }),
-      theta: async () => ({ model: 'test-theta', result: 'theta-result' }),
-    });
-    assert.equal(result.provider, 'groq');
+    await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+      groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
+      theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+    }), AggregateError);
     assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"provider_preflight_failed"')));
     assert.ok(!messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"errorType":"missing_api_key"')));
   } finally {

@@ -156,6 +156,9 @@ export interface SecondaryProviderCircuitState {
   thetaUnavailable?: boolean;
   thetaStatus?: number;
   thetaReason?: string;
+  openrouterUnavailable?: boolean;
+  openrouterStatus?: number;
+  openrouterReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
@@ -206,27 +209,6 @@ export async function generateWithAiFallback<T = string>(
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
-
-  if (openRouterConfigured && !options.skipOpenRouter) {
-    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-    recordProviderAttempt('openrouter', 'started', { model });
-    try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
-      request.validateResult?.(result.result);
-      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
-    } catch (error) {
-      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
-      recordProviderAttempt('openrouter', 'failed', {
-        model,
-        ...(status === undefined ? {} : { status }),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
-      failures.push({ provider: 'openrouter', error });
-    }
-  } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
-  }
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
@@ -322,8 +304,10 @@ export async function generateWithAiFallback<T = string>(
       const result = await adapters.theta({
         systemInstruction: request.systemInstruction,
         contents: request.contents,
-        timeoutMs: request.timeoutMs,
+        timeoutMs: Math.max(request.timeoutMs ?? 0, 60_000),
         model: process.env.THETA_MODEL,
+        maxTokens: Math.max(request.maxTokens ?? 0, 512),
+        reasoningEffort: 'low',
       });
       request.validateResult?.(result.result);
       recordProviderAttempt('theta', 'succeeded', { model: result.model });
@@ -347,11 +331,50 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
+  if (options.skipOpenRouter || options.circuitState?.openrouterUnavailable || !openRouterConfigured) {
+    recordProviderAttempt('openrouter', 'skipped', {
+      ...(options.circuitState?.openrouterStatus === undefined ? {} : { status: options.circuitState.openrouterStatus }),
+      errorType: options.skipOpenRouter
+        ? 'explicitly_skipped_for_this_repair'
+        : options.circuitState?.openrouterUnavailable
+          ? 'batch_provider_circuit_open'
+          : !isProviderPreflightHealthy('OPENROUTER')
+            ? 'provider_preflight_failed'
+            : 'missing_api_key',
+    });
+  }
+
+  if (openRouterConfigured && !options.skipOpenRouter && !options.circuitState?.openrouterUnavailable) {
+    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+    recordProviderAttempt('openrouter', 'started', { model });
+    try {
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)({ ...request, maxTokens: Math.max(request.maxTokens ?? 0, 512) });
+      request.validateResult?.(result.result);
+      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
+      return { provider: 'openrouter', model: result.model, result: result.result as T };
+    } catch (error) {
+      const providerError = error instanceof OpenRouterProviderError ? error : null;
+      const status = providerError?.status;
+      if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
+        options.circuitState.openrouterUnavailable = true;
+        options.circuitState.openrouterStatus = providerError.status;
+        options.circuitState.openrouterReason = providerError.message;
+      }
+      recordProviderAttempt('openrouter', 'failed', {
+        model,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'openrouter', error });
+    }
+  }
+
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.openrouterUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
+      options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
   }
