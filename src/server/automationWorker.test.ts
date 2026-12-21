@@ -1571,6 +1571,16 @@ test('Explicit resume reindexes duplicate queue order values without losing item
       saveDraftForQa: async () => { saveCalls++; },
     };
     const worker = new AutomationWorker({ ...buildMockDeps({ dir, bridge }), store });
+    const withoutExplicitResume = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now,
+      forceSlot: true,
+      waitForCompletion: true,
+    });
+    assert.equal(withoutExplicitResume.accepted, false, 'queue metadata must not be changed without the explicit resume input');
+    assert.equal(withoutExplicitResume.state.workerStatus, 'paused');
+    assert.equal(pulled.length, 0);
+
     const result = await worker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
       now,
