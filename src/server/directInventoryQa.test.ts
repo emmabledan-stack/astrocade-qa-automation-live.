@@ -975,6 +975,50 @@ test('auto-repair respects the candidate cap and reports an unmet ten-repair tar
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
+test('auto-repair stops once ten saved and independently retested repairs are reached', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 12 }, (_, index) => ({
+    id: `verified-repair-${index}`,
+    title: `Verified Repair ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let calls = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: true,
+    maxGames: 12,
+    runTestOne: async ({ game }) => {
+      calls++;
+      return {
+        gameId: game.id,
+        title: game.title,
+        realGameplayExecuted: true,
+        bugsDiscovered: [],
+        finalStatus: 'REPAIRED_RETEST_PASSED',
+        repairRecord: { attempted: true, applied: true, savedToAstrocade: true },
+        retestReport: { ran: true, passed: true, summary: 'Persisted draft retest passed.' },
+        featuresTested: [],
+      } as any;
+    },
+  });
+  assert.equal(calls, 10);
+  assert.equal(result.testedCount, 10);
+  assert.equal(result.repairedCount, 10);
+  assert.equal(result.repairTargetCount, 10);
+  assert.equal(result.repairTargetMet, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.skippedCount, 2);
+  assert.ok(result.skippedGames.every((item: { reason: string }) => /verified repair target of 10/i.test(item.reason)));
+});
+
 test('Direct Inventory shares one repair-provider circuit state across candidates in a batch', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 5 }, (_, index) => ({
