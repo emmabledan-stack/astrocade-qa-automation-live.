@@ -29,8 +29,10 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
-export const REPAIR_OPENROUTER_TIMEOUT_MS = 40_000;
-export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 60_000;
+export const REPAIR_OPENROUTER_TIMEOUT_MS = 12_000;
+export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
+export const REPAIR_GEMINI_MAX_MODELS = 2;
+export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -374,7 +376,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
     const ai = apiKey && apiKey !== 'MY_GEMINI_API_KEY' ? new GoogleGenAI({
       apiKey,
       httpOptions: {
-        timeout: 30_000,
+        timeout: REPAIR_GEMINI_TIMEOUT_MS,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -618,6 +620,9 @@ Rules:
           },
           {
             models: candidateModels,
+            // Try at most two discovered models once each, then cascade to Groq/Theta.
+            maxModelsToTry: REPAIR_GEMINI_MAX_MODELS,
+            retryDelaysMs: [],
             onModelFailed: (record, classified) => {
               aiBrainService.recordExternalModelFailure(
                 record.model,

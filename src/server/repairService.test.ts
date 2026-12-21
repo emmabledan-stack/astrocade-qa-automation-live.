@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getOpenRouterPrimarySkipReason, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { claimOpenRouterPrimaryRepairAttempt, createOpenRouterRepairProbeState, getOpenRouterPrimarySkipReason, getJavaScriptSyntaxDiagnostic, getOpenRouterPrimaryMaxTokens, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('OpenRouter primary skip reason distinguishes preflight failure, missing key, and batch quota circuit', () => {
@@ -12,6 +12,13 @@ test('OpenRouter primary skip reason distinguishes preflight failure, missing ke
   assert.equal(getOpenRouterPrimarySkipReason(state, true, true), 'run_quota_circuit_open');
   state.quotaLimited = false;
   assert.equal(getOpenRouterPrimarySkipReason(state, true, true), null);
+});
+
+test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
+  assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 12_000);
+  assert.equal(REPAIR_GEMINI_TIMEOUT_MS, 20_000);
+  assert.equal(REPAIR_GEMINI_MAX_MODELS, 2);
+  assert.equal(REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, 20_000);
 });
 
 test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {

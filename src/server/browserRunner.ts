@@ -955,7 +955,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       try {
         const resp = await page.goto(playableUrl, {
           waitUntil: 'domcontentloaded',
-          timeout: 18000,
+          timeout: 10000,
         });
         await page.waitForTimeout(1500);
         const bodyText = await page.evaluate(() => (document.body?.innerText || '').toLowerCase());
@@ -986,7 +986,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
 
       const resp = await page.goto(sandboxUrl, {
         waitUntil: 'domcontentloaded',
-        timeout: 15000,
+        timeout: 8000,
       });
       await page.waitForTimeout(900);
       if (resp && resp.status() < 400) {
@@ -1831,7 +1831,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               }
             }
           });
-          await mobilePage.goto(targetMobileUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+          await mobilePage.goto(targetMobileUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
           await mobilePage.waitForTimeout(500);
           await mobilePage
             .evaluate(() => {
