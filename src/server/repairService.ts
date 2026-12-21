@@ -15,7 +15,7 @@ import {
 import { GroqProviderError } from './groqFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
+import { generateWithAiFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
