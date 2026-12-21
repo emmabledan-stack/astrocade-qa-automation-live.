@@ -124,9 +124,14 @@ async function theta(){
   if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model);
   const listing=await bounded(client.callTool({name:'list_services',arguments:{category:'text'}}),15000,'list_services');
   const listingText=JSON.stringify(listing?.structuredContent??listing?.content??listing);
-  if(listing?.isError||!listingText.toLowerCase().includes(model.toLowerCase())){
+  const normalizeServiceName=(value)=>String(value||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+  const configuredService=normalizeServiceName(model);
+  const catalogAliases=[...listingText.matchAll(/\\(([^)]+)\\)/g)].map(match=>normalizeServiceName(match[1])).filter(Boolean);
+  const catalogLabels=[...listingText.matchAll(/###\\s*([^\\\\n]+)/g)].map(match=>normalizeServiceName(match[1].replace(/\\([^)]*\\)/g,''))).filter(Boolean);
+  const serviceFound=listingText.toLowerCase().includes(model.toLowerCase())||catalogAliases.includes(configuredService)||catalogLabels.includes(configuredService);
+  if(listing?.isError||!serviceFound){
    const preview=listingText.slice(0,1200);
-   return record('theta',false,'configured_service_not_found_in_live_service_catalog; catalog_preview='+preview,model);
+   return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliases.join(',')+'; available_labels='+catalogLabels.join(',')+'; catalog_preview='+preview,model);
   }
   const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return only the requested JSON object. Do not include reasoning or markdown.'},{role:'user',content:prompt}],max_tokens:512,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
   const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
