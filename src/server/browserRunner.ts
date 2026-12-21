@@ -707,19 +707,42 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       }) => {
         const win = window as unknown as {
           gameConfig?: Record<string, unknown>;
+          mode?: 'edit' | 'play';
+          __qaGameParameters?: unknown;
           lib?: {
             getAsset?: (name: string) => unknown;
             log?: (...args: unknown[]) => void;
+            showGameParameters?: (options: unknown) => void;
+            shouldUseTouchControls?: () => boolean;
             [key: string]: unknown;
           };
         };
         if (!win.gameConfig && config) win.gameConfig = config;
+        if (!win.gameConfig) win.gameConfig = {};
+        if (!win.mode) win.mode = 'play';
         const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
         if (typeof lib.getAsset !== 'function') {
           lib.getAsset = (name: string) => assets?.[name] ?? null;
         }
         if (typeof lib.log !== 'function') {
           lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+        }
+        // Match the documented Astrocade host API used by creator games.
+        // The settings panel is UI-only in QA; keep its registration observable.
+        if (typeof lib.showGameParameters !== 'function') {
+          lib.showGameParameters = (options: unknown) => {
+            win.__qaGameParameters = options;
+          };
+        }
+        if (typeof lib.shouldUseTouchControls !== 'function') {
+          lib.shouldUseTouchControls = () => {
+            try {
+              return window.matchMedia('(pointer: coarse)').matches ||
+                !window.matchMedia('(hover: hover)').matches;
+            } catch {
+              return false;
+            }
+          };
         }
         win.lib = lib;
       },
@@ -1786,16 +1809,38 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             }) => {
               const win = window as unknown as {
                 gameConfig?: Record<string, unknown>;
+                mode?: 'edit' | 'play';
+                __qaGameParameters?: unknown;
                 lib?: {
                   getAsset?: (name: string) => unknown;
                   log?: (...args: unknown[]) => void;
+                  showGameParameters?: (options: unknown) => void;
+                  shouldUseTouchControls?: () => boolean;
                   [key: string]: unknown;
                 };
               };
               if (!win.gameConfig && config) win.gameConfig = config;
+              if (!win.gameConfig) win.gameConfig = {};
+              if (!win.mode) win.mode = 'play';
               const lib = win.lib && typeof win.lib === 'object' ? win.lib : {};
               if (typeof lib.getAsset !== 'function') lib.getAsset = (name: string) => assets?.[name] ?? null;
               if (typeof lib.log !== 'function') lib.log = (...args: unknown[]) => console.info('[Astrocade lib]', ...args);
+              // Mirror the same documented host APIs in the mobile context.
+              if (typeof lib.showGameParameters !== 'function') {
+                lib.showGameParameters = (options: unknown) => {
+                  win.__qaGameParameters = options;
+                };
+              }
+              if (typeof lib.shouldUseTouchControls !== 'function') {
+                lib.shouldUseTouchControls = () => {
+                  try {
+                    return window.matchMedia('(pointer: coarse)').matches ||
+                      !window.matchMedia('(hover: hover)').matches;
+                  } catch {
+                    return false;
+                  }
+                };
+              }
               win.lib = lib;
             },
             { config: gameConfig, assets: assetMap }
