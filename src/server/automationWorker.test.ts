@@ -1010,7 +1010,6 @@ test('Cross-process controlSignal pause and maxRunMinutes time budget checkpoint
 test('Cancelled-run orphan with expired lease safely resumes the same daily slot without resetting queue', async () => {
   const dir = createTempStoreDir();
   try {
-    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
     const drafts: GameInventoryItem[] = [
       { id: 'orphan-1', title: 'Orphan 1', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
       { id: 'orphan-2', title: 'Orphan 2', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
@@ -2288,11 +2287,15 @@ test('uniquely identified persisted queue with duplicate order indices is re-num
       },
       saveDraftForQa: async () => { throw new Error('Passing drafts must not be saved.'); },
     };
-    const firstWorker = new AutomationWorker({
-      ...buildMockDeps({ dir, bridge, store }),
-      store,
-      maxBatchSize: 1,
+    const deps = buildMockDeps({
+      dir,
+      bridge,
       runGameplayTest: async ({ game }) => makePassReport(game),
+    });
+    const store = deps.store;
+    const firstWorker = new AutomationWorker({
+      ...deps,
+      maxBatchSize: 1,
     });
     const first = await firstWorker.triggerScheduledRun({
       providedSecret: SCHEDULER_SECRET,
@@ -2308,10 +2311,8 @@ test('uniquely identified persisted queue with duplicate order indices is re-num
     await store.saveState(persisted);
 
     const recoveredWorker = new AutomationWorker({
-      ...buildMockDeps({ dir, bridge, store }),
-      store,
+      ...deps,
       maxBatchSize: 1,
-      runGameplayTest: async ({ game }) => makePassReport(game),
     });
     const recovered = await recoveredWorker.recoverOnStartup();
     assert.equal(recovered.workerStatus, 'paused');
