@@ -151,7 +151,7 @@ async function gemini(){
      if(response.ok&&validRepair(output)){
       const model=chosen.name.replace(/^models\//,'');
       console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+(attempt===1?'PASS':'PASS_AFTER_RETRY'));
-      record('gemini',true,'live_json_completion_passed',model);
+      record('gemini',true,'live_actionable_repair_schema_passed',model);
       put('validated_gemini_model',model);
       return;
      }
@@ -176,7 +176,7 @@ async function gemini(){
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
  }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
-async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})}); const p=await r.json().catch(()=>({})); if(!r.ok||!validRepair(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_repair_json',model); record('groq',true,'live_json_completion_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
+async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})}); const p=await r.json().catch(()=>({})); if(!r.ok||!validRepair(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_repair_json',model); record('groq',true,'live_actionable_repair_schema_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
  if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
@@ -209,7 +209,7 @@ async function theta(){
    const preview=deepText(result?.content??result?.structuredContent??result).slice(0,400).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]');
    return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_preview='+preview,model);
   }
-  record('theta',true,'live_inference_passed',resolvedModel);
+  record('theta',true,'live_actionable_repair_schema_passed',resolvedModel);
   put('validated_theta_model',resolvedModel);
  }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}
  finally{try{await client?.close();}catch{}}
