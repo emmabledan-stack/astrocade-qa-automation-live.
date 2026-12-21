@@ -174,7 +174,8 @@ async function theta(){
    const safe=raw.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').trim().slice(0,160);
    return record('theta',false,(r?.isError?'inference_tool_error: ':'invalid_json_response: ')+safe,model);
   }
-  record('theta',true,'live_inference_passed',resolvedModel);\n  put('validated_theta_model',resolvedModel);
+  record('theta',true,'live_inference_passed',resolvedModel);
+  put('validated_theta_model',resolvedModel);
  }catch(e){
   record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);
  }finally{
