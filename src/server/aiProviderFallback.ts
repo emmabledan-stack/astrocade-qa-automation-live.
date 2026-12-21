@@ -173,7 +173,9 @@ export interface AiFallbackAdapters {
  * provider. If every configured provider fails, preserve all errors.
  */
 export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA'): boolean {
-  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
+  // A provider is eligible only when this run's independent live JSON preflight explicitly passed.
+  // Missing output is not proof of health and must fail closed.
+  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] === 'true';
 }
 
 function recordProviderAttempt(
