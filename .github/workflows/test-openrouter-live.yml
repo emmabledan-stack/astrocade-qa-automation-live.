@@ -46,7 +46,9 @@ jobs:
           echo "Testing OpenRouter repair-JSON output (model IDs only; credentials are never printed)."
           node <<'NODE'
           const started = Date.now();
-          const models = [...new Set([process.env.MODEL, process.env.FALLBACK_MODEL, 'openrouter/free'].filter(Boolean))];
+          // This proof workflow must exercise the dynamic free router itself.
+          // Do not let a successful pinned model hide a broken/unavailable free route.
+          const models = ['openrouter/free'];
           const apiKey = process.env.OPENROUTER_API_KEY;
           const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity preflight, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OpenRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
           const extractText = value => {
@@ -62,6 +64,7 @@ jobs:
             for (let index = 0; index < models.length; index++) {
               const model = models[index];
               let response;
+              console.log(`OPENROUTER_MODEL_ATTEMPT=STARTED model=${model} attempt=${index + 1}`);
               try {
                 response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                   method: 'POST',
@@ -123,6 +126,8 @@ jobs:
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
+              console.log(`OPENROUTER_MODEL_ATTEMPT=SUCCEEDED model=${payload.model || model} attempt=${index + 1}`);
+              console.log('LIVE_OPENROUTER_FREE_ROUTER_PROOF=PASS');
               console.log('LIVE_OPENROUTER_REPAIR_JSON_TEST=PASS');
               console.log(`MODEL=${payload.model || model}`);
               console.log(`HTTP_STATUS=${response.status}`);
