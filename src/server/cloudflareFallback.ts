@@ -66,8 +66,57 @@ function extractResponse(payload: Record<string, unknown>): string {
       : [];
   const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
   const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
-  if (typeof message.content === 'string') return message.content.trim();
-  return collectText(message.content).trim();
+  if (typeof message.content === 'string' && message.content.trim()) return message.content.trim();
+  const contentText = collectText(message.content).trim();
+  if (contentText) return contentText;
+  if (typeof message.output_text === 'string' && message.output_text.trim()) return message.output_text.trim();
+  if (typeof first.text === 'string' && first.text.trim()) return first.text.trim();
+  if (typeof result.output_text === 'string' && result.output_text.trim()) return result.output_text.trim();
+  if (response && typeof response === 'object') {
+    const responseRecord = response as Record<string, unknown>;
+    if (typeof responseRecord.content === 'string' && responseRecord.content.trim()) return responseRecord.content.trim();
+    if (typeof responseRecord.text === 'string' && responseRecord.text.trim()) return responseRecord.text.trim();
+  }
+  return '';
+}
+
+function describeResponseShape(payload: Record<string, unknown>): string {
+  const result = payload.result && typeof payload.result === 'object'
+    ? payload.result as Record<string, unknown>
+    : {};
+  const response = result.response && typeof result.response === 'object'
+    ? result.response as Record<string, unknown>
+    : {};
+  const choices = Array.isArray(result.choices)
+    ? result.choices
+    : Array.isArray(response.choices)
+      ? response.choices
+      : [];
+  const first = choices[0] && typeof choices[0] === 'object'
+    ? choices[0] as Record<string, unknown>
+    : {};
+  const message = first.message && typeof first.message === 'object'
+    ? first.message as Record<string, unknown>
+    : {};
+  const content = message.content;
+  const contentLength = typeof content === 'string'
+    ? content.length
+    : Array.isArray(content)
+      ? content.length
+      : 0;
+  return JSON.stringify({
+    payloadKeys: Object.keys(payload),
+    resultKeys: Object.keys(result),
+    responseType: typeof result.response,
+    choiceCount: choices.length,
+    choiceKeys: Object.keys(first),
+    finishReason: typeof first.finish_reason === 'string' ? first.finish_reason : 'unknown',
+    messageKeys: Object.keys(message),
+    contentType: Array.isArray(content) ? 'array' : typeof content,
+    contentLength,
+    reasoningContentLength: typeof message.reasoning_content === 'string' ? message.reasoning_content.length : 0,
+    refusalPresent: typeof message.refusal === 'string' && message.refusal.length > 0,
+  }).slice(0, 700);
 }
 
 export async function generateWithCloudflareFallback<T = string>(
@@ -122,7 +171,7 @@ export async function generateWithCloudflareFallback<T = string>(
 
     const rawResult = extractResponse(payload);
     const result = request.jsonMode ? normalizeJsonText(rawResult) : rawResult;
-    if (!result) throw new CloudflareProviderError(502, 'Cloudflare returned no usable response text.');
+    if (!result) throw new CloudflareProviderError(502, 'Cloudflare returned no usable response text; response_shape=' + describeResponseShape(payload));
     try {
       request.validateResult?.(result);
     } catch {
