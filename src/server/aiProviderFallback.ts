@@ -46,6 +46,109 @@ function toOpenRouterMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
+
+export class CloudflareProviderError extends Error {
+  readonly status: number;
+  readonly quotaLimited: boolean;
+  readonly authError: boolean;
+
+  constructor(status: number, message: string) {
+    const safeMessage = message.replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500);
+    super(safeMessage);
+    this.name = 'CloudflareProviderError';
+    this.status = status;
+    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|neurons|daily allocation|credits exhausted/i.test(message);
+    this.authError = status === 401 || status === 403;
+  }
+}
+
+export async function generateWithCloudflareFallback<T = string>(
+  request: GroqFallbackRequest
+): Promise<GroqFallbackResult<T>> {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!accountId || !apiToken) {
+    throw new CloudflareProviderError(401, 'CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN is not configured.');
+  }
+
+  const model = process.env.CLOUDFLARE_AI_MODEL?.trim() || '@cf/zai-org/glm-4.7-flash';
+  const fetchImpl = request.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = request.timeoutMs ?? 120_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    console.info('[cloudflare-model-attempt]', JSON.stringify({ model, outcome: 'started' }));
+    const response = await fetchImpl(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+          temperature: 0.1,
+          max_completion_tokens: request.maxTokens ?? 6000,
+          ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    const raw = await response.text();
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      throw new CloudflareProviderError(502, 'Cloudflare Workers AI returned a non-JSON response.');
+    }
+
+    if (!response.ok) {
+      const error = payload.error && typeof payload.error === 'object'
+        ? payload.error as Record<string, unknown>
+        : {};
+      const message = typeof error.message === 'string'
+        ? error.message
+        : `Cloudflare Workers AI failed (HTTP ${response.status}).`;
+      throw new CloudflareProviderError(response.status, message);
+    }
+
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object'
+      ? choices[0] as Record<string, unknown>
+      : {};
+    const message = first.message && typeof first.message === 'object'
+      ? first.message as Record<string, unknown>
+      : {};
+    const completion = collectOpenRouterText(message.content).trim();
+    if (!completion) {
+      throw new CloudflareProviderError(502, 'Cloudflare Workers AI returned no usable completion text.');
+    }
+
+    try {
+      request.validateResult?.(completion);
+    } catch {
+      throw new CloudflareProviderError(502, 'Cloudflare Workers AI response failed repair-schema validation.');
+    }
+
+    const actualModel = typeof payload.model === 'string' ? payload.model : model;
+    console.info('[cloudflare-model-attempt]', JSON.stringify({ model: actualModel, outcome: 'succeeded' }));
+    return { model: actualModel, result: completion as T };
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new CloudflareProviderError(504, `Cloudflare Workers AI timed out after ${timeoutMs}ms.`);
+    }
+    if (error instanceof CloudflareProviderError) throw error;
+    throw new CloudflareProviderError(503, error instanceof Error ? error.message : String(error));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function generateWithOpenRouterFallback<T = string>(
   request: GroqFallbackRequest
 ): Promise<GroqFallbackResult<T>> {
