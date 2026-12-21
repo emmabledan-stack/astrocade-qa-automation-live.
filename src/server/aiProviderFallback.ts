@@ -207,25 +207,10 @@ export async function generateWithAiFallback<T = string>(
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
-  if (openRouterConfigured && !options.skipOpenRouter) {
-    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-    recordProviderAttempt('openrouter', 'started', { model });
-    try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
-      request.validateResult?.(result.result);
-      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
-    } catch (error) {
-      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
-      recordProviderAttempt('openrouter', 'failed', {
-        model,
-        ...(status === undefined ? {} : { status }),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
-      failures.push({ provider: 'openrouter', error });
-    }
-  } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
+  if (options.skipOpenRouter || !openRouterConfigured) {
+    recordProviderAttempt('openrouter', 'skipped', {
+      errorType: options.skipOpenRouter ? 'explicitly_skipped_for_this_repair' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key',
+    });
   }
 
   const cloudflareConfigured = !options.skipCloudflare &&
@@ -345,6 +330,25 @@ export async function generateWithAiFallback<T = string>(
     }
   } else {
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
+  }
+
+  if (openRouterConfigured && !options.skipOpenRouter) {
+    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+    recordProviderAttempt('openrouter', 'started', { model });
+    try {
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      request.validateResult?.(result.result);
+      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
+      return { provider: 'openrouter', model: result.model, result: result.result as T };
+    } catch (error) {
+      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
+      recordProviderAttempt('openrouter', 'failed', {
+        model,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'openrouter', error });
+    }
   }
 
   if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
