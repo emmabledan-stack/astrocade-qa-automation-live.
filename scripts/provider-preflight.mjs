@@ -123,8 +123,19 @@ async function cloudflare(){
     catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>id.startsWith('@cf/')&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
    }
   }catch{}
-  const preferred=['@cf/zai-org/glm-4.7-flash','@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/meta/llama-3.1-8b-instruct'];
-  const candidates=[...new Set([configured,...preferred,...catalog])].filter(id=>/^@cf\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(id)).slice(0,12);
+  // Only probe models Cloudflare documents as supporting JSON Mode; an
+  // available text-generation model is not necessarily able to return the
+  // structured repair payload this worker requires.
+  const jsonModeModels=[
+   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+   '@cf/meta/llama-3-8b-instruct',
+   '@cf/meta/llama-3.1-8b-instruct',
+   '@hf/nousresearch/hermes-2-pro-mistral-7b',
+   '@hf/thebloke/deepseek-coder-6.7b-instruct-awq',
+   '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
+  ];
+  const availableJsonModels=jsonModeModels.filter(id=>catalog.includes(id));
+  const candidates=availableJsonModels.length?availableJsonModels:jsonModeModels;
   const attempts=[];
   for(const model of candidates){
    try{
