@@ -107,27 +107,47 @@ async function openrouter(){
  }
 }
 async function cloudflare(){
- const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim(),model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
- if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);
+ const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim();
+ const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
+ if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',configured);
+ const base='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/';
+ const headers={Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':process.env.CLOUDFLARE_AI_GATEWAY_ID?.trim()||'default'};
  try{
-  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{
-   method:'POST',
-   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':process.env.CLOUDFLARE_AI_GATEWAY_ID?.trim()||'default'},
-   body:JSON.stringify({messages:[
-    {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},
-    {role:'user',content:openRouterRepairPrompt}
-   ],response_format:{type:'json_object'},max_completion_tokens:512,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})
-  },30000);
-  const p=await r.json().catch(()=>({}));
-  const output=cloudflareText(p);
-  if(!r.ok||p.success===false||!validRepair(output)){
-   const errors=Array.isArray(p.errors)?p.errors:[];
-   const message=typeof errors[0]?.message==='string'?String(errors[0].message).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').slice(0,160):'invalid_or_non_actionable_repair_json';
-   return record('cloudflare',false,'repair_schema_probe_failed_http_'+r.status+'; '+message+'; response_text_length='+output.length,model);
+  // Discover this account's current text-generation catalogue; a retired or
+  // unavailable configured model must not disable Cloudflare as primary.
+  let catalog=[];
+  try{
+   const listed=await fetchT(base+'models?modality=text-generation&per_page=100',{headers},20000);
+   const body=await listed.json().catch(()=>({}));
+   if(listed.ok&&body.success!==false&&Array.isArray(body.result)){
+    catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>id.startsWith('@cf/')&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
+   }
+  }catch{}
+  const preferred=['@cf/zai-org/glm-4.7-flash','@cf/meta/llama-3.3-70b-instruct-fp8-fast','@cf/meta/llama-3.1-8b-instruct'];
+  const candidates=[...new Set([configured,...preferred,...catalog])].filter(id=>/^@cf\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(id)).slice(0,12);
+  const attempts=[];
+  for(const model of candidates){
+   try{
+    const r=await fetchT(base+'run/'+model,{method:'POST',headers,body:JSON.stringify({messages:[
+     {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},
+     {role:'user',content:openRouterRepairPrompt}
+    ],response_format:{type:'json_object'},max_completion_tokens:512,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})},30000);
+    const p=await r.json().catch(()=>({}));
+    const output=cloudflareText(p);
+    if(r.ok&&p.success!==false&&validRepair(output)){
+     put('validated_cloudflare_model',model);
+     put('cloudflare_catalog_models_tested',String(attempts.length+1));
+     console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=PASS');
+     return record('cloudflare',true,'live_actionable_repair_schema_passed; catalog_models_tested='+(attempts.length+1),model);
+    }
+    const message=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/[\r\n]/g,' ').slice(0,100):'invalid_or_non_actionable_repair_json';
+    attempts.push(model+':HTTP_'+r.status+':'+message);
+    console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message);
+   }catch(e){attempts.push(model+':'+(e?.name||'network_error'));console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status='+(e?.name||'network_error'));}
   }
-  record('cloudflare',true,'live_actionable_repair_schema_passed',model);
-  put('validated_cloudflare_model',model);
- }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
+  put('cloudflare_catalog_models_tested',String(attempts.length));
+  record('cloudflare',false,'no_available_text_model_passed_actionable_repair_schema; tested='+attempts.length+'; '+attempts.slice(0,8).join(' | '),configured);
+ }catch(e){record('cloudflare',false,e?.name==='TimeoutError'?'timeout':'catalog_or_inference_error',configured);}
 }
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
