@@ -327,9 +327,9 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const deterministicHudRepair = createDeterministicCanvasHudRepair(filesMap, bugs);
   if (deterministicHudRepair) return deterministicHudRepair;
 
-  const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
-  const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
-  const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
+  const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI === 'true';
+  const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ === 'true';
+  const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA === 'true';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
   if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
@@ -345,7 +345,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
   try {
     const secondaryProviderConfigured =
-      (process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim())) ||
+      (process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim())) ||
       (groqPreflightPassed && Boolean(process.env.GROQ_API_KEY?.trim())) ||
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
