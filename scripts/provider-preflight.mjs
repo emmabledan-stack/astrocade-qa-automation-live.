@@ -6,6 +6,7 @@ const record = (p,ok,detail,model='') => { results.push({p,ok,detail,model}); co
 const fetchT = (url,opts={}) => fetch(url,{...opts,signal:AbortSignal.timeout(12000)});
 const prompt = 'Return exactly this JSON object and no other text: {"probe":"ok"}';
 const normalizeJson = value => { const trimmed=String(value||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim(); try { JSON.parse(trimmed); return trimmed; } catch {} const start=trimmed.indexOf('{'),end=trimmed.lastIndexOf('}'); if(start>=0&&end>start){const candidate=trimmed.slice(start,end+1);try{JSON.parse(candidate);return candidate;}catch{}} return ''; };
+const validCloudflareModel = model => { const parts=String(model||'').split('/'); return parts.length===3 && parts[0]==='@cf' && /^[A-Za-z0-9._-]+$/.test(parts[1]) && /^[A-Za-z0-9._-]+$/.test(parts[2]); };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
 const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : typeof p?.result?.response==='string' ? p.result.response.trim() : typeof p?.result?.response?.choices?.[0]?.message?.content==='string' ? p.result.response.choices[0].message.content.trim() : '';
 const openRouterFailureDetails = (response, payload) => {
@@ -64,7 +65,7 @@ async function cloudflare(){
  const model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
  if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);
  try{
-  if(!/^@cf\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/.test(model))return record('cloudflare',false,'invalid_model_id',model);
+  if(!validCloudflareModel(model))return record('cloudflare',false,'invalid_model_id',model);
   const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+model,{
    method:'POST',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json','cf-aig-gateway-id':'default'},
