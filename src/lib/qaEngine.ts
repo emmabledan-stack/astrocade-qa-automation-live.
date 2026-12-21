@@ -494,7 +494,7 @@ export function buildAdaptiveTestPlan(
             ...(discovered.touchSupported ? [{ type: 'tap' as const, label: 'Source-identified touch/pointer action', delayMs: 380 }] : []),
             ...(discovered.pointerSupported ? [{ type: 'click' as const, label: 'Source-identified pointer action', delayMs: 380 }] : []),
           ]),
-      ...(/(?:addEventListener\s*\(\s*['"]pointermove['"]|onpointermove\s*=)/i.test(sourceForHandlers) ? [{ type: 'drag' as const, fromXRatio: 0.42, fromYRatio: 0.5, toXRatio: 0.68, toYRatio: 0.5, label: 'Source-identified pointer drag', delayMs: 420 }] : []),
+      ...(/(?:addEventListener\s*\(\s*['"](?:pointermove|mousemove|touchmove)['"]|on(?:pointermove|mousemove|touchmove)\s*=)/i.test(sourceForHandlers) ? [{ type: 'drag' as const, fromXRatio: 0.42, fromYRatio: 0.5, toXRatio: 0.68, toYRatio: 0.5, label: 'Source-identified pointer/touch drag', delayMs: 420 }] : []),
       ...resolvedKeys,
     ],
     expectedFeatures: ['Game loads', 'Start interaction', 'Input responsiveness', 'Runtime stability'],
