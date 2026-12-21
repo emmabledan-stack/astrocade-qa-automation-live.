@@ -198,3 +198,8 @@ bun run start
 | Command | Script | Description |
 |---|---|---|
 
+## Cloudflare Workers AI fallback
+
+The repair provider order is OpenRouter, Cloudflare Workers AI (`@cf/zai-org/glm-4.7-flash`), Gemini, Groq, then enabled Theta. Configure the GitHub Actions secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`; the token requires the **Workers AI Read** permission. The model can be overridden with the `CLOUDFLARE_MODEL` repository variable or secret.
+
+Use **Actions → Cloudflare Workers AI Provider Test → Run workflow** to perform a live JSON-inference test of Cloudflare alone. This provider-only workflow does not connect to Astrocade, inspect games, or modify drafts. The Direct Inventory workflow also runs provider preflight before game testing. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so the same failing endpoint is not repeatedly called for every game.
