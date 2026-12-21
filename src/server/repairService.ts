@@ -320,10 +320,10 @@ export async function generateTargetedPrivateDraftRepair(input: {
       canSafelyRepair: false,
       method: 'none',
       rootCause: bugs.map((b) => b.message).join('; '),
-      summary: 'Flagged for review: automated AI source repair unavailable without GEMINI_API_KEY.',
+      summary: 'Flagged for review: no repair provider passed the live preflight or has usable credentials.',
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: 'GEMINI_API_KEY not configured.',
+      reasonIfSkipped: 'No healthy, configured repair provider is available for this run.',
     };
   }
 
