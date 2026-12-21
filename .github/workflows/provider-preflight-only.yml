@@ -1,4 +1,5 @@
 name: Repair Provider Preflight (No Game Access)
+# PR changes run provider-only live JSON checks; no Astrocade credentials are passed.
 
 on:
   pull_request:
