@@ -7,6 +7,26 @@ const fetchT = (url,opts={}) => fetch(url,{...opts,signal:AbortSignal.timeout(30
 const prompt = 'Return exactly this JSON object and no other text: {"probe":"ok"}';
 const valid = s => { try { const x=JSON.parse(s); return x && x.probe==='ok'; } catch { return false; } };
 const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : '';
+const openRouterFailureDetails = (response, payload) => {
+ const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
+ const rawMessage = typeof error.message === 'string' ? error.message : '';
+ const message = rawMessage.replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/\\s+/g,' ').trim().slice(0,180);
+ const code = typeof error.code === 'string' || typeof error.code === 'number' ? String(error.code).slice(0,48) : '';
+ const headers = [
+  ['retry_after','retry-after'],
+  ['rate_limit_limit','x-ratelimit-limit'],
+  ['rate_limit_remaining','x-ratelimit-remaining'],
+  ['rate_limit_reset','x-ratelimit-reset'],
+  ['requests_limit','x-ratelimit-requests-limit'],
+  ['requests_remaining','x-ratelimit-requests-remaining'],
+  ['requests_reset','x-ratelimit-requests-reset']
+ ];
+ const details = ['HTTP_'+response.status];
+ if(code) details.push('code='+code);
+ if(message) details.push('error='+message);
+ for(const [label,name] of headers){ const value=response.headers.get(name); if(value) details.push(label+'='+value.slice(0,80)); }
+ return details.join(';');
+};
 async function openrouter(){
  const k=process.env.OPENROUTER_API_KEY?.trim();
  if(!k)return record('openrouter',false,'missing_key');
@@ -26,11 +46,11 @@ async function openrouter(){
     put('validated_openrouter_model',model);
     return;
    }
-   const status='HTTP_'+r.status+(r.ok?'_invalid_json':'');
+   const status=r.ok?'HTTP_'+r.status+'_invalid_json':openRouterFailureDetails(r,p);
    attempts.push(model+':'+status);
    console.log('OPENROUTER_MODEL_PROBE model='+model+' status='+status);
   }catch(e){
-   const status=e.name==='TimeoutError'?'TIMEOUT':'NETWORK_OR_PROVIDER_ERROR';
+   const status=e.name==='TimeoutError'?'TIMEOUT':(e?.name||'NETWORK_OR_PROVIDER_ERROR');
    attempts.push(model+':'+status);
    console.log('OPENROUTER_MODEL_PROBE model='+model+' status='+status);
   }
