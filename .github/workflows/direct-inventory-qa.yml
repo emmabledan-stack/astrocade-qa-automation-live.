@@ -97,7 +97,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          echo "Primary repair order: OpenRouter -> Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta. Only live-preflight-passing providers are eligible."
+          echo "Repair order: Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta -> OpenRouter (final fallback). Only live-preflight-passing providers are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
