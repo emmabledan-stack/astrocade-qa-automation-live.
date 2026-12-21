@@ -319,7 +319,7 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
-            maxGamesEffective: Number(process.env.MAX_GAMES || 10),
+            maxGamesEffective: Number(process.env.MAX_GAMES || 30),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
