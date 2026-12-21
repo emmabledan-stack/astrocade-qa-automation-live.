@@ -37,7 +37,7 @@ async function openrouter(){
  const attempts=[];
  for(const model of models){
   try {
-   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})});
+   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:512})});
    const p=await r.json().catch(()=>({}));
    if(r.ok&&valid(chatText(p))){
     const actual=p.model||model;
@@ -71,7 +71,7 @@ async function cloudflare(){
   });
   const payload=await r.json().catch(()=>({}));
   const output=normalizeJson(chatText(payload));
-  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
+  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),finish_reason:choice?.finish_reason,stop_reason:choice?.stop_reason,completion_tokens:payload?.usage?.completion_tokens,content:typeof output==='string'?output.slice(0,180):''}).slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
   record('cloudflare',true,'live_json_completion_passed',model);
   put('validated_cloudflare_model',model);
  }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
