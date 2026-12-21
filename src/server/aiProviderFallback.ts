@@ -199,7 +199,7 @@ export async function generateWithAiFallback<T = string>(
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
   },
-  options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
+  options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
