@@ -63,38 +63,49 @@ async function cloudflare(){const account=process.env.CLOUDFLARE_ACCOUNT_ID?.tri
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
  if(!k||k==='MY_GEMINI_API_KEY')return record('gemini',false,'missing_key');
- try {
-  const l=await fetchT('https://generativelanguage.googleapis.com/v1beta/models?key='+encodeURIComponent(k));
-  const d=await l.json().catch(()=>({}));
-  if(!l.ok)return record('gemini',false,'model_list_http_'+l.status);
-  const available=(d.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')&&/flash/i.test(x.name||'')&&!/(?:tts|audio|embedding|image|video|veo|live|robotics)/i.test(x.name||''));
-  const exact=available.find(x=>/^models\/gemini-2\.5-flash$/i.test(x.name||''));
-  const candidates=[...new Map([...(exact?[exact]:[]),...available.filter(x=>/gemini-2\.5-flash/i.test(x.name||'')),...available].map(x=>[x.name,x])).values()].slice(0,5);
+ try{
+  const list=await fetchT('https://generativelanguage.googleapis.com/v1beta/models?key='+encodeURIComponent(k));
+  const data=await list.json().catch(()=>({}));
+  if(!list.ok)return record('gemini',false,'model_list_http_'+list.status);
+  const available=(data.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')&&/flash/i.test(x.name||'')&&!/(?:tts|audio|embedding|image|video|veo|live|robotics)/i.test(x.name||''));
+  const priority=['models/gemini-flash-lite-latest','models/gemini-flash-latest','models/gemini-3-flash-preview'];
+  const candidates=[...new Map([...priority.map(name=>available.find(x=>x.name===name)).filter(Boolean),...available].map(x=>[x.name,x])).values()].slice(0,5);
   if(!candidates.length)return record('gemini',false,'no_text_generation_flash_model');
   const attempts=[];
   for(const chosen of candidates){
-   try{
-    const r=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:64,temperature:0}})});
-    const p=await r.json().catch(()=>({}));
-    const s=(p.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
-    if(r.ok&&valid(s)){
-     const model=chosen.name.replace(/^models\//,'');
-     console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status=PASS');
-     record('gemini',true,'live_json_completion_passed',model);
-     put('validated_gemini_model',model);
-     return;
+   let completed=false;
+   for(let attempt=1;attempt<=2;attempt++){
+    try{
+     const response=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:128,temperature:0}})});
+     const payload=await response.json().catch(()=>({}));
+     const output=(payload.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
+     if(response.ok&&valid(output)){
+      const model=chosen.name.replace(/^models\\//,'');
+      console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+(attempt===1?'PASS':'PASS_AFTER_RETRY'));
+      record('gemini',true,'live_json_completion_passed',model);
+      put('validated_gemini_model',model);
+      return;
+     }
+     const status='HTTP_'+response.status+(response.ok?'_invalid_json':'');
+     const preview=response.ok?' response_preview='+JSON.stringify(output.slice(0,180)):'';
+     console.log('GEMINI_MODEL_PROBE model='+chosen.name+' attempt='+attempt+' status='+status+preview);
+     if(response.status===503&&attempt===1){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+     attempts.push(chosen.name+':'+status);
+     completed=true;
+     break;
+    }catch(error){
+     const status=error?.name==='TimeoutError'?'TIMEOUT':'NETWORK_OR_PROVIDER_ERROR';
+     console.log('GEMINI_MODEL_PROBE model='+chosen.name+' attempt='+attempt+' status='+status);
+     if(attempt===1&&status==='TIMEOUT'){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+     attempts.push(chosen.name+':'+status);
+     completed=true;
+     break;
     }
-    const status='HTTP_'+r.status+(r.ok?'_invalid_json':'');
-    attempts.push(chosen.name+':'+status);
-    console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+status);
-   }catch(e){
-    const status=e.name==='TimeoutError'?'TIMEOUT':'NETWORK_OR_PROVIDER_ERROR';
-    attempts.push(chosen.name+':'+status);
-    console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+status);
    }
+   if(!completed)attempts.push(chosen.name+':NO_RESULT');
   }
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
- }catch(e){record('gemini',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');}
+ }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
 async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})}); const p=await r.json().catch(()=>({})); if(!r.ok||!valid(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_json',model); record('groq',true,'live_json_completion_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
 async function theta(){
