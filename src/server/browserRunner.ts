@@ -662,6 +662,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let hadVisualChange = false;
   let scoreChanged = false;
   let infrastructureFailure: string | undefined;
+  let privateDraftPreviewLoaded = false;
 
   const hasBundleHtmlOrJs = Object.keys(filesMap).some((f) =>
     /\.(html|htm|js|mjs)$/i.test(f)
@@ -974,7 +975,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       : undefined;
 
     let launched = false;
-    let privateDraftPreviewLoaded = false;
     const tLoadStart = Date.now();
 
     // Private drafts must be tested at the owner-only preview URL returned by
