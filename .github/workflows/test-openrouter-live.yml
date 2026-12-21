@@ -6,12 +6,6 @@ on:
     paths:
       - ".github/workflows/test-openrouter-live.yml"
   workflow_dispatch:
-    inputs:
-      model:
-        description: "Optional OpenRouter model ID (defaults to OPENROUTER_MODEL, then openrouter/free)"
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -23,9 +17,6 @@ jobs:
     timeout-minutes: 5
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      CONFIGURED_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-      FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-      INPUT_MODEL: ${{ inputs.model }}
     steps:
       - name: Validate required OpenRouter credentials without exposing secrets
         shell: bash
@@ -36,7 +27,7 @@ jobs:
           fi
           echo "OPENROUTER_API_KEY is present."
 
-      - name: Test configured, fallback, and dynamic free OpenRouter routes
+      - name: Require a live OpenRouter free-router repair-JSON response
         shell: bash
         run: |
           set -euo pipefail
