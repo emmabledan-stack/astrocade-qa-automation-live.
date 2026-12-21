@@ -38,7 +38,9 @@ export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
-const repairProviderCircuitState: SecondaryProviderCircuitState = {};
+export type RepairProviderCircuitState = SecondaryProviderCircuitState;
+export function createRepairProviderCircuitState(): RepairProviderCircuitState { return {}; }
+const repairProviderCircuitState: RepairProviderCircuitState = createRepairProviderCircuitState();
 
 export function selectCompleteRepairSourceFiles(
   filesMap: Record<string, string>,
@@ -244,7 +246,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   reviewReasons?: string[];
   gameplaySteps?: Array<{ id: string; name: string; status?: string; detail: string; evidence?: string }>;
   /** Shared only by one Direct Inventory batch; quota exhaustion opens a circuit for later candidates. */
-  openRouterCircuitState?: SecondaryProviderCircuitState;
+  providerCircuitState?: RepairProviderCircuitState;
 }): Promise<ProposedDraftRepair> {
   const { game, filesMap, bugs, consoleErrors, pageErrors, reviewReasons = [], gameplaySteps = [] } = input;
 
@@ -454,7 +456,7 @@ Rules:
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
-    const openRouterCircuitState = input.openRouterCircuitState ?? repairProviderCircuitState;
+    const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
     // OpenRouter is deliberately reserved for the final fallback after Groq and Theta.
     console.info('[ai-provider-attempt]', JSON.stringify({
       provider: 'openrouter',
@@ -463,7 +465,7 @@ Rules:
       reason: 'configured_after_groq_and_theta',
     }));
 
-    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && openRouterCircuitState.cloudflareUnavailable !== true) {
+    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true) {
       const cfModel=process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-first-fallback'}));
       try {
@@ -473,9 +475,9 @@ Rules:
       } catch(error) {
         const providerError = error instanceof CloudflareProviderError ? error : null;
         if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404)) {
-          openRouterCircuitState.cloudflareUnavailable = true;
-          openRouterCircuitState.cloudflareStatus = providerError.status;
-          openRouterCircuitState.cloudflareReason = sanitizeDiagnosticText(providerError.message);
+          providerCircuitState.cloudflareUnavailable = true;
+          providerCircuitState.cloudflareStatus = providerError.status;
+          providerCircuitState.cloudflareReason = sanitizeDiagnosticText(providerError.message);
         }
         console.info('[ai-provider-attempt]',JSON.stringify({
           provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-first-fallback',
@@ -484,7 +486,7 @@ Rules:
           detail:sanitizeDiagnosticText(error instanceof Error?error.message:String(error))
         }));
       }
-    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-first-fallback',reason:openRouterCircuitState.cloudflareUnavailable===true?'batch_provider_circuit_open':process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model',status:openRouterCircuitState.cloudflareStatus})); }
+    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-first-fallback',reason:providerCircuitState.cloudflareUnavailable===true?'batch_provider_circuit_open':process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model',status:providerCircuitState.cloudflareStatus})); }
     if (!parsed) {
       try {
         if (!apiKey || candidateModels.length === 0) {
@@ -573,7 +575,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: openRouterCircuitState });
+        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: providerCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
