@@ -136,7 +136,7 @@ export async function generateWithGroqFallback<T = string>(
           typeof (entry as Record<string, unknown>).id === 'string'
         )
         .map((entry) => String(entry.id))
-        .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|guard|safeguard)/i.test(id));
+        .filter((id) => !/(whisper|embedding|tts|speech|transcription|audio|orpheus|guard|safeguard)/i.test(id));
     } catch (error) {
       // A pinned model remains usable even if Groq's model-list endpoint is temporarily unavailable.
       if (!configuredModel) throw error;
