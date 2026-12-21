@@ -48,5 +48,5 @@ put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
 const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter primary model-chain JSON proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Selected order: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.error('No repair provider passed preflight. Game testing and game changes are blocked.');process.exit(1);}
-console.log('OPENROUTER_FREE_ROUTE_PROOF=PASS');
+console.log('OPENROUTER_MODEL_CHAIN_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
 console.log('REPAIR_PROVIDER_ORDER='+healthy.join(' -> '));
