@@ -67,8 +67,9 @@ jobs:
               exit 1
             fi
           done
-          if [ "$GEMINI_CONFIGURED" != "true" ] && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "::error::Configure at least one repair provider: Gemini, Groq, enabled Theta (with model), or OpenRouter."
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then CLOUDFLARE_CONFIGURED=false; else CLOUDFLARE_CONFIGURED=true; fi
+          if [ "$CLOUDFLARE_CONFIGURED" != "true" ] && [ "$GEMINI_CONFIGURED" != "true" ] && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OpenRouter."
             exit 1
           fi
           [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
@@ -84,6 +85,7 @@ jobs:
             exit 1
           }
           echo "AI_PROVIDER_READINESS (credential values are never printed):"
+          if [ "$CLOUDFLARE_CONFIGURED" = "true" ]; then echo "CLOUDFLARE_CREDENTIALS_PRESENT=true"; else echo "::warning::CLOUDFLARE_CREDENTIALS_PRESENT=false"; fi
           if [ "$GEMINI_CONFIGURED" = "true" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (default model will be used)"; fi
@@ -97,7 +99,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          echo "Repair order: Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta -> OpenRouter. Every provider must pass its live JSON preflight before it is eligible. Only live-preflight-passing providers are eligible."
+          echo "Repair order: Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta -> OpenRouter. Every provider must pass its sequential live JSON preflight before it is eligible. Only live-preflight-passing providers are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
