@@ -171,6 +171,10 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'GROQ' | 'THETA'): boolean {
+  return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
+}
+
 function recordProviderAttempt(
   provider: 'openrouter' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
@@ -196,7 +200,7 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
   if (openRouterConfigured && !options.skipOpenRouter) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
@@ -225,7 +229,7 @@ export async function generateWithAiFallback<T = string>(
       status: options.circuitState.groqStatus,
       errorType: 'batch_provider_circuit_open',
     });
-  } else if (process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
+  } else if (isProviderPreflightHealthy('GROQ') && process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
@@ -248,12 +252,12 @@ export async function generateWithAiFallback<T = string>(
     }
   } else {
     recordProviderAttempt('groq', 'skipped', {
-      errorType: !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
+      errorType: !isProviderPreflightHealthy('GROQ') ? 'provider_preflight_failed' : !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
     });
   }
 
   const thetaConfigured =
-    process.env.THETA_ENABLE_FALLBACK === 'true' &&
+    isProviderPreflightHealthy('THETA') && process.env.THETA_ENABLE_FALLBACK === 'true' &&
     Boolean(process.env.THETA_API_KEY?.trim()) &&
     Boolean(process.env.THETA_MODEL?.trim());
 
@@ -291,7 +295,7 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'theta', error });
     }
   } else {
-    recordProviderAttempt('theta', 'skipped', { errorType: 'not_enabled_or_not_configured' });
+    recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
   if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
