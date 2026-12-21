@@ -196,7 +196,8 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const providerAllowed = (name: 'OPENROUTER' | 'GROQ' | 'THETA') => process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + name] !== 'false';
+  const openRouterConfigured = providerAllowed('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
   if (openRouterConfigured && !options.skipOpenRouter) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
@@ -225,7 +226,7 @@ export async function generateWithAiFallback<T = string>(
       status: options.circuitState.groqStatus,
       errorType: 'batch_provider_circuit_open',
     });
-  } else if (process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
+  } else if (providerAllowed('GROQ') && process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
@@ -248,12 +249,12 @@ export async function generateWithAiFallback<T = string>(
     }
   } else {
     recordProviderAttempt('groq', 'skipped', {
-      errorType: !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
+      errorType: !providerAllowed('GROQ') ? 'provider_preflight_failed' : !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
     });
   }
 
   const thetaConfigured =
-    process.env.THETA_ENABLE_FALLBACK === 'true' &&
+    providerAllowed('THETA') && process.env.THETA_ENABLE_FALLBACK === 'true' &&
     Boolean(process.env.THETA_API_KEY?.trim()) &&
     Boolean(process.env.THETA_MODEL?.trim());
 
@@ -291,7 +292,7 @@ export async function generateWithAiFallback<T = string>(
       failures.push({ provider: 'theta', error });
     }
   } else {
-    recordProviderAttempt('theta', 'skipped', { errorType: 'not_enabled_or_not_configured' });
+    recordProviderAttempt('theta', 'skipped', { errorType: !providerAllowed('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
   if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
