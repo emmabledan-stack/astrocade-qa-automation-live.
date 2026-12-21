@@ -118,6 +118,51 @@ test('all configured secondary providers failing preserves both errors', async (
   } finally { restoreProviders(); }
 });
 
+test('Groq quota exhaustion opens a per-batch circuit while healthy Theta remains available', async () => {
+  configureProviders();
+  try {
+    const circuitState: { groqUnavailable?: boolean; groqStatus?: number; groqReason?: string; thetaUnavailable?: boolean } = {};
+    let groqCalls = 0;
+    let thetaCalls = 0;
+    const adapters = {
+      groq: async () => { groqCalls++; throw new GroqProviderError(429, 'Daily token quota exhausted.'); },
+      theta: async () => { thetaCalls++; return { model: 'test-service-alias', result: 'theta-ok' }; },
+    };
+    const request = { systemInstruction: 'test', contents: 'test' };
+    const first = await generateWithAiFallback(request, adapters, { circuitState });
+    const second = await generateWithAiFallback(request, adapters, { circuitState });
+    assert.equal(first.provider, 'theta');
+    assert.equal(second.provider, 'theta');
+    assert.equal(groqCalls, 1, 'Groq must not be retried after a provider-wide quota response in the same batch.');
+    assert.equal(thetaCalls, 2);
+    assert.equal(circuitState.groqUnavailable, true);
+    assert.equal(circuitState.groqStatus, 429);
+  } finally { restoreProviders(); }
+});
+
+test('Theta service-not-found opens a per-batch circuit and prevents repeated fallback requests', async () => {
+  configureProviders();
+  try {
+    const circuitState: { groqUnavailable?: boolean; groqStatus?: number; groqReason?: string; thetaUnavailable?: boolean; thetaStatus?: number; thetaReason?: string } = {};
+    let groqCalls = 0;
+    let thetaCalls = 0;
+    const adapters = {
+      groq: async () => { groqCalls++; throw new GroqProviderError(429, 'Daily token quota exhausted.'); },
+      theta: async () => { thetaCalls++; throw new ThetaProviderError(404, 'On-demand API error (404): service not found'); },
+    };
+    const request = { systemInstruction: 'test', contents: 'test' };
+    await assert.rejects(() => generateWithAiFallback(request, adapters, { circuitState }), AggregateError);
+    assert.equal(circuitState.thetaUnavailable, true);
+    assert.equal(circuitState.thetaStatus, 404);
+    await assert.rejects(
+      () => generateWithAiFallback(request, adapters, { circuitState }),
+      /All configured secondary providers are deferred for this Direct Inventory batch/
+    );
+    assert.equal(groqCalls, 1);
+    assert.equal(thetaCalls, 1);
+  } finally { restoreProviders(); }
+});
+
 test('Theta is never called while fallback is disabled', async () => {
   configureProviders();
   process.env.THETA_ENABLE_FALLBACK = 'false';

@@ -14,7 +14,7 @@ import {
 } from './geminiRetry.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
+import { generateWithAiFallback, generateWithOpenRouterFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -34,7 +34,7 @@ export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 60_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
-export interface OpenRouterRepairProbeState {
+export interface OpenRouterRepairProbeState extends SecondaryProviderCircuitState {
   used: boolean;
   /** Once every OpenRouter free route in one Direct Inventory batch returns quota/rate-limit, stop hammering it. */
   quotaLimited?: boolean;
@@ -611,7 +611,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: true });
+        }, undefined, { skipOpenRouter: true, circuitState: openRouterCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }

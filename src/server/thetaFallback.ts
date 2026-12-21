@@ -73,7 +73,8 @@ function resultText(value: unknown): string {
   return collectText(value);
 }
 
-function statusFromError(message: string): number {
+export function classifyThetaErrorStatus(message: string): number {
+  if (/404|service not found|unknown service|model not found/i.test(message)) return 404;
   if (/402|payment required|billing|insufficient credits|credits? exhausted|spend.?cap/i.test(message)) return 402;
   if (/429|rate.?limit|quota/i.test(message)) return 429;
   if (/401|unauthori[sz]ed|invalid api key/i.test(message)) return 401;
@@ -125,14 +126,14 @@ export async function generateWithThetaFallback(
     );
     const text = resultText(inference).trim();
     if ((inference as { isError?: boolean }).isError) {
-      throw new ThetaProviderError(statusFromError(text), text || 'Theta inference failed.');
+      throw new ThetaProviderError(classifyThetaErrorStatus(text), text || 'Theta inference failed.');
     }
     if (!text) throw new ThetaProviderError(502, 'Theta returned an empty inference response.');
     return { model, result: text };
   } catch (error) {
     if (error instanceof ThetaProviderError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    throw new ThetaProviderError(statusFromError(message), message);
+    throw new ThetaProviderError(classifyThetaErrorStatus(message), message);
   } finally {
     try { await client.close(); } catch { /* best-effort MCP session cleanup */ }
   }

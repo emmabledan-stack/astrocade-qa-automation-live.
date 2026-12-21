@@ -145,6 +145,15 @@ export async function generateWithOpenRouterFallback<T = string>(
   throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All OpenRouter model attempts failed.');
 }
 
+export interface SecondaryProviderCircuitState {
+  groqUnavailable?: boolean;
+  groqStatus?: number;
+  groqReason?: string;
+  thetaUnavailable?: boolean;
+  thetaStatus?: number;
+  thetaReason?: string;
+}
+
 export interface AiProviderFallbackResult<T = string> {
   provider: 'groq' | 'theta' | 'openrouter';
   model: string;
@@ -184,7 +193,7 @@ export async function generateWithAiFallback<T = string>(
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
   },
-  options: { skipOpenRouter?: boolean } = {},
+  options: { skipOpenRouter?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
@@ -211,7 +220,12 @@ export async function generateWithAiFallback<T = string>(
   }
 
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
-  if (process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
+  if (options.circuitState?.groqUnavailable === true) {
+    recordProviderAttempt('groq', 'skipped', {
+      status: options.circuitState.groqStatus,
+      errorType: 'batch_provider_circuit_open',
+    });
+  } else if (process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
     recordProviderAttempt('groq', 'started');
     try {
       const result = await adapters.groq<T>(request);
@@ -219,7 +233,13 @@ export async function generateWithAiFallback<T = string>(
       recordProviderAttempt('groq', 'succeeded', { model: result.model });
       return { provider: 'groq', ...result };
     } catch (error) {
-      const status = error instanceof GroqProviderError ? error.status : undefined;
+      const providerError = error instanceof GroqProviderError ? error : null;
+      const status = providerError?.status;
+      if (providerError && (providerError.quotaLimited || providerError.authError) && options.circuitState) {
+        options.circuitState.groqUnavailable = true;
+        options.circuitState.groqStatus = providerError.status;
+        options.circuitState.groqReason = providerError.message;
+      }
       recordProviderAttempt('groq', 'failed', {
         ...(status === undefined ? {} : { status }),
         errorType: error instanceof Error ? error.name : 'UnknownError',
@@ -237,7 +257,13 @@ export async function generateWithAiFallback<T = string>(
     Boolean(process.env.THETA_API_KEY?.trim()) &&
     Boolean(process.env.THETA_MODEL?.trim());
 
-  if (thetaConfigured) {
+  if (options.circuitState?.thetaUnavailable === true) {
+    recordProviderAttempt('theta', 'skipped', {
+      status: options.circuitState.thetaStatus,
+      model: process.env.THETA_MODEL,
+      errorType: 'batch_provider_circuit_open',
+    });
+  } else if (thetaConfigured) {
     recordProviderAttempt('theta', 'started', { model: process.env.THETA_MODEL });
     try {
       const result = await adapters.theta({
@@ -250,7 +276,13 @@ export async function generateWithAiFallback<T = string>(
       recordProviderAttempt('theta', 'succeeded', { model: result.model });
       return { provider: 'theta', model: result.model, result: result.result as T };
     } catch (error) {
-      const status = error instanceof ThetaProviderError ? error.status : undefined;
+      const providerError = error instanceof ThetaProviderError ? error : null;
+      const status = providerError?.status;
+      if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
+        options.circuitState.thetaUnavailable = true;
+        options.circuitState.thetaStatus = providerError.status;
+        options.circuitState.thetaReason = providerError.message;
+      }
       recordProviderAttempt('theta', 'failed', {
         model: process.env.THETA_MODEL,
         ...(status === undefined ? {} : { status }),
@@ -262,6 +294,13 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: 'not_enabled_or_not_configured' });
   }
 
+  if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
+    const deferred = [
+      options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
+      options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
+    ].filter(Boolean).join(' | ');
+    throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
+  }
   if (failures.length === 1) throw failures[0].error;
   if (failures.length > 1) {
     const summary = failures.map(({ provider, error }) =>
