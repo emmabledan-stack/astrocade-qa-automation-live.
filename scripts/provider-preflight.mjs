@@ -164,7 +164,8 @@ async function theta(){
   const resolvedModel=[...serviceNames].find(name=>normalizeService(name)===configuredService);
   if(!resolvedModel){
    const available=[...serviceNames].filter(name=>/glm|llama|qwen|deepseek|gemma/i.test(name)).slice(0,12).join(',');
-   return record('theta',false,'configured_service_not_found_after_list_services; available_llm_services='+(available||'unrecognized_service_list'),model);
+   const listPreview=(typeof serviceData==='string'?serviceData:JSON.stringify(serviceData??null)).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').slice(0,360);
+   return record('theta',false,'configured_service_not_found_after_list_services; list_error='+String(listed?.isError===true)+'; available_llm_services='+(available||'unrecognized_service_list')+'; service_list_preview='+(listPreview||'empty'),model);
   }
   const r=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
   const structured=r?.structuredContent;
