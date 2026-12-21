@@ -50,12 +50,12 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
-          THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
+          THETA_ENABLE_FALLBACK: 'true' # Enable Theta as the penultimate fallback; OpenRouter is last
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "true"
+          OPENROUTER_REPAIR_PRIMARY: "false"
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -98,7 +98,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          echo "Repair order: OpenRouter primary when its exact free route passes live JSON preflight -> Cloudflare first fallback -> Gemini -> Groq -> enabled Theta. If OpenRouter is unavailable, continue to the next healthy provider."
+          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -149,9 +149,9 @@ jobs:
       - name: Record primary and healthy fallback availability
         shell: bash
         run: |
-          echo "OpenRouter primary proof: ${{ steps.provider_preflight.outputs.openrouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.openrouter_http_status }})."
+          echo "OpenRouter final-fallback proof: ${{ steps.provider_preflight.outputs.openrouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.openrouter_http_status }})."
           echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
-          echo "An unavailable primary is skipped; the first live-healthy configured fallback remains eligible."
+          echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
       - name: Start app with legacy queue scheduler disabled
         env:
