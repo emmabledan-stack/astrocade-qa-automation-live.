@@ -153,7 +153,7 @@ jobs:
           echo "Running a real OpenRouter JSON-repair-format preflight before any Astrocade changes."
           if node <<'NODE'
           const started = Date.now();
-          const models = [...new Set([process.env.MODEL, process.env.FALLBACK_MODEL].filter(Boolean))];
+          const models = [...new Set([process.env.MODEL, process.env.FALLBACK_MODEL, 'openrouter/free'].filter(Boolean))];
           const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity test, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OpenRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
           (async () => {
             let lastFailure = 'No model returned a valid repair JSON object.';
