@@ -250,7 +250,7 @@ export async function generateWithAiFallback<T = string>(
       return { provider: 'cloudflare', model: result.model, result: result.result as T };
     } catch (error) {
       const providerError = error instanceof CloudflareProviderError ? error : null;
-      if (providerError && (providerError.quotaLimited || providerError.authError) && options.circuitState) {
+      if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
         options.circuitState.cloudflareUnavailable = true;
         options.circuitState.cloudflareStatus = providerError.status;
         options.circuitState.cloudflareReason = providerError.message;
