@@ -411,6 +411,16 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(blankCanvasReport.loadingResult, 'failed');
     assert.equal(blankCanvasReport.featuresTested.find((step) => step.id === 'load')?.status, 'failed');
 
+    // DOM/image-based games can be visibly rendered even when a transparent canvas overlay is unused.
+    const domImageGame = await runRealGameplayTest({
+      game: { id: 'dom-image-game-surface', title: 'DOM Image Game Surface', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': '<!doctype html><html><body style="margin:0"><div style="width:480px;height:720px;background-image:linear-gradient(45deg,#102030,#facc15)"></div><canvas id="game" width="480" height="720"></canvas></body></html>' },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(domImageGame.loadingResult, 'loaded');
+    assert.equal(domImageGame.featuresTested.find((step) => step.id === 'load')?.status, 'passed');
+
     // Canvas games that draw their first visible frame only after the start input
     // must not be misclassified as blank when active rendering is then observed.
     const startRenderedGame = await runRealGameplayTest({
