@@ -46,15 +46,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || secrets.CLOUDFLARE_MODEL || '@cf/zai-org/glm-4.7-flash' }}
+          CLOUDFLARE_AI_GATEWAY_ID: ${{ vars.CLOUDFLARE_AI_GATEWAY_ID || secrets.CLOUDFLARE_AI_GATEWAY_ID || 'default' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
-          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
+          THETA_MODEL: ${{ vars.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: "true"
+          OPENROUTER_REPAIR_PRIMARY: "false"
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -67,8 +68,8 @@ jobs:
               exit 1
             fi
           done
-          if [ "$GEMINI_CONFIGURED" != "true" ] && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "::error::Configure at least one repair provider: Gemini, Groq, enabled Theta (with model), or OpenRouter."
+          if [ "$GEMINI_CONFIGURED" != "true" ] && { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && [ -z "${GROQ_API_KEY:-}" ] && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OpenRouter."
             exit 1
           fi
           [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
@@ -97,7 +98,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          echo "Primary repair order: OpenRouter -> Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta. Only live-preflight-passing providers are eligible."
+          echo "Repair order: Cloudflare Workers AI -> Gemini -> Groq -> enabled Theta -> OpenRouter (final fallback). Only live-preflight-passing providers are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -129,10 +130,11 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_MODEL: ${{ steps.provider_preflight.outputs.validated_cloudflare_model || vars.CLOUDFLARE_MODEL || secrets.CLOUDFLARE_MODEL || '@cf/zai-org/glm-4.7-flash' }}
+          CLOUDFLARE_AI_GATEWAY_ID: ${{ vars.CLOUDFLARE_AI_GATEWAY_ID || secrets.CLOUDFLARE_AI_GATEWAY_ID || 'default' }}
+          CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || secrets.CLOUDFLARE_MODEL || '@cf/zai-org/glm-4.7-flash' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
-          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
+          THETA_MODEL: ${{ vars.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: 'true'
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
@@ -150,13 +152,13 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_MODEL: ${{ steps.provider_preflight.outputs.validated_groq_model || vars.GROQ_MODEL || secrets.GROQ_MODEL }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
-          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
+          THETA_MODEL: ${{ steps.provider_preflight.outputs.validated_theta_model || vars.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: 'true' # Enable final fallback; API key and model are still required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_openrouter_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
+          OPENROUTER_REPAIR_PRIMARY: "false"
           ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE: ${{ steps.provider_preflight.outputs.cloudflare_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
