@@ -6,6 +6,11 @@ on:
     paths:
       - 'scripts/provider-preflight.mjs'
       - '.github/workflows/provider-preflight-only.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/provider-preflight.mjs'
+      - '.github/workflows/provider-preflight-only.yml'
   workflow_dispatch:
 
 permissions:
