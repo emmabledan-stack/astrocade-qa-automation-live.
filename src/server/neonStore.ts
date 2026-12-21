@@ -468,7 +468,7 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
           started_at: string | Date | null;
           completed_at: string | Date | null;
         }>(
-          `SELECT * FROM automation_queue_items WHERE run_id = $1 ORDER BY order_index ASC`,
+          `SELECT * FROM automation_queue_items WHERE run_id = $1 ORDER BY order_index ASC, game_id DESC`,
           [targetRunId]
         )
       );
