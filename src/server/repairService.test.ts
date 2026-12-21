@@ -96,7 +96,7 @@ test('repair context includes complete medium-sized game entrypoints without tru
     'game_config.json': '{"persistent_storage_config":{"leaderboard":{"sort_ascending":false}}}',
     'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
   });
-  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 100_000);
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 150_000);
   assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], gameJs);
   assert.equal(selected.excluded.length, 0);
 });
@@ -124,6 +124,18 @@ test('repair context includes the large complete Astrocade HTML bundles seen in 
   const selected = selectCompleteRepairSourceFiles(files);
   assert.equal(selected.included.find(([name]) => name === 'index.html')?.[1].length, 62_299);
   assert.equal(selected.excluded.length, 0);
+});
+
+test('repair context includes the complete 127,150-character inventory bundle without truncation', () => {
+  const files = {
+    'game.js': 'g'.repeat(17_150),
+    'index.html': 'h'.repeat(110_000),
+  };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 150_000);
+  assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html']);
+  assert.equal(selected.included.reduce((total, [, source]) => total + source.length, 0), 127_150);
+  assert.deepEqual(selected.excluded, []);
 });
 
 test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
