@@ -134,7 +134,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Require at least one live repair provider before app startup
-        if: steps.london-time.outputs.skip == 'false' && ${{ steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
+        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
         shell: bash
         run: |
           echo "::error::No repair provider passed live preflight. No worker lease or Astrocade access will begin."
