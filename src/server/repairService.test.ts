@@ -15,8 +15,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+test('repair provider order is OpenRouter primary, then Cloudflare, Gemini, Groq and Theta', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['openrouter', 'cloudflare', 'gemini', 'groq', 'theta']);
 });
 
 test('non-actionable Gemini JSON is treated as a failed provider result so the fallback chain can continue', () => {
@@ -96,7 +96,7 @@ test('repair context includes complete medium-sized game entrypoints without tru
     'game_config.json': '{"persistent_storage_config":{"leaderboard":{"sort_ascending":false}}}',
     'index.html': '<canvas id="game"></canvas>'.padEnd(389, ' '),
   });
-  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 40_000);
+  assert.equal(REPAIR_SOURCE_CONTEXT_MAX_CHARS, 100_000);
   assert.equal(selected.included.find(([name]) => name === 'game.js')?.[1], gameJs);
   assert.equal(selected.excluded.length, 0);
 });
@@ -111,6 +111,19 @@ test('repair context accepts complete core entrypoints larger than the former 13
   assert.deepEqual(selected.included.map(([name]) => name), ['game.js', 'index.html', 'helpers/input.js']);
   assert.equal(selected.included[0]?.[1].length, 15_000);
   assert.equal(selected.included[1]?.[1].length, 15_000);
+});
+
+test('repair context includes the large complete Astrocade HTML bundles seen in inventory reports', () => {
+  const files = {
+    'README.md': 'r'.repeat(86),
+    'asset_map.json': 'a'.repeat(9_716),
+    'game.js': 'g'.repeat(148),
+    'game_config.json': 'c'.repeat(19_217),
+    'index.html': 'h'.repeat(62_299),
+  };
+  const selected = selectCompleteRepairSourceFiles(files);
+  assert.equal(selected.included.find(([name]) => name === 'index.html')?.[1].length, 62_299);
+  assert.equal(selected.excluded.length, 0);
 });
 
 test('repair context never silently omits an oversized main game.js and sends helper files instead', () => {
@@ -143,8 +156,8 @@ test('repair context never silently omits an oversized index.html and sends help
 
 test('repair context skips rather than omitting either core entrypoint when their combined source exceeds budget', () => {
   const files = {
-    'game.js': 'g'.repeat(25_000),
-    'index.html': 'h'.repeat(25_000),
+    'game.js': 'g'.repeat(55_000),
+    'index.html': 'h'.repeat(55_000),
     'helpers/input.js': 'function move() {}',
   };
   const selected = selectCompleteRepairSourceFiles(files);
