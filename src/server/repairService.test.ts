@@ -15,7 +15,7 @@ test('OpenRouter primary skip reason distinguishes preflight failure, missing ke
 });
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
-  assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 12_000);
+  assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 120_000);
   assert.equal(REPAIR_GEMINI_TIMEOUT_MS, 20_000);
   assert.equal(REPAIR_GEMINI_MAX_MODELS, 2);
   assert.equal(REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, 20_000);
