@@ -117,7 +117,7 @@ async function cloudflare(){
   // unavailable configured model must not disable Cloudflare as primary.
   let catalog=[];
   try{
-   const listed=await fetchT(base+'models?modality=text-generation&per_page=100',{headers},20000);
+   const listed=await fetchT(base+'models/search?task=Text%20Generation&per_page=100',{headers},20000);
    const body=await listed.json().catch(()=>({}));
    if(listed.ok&&body.success!==false&&Array.isArray(body.result)){
     catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>id.startsWith('@cf/')&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
