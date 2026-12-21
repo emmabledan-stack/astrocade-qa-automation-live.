@@ -86,7 +86,8 @@ export async function generateWithCloudflareFallback<T = string>(
         body: JSON.stringify({
           messages: toCloudflareMessages(request.contents, request.systemInstruction),
           max_completion_tokens: request.maxTokens ?? 6000,
-          reasoning_effort: 'low',
+          reasoning_effort: null,
+          chat_template_kwargs: { enable_thinking: false },
           temperature: 0,
           ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
         }),
