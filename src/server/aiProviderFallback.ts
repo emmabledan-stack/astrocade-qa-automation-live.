@@ -51,7 +51,10 @@ export async function generateWithCloudflareFallback<T = string>(
       const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
       throw new CloudflareProviderError(response.status, typeof err.message === 'string' ? err.message : `Cloudflare Workers AI failed (HTTP ${response.status}).`);
     }
-    const text = collectOpenRouterText((payload.choices?.[0] as Record<string, unknown> | undefined)?.message && ((payload.choices?.[0] as Record<string, unknown>).message as Record<string, unknown>).content).trim();
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
+    const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
+    const text = collectOpenRouterText(message.content).trim();
     if (!text) throw new CloudflareProviderError(502, 'Cloudflare Workers AI returned no usable completion text.');
     try { request.validateResult?.(text); }
     catch { throw new CloudflareProviderError(502, 'Cloudflare Workers AI response failed repair-schema validation.'); }
