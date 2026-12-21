@@ -61,7 +61,7 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
       timeoutMs: 120_000,
       fetchImpl: fakeFetch,
       validateResult: (raw) => {
-        const parsed = JSON.parse(raw) as { probe?: string };
+        const parsed = JSON.parse(String(raw)) as { probe?: string };
         assert.equal(parsed.probe, 'ok');
       },
     });
