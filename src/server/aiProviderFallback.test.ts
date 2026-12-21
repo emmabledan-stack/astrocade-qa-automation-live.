@@ -606,11 +606,13 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
-    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      groq: async <T = string>() => ({ model: 'test-groq', result: 'groq-result' as T }),
-      theta: async () => ({ model: 'test-theta', result: 'theta-result' }),
-    });
-    assert.equal(result.provider, 'groq');
+    await assert.rejects(
+      () => generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+        groq: async () => { throw new GroqProviderError(429, 'Groq rate limit'); },
+        theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+      }),
+      AggregateError
+    );
     assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"provider_preflight_failed"')));
     assert.ok(!messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"errorType":"missing_api_key"')));
   } finally {
