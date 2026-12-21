@@ -330,7 +330,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && (process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -349,7 +349,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      (process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
+      (process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep secondary providers available
@@ -489,85 +489,51 @@ Rules:
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
-    const openRouterCircuitState = input.openRouterCircuitState ?? openRouterPrimaryRepairProbeState;
-    const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
-      openRouterCircuitState,
-      process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
-      Boolean(process.env.OPENROUTER_API_KEY?.trim())
-    );
-    if (!useOpenRouterPrimary) {
+    // Cloudflare Workers AI is the primary repair provider. It is eligible only
+    // after the independent live JSON preflight has passed.
+    const cloudflareModel = process.env.CLOUDFLARE_MODEL?.trim() || '@cf/zai-org/glm-4.7-flash';
+    const cloudflareReady =
+      process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' &&
+      Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
+      Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim());
+    if (cloudflareReady) {
       console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'openrouter',
-        outcome: 'skipped',
-        model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
-        phase: 'repair-primary',
-        reason: getOpenRouterPrimarySkipReason(
-          openRouterCircuitState,
-          process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
-          Boolean(process.env.OPENROUTER_API_KEY?.trim())
-        ) ?? 'not_claimed',
-        ...(openRouterCircuitState.quotaLimited === true ? {
-          status: openRouterCircuitState.failureStatus,
-          detail: openRouterCircuitState.failureReason,
-        } : {}),
-      }));
-    }
-
-    // OpenRouter is the primary AI repair provider for every eligible repair.
-    // The Groq TPM budget applies only to the secondary Groq fallback; it must
-    // never suppress the OpenRouter primary attempt for a long repair prompt.
-    if (useOpenRouterPrimary) {
-      const configuredModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-      console.info('[ai-provider-attempt]', JSON.stringify({
-        provider: 'openrouter', outcome: 'started', model: configuredModel, phase: 'repair-primary',
+        provider: 'cloudflare', outcome: 'started', model: cloudflareModel, phase: 'repair-primary',
       }));
       try {
-        const generated = await generateWithOpenRouterFallback<string>({
+        const generated = await generateWithCloudflareFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
           jsonMode: true,
-          maxTokens: getOpenRouterPrimaryMaxTokens(),
-          timeoutMs: REPAIR_OPENROUTER_TIMEOUT_MS,
+          maxTokens: fallbackMaxTokens,
+          timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => {
             const candidate = validateRepairPayload(String(raw));
             if (!candidate.canSafelyRepair || !candidate.patches?.length) {
-              throw new InvalidGeminiResponseError('OpenRouter did not produce a safe, actionable patch; continue with Gemini.');
+              throw new InvalidGeminiResponseError('Cloudflare did not produce a safe, actionable patch; continue with Gemini.');
             }
           },
         });
         parsed = validateRepairPayload(generated.result);
-        modelUsed = `openrouter:${generated.model}`;
+        modelUsed = `cloudflare:${generated.model}`;
         console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
+          provider: 'cloudflare', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
         }));
-      } catch (openRouterError) {
-        const providerError = openRouterError instanceof OpenRouterProviderError ? openRouterError : null;
-        if (providerError?.quotaLimited) {
-          openRouterCircuitState.quotaLimited = true;
-          openRouterCircuitState.failureStatus = providerError.status;
-          openRouterCircuitState.failureReason = sanitizeDiagnosticText(providerError.message);
-        }
+      } catch (error) {
         console.info('[ai-provider-attempt]', JSON.stringify({
-          provider: 'openrouter',
-          outcome: 'failed',
-          model: configuredModel,
-          phase: 'repair-primary',
-          ...(providerError ? { status: providerError.status, quotaLimited: providerError.quotaLimited } : {}),
-          detail: sanitizeDiagnosticText(openRouterError instanceof Error ? openRouterError.message : String(openRouterError)),
-          errorType: openRouterError instanceof Error ? openRouterError.name : 'UnknownError',
+          provider: 'cloudflare', outcome: 'failed', model: cloudflareModel, phase: 'repair-primary',
+          status: error instanceof CloudflareProviderError ? error.status : undefined,
+          detail: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
         }));
       }
+    } else {
+      console.info('[ai-provider-attempt]', JSON.stringify({
+        provider: 'cloudflare', outcome: 'skipped', model: cloudflareModel, phase: 'repair-primary',
+        reason: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'true'
+          ? 'provider_preflight_failed' : 'missing_credentials',
+      }));
     }
 
-    if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) {
-      const cfModel=process.env.CLOUDFLARE_MODEL.trim();
-      console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-first-fallback'}));
-      try {
-        const generated=await generateWithCloudflareFallback<string>({systemInstruction:'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',contents:prompt,jsonMode:true,maxTokens:fallbackMaxTokens,timeoutMs:REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,validateResult:(raw)=>{const candidate=validateRepairPayload(String(raw));if(!candidate.canSafelyRepair||!candidate.patches?.length)throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');}});
-        parsed=validateRepairPayload(generated.result);modelUsed='cloudflare:'+generated.model;
-        console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-first-fallback'}));
-      } catch(error) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-first-fallback',status:error instanceof CloudflareProviderError?error.status:undefined,detail:sanitizeDiagnosticText(error instanceof Error?error.message:String(error))})); }
-    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-first-fallback',reason:process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model'})); }
     if (!parsed) {
       try {
         if (!apiKey || candidateModels.length === 0) {
@@ -648,7 +614,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!(process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+        if (!(process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER === 'true' && process.env.OPENROUTER_API_KEY?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
@@ -656,7 +622,7 @@ Rules:
           maxTokens: fallbackMaxTokens,
           timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
           validateResult: (raw) => { validateRepairPayload(String(raw)); },
-        }, undefined, { skipOpenRouter: true, skipCloudflare: true, circuitState: openRouterCircuitState });
+        }, undefined, { skipOpenRouter: false, skipCloudflare: true, circuitState: input.openRouterCircuitState });
         modelUsed = `${fallback.provider}:${fallback.model}`;
         parsed = validateRepairPayload(fallback.result);
       }
