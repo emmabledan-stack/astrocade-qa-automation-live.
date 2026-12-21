@@ -16,7 +16,7 @@ export async function generateWithCloudflareFallback<T=string>(request:GroqFallb
  try{
   const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/v1/chat/completions',{
    method:'POST',
-   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json','cf-aig-gateway-id':'default'},
    body:JSON.stringify({model,messages,max_tokens:request.maxTokens??4096,temperature:0,...(request.jsonMode?{response_format:{type:'json_object'}}:{})}),
    signal:controller.signal
   });
