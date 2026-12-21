@@ -7,6 +7,11 @@ on:
       - 'scripts/provider-preflight.mjs'
       - '.github/workflows/provider-preflight-only.yml'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/provider-preflight.mjs'
+      - 'src/server/cloudflareFallback.ts'
+      - '.github/workflows/provider-preflight-only.yml'
 
 permissions:
   contents: read
