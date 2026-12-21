@@ -993,9 +993,9 @@ test('Direct Inventory shares one repair-provider circuit state across candidate
     maxGames: 5,
     runTestOne: async ({ game, providerCircuitState }) => {
       assert.ok(providerCircuitState);
-      observedStates.push(providerCircuitState.cloudflareUnavailable === true);
+      observedStates.push(providerCircuitState.openrouterUnavailable === true);
       stateObjects.push(providerCircuitState);
-      if (game.id === 'provider-circuit-0') providerCircuitState.cloudflareUnavailable = true;
+      if (game.id === 'provider-circuit-0') providerCircuitState.openrouterUnavailable = true;
       return {
         gameId: game.id,
         title: game.title,
