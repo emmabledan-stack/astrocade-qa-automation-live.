@@ -145,7 +145,28 @@ async function theta(){
   await bounded(client.connect(transport),10000,'connect');
   const tools=await bounded(client.listTools(),10000,'list_tools');
   if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model);
-  const r=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
+  if(!tools.tools.some(t=>t.name==='list_services'))return record('theta',false,'list_services_tool_missing',model);
+  const listed=await bounded(client.callTool({name:'list_services',arguments:{}}),10000,'list_services');
+  let serviceData=listed?.structuredContent??(listed?.content||[]).map(x=>x.text||'').join('\n');
+  if(typeof serviceData==='string'){try{serviceData=JSON.parse(serviceData);}catch{}}
+  const serviceNames=new Set();
+  const collectServiceNames=(value,key='')=>{
+   if(Array.isArray(value)){for(const item of value)collectServiceNames(item,key);return;}
+   if(!value||typeof value!=='object'){
+    if(typeof value==='string'&&/(service|name|alias|model|id)/i.test(key))serviceNames.add(value.trim());
+    return;
+   }
+   for(const [childKey,childValue] of Object.entries(value))collectServiceNames(childValue,childKey);
+  };
+  collectServiceNames(serviceData);
+  const normalizeService=value=>String(value).toLowerCase().replace(/[^a-z0-9]/g,'');
+  const configuredService=normalizeService(model);
+  const resolvedModel=[...serviceNames].find(name=>normalizeService(name)===configuredService);
+  if(!resolvedModel){
+   const available=[...serviceNames].filter(name=>/glm|llama|qwen|deepseek|gemma/i.test(name)).slice(0,12).join(',');
+   return record('theta',false,'configured_service_not_found_after_list_services; available_llm_services='+(available||'unrecognized_service_list'),model);
+  }
+  const r=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
   const structured=r?.structuredContent;
   const s=typeof structured==='string'?structured:(typeof structured?.text==='string'?structured.text:(structured?JSON.stringify(structured):(r?.content||[]).map(x=>x.text||'').join('')));
   if(r?.isError||!valid(String(s).trim())){
@@ -153,7 +174,7 @@ async function theta(){
    const safe=raw.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').trim().slice(0,160);
    return record('theta',false,(r?.isError?'inference_tool_error: ':'invalid_json_response: ')+safe,model);
   }
-  record('theta',true,'live_inference_passed',model);
+  record('theta',true,'live_inference_passed',resolvedModel);\n  put('validated_theta_model',resolvedModel);
  }catch(e){
   record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);
  }finally{
