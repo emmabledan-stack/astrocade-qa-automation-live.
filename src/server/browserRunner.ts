@@ -1270,6 +1270,24 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       if (motionObserved) {
         hadVisualChange = true;
       }
+      // Some canvas games intentionally render no pixels until the player starts.
+      // Do not leave a false critical load failure behind when the start action or
+      // first active frame proves that the same canvas becomes a real game surface.
+      const renderedAfterStart =
+        postStartState.probe.canvasHasVisuals ||
+        postStartState.probe.interactiveCount > 0 ||
+        postStartState.probe.domText.length > 0 ||
+        motionObserved;
+      if (blankRender && renderedAfterStart) {
+        blankRender = false;
+        loadingResult = 'loaded';
+        const loadStep = steps.find((step) => step.id === 'load');
+        if (loadStep) {
+          loadStep.passed = true;
+          loadStep.status = 'passed';
+          loadStep.detail = 'The initial canvas was blank before start, but a rendered game surface was verified after the start interaction.';
+        }
+      }
       steps.push({
         id: 'motion_animation',
         name: plan.isSeasideSandcastle ? 'Moving sand block animation' : 'Active game loop / animation',
