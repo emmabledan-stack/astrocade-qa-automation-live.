@@ -1584,8 +1584,13 @@ test('Explicit resume reindexes duplicate queue order values without losing item
     assert.equal(result.state.gamesTested, 3);
     assert.equal(result.state.remainingQueueCount, 0);
     assert.deepEqual(pulled, [ids[1], ids[0], ids[2]], 'duplicate prior indices use stable ULID-descending tie-break order');
-    assert.deepEqual(result.state.queue.map((item) => item.orderIndex), [1, 2, 3]);
-    assert.deepEqual(result.state.queue.map((item) => item.attempts), [1, 2, 0]);
+    const persistedState = await store.loadState();
+    assert.deepEqual(persistedState.queue.map((item) => item.orderIndex), [1, 2, 3]);
+    assert.deepEqual(
+      Object.fromEntries(persistedState.queue.map((item) => [item.gameId, item.attempts])),
+      { [ids[0]]: 3, [ids[1]]: 2, [ids[2]]: 1 },
+      'existing attempt counts are preserved and only incremented for the items processed'
+    );
     assert.ok(result.state.auditHistory.some((entry) => entry.action === 'queue_order_reindexed'));
     assert.equal(saveCalls, 0);
   } finally {
