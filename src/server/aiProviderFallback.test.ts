@@ -65,7 +65,7 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
       },
     });
     assert.equal(requestUrl, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/run/@cf/zai-org/glm-4.7-flash');
-    assert.equal(requestBody.max_tokens, 64);
+    assert.equal(requestBody.max_completion_tokens, 64);
     assert.deepEqual(requestBody.response_format, { type: 'json_object' });
     assert.equal(result.model, '@cf/zai-org/glm-4.7-flash');
     assert.equal(result.result, '{"probe":"ok"}');
