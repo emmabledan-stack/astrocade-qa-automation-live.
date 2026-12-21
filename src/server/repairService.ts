@@ -43,7 +43,7 @@ export const REPAIR_OVERSIZED_INVALID_JSON_CHARS = 50_000;
 /** Large malformed JSON files are often misfiled HTML/import snapshots; never send them to AI for destructive rewriting. */
 export function findOversizedMalformedJsonFile(filesMap: Record<string, string>): { name: string; size: number } | null {
   for (const [name, source] of Object.entries(filesMap)) {
-    if (!/\\.json$/i.test(name) || source.length <= REPAIR_OVERSIZED_INVALID_JSON_CHARS) continue;
+    if (!/\.json$/i.test(name) || source.length <= REPAIR_OVERSIZED_INVALID_JSON_CHARS) continue;
     try {
       JSON.parse(source);
     } catch {
