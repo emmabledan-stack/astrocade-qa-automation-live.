@@ -668,10 +668,11 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair completion has no forced repair quota', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 1), true);
+test('auto-repair only completes after ten independently verified repairs', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 10);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 9), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
   assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
 });
@@ -905,11 +906,11 @@ test('test-only Direct Inventory run retains the ten-game hard cap', async () =>
     },
   });
 
-  assert.equal(testedCount, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.reports.length, 10);
-  assert.equal(result.skippedCount, 40);
-  assert.equal(result.skippedGames.length, 40);
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
+  assert.equal(result.skippedCount, 25);
+  assert.equal(result.skippedGames.length, 25);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
@@ -923,12 +924,12 @@ test('Direct Inventory uses the ten-game hard cap for a non-finite batch limit',
     localBaseUrl: 'http://127.0.0.1:3000', autoRepair: false, maxGames: Number.NaN,
     runTestOne: async ({ game }) => { testedCount++; return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any; },
   });
-  assert.equal(testedCount, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.reports.length, 10);
+  assert.equal(testedCount, 25);
+  assert.equal(result.testedCount, 25);
+  assert.equal(result.reports.length, 25);
 });
 
-test('auto-repair respects the requested rotating candidate cap without forcing ten repairs', async () => {
+test('auto-repair does not report success before ten verified repairs', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 32 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
@@ -964,8 +965,10 @@ test('auto-repair respects the requested rotating candidate cap without forcing 
   assert.equal(result.testedCount, 5);
   assert.equal(result.eligibleDraftCount, 32);
   assert.equal(result.repairedCount, 0);
-  assert.equal(result.repairTargetMet, true);
-  assert.equal(result.status, 'completed');
+  assert.equal(result.repairTargetCount, 10);
+  assert.equal(result.repairTargetMet, false);
+  assert.equal(result.status, 'partial');
+  assert.match(result.errors.join(' '), /Verified repair target not met: 0\/10/);
   assert.equal(result.skippedCount, 27);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
