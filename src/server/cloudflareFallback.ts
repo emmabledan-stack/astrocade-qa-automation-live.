@@ -3,6 +3,8 @@ export class CloudflareProviderError extends Error {
  readonly status:number; readonly quotaLimited:boolean; readonly authError:boolean;
  constructor(status:number,message:string){super(message.replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').slice(0,500));this.name='CloudflareProviderError';this.status=status;this.quotaLimited=status===429||/quota|rate.?limit|neurons/i.test(message);this.authError=status===401||status===403;}
 }
+function extractChatText(payload:Record<string,unknown>):string{const choices=Array.isArray(payload.choices)?payload.choices:[];const first=choices[0]&&typeof choices[0]==='object'?choices[0] as Record<string,unknown>:{};const message=first.message&&typeof first.message==='object'?first.message as Record<string,unknown>:{};if(typeof message.content==='string')return message.content.trim();if(Array.isArray(message.content))return message.content.map(item=>item&&typeof item==='object'&&typeof (item as Record<string,unknown>).text==='string'?(item as Record<string,unknown>).text:'').join('').trim();const result=payload.result&&typeof payload.result==='object'?payload.result as Record<string,unknown>:{};const response=result.response;if(typeof response==='string')return response.trim();if(response&&typeof response==='object'){const nested=(response as Record<string,unknown>).choices;if(Array.isArray(nested)){const m=(nested[0] as Record<string,unknown>|undefined)?.message as Record<string,unknown>|undefined;if(typeof m?.content==='string')return m.content.trim();}}return '';}
+function normalizeJsonText(value:string):string{const trimmed=value.trim().replace(/^```(?:json)?\\s*/i,'').replace(/\\s*```$/,'').trim();try{JSON.parse(trimmed);return trimmed;}catch{}const start=trimmed.indexOf('{'),end=trimmed.lastIndexOf('}');if(start>=0&&end>start){const candidate=trimmed.slice(start,end+1);try{JSON.parse(candidate);return candidate;}catch{}}return '';}
 function textOf(value:unknown):string{if(typeof value==='string')return value;if(Array.isArray(value))return value.map(textOf).filter(Boolean).join('\\n');if(value&&typeof value==='object'){const x=value as Record<string,unknown>;if(typeof x.text==='string')return x.text;if(Array.isArray(x.parts))return x.parts.map(textOf).filter(Boolean).join('\\n');}return '';}
 export async function generateWithCloudflareFallback<T=string>(request:GroqFallbackRequest):Promise<GroqFallbackResult<T>>{
  const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim(),model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
@@ -26,10 +28,8 @@ export async function generateWithCloudflareFallback<T=string>(request:GroqFallb
    const message=typeof error.message==='string'?error.message:typeof errors[0]?.message==='string'?String(errors[0].message):'Cloudflare Workers AI failed (HTTP '+response.status+').';
    throw new CloudflareProviderError(response.status||502,message);
   }
-  const choices=Array.isArray(payload.choices)?payload.choices:[];
-  const first=choices[0]&&typeof choices[0]==='object'?choices[0] as Record<string,unknown>:{};
-  const message=first.message&&typeof first.message==='object'?first.message as Record<string,unknown>:{};
-  const result=typeof message.content==='string'?message.content.trim():'';
+  const raw=extractChatText(payload);
+  const result=request.jsonMode?normalizeJsonText(raw):raw;
   if(!result)throw new CloudflareProviderError(502,'Cloudflare returned no usable completion text.');
   request.validateResult?.(result);
   return {model:typeof payload.model==='string'?payload.model:model,result:result as T};
