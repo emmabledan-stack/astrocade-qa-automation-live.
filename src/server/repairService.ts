@@ -29,8 +29,10 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
-export const REPAIR_OPENROUTER_TIMEOUT_MS = 40_000;
-export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 60_000;
+export const REPAIR_OPENROUTER_TIMEOUT_MS = 12_000;
+export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
+export const REPAIR_GEMINI_MAX_MODELS = 2;
+export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 13000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
@@ -47,17 +49,6 @@ export function createOpenRouterRepairProbeState(): OpenRouterRepairProbeState {
 }
 
 /** Claims an OpenRouter attempt unless this batch has already hit a provider quota/rate-limit circuit. */
-export function getOpenRouterPrimarySkipReason(
-  state: OpenRouterRepairProbeState,
-  enabled: boolean,
-  configured: boolean
-): string | null {
-  if (state.quotaLimited === true) return 'run_quota_circuit_open';
-  if (!enabled) return 'provider_preflight_failed_or_disabled';
-  if (!configured) return 'missing_api_key';
-  return null;
-}
-
 export function claimOpenRouterPrimaryRepairAttempt(
   state: OpenRouterRepairProbeState,
   enabled: boolean,
@@ -374,7 +365,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
     const ai = apiKey && apiKey !== 'MY_GEMINI_API_KEY' ? new GoogleGenAI({
       apiKey,
       httpOptions: {
-        timeout: 30_000,
+        timeout: REPAIR_GEMINI_TIMEOUT_MS,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -490,21 +481,13 @@ Rules:
       process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
-    if (!useOpenRouterPrimary) {
+    if (!useOpenRouterPrimary && openRouterCircuitState.quotaLimited === true) {
       console.info('[ai-provider-attempt]', JSON.stringify({
         provider: 'openrouter',
         outcome: 'skipped',
-        model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
-        phase: 'repair-primary',
-        reason: getOpenRouterPrimarySkipReason(
-          openRouterCircuitState,
-          process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
-          Boolean(process.env.OPENROUTER_API_KEY?.trim())
-        ) ?? 'not_claimed',
-        ...(openRouterCircuitState.quotaLimited === true ? {
-          status: openRouterCircuitState.failureStatus,
-          detail: openRouterCircuitState.failureReason,
-        } : {}),
+        reason: 'run_quota_circuit_open',
+        status: openRouterCircuitState.failureStatus,
+        detail: openRouterCircuitState.failureReason,
       }));
     }
 
@@ -618,6 +601,10 @@ Rules:
           },
           {
             models: candidateModels,
+            // A slow or unhealthy Gemini model must not hold the whole inventory batch.
+            // Try at most two discovered models once each, then continue to Groq/Theta.
+            maxModelsToTry: REPAIR_GEMINI_MAX_MODELS,
+            retryDelaysMs: [],
             onModelFailed: (record, classified) => {
               aiBrainService.recordExternalModelFailure(
                 record.model,
