@@ -616,13 +616,12 @@ test('Groq, Theta and OpenRouter are attempted in the approved final-fallback or
   process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
   try {
     const order: string[] = [];
-    const result = await generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
+    await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-    });
+    }), AggregateError);
     assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
-    assert.equal(result.provider, 'openrouter');
   } finally { restoreProviders(); }
 });
 
