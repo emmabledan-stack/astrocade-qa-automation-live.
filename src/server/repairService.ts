@@ -473,11 +473,11 @@ Rules:
 
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true) {
       const cfModel=process.env.CLOUDFLARE_MODEL.trim();
-      console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-first-fallback'}));
+      console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'started',model:cfModel,phase:'repair-primary'}));
       try {
         const generated=await generateWithCloudflareFallback<string>({systemInstruction:'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',contents:prompt,jsonMode:true,maxTokens:REPAIR_FALLBACK_MAX_OUTPUT_TOKENS,timeoutMs:REPAIR_CLOUDFLARE_TIMEOUT_MS,validateResult:(raw)=>{const candidate=validateRepairPayload(String(raw));if(!candidate.canSafelyRepair||!candidate.patches?.length)throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');}});
         parsed=validateRepairPayload(generated.result);modelUsed='cloudflare:'+generated.model;
-        console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-first-fallback'}));
+        console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'succeeded',model:generated.model,phase:'repair-primary'}));
       } catch(error) {
         const providerError = error instanceof CloudflareProviderError ? error : null;
         if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404)) {
@@ -486,13 +486,13 @@ Rules:
           providerCircuitState.cloudflareReason = sanitizeDiagnosticText(providerError.message);
         }
         console.info('[ai-provider-attempt]',JSON.stringify({
-          provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-first-fallback',
+          provider:'cloudflare',outcome:'failed',model:cfModel,phase:'repair-primary',
           status:providerError?.status,
           quotaLimited:providerError?.quotaLimited,
           detail:sanitizeDiagnosticText(error instanceof Error?error.message:String(error))
         }));
       }
-    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-first-fallback',reason:providerCircuitState.cloudflareUnavailable===true?'batch_provider_circuit_open':process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model',status:providerCircuitState.cloudflareStatus})); }
+    } else if (!parsed) { console.info('[ai-provider-attempt]',JSON.stringify({provider:'cloudflare',outcome:'skipped',phase:'repair-primary',reason:providerCircuitState.cloudflareUnavailable===true?'batch_provider_circuit_open':process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE!=='true'?'provider_preflight_failed':'missing_credentials_or_model',status:providerCircuitState.cloudflareStatus})); }
     if (!parsed) {
       try {
         if (!apiKey || candidateModels.length === 0) {
