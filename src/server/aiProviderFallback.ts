@@ -190,10 +190,9 @@ function recordProviderAttempt(
 }
 
 /**
- * Secondary-provider chain used after the Gemini attempt. The repair service
- * makes OpenRouter the primary provider and passes skipOpenRouter=true here
- * after that attempt; this helper retains OpenRouter only for other callers.
- * Groq and explicitly enabled Theta remain subsequent fallbacks.
+ * Final fallback chain used after the primary Cloudflare attempt and the
+ * Gemini attempt. Cloudflare is normally skipped here because repairService
+ * has already attempted it; Groq, enabled Theta, then OpenRouter follow.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
