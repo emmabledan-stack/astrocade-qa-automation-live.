@@ -1,6 +1,6 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyThetaErrorStatus, ThetaProviderError } from './thetaFallback.ts';
+import test from 'node:test';
+import { classifyThetaErrorStatus, generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
 
 test('Theta service-not-found errors are classified as 404 instead of generic 502', () => {
   const status = classifyThetaErrorStatus('On-demand API error (404): service not found');
@@ -14,10 +14,6 @@ test('Theta quota and authentication failures retain their distinct status class
   assert.equal(classifyThetaErrorStatus('401 invalid API key'), 401);
   assert.equal(classifyThetaErrorStatus('403 forbidden'), 403);
 });
-
-import assert from 'node:assert/strict';
-import test from 'node:test';
-import { generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
 
 test('Theta quota errors are marked as quota-limited', () => {
   const error = new ThetaProviderError(429, 'Rate limit reached');
