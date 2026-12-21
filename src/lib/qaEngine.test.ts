@@ -271,6 +271,15 @@ test('touch discovery does not infer touch support from mouse or click handlers'
   });
   assert.equal(mouseOnly.pointerSupported, true);
   assert.equal(mouseOnly.touchSupported, false);
+  const mouseDragPlan = buildAdaptiveTestPlan('Mouse Drag Puzzle', {
+    'game.js': "canvas.addEventListener('mousedown', startDrag); canvas.addEventListener('mousemove', drag);",
+  });
+  assert.ok(mouseDragPlan.gameplayInputs.some((action) => action.type === 'drag'));
+
+  const touchDragPlan = buildAdaptiveTestPlan('Touch Drag Puzzle', {
+    'game.js': "canvas.addEventListener('touchstart', startDrag); canvas.addEventListener('touchmove', drag);",
+  });
+  assert.ok(touchDragPlan.gameplayInputs.some((action) => action.type === 'drag'));
 
   const pointerEvents = discoverControlsFromSource('Touch Ready Game', {
     'game.js': "canvas.addEventListener('pointerdown', startAction);",

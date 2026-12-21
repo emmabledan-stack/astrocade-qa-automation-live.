@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
@@ -86,6 +86,18 @@ test('valid JavaScript has no syntax diagnostic', () => {
   assert.equal(getJavaScriptSyntaxDiagnostic('game.js', 'const answer = 42;'), null);
 });
 
+
+test('large malformed JSON imports are held for manual review before any AI provider call', () => {
+  assert.equal(REPAIR_OVERSIZED_INVALID_JSON_CHARS, 50_000);
+  const malformed = '<!doctype html><html><head><title>Poki</title></head><body>' + 'x'.repeat(55_000);
+  assert.deepEqual(findOversizedMalformedJsonFile({ 'game_config.json': malformed }), {
+    name: 'game_config.json',
+    size: malformed.length,
+  });
+  const validLargeJson = JSON.stringify({ data: 'x'.repeat(55_000) });
+  assert.equal(findOversizedMalformedJsonFile({ 'game_config.json': validLargeJson }), null);
+  assert.equal(findOversizedMalformedJsonFile({ 'game_config.json': '{not json}' }), null);
+});
 
 test('repair context includes complete medium-sized game entrypoints without truncation', () => {
   const gameJs = 'x'.repeat(11_156);

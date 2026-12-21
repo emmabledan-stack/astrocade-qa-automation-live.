@@ -15,6 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
+export const DIRECT_INVENTORY_MAX_GAMES = 30;
+
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
   saveDraftForQa(params: { game: GameInventoryItem; filesMap: Record<string, string>; summary: string; syncToken?: string; confirmedBugEvidence: string[] }): Promise<void>;
@@ -113,7 +115,12 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.applied).length : Number(x.repairRecord?.attempted === true && x.repairRecord.applied)), 0),
     savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.savedToAstrocade).length : Number(x.repairRecord?.attempted === true && x.repairRecord.savedToAstrocade)), 0),
     retestedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan).length : Number(x.retestReport?.ran === true)), 0),
-    successfulRetestCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan && a.retestPassed).length : Number(x.retestReport?.ran === true && x.retestReport.passed === true && x.finalStatus === 'REPAIRED_RETEST_PASSED')), 0),
+    successfulRetestCount: reports.filter((report) =>
+      report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
+      report.repairRecord?.savedToAstrocade === true &&
+      (report.retestReport?.ran === true && report.retestReport.passed === true ||
+        report.repairAttempts?.some((attempt) => attempt.retestRan && attempt.retestPassed) === true)
+    ).length,
   };
 }
 
@@ -266,7 +273,7 @@ function getRotatingEligibleWindow(
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
   const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(10, requestedLimit));
+  const boundedLimit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
@@ -433,11 +440,11 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
+export const DIRECT_INVENTORY_REPAIR_TARGET = 10;
 
-/** Auto-repair is a bounded candidate pass, not a quota to manufacture repairs. */
+/** Count only independently saved and successfully retested repairs toward the user's target. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
+  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= DIRECT_INVENTORY_REPAIR_TARGET;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -963,10 +970,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Every run is a bounded rotating candidate window. Ten is the default live
-    // candidate cap, not a requirement to produce ten repairs or scan the catalogue.
+    // Every run is a bounded rotating candidate window of up to 30 private drafts.
+    // The separate repair target is ten saved and independently retested fixes.
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    const limit = Math.max(1, Math.min(10, requestedLimit));
+    const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
@@ -1002,6 +1009,7 @@ export async function runDirectInventoryTestAndRepair(params: {
         };
       });
     let processedCount = 0;
+    let verifiedRepairCount = 0;
 
     for (const game of selected) {
       params.assertLease?.();
@@ -1054,6 +1062,22 @@ export async function runDirectInventoryTestAndRepair(params: {
           eligibleCount: eligible.length,
           durable: Boolean(params.persistReports),
         }));
+        if (
+          params.autoRepair === true &&
+          report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
+          report.repairRecord?.savedToAstrocade === true &&
+          report.retestReport?.passed === true
+        ) {
+          verifiedRepairCount++;
+        }
+        if (params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET) {
+          console.info('[DirectInventory] repair_target_met', JSON.stringify({
+            verifiedRepairCount,
+            repairTargetCount: DIRECT_INVENTORY_REPAIR_TARGET,
+            processedCount,
+          }));
+          break;
+        }
       } catch (error) {
         const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
         console.error('[DirectInventory] game_error', JSON.stringify({
@@ -1075,7 +1099,9 @@ export async function runDirectInventoryTestAndRepair(params: {
       skippedGames.push({
         gameId: game.id,
         title: game.title,
-        reason: 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
+        reason: params.autoRepair === true && verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET
+          ? `Not processed because the verified repair target of ${DIRECT_INVENTORY_REPAIR_TARGET} saved and retested games was reached.`
+          : 'Not processed before this run stopped; inspect the run error or verified-repair target status.',
       });
     }
     const skippedCount = skippedGames.length;
@@ -1083,6 +1109,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
+    if (params.autoRepair === true && !repairTargetMet) {
+      errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} repairs were saved and independently retested.`);
+    }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;

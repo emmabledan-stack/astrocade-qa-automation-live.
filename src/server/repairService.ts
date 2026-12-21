@@ -38,6 +38,20 @@ export const REPAIR_GEMINI_MAX_MODELS = 2;
 export const REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS = 20_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_CHARS = 150_000;
 export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
+export const REPAIR_OVERSIZED_INVALID_JSON_CHARS = 50_000;
+
+/** Large malformed JSON files are often misfiled HTML/import snapshots; never send them to AI for destructive rewriting. */
+export function findOversizedMalformedJsonFile(filesMap: Record<string, string>): { name: string; size: number } | null {
+  for (const [name, source] of Object.entries(filesMap)) {
+    if (!/\.json$/i.test(name) || source.length <= REPAIR_OVERSIZED_INVALID_JSON_CHARS) continue;
+    try {
+      JSON.parse(source);
+    } catch {
+      return { name, size: source.length };
+    }
+  }
+  return null;
+}
 
 /** A provider is successful for repair only when it returns a safe, non-empty patch set. */
 export function hasActionableRepairPatch(payload: { canSafelyRepair?: boolean; patches?: unknown[] }): boolean {
@@ -291,6 +305,19 @@ export async function generateTargetedPrivateDraftRepair(input: {
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
       reasonIfSkipped: 'Missing source files.',
+    };
+  }
+
+  const oversizedMalformedJson = findOversizedMalformedJsonFile(filesMap);
+  if (oversizedMalformedJson) {
+    return {
+      canSafelyRepair: false,
+      method: 'none',
+      rootCause: `Oversized malformed JSON file: ${oversizedMalformedJson.name} (${oversizedMalformedJson.size} characters).`,
+      summary: `Flagged for manual review: ${oversizedMalformedJson.name} is not valid JSON and is too large for a safe automatic replacement. No AI provider was called and no source was changed.`,
+      patchedFilesMap: filesMap,
+      patchedFileRecords: [],
+      reasonIfSkipped: 'Large malformed JSON content may be an imported third-party page or asset; preserve it for manual rights/source review.',
     };
   }
 

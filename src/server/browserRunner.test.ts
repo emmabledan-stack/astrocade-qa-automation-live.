@@ -411,6 +411,36 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(blankCanvasReport.loadingResult, 'failed');
     assert.equal(blankCanvasReport.featuresTested.find((step) => step.id === 'load')?.status, 'failed');
 
+    // DOM/image-based games can be visibly rendered even when a transparent canvas overlay is unused.
+    const domImageGame = await runRealGameplayTest({
+      game: { id: 'dom-image-game-surface', title: 'DOM Image Game Surface', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': '<!doctype html><html><body style="margin:0"><div style="width:480px;height:720px;background-image:linear-gradient(45deg,#102030,#facc15)"></div><canvas id="game" width="480" height="720"></canvas></body></html>' },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(domImageGame.loadingResult, 'loaded');
+    assert.equal(domImageGame.featuresTested.find((step) => step.id === 'load')?.status, 'passed');
+
+    // Canvas games that draw their first visible frame only after the start input
+    // must not be misclassified as blank when active rendering is then observed.
+    const startRenderedGame = await runRealGameplayTest({
+      game: { id: 'canvas-renders-after-start', title: 'Canvas Renders After Start', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': `<!doctype html><html><body style="margin:0"><canvas id="game" width="480" height="720"></canvas><script>
+        const canvas=document.querySelector('canvas');
+        const ctx=canvas.getContext('2d');
+        canvas.addEventListener('pointerdown',()=>{
+          ctx.fillStyle='#102030';ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.fillStyle='#facc15';ctx.fillRect(80,120,160,90);
+          ctx.fillStyle='#ffffff';ctx.font='28px sans-serif';ctx.fillText('GAME READY',90,270);
+        });
+      </script></body></html>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(startRenderedGame.loadingResult, 'loaded');
+    assert.equal(startRenderedGame.featuresTested.find((step) => step.id === 'load')?.status, 'passed');
+    assert.equal(startRenderedGame.bugsDiscovered.some((bug) => bug.id === 'bug-load'), false);
+
     // 1. Working game with Pause & Restart controls
     const seasideGame: GameInventoryItem = {
       id: 'seaside-test-id',
@@ -736,6 +766,20 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passiveAnimationReport.realGameplayExecuted, false, 'Passive requestAnimationFrame changes are not proof that pointer input changed game state.');
     assert.equal(passiveAnimationReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'inconclusive');
     assert.equal(passiveAnimationReport.finalStatus, 'NEEDS_REVIEW');
+
+    // An already-running idle/management game with a live HUD and discovered controls
+    // is active gameplay even when it has no separate start transition.
+    const autoRunningHudReport = await runRealGameplayTest({
+      game: { id: 'auto-running-hud-game', title: 'Auto Running HUD Game', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': `<!doctype html><html><body><canvas id="game" width="360" height="240"></canvas><script>
+        const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');let tick=0;
+        function draw(){ctx.fillStyle='#102030';ctx.fillRect(0,0,360,240);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText('Score: 0',12,24);ctx.fillStyle='#facc15';ctx.fillRect(30+(tick%100),90,40,40);tick++;requestAnimationFrame(draw)}
+        canvas.addEventListener('pointerdown',()=>{});draw();
+      </script></body></html>` },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(autoRunningHudReport.realGameplayExecuted, true, 'A running game with a visible HUD and discovered controls is not a blank menu.');
 
     const dragReport = await runRealGameplayTest({
       game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
