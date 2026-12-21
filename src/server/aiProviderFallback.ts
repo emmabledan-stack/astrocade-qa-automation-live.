@@ -1,4 +1,3 @@
-import { generateWithCloudflareFallback, CloudflareProviderError } from './cloudflareFallback.ts';
 import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
@@ -147,9 +146,6 @@ export async function generateWithOpenRouterFallback<T = string>(
 }
 
 export interface SecondaryProviderCircuitState {
-  cloudflareUnavailable?: boolean;
-  cloudflareStatus?: number;
-  cloudflareReason?: string;
   groqUnavailable?: boolean;
   groqStatus?: number;
   groqReason?: string;
@@ -191,9 +187,8 @@ function recordProviderAttempt(
 
 /**
  * Secondary-provider chain used after the Gemini attempt. The repair service
- * makes OpenRouter the primary provider and passes skipOpenRouter=true here
- * after that attempt; this helper retains OpenRouter only for other callers.
- * Groq and explicitly enabled Theta remain subsequent fallbacks.
+ * Cloudflare and Gemini have already been attempted by repairService. This
+ * helper tries Groq, Theta, then OpenRouter as the final fallback.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
@@ -205,73 +200,7 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
-
-  if (openRouterConfigured && !options.skipOpenRouter) {
-    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-    recordProviderAttempt('openrouter', 'started', { model });
-    try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
-      request.validateResult?.(result.result);
-      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
-    } catch (error) {
-      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
-      recordProviderAttempt('openrouter', 'failed', {
-        model,
-        ...(status === undefined ? {} : { status }),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
-      failures.push({ provider: 'openrouter', error });
-    }
-  } else {
-    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
-  }
-
-  const cloudflareConfigured = !options.skipCloudflare &&
-    isProviderPreflightHealthy('CLOUDFLARE') &&
-    Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
-    Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) &&
-    Boolean(process.env.CLOUDFLARE_MODEL?.trim());
-
-  if (options.circuitState?.cloudflareUnavailable === true) {
-    recordProviderAttempt('cloudflare', 'skipped', {
-      model: process.env.CLOUDFLARE_MODEL,
-      status: options.circuitState.cloudflareStatus,
-      errorType: 'batch_provider_circuit_open',
-    });
-  } else if (cloudflareConfigured) {
-    const model = process.env.CLOUDFLARE_MODEL!.trim();
-    recordProviderAttempt('cloudflare', 'started', { model });
-    try {
-      const result = await (adapters.cloudflare ?? generateWithCloudflareFallback)(request);
-      request.validateResult?.(result.result);
-      recordProviderAttempt('cloudflare', 'succeeded', { model: result.model });
-      return { provider: 'cloudflare', model: result.model, result: result.result as T };
-    } catch (error) {
-      const providerError = error instanceof CloudflareProviderError ? error : null;
-      if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
-        options.circuitState.cloudflareUnavailable = true;
-        options.circuitState.cloudflareStatus = providerError.status;
-        options.circuitState.cloudflareReason = providerError.message;
-      }
-      recordProviderAttempt('cloudflare', 'failed', {
-        model,
-        ...(providerError ? { status: providerError.status } : {}),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
-      failures.push({ provider: 'cloudflare', error });
-    }
-  } else {
-    recordProviderAttempt('cloudflare', 'skipped', {
-      model: process.env.CLOUDFLARE_MODEL,
-      errorType: options.skipCloudflare
-        ? 'already_attempted_before_gemini'
-        : !isProviderPreflightHealthy('CLOUDFLARE')
-          ? 'provider_preflight_failed'
-          : 'missing_credentials_or_model',
-    });
-  }
+  // Cloudflare is attempted by repairService before Gemini, never again here.
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
   if (options.circuitState?.groqUnavailable === true) {
     recordProviderAttempt('groq', 'skipped', {
@@ -347,9 +276,31 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
+  const openRouterConfigured = !options.skipOpenRouter && isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
+
+  if (openRouterConfigured) {
+    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+    recordProviderAttempt('openrouter', 'started', { model });
+    try {
+      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)(request);
+      request.validateResult?.(result.result);
+      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
+      return { provider: 'openrouter', model: result.model, result: result.result as T };
+    } catch (error) {
+      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
+      recordProviderAttempt('openrouter', 'failed', {
+        model,
+        ...(status === undefined ? {} : { status }),
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'openrouter', error });
+    }
+  } else {
+    recordProviderAttempt('openrouter', 'skipped', { errorType: options.skipOpenRouter ? 'already_attempted_as_primary' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key' });
+  }
+
+  if (failures.length === 0 && (options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
     const deferred = [
-      options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
@@ -366,5 +317,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, GROQ_API_KEY, or enable Theta (with model).');
+  throw new Error('No secondary AI provider is configured. Set GROQ_API_KEY, enable Theta (with model), or configure OpenRouter as the final fallback.');
 }
