@@ -54,7 +54,7 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
     requestUrl = String(input);
     requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-cloudflare-token');
-    return new Response(JSON.stringify({ success: true, result: { response: '{"probe":"ok"}' } }), { status: 200 });
+    return new Response(JSON.stringify({ success: true, result: { choices: [{ message: { content: '{"probe":"ok"}' } }] } }), { status: 200 });
   }) as typeof fetch;
   try {
     const result = await generateWithCloudflareFallback<string>({
