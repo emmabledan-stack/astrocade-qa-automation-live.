@@ -156,6 +156,9 @@ export interface SecondaryProviderCircuitState {
   thetaUnavailable?: boolean;
   thetaStatus?: number;
   thetaReason?: string;
+  openrouterUnavailable?: boolean;
+  openrouterStatus?: number;
+  openrouterReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
@@ -328,13 +331,20 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (options.skipOpenRouter || !openRouterConfigured) {
+  if (options.skipOpenRouter || options.circuitState?.openrouterUnavailable || !openRouterConfigured) {
     recordProviderAttempt('openrouter', 'skipped', {
-      errorType: options.skipOpenRouter ? 'explicitly_skipped_for_this_repair' : !isProviderPreflightHealthy('OPENROUTER') ? 'provider_preflight_failed' : 'missing_api_key',
+      ...(options.circuitState?.openrouterStatus === undefined ? {} : { status: options.circuitState.openrouterStatus }),
+      errorType: options.skipOpenRouter
+        ? 'explicitly_skipped_for_this_repair'
+        : options.circuitState?.openrouterUnavailable
+          ? 'batch_provider_circuit_open'
+          : !isProviderPreflightHealthy('OPENROUTER')
+            ? 'provider_preflight_failed'
+            : 'missing_api_key',
     });
   }
 
-  if (openRouterConfigured && !options.skipOpenRouter) {
+  if (openRouterConfigured && !options.skipOpenRouter && !options.circuitState?.openrouterUnavailable) {
     const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
     recordProviderAttempt('openrouter', 'started', { model });
     try {
@@ -343,7 +353,13 @@ export async function generateWithAiFallback<T = string>(
       recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
       return { provider: 'openrouter', model: result.model, result: result.result as T };
     } catch (error) {
-      const status = error instanceof OpenRouterProviderError ? error.status : undefined;
+      const providerError = error instanceof OpenRouterProviderError ? error : null;
+      const status = providerError?.status;
+      if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
+        options.circuitState.openrouterUnavailable = true;
+        options.circuitState.openrouterStatus = providerError.status;
+        options.circuitState.openrouterReason = providerError.message;
+      }
       recordProviderAttempt('openrouter', 'failed', {
         model,
         ...(status === undefined ? {} : { status }),
@@ -353,11 +369,12 @@ export async function generateWithAiFallback<T = string>(
     }
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable)) {
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.openrouterUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
+      options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
   }
