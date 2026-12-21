@@ -37,7 +37,7 @@ async function openrouter(){
  const attempts=[];
  for(const model of models){
   try {
-   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:512})});
+   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512,max_completion_tokens:512})});
    const p=await r.json().catch(()=>({}));
    if(r.ok&&valid(chatText(p))){
     const actual=p.model||model;
@@ -130,7 +130,7 @@ async function theta(){
   const listing=await bounded(client.callTool({name:'list_services',arguments:{category:'text'}}),15000,'list_services');
   const listingText=listing?.structuredContent?JSON.stringify(listing.structuredContent):(listing?.content||[]).map(x=>x.text||'').join('\n');
   if(listing?.isError||!listingText.toLowerCase().includes(model.toLowerCase())){
-   const catalogPreview=listingText.slice(0,300).replaceAll('\\n',' ');
+   const catalogPreview=listingText.slice(0,1200).replaceAll('\\n',' ');
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; catalog_preview='+catalogPreview,model);
   }
   const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
