@@ -70,7 +70,11 @@ function extractResponse(payload: Record<string, unknown>): string {
     ? first.message as Record<string, unknown>
     : {};
   if (typeof message.content === 'string') return message.content.trim();
-  if (message.content !== undefined) return collectText(message.content).trim();
+  if (message.content !== undefined) {
+    const contentText = collectText(message.content).trim();
+    if (contentText) return contentText;
+  }
+  if (typeof message.text === 'string') return message.text.trim();
   if (response && typeof response === 'object' && typeof (response as Record<string, unknown>).text === 'string') {
     return String((response as Record<string, unknown>).text).trim();
   }
