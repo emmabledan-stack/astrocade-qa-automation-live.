@@ -7,7 +7,7 @@ on:
       - 'scripts/provider-preflight.mjs'
       - '.github/workflows/provider-preflight-only.yml'
   push:
-    branches: [main]
+    branches: [main, 'fix/cloudflare-primary-provider-chain']
     paths:
       - 'scripts/provider-preflight.mjs'
       - '.github/workflows/provider-preflight-only.yml'
