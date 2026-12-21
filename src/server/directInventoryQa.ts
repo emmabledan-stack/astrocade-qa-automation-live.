@@ -265,7 +265,7 @@ function getRotatingEligibleWindow(
 ): { ordered: GameInventoryItem[]; start: number; count: number } | null {
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 25;
   const boundedLimit = Math.max(1, Math.min(25, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
@@ -952,13 +952,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
     );
     const repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET;
-    // Auto-repair defaults to 25 candidates to support the ten verified-repair target.
-    // Test-only runs remain capped at 10; neither mode scans the entire catalogue.
-    const candidateCap = params.autoRepair === true ? 25 : 10;
-    const requestedLimit = Number.isFinite(params.maxGames)
-      ? Math.floor(params.maxGames as number)
-      : candidateCap;
-    const limit = Math.max(1, Math.min(candidateCap, requestedLimit));
+    // All runs use a bounded rotating candidate window of at most 25 private drafts.
+    // Auto-repair defaults to 25 so it has enough candidates to reach ten verified fixes.
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 25;
+    const limit = Math.max(1, Math.min(25, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
