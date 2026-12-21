@@ -115,6 +115,37 @@ test('Cloudflare is the first secondary provider and stops the chain after a val
   } finally { restoreProviders(); }
 });
 
+test('Cloudflare empty completions report safe response-shape diagnostics without exposing model content', async () => {
+  const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const oldToken = process.env.CLOUDFLARE_API_TOKEN;
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
+  try {
+    await assert.rejects(
+      generateWithCloudflareFallback({
+        systemInstruction: 'test',
+        contents: 'test',
+        fetchImpl: (async () => new Response(JSON.stringify({
+          success: true,
+          result: { choices: [{ finish_reason: 'length', message: { content: '', reasoning_content: 'private reasoning text' } }] },
+        }), { status: 200 })) as typeof fetch,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof CloudflareProviderError);
+        assert.equal(error.status, 502);
+        assert.match(error.message, /response_shape=/);
+        assert.match(error.message, /"finishReason":"length"/);
+        assert.match(error.message, /"reasoningContentLength":22/);
+        assert.doesNotMatch(error.message, /private reasoning text/);
+        return true;
+      },
+    );
+  } finally {
+    if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;
+    if (oldToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = oldToken;
+  }
+});
+
 test('Cloudflare Workers AI fails closed without credentials and classifies quota/auth failures', async () => {
   const oldAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const oldToken = process.env.CLOUDFLARE_API_TOKEN;

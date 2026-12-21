@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getRepairProvider, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
 
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
+  assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 120_000);
   assert.equal(REPAIR_CLOUDFLARE_TIMEOUT_MS, 120_000);
   assert.equal(REPAIR_GEMINI_TIMEOUT_MS, 20_000);
   assert.equal(REPAIR_GEMINI_MAX_MODELS, 2);
@@ -14,8 +15,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+test('repair provider order is OpenRouter primary, then Cloudflare, Gemini, Groq and Theta', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['openrouter', 'cloudflare', 'gemini', 'groq', 'theta']);
 });
 
 test('accepts valid JavaScript and ESM imports/exports', () => {
