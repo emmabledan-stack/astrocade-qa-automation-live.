@@ -1997,6 +1997,14 @@ test('GitHub Actions workflow enforces identical controlled-batch rules without 
   assert.match(yml, /--data '\{"resumeStoppedQueue": true\}'/);
   assert.match(yml, /TZ=Europe\/London date \+%H/);
   assert.match(yml, /batch_limit_reached/);
+  assert.match(yml, /Run live repair-provider preflight in approved fallback order/);
+  assert.match(yml, /CLOUDFLARE_ACCOUNT_ID:\\s*\\$\\{\\{\\s*secrets\\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(yml, /ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE:\\s*\\$\\{\\{\\s*steps\\.provider-preflight\\.outputs\\.cloudflare_healthy/);
+  assert.match(yml, /ASTROCADE_PROVIDER_PREFLIGHT_GEMINI:\\s*\\$\\{\\{\\s*steps\\.provider-preflight\\.outputs\\.gemini_healthy/);
+  assert.match(yml, /GROQ_MODEL:\\s*\\$\\{\\{\\s*steps\\.provider-preflight\\.outputs\\.validated_groq_model/);
+  assert.match(yml, /THETA_MODEL:\\s*\\$\\{\\{\\s*steps\\.provider-preflight\\.outputs\\.validated_theta_model/);
+  assert.match(yml, /OPENROUTER_MODEL:\\s*\\$\\{\\{\\s*steps\\.provider-preflight\\.outputs\\.validated_openrouter_model/);
+  assert.equal((yml.match(/^\\s+OPENROUTER_MODEL:/gm) ?? []).length, 1, 'Only one OpenRouter model environment mapping may be present.');
 });
 
 test('Stopped or scheduler-held queue rejects automatic restarts while preserving completed and queued items', async () => {
