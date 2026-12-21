@@ -282,6 +282,7 @@ interface VisualProbe {
   canvasHasVisuals: boolean;
   canvasCount: number;
   interactiveCount: number;
+  visibleVisualCount: number;
   domText: string;
   scoreText: string;
   canvasText: string;
@@ -398,6 +399,27 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       const interactiveCount = document.querySelectorAll(
         'button, [role="button"], a, input, select, textarea, [tabindex]:not([tabindex="-1"])'
       ).length;
+      // Many creator games render their scene with DOM images/backgrounds and
+      // leave a transparent canvas overlay. Count substantial visible media as
+      // a real surface instead of treating the unused canvas as a blank game.
+      let visibleVisualCount = 0;
+      for (const node of Array.from(document.querySelectorAll('body, body *'))) {
+        const el = node as HTMLElement;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 48 || rect.height < 48) continue;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number.parseFloat(style.opacity || '1') <= 0.02) continue;
+        const tag = el.tagName.toLowerCase();
+        const hasVisibleMedia = tag === 'img'
+          ? (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
+          : tag === 'video'
+            ? (el as HTMLVideoElement).readyState >= 2
+            : tag === 'svg'
+              ? el.querySelector('path, rect, circle, image, polygon') !== null
+              : style.backgroundImage !== 'none';
+        if (hasVisibleMedia) visibleVisualCount++;
+        if (visibleVisualCount >= 1) break;
+      }
       const domText = (document.body?.innerText || '').trim().slice(0, 1200);
       // Read score-related DOM nodes directly, including visually hidden HUD nodes
       // whose values are intentionally rendered on canvas and omitted by innerText.
@@ -461,6 +483,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         canvasHasVisuals,
         canvasCount: canvases.length,
         interactiveCount,
+        visibleVisualCount,
         domText,
         scoreText,
         canvasText,
@@ -484,6 +507,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       canvasHasVisuals: false,
       canvasCount: 0,
       interactiveCount: 0,
+      visibleVisualCount: 0,
       domText: '',
       scoreText: '',
       canvasText: '',
@@ -1105,6 +1129,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const hasRenderSurface =
         initialProbe.canvasHasVisuals ||
         initialProbe.interactiveCount > 0 ||
+        initialProbe.visibleVisualCount > 0 ||
         initialProbe.domText.length > 0;
       blankRender = !hasRenderSurface;
       if (!hasRenderSurface) loadingResult = 'failed';
@@ -1276,6 +1301,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const renderedAfterStart =
         postStartState.probe.canvasHasVisuals ||
         postStartState.probe.interactiveCount > 0 ||
+        postStartState.probe.visibleVisualCount > 0 ||
         postStartState.probe.domText.length > 0 ||
         motionObserved;
       if (blankRender && renderedAfterStart) {
