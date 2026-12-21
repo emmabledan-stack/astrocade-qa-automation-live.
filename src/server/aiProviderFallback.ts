@@ -1,4 +1,3 @@
-import { generateWithCloudflareFallback, CloudflareProviderError } from './cloudflareFallback.ts';
 import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
@@ -190,7 +189,6 @@ function recordProviderAttempt(
  * Secondary-provider chain used after the Gemini attempt. The repair service
  * Cloudflare and Gemini have already been attempted by repairService. This
  * helper tries Groq, Theta, then OpenRouter as the final fallback.
- * Groq and explicitly enabled Theta remain subsequent fallbacks.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
