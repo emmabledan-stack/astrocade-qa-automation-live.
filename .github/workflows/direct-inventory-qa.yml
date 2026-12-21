@@ -147,6 +147,7 @@ jobs:
             for (let index = 0; index < models.length; index++) {
               const model = models[index];
               let response;
+              console.log(`OPENROUTER_MODEL_ATTEMPT=STARTED model=${model} attempt=${index + 1}`);
               try {
                 response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                   method: 'POST',
