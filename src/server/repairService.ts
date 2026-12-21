@@ -171,7 +171,7 @@ export function createDeterministicCanvasHudRepair(
   };
 }
 
-/** Fixed output allowance for the OpenRouter primary, independent of Groq TPM budgeting. */
+/** Bound the secondary-provider output budget without consuming Groq's separate TPM allowance. */
 export function getRepairFallbackMaxTokens(prompt: string): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
