@@ -139,18 +139,19 @@ jobs:
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
 
-      - name: Require exact OpenRouter primary proof before app startup
-        if: ${{ steps.provider_preflight.outputs.openrouter_proof != 'PASS' || steps.provider_preflight.outputs.openrouter_healthy != 'true' || steps.provider_preflight.outputs.openrouter_http_status != '200' || steps.provider_preflight.outputs.openrouter_actual_model == '' || steps.provider_preflight.outputs.openrouter_request_id == '' }}
+      - name: Require at least one live repair provider before app startup
+        if: ${{ steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
         shell: bash
         run: |
-          echo "::error::The exact openrouter/free route must return HTTP 200, valid Astrocade repair JSON, an actual model name, and a request ID. No app startup, OAuth/MCP, worker lease, or Astrocade access will begin."
+          echo "::error::No repair provider passed live preflight. No app startup, OAuth/MCP, worker lease, or Astrocade access will begin."
           exit 1
 
-      - name: Record verified OpenRouter primary proof
-        if: ${{ steps.provider_preflight.outputs.openrouter_proof == 'PASS' && steps.provider_preflight.outputs.openrouter_healthy == 'true' && steps.provider_preflight.outputs.openrouter_http_status == '200' && steps.provider_preflight.outputs.openrouter_actual_model != '' && steps.provider_preflight.outputs.openrouter_request_id != '' }}
+      - name: Record primary and healthy fallback availability
         shell: bash
         run: |
-          echo "Verified OpenRouter primary: HTTP 200; model=${{ steps.provider_preflight.outputs.openrouter_actual_model }}; request_id=${{ steps.provider_preflight.outputs.openrouter_request_id }}; valid_repair_json=true."
+          echo "OpenRouter primary proof: ${{ steps.provider_preflight.outputs.openrouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.openrouter_http_status }})."
+          echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
+          echo "An unavailable primary is skipped; the first live-healthy configured fallback remains eligible."
 
       - name: Start app with legacy queue scheduler disabled
         env:
