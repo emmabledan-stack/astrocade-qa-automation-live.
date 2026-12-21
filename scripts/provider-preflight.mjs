@@ -70,7 +70,7 @@ async function cloudflare(){
   });
   const payload=await r.json().catch(()=>({}));
   const output=chatText(payload);
-  if(!r.ok||!valid(output))return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json',model);
+  if(!r.ok||!valid(output)){const choice=payload?.choices?.[0]||{};const message=choice?.message||{};const preview=JSON.stringify({keys:Object.keys(payload||{}),choiceKeys:Object.keys(choice||{}),messageKeys:Object.keys(message||{}),content:typeof output==='string'?output.slice(0,180):''}).replace(/\\s+/g,' ').slice(0,500);return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json; response_shape='+preview,model);}
   record('cloudflare',true,'live_json_completion_passed',model);
   put('validated_cloudflare_model',model);
  }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
@@ -129,7 +129,8 @@ async function theta(){
   const listing=await bounded(client.callTool({name:'list_services',arguments:{category:'text'}}),15000,'list_services');
   const listingText=listing?.structuredContent?JSON.stringify(listing.structuredContent):(listing?.content||[]).map(x=>x.text||'').join('\n');
   if(listing?.isError||!listingText.toLowerCase().includes(model.toLowerCase())){
-   return record('theta',false,'configured_service_not_found_in_live_service_catalog',model);
+   const names=[...listingText.matchAll(/\"(?:service|name|alias|id)\"\\s*:\\s*\"([^\"]+)\"/gi)].map(match=>match[1]).filter(Boolean).slice(0,20);
+   return record('theta',false,'configured_service_not_found_in_live_service_catalog; available_aliases='+(names.join(',')||'catalog_response_not_parseable'),model);
   }
   const result=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
   const structured=result?.structuredContent;
