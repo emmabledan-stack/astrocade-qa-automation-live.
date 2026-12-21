@@ -15,8 +15,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('repair provider order is Cloudflare, Gemini, Groq, Theta, then OpenRouter', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+test('repair provider order is OpenRouter primary, then Cloudflare, Gemini, Groq and Theta', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['openrouter', 'cloudflare', 'gemini', 'groq', 'theta']);
 });
 
 test('non-actionable Gemini JSON is treated as a failed provider result so the fallback chain can continue', () => {
@@ -113,7 +113,7 @@ test('repair context accepts complete core entrypoints larger than the former 13
   assert.equal(selected.included[1]?.[1].length, 15_000);
 });
 
-test('repair context includes large complete Astrocade HTML bundles without truncation', () => {
+test('repair context includes the large complete Astrocade HTML bundles seen in inventory reports', () => {
   const files = {
     'README.md': 'r'.repeat(86),
     'asset_map.json': 'a'.repeat(9_716),
