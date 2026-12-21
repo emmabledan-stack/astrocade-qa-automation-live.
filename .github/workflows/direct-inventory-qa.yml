@@ -139,6 +139,13 @@ jobs:
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
         run: node scripts/provider-preflight.mjs
 
+      - name: Require exact OpenRouter primary proof before app startup
+        if: ${{ steps.provider_preflight.outputs.openrouter_proof != 'PASS' || steps.provider_preflight.outputs.openrouter_healthy != 'true' }}
+        shell: bash
+        run: |
+          echo "::error::The exact openrouter/free primary route did not return valid repair JSON. Stop before app startup, OAuth/MCP, worker lease, or Astrocade access."
+          exit 1
+
       - name: Start app with legacy queue scheduler disabled
         env:
           NODE_ENV: production
