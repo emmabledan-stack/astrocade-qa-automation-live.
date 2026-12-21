@@ -113,7 +113,45 @@ async function gemini(){
  }catch(e){record('gemini',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');}
 }
 async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})}); const p=await r.json().catch(()=>({})); if(!r.ok||!valid(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_json',model); record('groq',true,'live_json_completion_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
-async function theta(){ const k=process.env.THETA_API_KEY?.trim(), model=process.env.THETA_MODEL?.trim(); if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model'); let client; const bounded=(promise,ms,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+'_timeout')),ms))]); try { const {Client}=await import('@modelcontextprotocol/sdk/client/index.js'); const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js'); client=new Client({name:'astrocade-provider-preflight',version:'1.0.0'}); const transport=new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim()||'https://controller.thetaedgecloud.com/mcp'),{requestInit:{headers:{Authorization:'Bearer '+k}}}); await bounded(client.connect(transport),10000,'connect'); const tools=await bounded(client.listTools(),10000,'list_tools'); if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model); const r=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference'); const structured=r?.structuredContent; const s=typeof structured==='string'?structured:(typeof structured?.text==='string'?structured.text:(structured?JSON.stringify(structured):(r?.content||[]).map(x=>x.text||'').join(''))); if(r?.isError||!valid(String(s).trim())){const raw=(r?.content||[]).map(x=>x.text||'').join(' ')||String(s);const safe=raw.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').trim().slice(0,160);return record('theta',false,(r?.isError?'inference_tool_error: ':'invalid_json_response: ')+safe,model);} record('theta',true,'live_inference_passed',model); }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}finally{try{await client?.close();}catch{}} }
+async function theta(){
+ const k=process.env.THETA_API_KEY?.trim(), model=process.env.THETA_MODEL?.trim();
+ if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
+ let client, transport;
+ const bounded=async(promise,ms,label)=>{
+  let timer;
+  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label+'_timeout')),ms);})]);}
+  finally{clearTimeout(timer);}
+ };
+ const boundedClose=async(close)=>{
+  let timer;
+  try{await Promise.race([close(),new Promise(resolve=>{timer=setTimeout(resolve,2000);})]);}
+  catch{}
+  finally{clearTimeout(timer);}
+ };
+ try {
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {StreamableHTTPClientTransport}=await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  client=new Client({name:'astrocade-provider-preflight',version:'1.0.0'});
+  transport=new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim()||'https://controller.thetaedgecloud.com/mcp'),{requestInit:{headers:{Authorization:'Bearer '+k}}});
+  await bounded(client.connect(transport),10000,'connect');
+  const tools=await bounded(client.listTools(),10000,'list_tools');
+  if(!tools.tools.some(t=>t.name==='infer'))return record('theta',false,'infer_tool_missing',model);
+  const r=await bounded(client.callTool({name:'infer',arguments:{service:model,input:{messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}]},wait:30}}),45000,'inference');
+  const structured=r?.structuredContent;
+  const s=typeof structured==='string'?structured:(typeof structured?.text==='string'?structured.text:(structured?JSON.stringify(structured):(r?.content||[]).map(x=>x.text||'').join('')));
+  if(r?.isError||!valid(String(s).trim())){
+   const raw=(r?.content||[]).map(x=>x.text||'').join(' ')||String(s);
+   const safe=raw.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi,'$1=[redacted]').replace(/\s+/g,' ').trim().slice(0,160);
+   return record('theta',false,(r?.isError?'inference_tool_error: ':'invalid_json_response: ')+safe,model);
+  }
+  record('theta',true,'live_inference_passed',model);
+ }catch(e){
+  record('theta',String(e?.message||'').includes('_timeout')?'false':'false',String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);
+ }finally{
+  if(client) await boundedClose(()=>client.close());
+  if(transport) await boundedClose(()=>transport.close());
+ }
+}
 // Independent health probes run concurrently; a slow fallback cannot delay OpenRouter proof.
 await Promise.all([openrouter(), cloudflare(), gemini(), groq(), theta()]);
 for(const p of ['cloudflare','gemini','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
