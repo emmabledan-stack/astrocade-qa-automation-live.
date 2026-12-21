@@ -311,37 +311,42 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const deterministicHudRepair = createDeterministicCanvasHudRepair(filesMap, bugs);
   if (deterministicHudRepair) return deterministicHudRepair;
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !process.env.OPENROUTER_API_KEY?.trim()) {
+  const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
+  const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
+  const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
+  const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && process.env.OPENROUTER_API_KEY?.trim())) {
     return {
       canSafelyRepair: false,
       method: 'none',
       rootCause: bugs.map((b) => b.message).join('; '),
-      summary: 'Flagged for review: automated AI source repair unavailable without GEMINI_API_KEY.',
+      summary: 'Flagged for review: no repair provider passed the live preflight or has usable credentials.',
       patchedFilesMap: filesMap,
       patchedFileRecords: [],
-      reasonIfSkipped: 'GEMINI_API_KEY not configured.',
+      reasonIfSkipped: 'No healthy, configured repair provider is available for this run.',
     };
   }
 
   try {
     const secondaryProviderConfigured =
-      Boolean(process.env.GROQ_API_KEY?.trim()) ||
-      (process.env.THETA_ENABLE_FALLBACK === 'true' &&
+      (groqPreflightPassed && Boolean(process.env.GROQ_API_KEY?.trim())) ||
+      (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      Boolean(process.env.OPENROUTER_API_KEY?.trim());
+      (process.env.OPENROUTER_REPAIR_PRIMARY === 'true' && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep secondary providers available
     // instead of returning early before Groq/Theta gets a chance.
     let candidateModels: string[] = [];
-    try {
-      candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
-        capability: 'text_json',
-      });
-    } catch (discoveryError) {
-      if (!secondaryProviderConfigured) throw discoveryError;
+    if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+      try {
+        candidateModels = await aiBrainService.ensureDiscoveredCandidateModels({
+          capability: 'text_json',
+        });
+      } catch (discoveryError) {
+        if (!secondaryProviderConfigured) throw discoveryError;
+      }
     }
     if (candidateModels.length === 0 && !secondaryProviderConfigured) {
       return {
@@ -532,6 +537,10 @@ Rules:
 
     if (!parsed) {
       try {
+        if (!apiKey || candidateModels.length === 0) {
+          console.info('[ai-provider-attempt]', JSON.stringify({ provider: 'gemini', outcome: 'skipped', reason: !geminiPreflightPassed ? 'provider_preflight_failed' : 'no_healthy_models' }));
+          throw new Error('Gemini skipped because its live preflight did not pass or no compatible models were discovered.');
+        }
         const generated =
         await generateWithGeminiModelFallback<ParsedRepairPayload>(
           async (model) => {
@@ -603,7 +612,7 @@ Rules:
         modelUsed = generated.model;
         parsed = generated.result;
       } catch (geminiError) {
-        if (!process.env.GROQ_API_KEY?.trim() && !(process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
+        if (!(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim())) throw geminiError;
         const fallback = await generateWithAiFallback<string>({
           systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
           contents: prompt,
