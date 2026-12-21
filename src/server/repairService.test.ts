@@ -14,7 +14,11 @@ test('OpenRouter primary skip reason distinguishes preflight failure, missing ke
   assert.equal(getOpenRouterPrimarySkipReason(state, true, true), null);
 });
 
-test('Cloudflare is recognized as a distinct repair provider', () => {\n  assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');\n});\n\ntest('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
+test('Cloudflare is recognized as a distinct repair provider', () => {
+  assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
+});
+
+test('OpenRouter primary repair is enabled for every eligible repair when configured', () => {
   const state = { used: false };
   assert.equal(claimOpenRouterPrimaryRepairAttempt(state, false, true), false);
   assert.equal(state.used, false);
