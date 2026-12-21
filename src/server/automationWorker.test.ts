@@ -1515,6 +1515,158 @@ test('Ambiguous persisted queue/run state pauses cleanly without discarding queu
   }
 });
 
+test('Explicit resume reindexes duplicate queue order values without losing items or repair state', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const now = new Date('2026-08-16T04:00:00.000Z'); // 05:00 Europe/London
+    const ids = ['01MA0000000000000000000001', '01MZ0000000000000000000001', '01MB0000000000000000000001'];
+    const games = ids.map((id) => ({
+      id, title: id, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
+      playCount: 0, isPrivateDraft: true,
+    }));
+    await store.saveState({
+      version: 1,
+      workerStatus: 'paused',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-16@05:00-Europe/London',
+      activeRun: {
+        runId: 'run-duplicate-order-index',
+        triggerSource: 'scheduler',
+        slotKey: '2026-08-16@05:00-Europe/London',
+        startedAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        status: 'paused',
+        totalGamesInInventory: 3,
+        privateDraftsDiscovered: 3,
+        gamesTested: 0,
+        gamesPassed: 0,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Ambiguous recovery: invalid or duplicate orderIndex in persisted queue; paused for inspection.',
+        errorMessage: 'Ambiguous recovery: invalid or duplicate orderIndex in persisted queue; paused for inspection.',
+      },
+      lastRunReport: null,
+      queue: [
+        { gameId: ids[0], title: ids[0], orderIndex: 1, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', visibility: 'private_draft', status: 'queued', attempts: 2, repairAttempted: false, repairSaved: false, retestPassed: null, syncTokenVerified: false },
+        { gameId: ids[1], title: ids[1], orderIndex: 1, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', visibility: 'private_draft', status: 'queued', attempts: 1, repairAttempted: false, repairSaved: false, retestPassed: null, syncTokenVerified: false },
+        { gameId: ids[2], title: ids[2], orderIndex: 2, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', visibility: 'private_draft', status: 'queued', attempts: 0, repairAttempted: false, repairSaved: false, retestPassed: null, syncTokenVerified: false },
+      ],
+      auditHistory: [],
+      updatedAt: now.toISOString(),
+    });
+
+    const pulled: string[] = [];
+    let saveCalls = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => games,
+      pullGameForQa: async (gameId) => {
+        pulled.push(gameId);
+        return { id: gameId, title: gameId, retrievalStatus: 'retrieved', fileNames: ['index.html'], filesPreview: [], filesMap: { 'index.html': '<html>OK</html>' }, syncToken: `tok-${gameId}` };
+      },
+      saveDraftForQa: async () => { saveCalls++; },
+    };
+    const worker = new AutomationWorker({ ...buildMockDeps({ dir, bridge }), store });
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now,
+      resumeStoppedQueue: true,
+      forceSlot: true,
+      waitForCompletion: true,
+    });
+
+    assert.equal(result.accepted, true);
+    assert.equal(result.state.workerStatus, 'idle');
+    assert.equal(result.state.gamesTested, 3);
+    assert.equal(result.state.remainingQueueCount, 0);
+    assert.deepEqual(pulled, [ids[1], ids[0], ids[2]], 'duplicate prior indices use stable ULID-descending tie-break order');
+    assert.deepEqual(result.state.queue.map((item) => item.orderIndex), [1, 2, 3]);
+    assert.deepEqual(result.state.queue.map((item) => item.attempts), [1, 2, 0]);
+    assert.ok(result.state.auditHistory.some((entry) => entry.action === 'queue_order_reindexed'));
+    assert.equal(saveCalls, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Explicit queue-order recovery still refuses duplicate game IDs', async () => {
+  const dir = createTempStoreDir();
+  try {
+    const store = new LocalAtomicDurableStore({ dir, encryptionSecret: 'unit-test-aes-key-material', isTestDir: true });
+    const now = new Date('2026-08-16T04:00:00.000Z');
+    const queueItem = {
+      gameId: 'duplicate-game',
+      title: 'Duplicate Game',
+      orderIndex: 1,
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      visibility: 'private_draft',
+      status: 'queued' as const,
+      attempts: 0,
+      repairAttempted: false,
+      repairSaved: false,
+      retestPassed: null,
+      syncTokenVerified: false,
+    };
+    await store.saveState({
+      version: 1,
+      workerStatus: 'paused',
+      oauthReconnectRequired: false,
+      lastScheduledSlotKey: '2026-08-16@05:00-Europe/London',
+      activeRun: {
+        runId: 'run-duplicate-game-id',
+        triggerSource: 'scheduler',
+        slotKey: '2026-08-16@05:00-Europe/London',
+        startedAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        status: 'paused',
+        totalGamesInInventory: 2,
+        privateDraftsDiscovered: 2,
+        gamesTested: 0,
+        gamesPassed: 0,
+        confirmedFailures: 0,
+        repairsAttempted: 0,
+        repairsSaved: 0,
+        retestsSucceeded: 0,
+        needsReviewCount: 0,
+        oauthReconnectRequired: false,
+        summary: 'Ambiguous recovery: invalid or duplicate orderIndex in persisted queue; paused for inspection.',
+        errorMessage: 'Ambiguous recovery: invalid or duplicate orderIndex in persisted queue; paused for inspection.',
+      },
+      lastRunReport: null,
+      queue: [{ ...queueItem }, { ...queueItem }],
+      auditHistory: [],
+      updatedAt: now.toISOString(),
+    });
+    let pullCalls = 0;
+    const bridge: AutomationExecutionBridge = {
+      ensureAuthenticatedAndListGames: async () => [],
+      pullGameForQa: async () => { pullCalls++; throw new Error('Must not pull duplicate game IDs.'); },
+      saveDraftForQa: async () => { throw new Error('Must not save duplicate game IDs.'); },
+    };
+    const worker = new AutomationWorker({ ...buildMockDeps({ dir, bridge }), store });
+    const result = await worker.triggerScheduledRun({
+      providedSecret: SCHEDULER_SECRET,
+      now,
+      resumeStoppedQueue: true,
+      forceSlot: true,
+      waitForCompletion: true,
+    });
+    assert.equal(result.accepted, false);
+    assert.equal(result.httpStatus, 409);
+    assert.match(result.reason, /duplicate or missing gameId/i);
+    assert.equal(result.state.workerStatus, 'paused');
+    assert.equal(result.state.remainingQueueCount, 2);
+    assert.equal(pullCalls, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Controlled batch limits bound processing per run, checkpoint cleanly as paused, and process all drafts across successive runs without duplicates', async () => {
   const dir = createTempStoreDir();
   try {
