@@ -57,7 +57,24 @@ async function openrouter(){
  }
  record('openrouter',false,'all_configured_routes_failed; '+attempts.join(', '));
 }
-async function cloudflare(){const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim(),model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);try{const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/run/'+encodeURIComponent(model),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','cf-aig-gateway-id':'default'},body:JSON.stringify({messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],max_tokens:64,temperature:0})});const p=await r.json().catch(()=>({}));const s=typeof p?.result?.response==='string'?p.result.response.trim():(typeof p?.result?.response?.choices?.[0]?.message?.content==='string'?p.result.response.choices[0].message.content.trim():'');if(!r.ok||p.success===false||!valid(s)){const msg=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?String(p.errors[0].message).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').slice(0,160):'http_'+r.status+'_or_invalid_json';return record('cloudflare',false,'live_inference_failed: '+msg,model);}record('cloudflare',true,'live_json_inference_passed',model);put('validated_cloudflare_model',model);}catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}}
+async function cloudflare(){
+ const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+ const token=process.env.CLOUDFLARE_API_TOKEN?.trim();
+ const model=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
+ if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',model);
+ try{
+  const r=await fetchT('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/ai/v1/chat/completions',{
+   method:'POST',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json','cf-aig-gateway-id':'default'},
+   body:JSON.stringify({model,messages:[{role:'system',content:'Return valid JSON only.'},{role:'user',content:prompt}],response_format:{type:'json_object'},temperature:0,max_tokens:64})
+  });
+  const payload=await r.json().catch(()=>({}));
+  const output=chatText(payload);
+  if(!r.ok||!valid(output))return record('cloudflare',false,'live_json_completion_http_'+r.status+'_or_invalid_json',model);
+  record('cloudflare',true,'live_json_completion_passed',model);
+  put('validated_cloudflare_model',model);
+ }catch(e){record('cloudflare',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error',model);}
+}
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
  if(!k||k==='MY_GEMINI_API_KEY')return record('gemini',false,'missing_key');
