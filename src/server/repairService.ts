@@ -36,21 +36,28 @@ export const REPAIR_SOURCE_CONTEXT_MAX_FILES = 8;
 
 export interface OpenRouterRepairProbeState {
   used: boolean;
+  /** Once every OpenRouter free route in one Direct Inventory batch returns quota/rate-limit, stop hammering it. */
+  quotaLimited?: boolean;
+  failureStatus?: number;
+  failureReason?: string;
 }
 
-/** Marks that OpenRouter has been attempted; each eligible repair gets its own primary attempt. */
+export function createOpenRouterRepairProbeState(): OpenRouterRepairProbeState {
+  return { used: false, quotaLimited: false };
+}
+
+/** Claims an OpenRouter attempt unless this batch has already hit a provider quota/rate-limit circuit. */
 export function claimOpenRouterPrimaryRepairAttempt(
   state: OpenRouterRepairProbeState,
   enabled: boolean,
   configured: boolean
 ): boolean {
-  // OpenRouter is the primary repair provider for every eligible repair, not a one-time probe.
-  if (!enabled || !configured) return false;
+  if (!enabled || !configured || state.quotaLimited === true) return false;
   state.used = true;
   return true;
 }
 
-const openRouterPrimaryRepairProbeState: OpenRouterRepairProbeState = { used: false };
+const openRouterPrimaryRepairProbeState: OpenRouterRepairProbeState = createOpenRouterRepairProbeState();
 
 export function selectCompleteRepairSourceFiles(
   filesMap: Record<string, string>,
@@ -258,6 +265,8 @@ export async function generateTargetedPrivateDraftRepair(input: {
   pageErrors: string[];
   reviewReasons?: string[];
   gameplaySteps?: Array<{ id: string; name: string; status?: string; detail: string; evidence?: string }>;
+  /** Shared only by one Direct Inventory batch; quota exhaustion opens a circuit for later candidates. */
+  openRouterCircuitState?: OpenRouterRepairProbeState;
 }): Promise<ProposedDraftRepair> {
   const { game, filesMap, bugs, consoleErrors, pageErrors, reviewReasons = [], gameplaySteps = [] } = input;
 
@@ -459,11 +468,21 @@ Rules:
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt);
+    const openRouterCircuitState = input.openRouterCircuitState ?? openRouterPrimaryRepairProbeState;
     const useOpenRouterPrimary = claimOpenRouterPrimaryRepairAttempt(
-      openRouterPrimaryRepairProbeState,
+      openRouterCircuitState,
       process.env.OPENROUTER_REPAIR_PRIMARY === 'true',
       Boolean(process.env.OPENROUTER_API_KEY?.trim())
     );
+    if (!useOpenRouterPrimary && openRouterCircuitState.quotaLimited === true) {
+      console.info('[ai-provider-attempt]', JSON.stringify({
+        provider: 'openrouter',
+        outcome: 'skipped',
+        reason: 'run_quota_circuit_open',
+        status: openRouterCircuitState.failureStatus,
+        detail: openRouterCircuitState.failureReason,
+      }));
+    }
 
     // OpenRouter is the primary AI repair provider for every eligible repair.
     // The Groq TPM budget applies only to the secondary Groq fallback; it must
@@ -493,11 +512,19 @@ Rules:
           provider: 'openrouter', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
         }));
       } catch (openRouterError) {
+        const providerError = openRouterError instanceof OpenRouterProviderError ? openRouterError : null;
+        if (providerError?.quotaLimited) {
+          openRouterCircuitState.quotaLimited = true;
+          openRouterCircuitState.failureStatus = providerError.status;
+          openRouterCircuitState.failureReason = sanitizeDiagnosticText(providerError.message);
+        }
         console.info('[ai-provider-attempt]', JSON.stringify({
           provider: 'openrouter',
           outcome: 'failed',
           model: configuredModel,
           phase: 'repair-primary',
+          ...(providerError ? { status: providerError.status, quotaLimited: providerError.quotaLimited } : {}),
+          detail: sanitizeDiagnosticText(openRouterError instanceof Error ? openRouterError.message : String(openRouterError)),
           errorType: openRouterError instanceof Error ? openRouterError.name : 'UnknownError',
         }));
       }
