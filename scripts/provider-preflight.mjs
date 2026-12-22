@@ -24,7 +24,16 @@ const cloudflareText = p => {
  const choices=Array.isArray(result.choices)?result.choices:Array.isArray(response.choices)?response.choices:Array.isArray(p?.choices)?p.choices:[];
  const first=choices[0]&&typeof choices[0]==='object'?choices[0]:{};
  const message=first.message&&typeof first.message==='object'?first.message:{};
- const candidates=[typeof result.response==='string'?result.response:'',message.content,deepText(message.content),message.output_text,first.text,result.output_text,result.content,result.text,response.content,response.text,p?.output_text,p?.content,p?.text,typeof p?.response==='string'?p.response:''];
+ const candidates=[
+  typeof result.response==='string'?result.response:'',
+  message.content,deepText(message.content),message.output_text,first.text,
+  result.output_text,result.content,result.text,response.content,response.text,
+  p?.output_text,p?.content,p?.text,typeof p?.response==='string'?p.response:'',
+  // Cloudflare JSON Mode wraps structured model output as result.response: { ... }.
+  // Serialise that object instead of treating it as absent text.
+  result.response&&typeof result.response==='object'&&!Array.isArray(result.response)?JSON.stringify(result.response):'',
+  p?.response&&typeof p.response==='object'&&!Array.isArray(p.response)?JSON.stringify(p.response):''
+ ];
  return candidates.find(value=>typeof value==='string'&&value.trim())?.trim()||'';
 };
 const openRouterFailureDetails = (response, payload) => {
