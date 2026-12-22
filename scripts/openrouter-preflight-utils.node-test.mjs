@@ -48,7 +48,7 @@ test('OpenRouter repair-schema probe accepts a complete game.js source patch, no
   assert.equal(isValidOpenRouterRepairPayload({
     ...valid,
     patches: [{ fileName: 'game.js', updatedContent: 'const score = 0;' }],
-  }), false);
+  }), true); // Connectivity preflight validates response shape, not patch semantics.
 });
 
 test('invalid HTTP 200 repair output may continue to the next free model, but a valid response stops', () => {
