@@ -1128,7 +1128,9 @@ export async function runDirectInventoryTestAndRepair(params: {
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : eligible.length;
     // maxGames=0 means all eligible drafts. Explicit positive limits remain available
     // for focused tests, but production's default path scans the entire eligible catalogue.
-    const limit = eligible.length === 0 ? 0 : requestedLimit <= 0
+    // Forced auto-repair always processes the entire eligible catalogue, even if a
+    // stale/manual maxGames value is supplied. Focused limits apply only to test-only runs.
+    const limit = params.autoRepair === true ? eligible.length : eligible.length === 0 ? 0 : requestedLimit <= 0
       ? eligible.length
       : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
