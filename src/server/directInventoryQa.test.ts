@@ -4,6 +4,7 @@ import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } f
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
   DIRECT_INVENTORY_MAX_GAMES,
+  DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
   filterSafePrivateDraftCandidates,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
@@ -1222,7 +1223,7 @@ test('Direct Inventory stops processing when durable report persistence fails', 
 });
 
 
-test('a saved repair that fails real gameplay gets at most two further evidence-led attempts', () => {
+test('a saved repair that fails real gameplay gets four further evidence-led attempts before remaining incomplete', () => {
   const base = {
     gameId: 'retry-game', title: 'Retry Game', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
@@ -1231,9 +1232,12 @@ test('a saved repair that fails real gameplay gets at most two further evidence-
     repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Moved target hitbox.', patchedFiles: [], timestamp: new Date().toISOString() },
     retestReport: { ran: true, passed: false, summary: 'Still fails.', testedAt: new Date().toISOString() }, finalStatus: 'NEEDS_REVIEW', testedAt: new Date().toISOString(), durationMs: 1,
   } as unknown as import('../types/astrocade.ts').GameQaReport;
+  assert.equal(DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS, 5);
   assert.equal(shouldRetrySavedRepair(base, 0), true);
   assert.equal(shouldRetrySavedRepair(base, 1), true);
-  assert.equal(shouldRetrySavedRepair(base, 2), false);
+  assert.equal(shouldRetrySavedRepair(base, 2), true);
+  assert.equal(shouldRetrySavedRepair(base, 3), true);
+  assert.equal(shouldRetrySavedRepair(base, 4), false);
   assert.equal(shouldRetrySavedRepair({ ...base, retestReport: { ...base.retestReport!, passed: true } }, 0), false);
   assert.equal(shouldRetrySavedRepair({ ...base, repairRecord: { ...base.repairRecord!, savedToAstrocade: false } }, 0), false);
 });
