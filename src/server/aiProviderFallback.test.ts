@@ -437,6 +437,9 @@ test('OpenRouter is skipped when its API key is not configured', async () => {
 
 test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
   assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
+  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').modelSpecificRateLimit, false);
+  assert.equal(new OpenRouterProviderError(429, 'Per-model rate limit reached for model-a').modelSpecificRateLimit, true);
+  assert.equal(new OpenRouterProviderError(402, 'Insufficient credits').modelSpecificRateLimit, false);
 });
 
 
@@ -593,7 +596,67 @@ test('OpenRouter retries a compatible fallback model when primary model rejects 
   }
 });
 
-test('OpenRouter retries a fallback model after primary model credit exhaustion', async () => {
+test('OpenRouter stops immediately on payment/credit exhaustion without rotating models', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    return new Response(JSON.stringify({
+      error: { message: 'Insufficient credits for this account.' },
+    }), { status: 402 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      generateWithOpenRouterFallback<string>({
+        apiKey: 'test-openrouter-key',
+        model: 'paid/primary-route',
+        systemInstruction: 'Return valid JSON only.',
+        contents: 'Connectivity regression test.',
+        jsonMode: true,
+        fetchImpl: fakeFetch,
+      }),
+      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited
+    );
+    assert.deepEqual(sentModels, ['paid/primary-route']);
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+test('OpenRouter stops on generic daily HTTP 429 without trying another model', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    return new Response(JSON.stringify({
+      error: { message: 'Free daily quota exhausted for this account.' },
+    }), { status: 429 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      generateWithOpenRouterFallback<string>({
+        apiKey: 'test-openrouter-key',
+        model: 'model-a:free',
+        systemInstruction: 'Return valid JSON only.',
+        contents: 'Connectivity regression test.',
+        jsonMode: true,
+        fetchImpl: fakeFetch,
+      }),
+      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited && !error.modelSpecificRateLimit
+    );
+    assert.deepEqual(sentModels, ['model-a:free']);
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
+
+test('OpenRouter may continue only when a 429 explicitly identifies a per-model rate limit', async () => {
   const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
   process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
   const sentModels: string[] = [];
@@ -602,8 +665,8 @@ test('OpenRouter retries a fallback model after primary model credit exhaustion'
     sentModels.push(body.model);
     if (sentModels.length === 1) {
       return new Response(JSON.stringify({
-        error: { message: 'Insufficient credits for this model route.' },
-      }), { status: 402 });
+        error: { message: 'Per-model rate limit reached for model-a:free.' },
+      }), { status: 429 });
     }
     return new Response(JSON.stringify({
       model: body.model,
@@ -613,15 +676,14 @@ test('OpenRouter retries a fallback model after primary model credit exhaustion'
   try {
     const result = await generateWithOpenRouterFallback<string>({
       apiKey: 'test-openrouter-key',
-      model: 'paid/primary-route',
+      model: 'model-a:free',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
       fetchImpl: fakeFetch,
     });
-    assert.deepEqual(sentModels, ['paid/primary-route', 'google/gemma-4-26b-a4b-it:free']);
+    assert.deepEqual(sentModels, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']);
     assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
-    assert.equal(result.result, '{"canSafelyRepair":false}');
   } finally {
     if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
     else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
@@ -714,7 +776,7 @@ test('OpenRouter falls through to the free-model router after pinned free routes
       return new Response(JSON.stringify({ error: { message: 'Temporary upstream unavailable.' } }), { status: 502 });
     }
     if (sentModels.length === 2) {
-      return new Response(JSON.stringify({ error: { message: 'Free route rate limited.' } }), { status: 429 });
+      return new Response(JSON.stringify({ error: { message: 'Model not found for this route.' } }), { status: 404 });
     }
     return new Response(JSON.stringify({
       model: 'z-ai/glm-5.3:free',

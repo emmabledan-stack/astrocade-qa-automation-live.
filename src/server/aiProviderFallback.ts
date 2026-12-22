@@ -6,12 +6,17 @@ import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackReques
 export class OpenRouterProviderError extends Error {
   readonly status: number;
   readonly quotaLimited: boolean;
+  readonly modelSpecificRateLimit: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
     super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'OpenRouterProviderError';
     this.status = status;
     this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required/i.test(message);
+    // Only an explicit per-model limit permits trying another free route.
+    // Generic 429, account/daily quota and payment responses stop immediately.
+    this.modelSpecificRateLimit = status === 429 &&
+      /per[\s-]?model|model[\s-]?specific/i.test(message);
     this.authError = status === 401 || status === 403;
   }
 }
@@ -60,9 +65,9 @@ export async function generateWithOpenRouterFallback<T = string>(
   // handing control to Groq/Theta, so one unsuitable route does not waste the run.
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
   // Keep a final free-only router in the chain. A pinned free model can be
-  // unavailable or rate-limited even while other free routes are healthy.
-  // openrouter/free selects an available free model and filters for requested
-  // structured-output support; it never falls back to paid models.
+  // unavailable or explicitly per-model rate-limited while other free routes
+  // remain healthy. Account-wide quota/payment errors stop without rotation.
+  // openrouter/free selects an available free model; it never selects paid models.
   const freeRouterModel = 'openrouter/free';
   const models = [...new Set([primaryModel, fallbackModel, freeRouterModel].filter(Boolean))];
   let lastError: unknown;
@@ -128,7 +133,8 @@ export async function generateWithOpenRouterFallback<T = string>(
           ? error
           : new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
       lastError = normalized;
-      const retryable = normalized.status === 402 || normalized.status === 404 || normalized.status === 429 || normalized.status >= 500 ||
+      const retryable = normalized.status === 404 || normalized.status >= 500 ||
+        (normalized.status === 429 && normalized.modelSpecificRateLimit) ||
         (normalized.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(normalized.message));
       console.info('[openrouter-model-attempt]', JSON.stringify({
         model,
