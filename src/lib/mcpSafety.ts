@@ -166,9 +166,7 @@ export function isPrivateDraftEligible(
     raw.is_published === true ||
     Boolean(raw.publishedAt || raw.published_at || raw.publishedVersion || raw.published_version) ||
     rawVis === 'public' ||
-    rawVis === 'published' ||
-    raw.unpublished_edits === true ||
-    raw.unpublishedEdits === true;
+    rawVis === 'published';
   if (explicitlyPublished) return false;
 
   const pub = (game.publishedStatus || '').trim().toLowerCase();
@@ -195,6 +193,7 @@ export function isPrivateDraftEligible(
     raw.published === false ||
     raw.isPublished === false ||
     raw.is_published === false ||
+    (rawVis === 'private' && (raw.unpublished_edits === true || raw.unpublishedEdits === true)) ||
     pub === 'unpublished' ||
     pub.includes('unpublished') ||
     pub === 'draft';
@@ -204,6 +203,7 @@ export function isPrivateDraftEligible(
     raw.has_draft === true ||
     raw.isDraft === true ||
     raw.is_draft === true ||
+    (rawVis === 'private' && (raw.unpublished_edits === true || raw.unpublishedEdits === true)) ||
     Boolean(raw.draftVersion || raw.draft_version || raw.draftUpdatedAt || raw.draft_updated_at) ||
     draft.includes('has draft') ||
     draft === 'draft' ||
@@ -448,7 +448,10 @@ function derivePublishedStatus(obj: Record<string, unknown>): string {
     if (normalized === 'published' || normalized === 'public' || normalized.includes('published')) return 'Published';
     if (normalized === 'unpublished' || normalized.includes('unpublished') || normalized === 'draft') return 'Unpublished';
   }
-  // A private visibility label describes access, not publication state.
+  const visibility = typeof obj.visibility === 'string' ? obj.visibility.trim().toLowerCase() : '';
+  if (visibility === 'public' || visibility === 'published') return 'Published';
+  if (visibility === 'private' && (obj.unpublished_edits === true || obj.unpublishedEdits === true)) return 'Unpublished';
+  // A private visibility label alone describes access, not publication state.
   return 'Unknown';
 }
 
