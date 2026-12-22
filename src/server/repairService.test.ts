@@ -273,8 +273,8 @@ test('Firecrawl repair context uses only successful public HTTPS references and 
 });
 
 test('Firecrawl builds defect-specific searches without game names, IDs, source, or raw logs', () => {
-  const query = buildFirecrawlRepairQuery(['rendering', 'input', 'unknown-private-detail']);
-  assert.match(query, /rendering, input/);
+  const query = buildFirecrawlRepairQuery(['broken_controls', 'runtime_error', 'unknown-private-detail']);
+  assert.match(query, /keyboard input.*JavaScript runtime exceptions|JavaScript runtime exceptions.*keyboard input/);
   assert.match(query, /Official technical documentation/);
   assert.doesNotMatch(query, /unknown-private-detail|Astrocade game title|private game ID/i);
 });
