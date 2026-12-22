@@ -15,7 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-export const DIRECT_INVENTORY_MAX_GAMES = 30;
+// No arbitrary per-run candidate cap: the six-hour workflow timeout is the safety ceiling.
+export const DIRECT_INVENTORY_MAX_GAMES = Number.MAX_SAFE_INTEGER;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -348,8 +349,10 @@ function getRotatingEligibleWindow(
 ): { ordered: GameInventoryItem[]; start: number; count: number } | null {
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : ordered.length;
+  const boundedLimit = requestedLimit <= 0
+    ? ordered.length
+    : Math.max(1, Math.min(ordered.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
@@ -1122,8 +1125,12 @@ export async function runDirectInventoryTestAndRepair(params: {
     const repairTargetCount = 0;
     // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
     // success quota may cause the worker to abandon the rest of the selected window.
-    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : eligible.length;
+    // maxGames=0 means all eligible drafts. Explicit positive limits remain available
+    // for focused tests, but production's default path scans the entire eligible catalogue.
+    const limit = eligible.length === 0 ? 0 : requestedLimit <= 0
+      ? eligible.length
+      : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
