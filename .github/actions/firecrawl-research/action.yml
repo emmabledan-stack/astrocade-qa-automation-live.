@@ -60,7 +60,7 @@ runs:
               error: message,
               results: [],
             }, null, 2));
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\n');
             console.log('::warning::Firecrawl research unavailable (HTTP ' + response.status + '); QA continues without external references.');
             process.exit(0);
           }
@@ -69,14 +69,14 @@ runs:
             title: String(item.title || '').slice(0, 240),
             url: String(item.url || '').slice(0, 1000),
             description: String(item.description || item.markdown || '').slice(0, 1600),
-          })).filter(item => /^https:\\/\\//.test(item.url));
+          })).filter(item => item.url.startsWith('https://'));
           fs.writeFileSync('firecrawl-research.json', JSON.stringify({
             success: true,
             query,
             creditsUsed: Number(payload.creditsUsed || 0),
             results,
           }, null, 2));
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=' + results.length + '\\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=' + results.length + '\n');
           console.log('Firecrawl research completed; references returned: ' + results.length + '.');
         } catch (error) {
           const message = String(error?.message || error || 'Unknown Firecrawl network error').slice(0, 300);
@@ -85,7 +85,7 @@ runs:
             error: message,
             results: [],
           }, null, 2));
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\n');
           console.log('::warning::Firecrawl request failed; QA continues without external references.');
         }
         NODE
