@@ -196,8 +196,8 @@ async function cloudflare(){
      return record('cloudflare',true,'live_actionable_repair_schema_passed; catalog_models_tested='+(attempts.length+1),model);
     }
     const message=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/[\r\n]/g,' ').slice(0,100):'invalid_or_non_actionable_repair_json';
-    attempts.push(model+':HTTP_'+r.status+':'+message);
-    console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message);
+    attempts.push(model+':HTTP_'+r.status+':'+message+'; shape='+repairShape(output));
+    console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message+' response_shape='+repairShape(output));
    }catch(e){attempts.push(model+':'+(e?.name||'network_error'));console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status='+(e?.name||'network_error'));}
   }
   put('cloudflare_catalog_models_tested',String(attempts.length));
@@ -281,7 +281,6 @@ async function theta(){
   const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
   const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
   if(result?.isError||!validRepair(String(output).trim())){
-   const preview=deepText(result?.content??result?.structuredContent??result).slice(0,400).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]');
    return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result)),model);
   }
   record('theta',true,'live_actionable_repair_schema_passed',resolvedModel);
