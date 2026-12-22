@@ -52,7 +52,7 @@ export function getCloudflareRepairMaxOutputTokens(
     ? REPAIR_CLOUDFLARE_GLM_4_7_FLASH_MAX_OUTPUT_TOKENS
     : REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
 }
-export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter', 'firecrawl'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
@@ -175,7 +175,7 @@ export function buildFirecrawlRepairPrompt(
     return index < 0 ? 100 : index;
   };
   const entries = Object.entries(filesMap)
-    .filter(([name, source]) => repairableFileNames.has(name) && typeof source === 'string' && source.length > 0)
+    .filter(([name, source]) => /\.(?:js|mjs|html?)$/i.test(name) && typeof source === 'string' && source.length > 0)
     .sort((a, b) => priority(a[0]) - priority(b[0]) || a[0].localeCompare(b[0]));
   if (!entries.length) return null;
 
@@ -313,7 +313,16 @@ export async function fetchFirecrawlRepairProposal(
       if (payload.status === 'completed') {
         const data = payload.data;
         const raw = typeof data === 'string' ? data : JSON.stringify(data ?? {});
-        validateResult(raw);
+        try {
+          validateResult(raw);
+        } catch (error) {
+          console.warn('[firecrawl-agent-repair]', JSON.stringify({
+            outcome: 'invalid_proposal',
+            error: error instanceof Error ? error.name : 'unknown',
+          }));
+          circuitState.firecrawlUnavailable = true;
+          return null;
+        }
         console.info('[firecrawl-agent-repair]', JSON.stringify({ outcome: 'proposal_received', model: 'spark-2', keyName: acceptedKeyName }));
         return { model: 'spark-2', result: raw };
       }
