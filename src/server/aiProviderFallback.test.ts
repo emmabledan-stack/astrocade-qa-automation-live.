@@ -59,7 +59,7 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
   const oldGateway = process.env.CLOUDFLARE_AI_GATEWAY_ID;
   process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
   process.env.CLOUDFLARE_API_TOKEN = 'test-cloudflare-token';
-  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  process.env.CLOUDFLARE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
   let requestUrl = '';
   let requestBody: Record<string, unknown> = {};
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -82,12 +82,12 @@ test('Cloudflare Workers AI performs a real-format JSON inference request', asyn
         assert.equal(parsed.probe, 'ok');
       },
     });
-    assert.equal(requestUrl, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/run/@cf/zai-org/glm-4.7-flash');
+    assert.equal(requestUrl, 'https://api.cloudflare.com/client/v4/accounts/test-account/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast');
     assert.equal(requestBody.max_completion_tokens, 64);
     assert.equal(requestBody.reasoning_effort, null);
     assert.deepEqual(requestBody.chat_template_kwargs, { enable_thinking: false });
     assert.deepEqual(requestBody.response_format, { type: 'json_object' });
-    assert.equal(result.model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(result.model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
     assert.equal(result.result, '{"probe":"ok"}');
   } finally {
     if (oldAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = oldAccount;

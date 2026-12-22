@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
+import { CloudflareProviderError, generateWithCloudflareFallback, supportsCloudflareJsonMode } from './cloudflareFallback.ts';
 
 const envKeys = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_MODEL', 'CLOUDFLARE_AI_GATEWAY_ID'] as const;
 
@@ -17,6 +17,8 @@ test('Cloudflare Workers AI extracts JSON from the result.choices response shape
     assert.equal(init?.method, 'POST');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
     assert.equal(new Headers(init?.headers).get('cf-aig-gateway-id'), 'test-gateway');
+    const requestBody = JSON.parse(String(init?.body));
+    assert.equal(requestBody.response_format, undefined, 'GLM-4.7 does not support Cloudflare JSON Mode');
     return new Response(JSON.stringify({
       success: true,
       result: {
@@ -94,6 +96,45 @@ test('Cloudflare repair-schema rejection is an invalid model response, not a ser
       }),
       (error: unknown) => error instanceof CloudflareProviderError && error.status === 422,
     );
+  } finally {
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('Cloudflare JSON Mode is used only for models in the documented allowlist', () => {
+  assert.equal(supportsCloudflareJsonMode('@cf/zai-org/glm-4.7-flash'), false);
+  assert.equal(supportsCloudflareJsonMode('@cf/zai-org/glm-5.3'), false);
+  assert.equal(supportsCloudflareJsonMode('@cf/meta/llama-3.3-70b-instruct-fp8-fast'), true);
+});
+
+test('Cloudflare serializes structured result.response objects into validated JSON', async () => {
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    return new Response(JSON.stringify({
+      success: true,
+      result: { response: { probe: 'structured' } },
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithCloudflareFallback<string>({
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Return a structured JSON object.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+      validateResult: (raw) => {
+        assert.deepEqual(JSON.parse(String(raw)), { probe: 'structured' });
+      },
+    });
+    assert.equal(result.result, '{"probe":"structured"}');
   } finally {
     for (const key of envKeys) {
       const value = previous[key];

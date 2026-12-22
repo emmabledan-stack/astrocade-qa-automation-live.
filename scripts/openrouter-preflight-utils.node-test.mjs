@@ -51,6 +51,18 @@ test('OpenRouter repair-schema probe accepts a complete game.js source patch, no
   }), true); // Connectivity preflight validates response shape, not patch semantics.
 });
 
+test('repair preflight validator accepts provider JSON text as well as parsed objects', () => {
+  const valid = {
+    canSafelyRepair: true,
+    rootCause: 'Initial score is incorrect.',
+    summary: 'Set the initial score to one.',
+    patches: [{ fileName: 'game.js', updatedContent: 'const score = 1;' }],
+  };
+  assert.equal(isValidOpenRouterRepairPayload(JSON.stringify(valid)), true);
+  assert.equal(isValidOpenRouterRepairPayload('not json'), false);
+  assert.equal(isValidOpenRouterRepairPayload('{"canSafelyRepair":true}'), false);
+});
+
 test('invalid HTTP 200 repair output may continue to the next free model, but a valid response stops', () => {
   assert.equal(shouldContinueOpenRouterPreflight(200, '', false), true);
   assert.equal(shouldContinueOpenRouterPreflight(200, '', true), false);
