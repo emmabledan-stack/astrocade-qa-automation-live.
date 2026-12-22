@@ -1368,7 +1368,7 @@ test('fast source preflight flags empty runnable source files', () => {
 });
 
 
-test('Direct Inventory candidate selection supports a hard maximum of 30 games per run', () => {
+test('Direct Inventory candidate selection has no arbitrary per-run game cap', () => {
   assert.equal(DIRECT_INVENTORY_MAX_GAMES, Number.MAX_SAFE_INTEGER, 'there is no arbitrary per-run candidate cap');
 });
 
