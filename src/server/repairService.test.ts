@@ -2,7 +2,7 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -248,4 +248,26 @@ test('nested game.js entrypoint stays ahead of companion files in complete repai
   assert.equal(selected.included[0]?.[0], 'src/game.js');
   assert.equal(selected.included[0]?.[1], gameJs);
   assert.equal(selected.excluded.length, 0);
+});
+
+
+
+test('Firecrawl repair context uses only successful public HTTPS references and labels them untrusted', () => {
+  const context = formatFirecrawlResearchContext({
+    success: true,
+    results: [
+      { title: 'Canvas debugging', url: 'https://webkit.org/blog/8452/canvas-debugging/', description: 'Inspect drawing operations and rendering.' },
+      { title: 'Unsafe HTTP result', url: 'http://example.com/unsafe', description: 'Must be ignored.' },
+      { title: 'Unsafe URL scheme', url: 'javascript:alert(1)', description: 'Must be ignored.' },
+      { title: 'Second safe reference', url: 'https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events', description: 'Pointer input guidance.' },
+    ],
+  });
+
+  assert.match(context, /untrusted background only/i);
+  assert.match(context, /https:\/\/webkit\.org/);
+  assert.match(context, /https:\/\/developer\.mozilla\.org/);
+  assert.doesNotMatch(context, /http:\/\/example\.com/);
+  assert.doesNotMatch(context, /javascript:alert/);
+  assert.equal((context.match(/^- /gm) || []).length, 2);
+  assert.equal(formatFirecrawlResearchContext({ success: false, results: [{ title: 'No', url: 'https://example.com' }] }), '');
 });
