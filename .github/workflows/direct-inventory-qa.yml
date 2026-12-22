@@ -11,7 +11,7 @@ on:
         description: "Force a complete scan and repair of every eligible private unpublished draft"
         required: true
         type: choice
-        options: ["all"]
+        options: ["all", "10"]
         default: "all"
       allow_smaller_batch:
         description: "Legacy compatibility input; forced repair always scans the full eligible catalogue"
