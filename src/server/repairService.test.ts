@@ -2,7 +2,7 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, buildFirecrawlRepairPrompt, fetchFirecrawlRepairProposal, REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -324,5 +324,92 @@ test('Firecrawl targeted repair research fails over keys and returns only public
       if (oldKeys[index] === undefined) delete process.env[name];
       else process.env[name] = oldKeys[index];
     });
+  }
+});
+
+test('Firecrawl repair prompt includes only complete files and fails closed when source cannot fit', () => {
+  const prompt = buildFirecrawlRepairPrompt('Confirmed keyboard handler throws.', {
+    'game.js': 'function startGame(){ return true; }',
+    'helpers/input.js': 'function bindInput(){ window.addEventListener("keydown", onKey); }',
+  });
+  assert.ok(prompt);
+  assert.deepEqual(prompt.allowedFiles, ['game.js', 'helpers/input.js']);
+  assert.match(prompt.prompt, /COMPLETE SOURCE FILE: game.js/);
+  assert.match(prompt.prompt, /COMPLETE SOURCE FILE: helpers\\/input.js/);
+  assert.equal(buildFirecrawlRepairPrompt('x'.repeat(9_000), {
+    'index.html': '<canvas></canvas>',
+  }), null);
+  assert.equal(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS, 9_500);
+});
+
+test('Firecrawl Agent is attempted as a bounded repair provider and validates the completed structured result', async () => {
+  const oldKeys = ['FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2'].map((name) => process.env[name]);
+  process.env.FIRECRAWL_API_KEY = 'agent-test-key';
+  delete process.env.FIRECRAWL_API_KEY1;
+  delete process.env.FIRECRAWL_API_KEY2;
+  const calls: string[] = [];
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push(String(url));
+    if (String(url) === 'https://api.firecrawl.dev/v2/agent') {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, 'spark-2');
+      assert.equal(body.maxCredits, 20);
+      assert.equal(body.prompt, 'diagnose and repair');
+      return new Response(JSON.stringify({ success: true, id: 'agent-job-1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      status: 'completed',
+      data: {
+        canSafelyRepair: true,
+        rootCause: 'A handler is missing.',
+        summary: 'Restored the missing handler.',
+        patches: [{ fileName: 'game.js', updatedContent: 'function startGame(){ return true; }' }],
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+  const circuit: { firecrawlAttempted?: boolean; firecrawlUnavailable?: boolean } = {};
+  try {
+    const result = await fetchFirecrawlRepairProposal(
+      'diagnose and repair',
+      (raw) => {
+        const parsed = JSON.parse(raw);
+        assert.equal(parsed.canSafelyRepair, true);
+        assert.equal(parsed.patches.length, 1);
+      },
+      circuit,
+      mockFetch,
+      async () => undefined
+    );
+    assert.equal(result?.model, 'spark-2');
+    assert.equal(circuit.firecrawlAttempted, true);
+    assert.deepEqual(calls, [
+      'https://api.firecrawl.dev/v2/agent',
+      'https://api.firecrawl.dev/v2/agent/agent-job-1',
+    ]);
+  } finally {
+    ['FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2'].forEach((name, index) => {
+      if (oldKeys[index] === undefined) delete process.env[name];
+      else process.env[name] = oldKeys[index];
+    });
+  }
+});
+
+test('Firecrawl Agent does not send oversized prompts or retry an agent already used in the batch', async () => {
+  const oldKey = process.env.FIRECRAWL_API_KEY;
+  process.env.FIRECRAWL_API_KEY = 'agent-test-key';
+  let calls = 0;
+  const mockFetch = (async () => {
+    calls += 1;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await fetchFirecrawlRepairProposal('x'.repeat(9_501), () => undefined, {}, mockFetch), null);
+    const circuit = { firecrawlAttempted: true };
+    assert.equal(await fetchFirecrawlRepairProposal('small prompt', () => undefined, circuit, mockFetch), null);
+    assert.equal(calls, 0);
+  } finally {
+    if (oldKey === undefined) delete process.env.FIRECRAWL_API_KEY;
+    else process.env.FIRECRAWL_API_KEY = oldKey;
   }
 });
