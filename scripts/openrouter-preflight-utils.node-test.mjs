@@ -26,7 +26,7 @@ test('OpenRouter repair-schema probe accepts a complete game.js source patch, no
     canSafelyRepair: true,
     rootCause: 'Initial score is incorrect.',
     summary: 'Set the initial score to one.',
-    patches: [{ fileName: 'game.js', updatedContent: '// Existing game source\\nconst score = 1;\\nfunction draw() {}' }],
+    patches: [{ fileName: 'game.js', updatedContent: '// Existing game source\nconst score = 1;\nfunction draw() {}' }],
   };
   assert.equal(isValidOpenRouterRepairPayload(valid), true);
   assert.equal(isValidOpenRouterRepairPayload({
