@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
+import { buildOpenRouterPreflightModels, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
 import { buildCloudflarePreflightModels, CLOUDFLARE_JSON_MODE_MODELS } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
@@ -109,7 +109,9 @@ async function openrouter(){
    const actualModel=typeof payload?.model==='string'?payload.model.trim():'';
    const requestId=(typeof payload?.id==='string'&&payload.id.trim())||
     r.headers.get('x-request-id')||r.headers.get('request-id')||'';
-   const repairJsonValid=validRepair(chatText(payload));
+   const outputText=chatText(payload);
+   const validationReason=repairValidationReason(outputText);
+   const repairJsonValid=validationReason==='valid';
    const success=r.status===200&&repairJsonValid&&Boolean(actualModel)&&Boolean(requestId);
    lastStatus=r.status;
    lastModel=model;
@@ -126,10 +128,10 @@ async function openrouter(){
    }
    const errorMessage=typeof payload?.error?.message==='string'?payload.error.message:'';
    const detail=r.status===200
-    ? 'HTTP_200_invalid_repair_json_or_missing_model_or_request_id; preview='+safeOutput(chatText(payload))
+    ? 'HTTP_200_'+validationReason+'_or_missing_model_or_request_id; output_chars='+outputText.length
     : openRouterFailureDetails(r,payload);
    attempts.push(model+':'+detail);
-   console.log('OPENROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
+   console.log('OPENROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' validation='+validationReason+' output_chars='+outputText.length+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
    if(!shouldContinueOpenRouterPreflight(r.status,errorMessage,success))break;
   }catch(error){
    const status=error?.name==='TimeoutError'?504:503;
@@ -191,9 +193,9 @@ async function cloudflare(){
      console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=PASS');
      return record('cloudflare',true,'live_actionable_repair_schema_passed; catalog_models_tested='+(attempts.length+1),model);
     }
-    const message=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/[\r\n]/g,' ').slice(0,100):'invalid_or_non_actionable_repair_json';
-    attempts.push(model+':HTTP_'+r.status+':'+message);
-    console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message);
+    const message=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message.replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/[\\r\\n]/g,' ').slice(0,100):validation;
+    attempts.push(model+':HTTP_'+r.status+':'+message+':output_chars='+output.length);
+    console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message+' output_chars='+output.length);
    }catch(e){attempts.push(model+':'+(e?.name||'network_error'));console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status='+(e?.name||'network_error'));}
   }
   put('cloudflare_catalog_models_tested',String(attempts.length));
