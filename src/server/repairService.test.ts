@@ -335,7 +335,7 @@ test('Firecrawl repair prompt includes only complete files and fails closed when
   assert.ok(prompt);
   assert.deepEqual(prompt.allowedFiles, ['game.js', 'helpers/input.js']);
   assert.match(prompt.prompt, /COMPLETE SOURCE FILE: game.js/);
-  assert.match(prompt.prompt, /COMPLETE SOURCE FILE: helpers\\/input.js/);
+  assert.match(prompt.prompt, /COMPLETE SOURCE FILE: helpers\/input.js/);
   assert.equal(buildFirecrawlRepairPrompt('x'.repeat(9_000), {
     'index.html': '<canvas></canvas>',
   }), null);
