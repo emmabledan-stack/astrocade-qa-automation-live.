@@ -571,6 +571,11 @@ async function testOne(params: {
   const { game, bridge, localBaseUrl, autoRepair } = params;
   const inventoryThemeReason = getForbiddenGameThemeReason(game);
   if (inventoryThemeReason) throw new Error(inventoryThemeReason);
+  // Enforce the private-unpublished-draft gate before even calling pull_game.
+  // This prevents published originals from being retrieved if an upstream
+  // inventory mapper ever misclassifies one.
+  const inventoryGate = verifyStrictPrivateUnpublishedDraft(game);
+  if (!inventoryGate.eligible) throw new Error(inventoryGate.reason);
   params.assertLease?.();
   const repairAttempt = params.repairAttempt ?? 0;
   const priorRepairRecords = params.priorRepairRecords ?? [];
