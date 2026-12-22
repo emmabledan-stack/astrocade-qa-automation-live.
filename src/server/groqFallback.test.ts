@@ -235,3 +235,12 @@ test('Groq recognizes rate limits scoped to a named model as retryable rather th
   assert.equal(error.modelSpecificRateLimit, true);
   assert.equal(error.quotaLimited, false);
 });
+
+test('Groq does not mistake an account-wide daily RPD quota for a per-model rate limit', () => {
+  const error = new GroqProviderError(
+    429,
+    'Rate limit reached for model openai/gpt-oss-120b on requests per day (RPD): Limit 100, Used 100.'
+  );
+  assert.equal(error.modelSpecificRateLimit, false);
+  assert.equal(error.quotaLimited, true);
+});
