@@ -63,12 +63,23 @@ test('isPrivateDraftEligible protects published originals and permits unpublishe
     isPrivateDraftEligible({ publishedStatus: 'Published', draftStatus: 'Has Draft' }),
     false
   );
+  // Eligibility now requires independent positive evidence for private visibility,
+  // unpublished status, and an actual draft; labels alone are insufficient.
   assert.equal(
-    isPrivateDraftEligible({ publishedStatus: 'Unpublished', draftStatus: 'Has Draft' }),
+    isPrivateDraftEligible({
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      rawMetadata: { visibility: 'private', published: false, has_draft: true },
+    }),
     true
   );
   assert.equal(
-    isPrivateDraftEligible({ publishedStatus: 'Private Draft', draftStatus: 'Draft' }),
+    isPrivateDraftEligible({
+      publishedStatus: 'Private Draft',
+      draftStatus: 'Draft',
+      isPrivateDraft: true,
+      rawMetadata: { visibility: 'private', published: false, is_draft: true },
+    }),
     true
   );
 });
