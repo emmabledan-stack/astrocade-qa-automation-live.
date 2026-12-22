@@ -21,15 +21,17 @@ export interface GroqFallbackResult<T = string> {
 export class GroqProviderError extends Error {
   public readonly status: number;
   public readonly quotaLimited: boolean;
-  public readonly modelSpecificRateLimit!: boolean;
   public readonly authError: boolean;
+
+  public get modelSpecificRateLimit(): boolean {
+    return this.status === 429 && !/requests per day|\bRPD\b|free-models-per-day|daily (?:quota|limit)|organization.*(?:quota|limit)|account.*(?:quota|limit)/i.test(this.message) && (/per[\s-]?model|model[\s-]?specific/i.test(this.message) || (/for model\b/i.test(this.message) && /tokens per minute|\bTPM\b|requests per minute|\bRPM\b/i.test(this.message)));
+  }
 
   public constructor(status: number, message: string) {
     super(sanitizeDiagnosticText(message));
     this.name = 'GroqProviderError';
     this.status = status;
-    this.modelSpecificRateLimit = status === 429 && /per[\s-]?model|model[\s-]?specific/i.test(message);
-    this.quotaLimited = status === 402 || (status === 429 && !this.modelSpecificRateLimit) || /insufficient credits|credits exhausted|payment required|billing|spend.?cap|tokens per minute|\bTPM\b/i.test(message);
+    this.quotaLimited = status === 402 || (status === 429 && !this.modelSpecificRateLimit) || (!this.modelSpecificRateLimit && /insufficient credits|credits exhausted|payment required|billing|spend.?cap|tokens per minute|\bTPM\b/i.test(message));
     this.authError = status === 401 || status === 403;
   }
 }
