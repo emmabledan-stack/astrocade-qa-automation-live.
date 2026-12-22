@@ -160,6 +160,7 @@ test('inventory parser never classifies published private games or ambiguous vis
         { id: 'published-flag', title: 'Published Flag', visibility: 'private', published: true, has_draft: true },
         { id: 'no-draft', title: 'No Draft', visibility: 'private', published: false, has_draft: false, isPrivateDraft: true },
         { id: 'published-edits', title: 'Published With Edits', visibility: 'private', published: true, unpublished_edits: true, has_draft: true },
+        { id: 'public-with-edits', title: 'Public With Edits', visibility: 'public', unpublished_edits: true, review_status: 'not_ready' },
       ],
     },
   });
@@ -174,6 +175,8 @@ test('inventory parser never classifies published private games or ambiguous vis
   assert.equal(games.find((game) => game.id === 'published-flag')?.isPrivateDraft, false);
   assert.equal(games.find((game) => game.id === 'no-draft')?.isPrivateDraft, false);
   assert.equal(games.find((game) => game.id === 'published-edits')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'public-with-edits')?.publishedStatus, 'Published');
+  assert.equal(games.find((game) => game.id === 'public-with-edits')?.isPrivateDraft, false);
 });
 
 test('parseGamesInventoryResponse handles structuredContent array and rejects error tool output', () => {
