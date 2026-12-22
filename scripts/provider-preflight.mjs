@@ -24,7 +24,7 @@ const validRepair = s => {
    Array.isArray(x.patches) && x.patches.length===1 &&
    patch?.fileName==='game.js' &&
    typeof patch.updatedContent==='string' &&
-   /^const\\s+score\\s*=\\s*1\\s*;$/.test(patch.updatedContent.trim());
+   /^const\s+score\s*=\s*1\s*;$/.test(patch.updatedContent.trim());
  } catch { return false; }
 };
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
