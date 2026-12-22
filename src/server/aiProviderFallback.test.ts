@@ -776,7 +776,7 @@ test('OpenRouter falls through to the free-model router after pinned free routes
       return new Response(JSON.stringify({ error: { message: 'Temporary upstream unavailable.' } }), { status: 502 });
     }
     if (sentModels.length === 2) {
-      return new Response(JSON.stringify({ error: { message: 'Free route rate limited.' } }), { status: 429 });
+      return new Response(JSON.stringify({ error: { message: 'Model not found for this route.' } }), { status: 404 });
     }
     return new Response(JSON.stringify({
       model: 'z-ai/glm-5.3:free',
