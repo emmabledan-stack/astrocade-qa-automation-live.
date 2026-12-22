@@ -84,7 +84,6 @@ function extractResponse(payload: Record<string, unknown>): string {
   const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
   const candidates: unknown[] = [
     typeof response === 'string' ? response : undefined,
-    Object.keys(responseRecord).length > 0 ? JSON.stringify(responseRecord) : undefined,
     message.content,
     collectText(message.content),
     message.output_text,
@@ -94,6 +93,7 @@ function extractResponse(payload: Record<string, unknown>): string {
     result.text,
     responseRecord.content,
     responseRecord.text,
+    Object.keys(responseRecord).length > 0 ? JSON.stringify(responseRecord) : undefined,
     payload.output_text,
     payload.content,
     payload.text,
