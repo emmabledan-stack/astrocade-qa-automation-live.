@@ -81,7 +81,9 @@ export async function fetchFirecrawlRepairContext(
     ['FIRECRAWL_API_KEY1', process.env.FIRECRAWL_API_KEY1],
     ['FIRECRAWL_API_KEY2', process.env.FIRECRAWL_API_KEY2],
   ] as const;
-  const configured = keys.filter((entry): entry is [string, string] => typeof entry[1] === 'string' && Boolean(entry[1].trim()));
+  const configured: Array<[string, string]> = keys.flatMap(([name, value]) =>
+    typeof value === 'string' && value.trim() ? [[name, value]] : [],
+  );
   if (!configured.length) return '';
   const query = buildFirecrawlRepairQuery(categories);
   for (const [keyName, keyValue] of configured) {
