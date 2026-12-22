@@ -499,6 +499,29 @@ test('provider quota exhaustion is recorded for reporting without pausing later 
   assert.equal(countQuotaDeferredReports([{ repairRecord: null } as any]), 0);
 });
 
+test('proposed repair source validation failure is recorded and never marked saved', async () => {
+  const { createRepairPreSaveValidationFailureReport } = await import('./directInventoryQa');
+  const original = {
+    gameId: 'draft-pre-save', title: 'Draft Pre Save', finalStatus: 'FAIL',
+    featuresTested: [], repairRecord: null, repairAttempts: [],
+  } as any;
+  const proposal = {
+    canSafelyRepair: true, method: 'ai_assisted', providerUsed: 'cloudflare',
+    rootCause: 'Broken event handler syntax.', summary: 'Restore the handler.',
+    patchedFilesMap: { 'game.js': 'function broken( {' },
+    patchedFileRecords: [{ name: 'game.js', summary: 'Restore handler', originalBytes: 40, patchedBytes: 18 }],
+  } as any;
+  const checked = createRepairPreSaveValidationFailureReport(original, proposal, ['JavaScript syntax validation failed for game.js']);
+  assert.equal(checked.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(checked.repairRecord?.attempted, true);
+  assert.equal(checked.repairRecord?.applied, false);
+  assert.equal(checked.repairRecord?.savedToAstrocade, false);
+  assert.equal(checked.repairRecord?.provider, 'cloudflare');
+  assert.match(checked.repairRecord?.reasonIfSkipped || '', /syntax validation failed/);
+  assert.equal(checked.featuresTested.at(-1)?.id, 'repair_pre_save_validation');
+  assert.equal(original.repairRecord, null, 'the original report must not be mutated');
+});
+
 test('failed Astrocade draft saves are retained as explicit unverified repair records', async () => {
   const { createRepairSaveFailureReport } = await import('./directInventoryQa');
   const original = {
