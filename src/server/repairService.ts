@@ -63,6 +63,54 @@ export function formatFirecrawlResearchContext(payload: unknown): string {
 }
 
 /** Load Firecrawl's pre-repair research artifact when the workflow supplied one. Failure is non-fatal. */
+/** Build a per-defect search using diagnostic categories only; never send game source, titles, IDs, or raw logs to Firecrawl. */
+export function buildFirecrawlRepairQuery(categories: string[]): string {
+  const allowed = new Set(['runtime', 'syntax', 'input', 'controls', 'rendering', 'canvas', 'scoring', 'progression', 'audio', 'performance', 'mobile', 'accessibility', 'state']);
+  const normalized = [...new Set(categories.map((value) => value.toLowerCase().replace(/[^a-z]/g, '').slice(0, 40)).filter((value) => allowed.has(value)))].slice(0, 5);
+  const topics = normalized.length ? normalized.join(', ') : 'HTML5 game debugging';
+  return 'Official technical documentation and proven debugging guidance for JavaScript HTML5 browser games: ' + topics + '. Focus on browser APIs, safe minimal fixes, and relevant developer documentation.';
+}
+
+/** One targeted Firecrawl search per repair attempt, with sequential key failover. Firecrawl is advisory only. */
+export async function fetchFirecrawlRepairContext(
+  categories: string[],
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<string> {
+  const keys = [
+    ['FIRECRAWL_API_KEY', process.env.FIRECRAWL_API_KEY],
+    ['FIRECRAWL_API_KEY1', process.env.FIRECRAWL_API_KEY1],
+    ['FIRECRAWL_API_KEY2', process.env.FIRECRAWL_API_KEY2],
+  ] as const;
+  const configured = keys.filter((entry): entry is [string, string] => typeof entry[1] === 'string' && Boolean(entry[1].trim()));
+  if (!configured.length) return '';
+  const query = buildFirecrawlRepairQuery(categories);
+  for (const [keyName, keyValue] of configured) {
+    try {
+      const response = await fetchImpl('https://api.firecrawl.dev/v2/search', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + keyValue, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, limit: 4, sources: [{ type: 'web' }], lane: 'instant', safe: true, highlights: true }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const payload = await response.json().catch(() => ({})) as { success?: unknown; data?: { web?: unknown[] } };
+      if (!response.ok || payload.success === false) {
+        console.warn('[firecrawl-targeted-repair]', JSON.stringify({ keyName, outcome: 'unavailable', status: response.status }));
+        continue;
+      }
+      const results = (Array.isArray(payload.data?.web) ? payload.data.web : []).slice(0, 4).map((item) => {
+        const record = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+        return { title: record.title, url: record.url, description: record.description || record.markdown };
+      });
+      const context = formatFirecrawlResearchContext({ success: true, results });
+      console.info('[firecrawl-targeted-repair]', JSON.stringify({ keyName, outcome: context ? 'references_loaded' : 'no_references', count: results.length }));
+      if (context) return context;
+    } catch (error) {
+      console.warn('[firecrawl-targeted-repair]', JSON.stringify({ keyName, outcome: 'request_failed', error: error instanceof Error ? error.name : 'unknown' }));
+    }
+  }
+  return '';
+}
+
 export function loadFirecrawlRepairContext(filePath = process.env.FIRECRAWL_RESEARCH_FILE): string {
   if (!filePath?.trim()) return '';
   try {
@@ -491,7 +539,8 @@ export async function generateTargetedPrivateDraftRepair(input: {
       ...consoleErrors.map((e) => `[console.error] ${e}`),
     ].join('\n');
 
-    const firecrawlResearchContext = loadFirecrawlRepairContext();
+    const targetedFirecrawlContext = await fetchFirecrawlRepairContext(bugs.map((bug) => bug.category));
+    const firecrawlResearchContext = targetedFirecrawlContext || loadFirecrawlRepairContext();
     if (firecrawlResearchContext) {
       console.info('[firecrawl-repair-context] Public technical references loaded for repair guidance.');
     }
