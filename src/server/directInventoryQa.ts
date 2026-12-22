@@ -1124,8 +1124,8 @@ export async function runDirectInventoryTestAndRepair(params: {
     const reports = loadReports();
     const eligible = filterSafePrivateDraftCandidates(params.games);
     const repairTargetCount = 0;
-    // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
-    // success quota may cause the worker to abandon the rest of the selected window.
+    // Repairs are evidence-led; no fixed success quota may cause the worker to abandon
+    // an eligible draft. The job timeout and durable lease are the execution safety bounds.
     const requestedLimit = Number.isFinite(params.maxGames)
       ? Math.floor(params.maxGames as number)
       : eligible.length;
