@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyThetaErrorStatus, generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
+import { buildThetaInferArguments, classifyThetaErrorStatus, generateWithThetaFallback, ThetaProviderError } from './thetaFallback.ts';
 
 test('Theta service-not-found errors are classified as 404 instead of generic 502', () => {
   const status = classifyThetaErrorStatus('On-demand API error (404): service not found');
@@ -53,4 +53,36 @@ test('Theta stays disabled until explicit opt-in is enabled', async () => {
     if (previous === undefined) delete process.env.THETA_ENABLE_FALLBACK;
     else process.env.THETA_ENABLE_FALLBACK = previous;
   }
+});
+
+test('Theta infer payload follows the documented schema and omits implicit reasoning_effort', () => {
+  const request = {
+    apiKey: 'not-used-by-payload-builder',
+    model: 'llama-3-1-8b',
+    systemInstruction: 'Return JSON only.',
+    contents: 'Repair the confirmed issue.',
+    maxTokens: 512,
+  };
+  const args = buildThetaInferArguments(request, 'llama-3-1-8b');
+  assert.equal(args.service, 'llama-3-1-8b');
+  assert.equal(args.wait, 60);
+  assert.deepEqual(args.input, {
+    messages: [
+      { role: 'system', content: 'Return JSON only.' },
+      { role: 'user', content: 'Repair the confirmed issue.' },
+    ],
+    max_tokens: 512,
+    temperature: 0,
+  });
+  assert.equal('reasoning_effort' in args.input, false);
+});
+
+test('Theta includes reasoning_effort only when a caller explicitly requests it', () => {
+  const args = buildThetaInferArguments({
+    model: 'llama-3-1-8b',
+    systemInstruction: 'Return JSON only.',
+    contents: 'test',
+    reasoningEffort: 'low',
+  }, 'llama-3-1-8b');
+  assert.equal(args.input.reasoning_effort, 'low');
 });
