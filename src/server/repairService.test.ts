@@ -336,9 +336,16 @@ test('Firecrawl repair prompt includes only complete files and fails closed when
   assert.deepEqual(prompt.allowedFiles, ['game.js', 'helpers/input.js']);
   assert.match(prompt.prompt, /COMPLETE SOURCE FILE: game.js/);
   assert.match(prompt.prompt, /COMPLETE SOURCE FILE: helpers\/input.js/);
-  assert.equal(buildFirecrawlRepairPrompt('x'.repeat(9_000), {
+  const longDiagnostics = buildFirecrawlRepairPrompt('x'.repeat(9_000), {
     'index.html': '<canvas></canvas>',
-  }), null);
+  }, 'Public Firecrawl references that should be omitted if they do not fit.');
+  assert.ok(longDiagnostics, 'verbose diagnostics must not crowd out a complete core file');
+  assert.deepEqual(longDiagnostics.allowedFiles, ['index.html']);
+  assert.ok(longDiagnostics.prompt.length <= REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS);
+  assert.match(longDiagnostics.prompt, /COMPLETE SOURCE FILE: index.html/);
+  assert.equal(buildFirecrawlRepairPrompt('confirmed defect', {
+    'game.js': 'x'.repeat(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS),
+  }), null, 'an oversized complete core file must still fail closed rather than be truncated');
   assert.equal(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS, 9_500);
 });
 
