@@ -2,7 +2,7 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -270,4 +270,43 @@ test('Firecrawl repair context uses only successful public HTTPS references and 
   assert.doesNotMatch(context, /javascript:alert/);
   assert.equal((context.match(/^- /gm) || []).length, 2);
   assert.equal(formatFirecrawlResearchContext({ success: false, results: [{ title: 'No', url: 'https://example.com' }] }), '');
+});
+
+test('Firecrawl builds defect-specific searches without game names, IDs, source, or raw logs', () => {
+  const query = buildFirecrawlRepairQuery(['rendering', 'input', 'unknown-private-detail']);
+  assert.match(query, /rendering, input/);
+  assert.match(query, /Official technical documentation/);
+  assert.doesNotMatch(query, /unknown-private-detail|Astrocade game title|private game ID/i);
+});
+
+test('Firecrawl targeted repair research fails over keys and returns only public HTTPS references', async () => {
+  const oldKeys = ['FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2'].map((name) => process.env[name]);
+  process.env.FIRECRAWL_API_KEY = 'test-key-one';
+  process.env.FIRECRAWL_API_KEY1 = 'test-key-two';
+  delete process.env.FIRECRAWL_API_KEY2;
+  const calls: string[] = [];
+  const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const authorization = new Headers(init?.headers).get('Authorization') || '';
+    calls.push(authorization);
+    if (authorization === 'Bearer test-key-one') {
+      return new Response(JSON.stringify({ success: false, error: 'rate limited' }), { status: 429 });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      data: { web: [{ title: 'Pointer events guide', url: 'https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events', description: 'Use pointer events for touch and mouse.' }] },
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const context = await fetchFirecrawlRepairContext(['input', 'controls'], mockFetch);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls, ['Bearer test-key-one', 'Bearer test-key-two']);
+    assert.match(context, /Pointer events guide/);
+    assert.match(context, /untrusted background only/);
+    assert.doesNotMatch(context, /test-key-one|test-key-two/);
+  } finally {
+    ['FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2'].forEach((name, index) => {
+      if (oldKeys[index] === undefined) delete process.env[name];
+      else process.env[name] = oldKeys[index];
+    });
+  }
 });
