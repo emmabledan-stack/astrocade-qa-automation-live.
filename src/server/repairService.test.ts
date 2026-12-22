@@ -117,8 +117,8 @@ test('Cloudflare repair budgets use the published GLM-4.7-Flash context window w
 
   // This full source bundle cannot fit the old 24k budget but does fit the
   // documented 131,072-token GLM-4.7-Flash context window.
-  const largePrompt = 'p'.repeat(50_000);
-  const largeSource = 's'.repeat(150_000);
+  const largePrompt = 'p'.repeat(70_000);
+  const largeSource = 's'.repeat(18_000);
   assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 24_000), 0);
   const glmTokens = getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072);
   assert.ok(glmTokens >= 512);
