@@ -16,7 +16,7 @@ export class OpenRouterProviderError extends Error {
     // Only an explicit per-model limit permits trying another free route.
     // Generic 429, account/daily quota and payment responses stop immediately.
     this.modelSpecificRateLimit = status === 429 &&
-      /per[\s-]?model|model[\s-]?specific|model.{0,40}(?:rate.?limit|quota)|(?:rate.?limit|quota).{0,40}model/i.test(message);
+      /per[\s-]?model|model[\s-]?specific/i.test(message);
     this.authError = status === 401 || status === 403;
   }
 }
