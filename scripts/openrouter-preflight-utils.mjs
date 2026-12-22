@@ -17,6 +17,11 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   return false;
 }
 export function isValidOpenRouterRepairPayload(payload) {
+  // Provider adapters supply JSON text, while unit tests and some callers
+  // supply an already-parsed object. Accept both at this shared boundary.
+  if (typeof payload === 'string') {
+    try { payload = JSON.parse(payload); } catch { return false; }
+  }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
   if (payload.canSafelyRepair !== true || typeof payload.rootCause !== 'string' || !payload.rootCause.trim() ||
       typeof payload.summary !== 'string' || !payload.summary.trim() || !Array.isArray(payload.patches) ||
