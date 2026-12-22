@@ -60,16 +60,38 @@ export async function generateWithOpenRouterFallback<T = string>(
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 30_000;
   const primaryModel = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-  // Some free models spend their entire completion budget on hidden reasoning and
-  // return no message.content. Retry once on a known text-capable free model before
-  // handing control to Groq/Theta, so one unsuitable route does not waste the run.
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Keep a final free-only router in the chain. A pinned free model can be
-  // unavailable or explicitly per-model rate-limited while other free routes
-  // remain healthy. Account-wide quota/payment errors stop without rotation.
-  // openrouter/free selects an available free model; it never selects paid models.
-  const freeRouterModel = 'openrouter/free';
-  const models = [...new Set([primaryModel, fallbackModel, freeRouterModel].filter(Boolean))];
+  // Discover this account key's current model catalogue. Prefer free routes,
+  // then lower prompt-cost text models; paid routes are attempted only when this
+  // account key permits them. Account-wide quota/payment errors stop rotation.
+  const discoveredModels: Array<{ id: string; architecture?: { modality?: string }; pricing?: { prompt?: string | number } }> = [];
+  try {
+    const catalog = await fetchImpl('https://openrouter.ai/api/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 12_000)),
+    });
+    const body = await catalog.json().catch(() => ({})) as { data?: unknown[] };
+    if (catalog.ok && Array.isArray(body.data)) {
+      for (const item of body.data) {
+        if (!item || typeof item !== 'object') continue;
+        const model = item as { id?: unknown; architecture?: { modality?: unknown }; pricing?: { prompt?: unknown } };
+        const id = typeof model.id === 'string' ? model.id.trim() : '';
+        const modality = String(model.architecture?.modality ?? '');
+        if (id && (!modality || modality.includes('->text')) && !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
+          discoveredModels.push({ id, architecture: { modality }, pricing: { prompt: model.pricing?.prompt as string | number } });
+        }
+      }
+    }
+  } catch (error) {
+    console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'unavailable', errorType: error instanceof Error ? error.name : 'UnknownError' }));
+  }
+  discoveredModels.sort((a, b) => {
+    const af = /:free$/.test(a.id) ? 0 : 1, bf = /:free$/.test(b.id) ? 0 : 1;
+    if (af !== bf) return af - bf;
+    return Number(a.pricing?.prompt ?? Infinity) - Number(b.pricing?.prompt ?? Infinity);
+  });
+  const models = [...new Set([primaryModel, fallbackModel, 'openrouter/free', ...discoveredModels.map(item => item.id)])].slice(0, 20);
+  console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'ready', textModels: discoveredModels.length, candidates: models.length }));
   let lastError: unknown;
 
   for (let index = 0; index < models.length; index++) {
