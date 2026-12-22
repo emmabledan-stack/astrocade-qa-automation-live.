@@ -194,7 +194,7 @@ async function cloudflare(){
      return record('cloudflare',true,'live_actionable_repair_schema_passed; catalog_models_tested='+(attempts.length+1),model);
     }
     const rawMessage=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message:validation;
-    const message=String(rawMessage).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/\\s+/g,' ').slice(0,100);
+    const message=String(rawMessage).replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/\s+/g,' ').slice(0,100);
     attempts.push(model+':HTTP_'+r.status+':'+message+':output_chars='+output.length);
     console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message+' output_chars='+output.length);
    }catch(e){attempts.push(model+':'+(e?.name||'network_error'));console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status='+(e?.name||'network_error'));}
