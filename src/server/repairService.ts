@@ -201,7 +201,8 @@ export function buildFirecrawlRepairPrompt(
       block.length;
     if (candidateLength > REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS) {
       // Skip only this complete file and keep looking for another complete file
-      // that fits. A large game.js must not block a smaller complete source file.
+      // that fits. In particular, a large game.js must not block a small complete
+      // index.html or helper file from receiving an independent review.
       continue;
     }
     included.push(entry);
@@ -529,7 +530,7 @@ export function getCloudflareRepairMaxTokens(
   maxOutputTokens = getCloudflareRepairMaxOutputTokens()
 ): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
-  // Full-file JSON patches expand source text through escaping and schema wrappers.\n  // Use a conservative output estimate so the model is not asked to emit a patch\n  // larger than its completion budget (which previously ended with finish_reason=length).\n  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 2.5) + 1_024);
+  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 3.6) + 1_024);
   const availableOutputTokens = contextWindowTokens - estimatedInputTokens - 512;
   if (requiredOutputTokens > maxOutputTokens || requiredOutputTokens > availableOutputTokens) return 0;
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
