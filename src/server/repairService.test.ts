@@ -117,17 +117,14 @@ test('Cloudflare repair budgets use GLM-4.7-Flash context and bounded completion
   assert.ok(defaultTokens >= 512);
   assert.ok(Math.ceil(smallPrompt.length / 3.6) + defaultTokens + 512 <= 24_000);
 
-  // Large source bundles that need more output than the configured cap are
-  // skipped before calling Cloudflare rather than truncated at finish_reason=length.
+  // A full 150k-character bundle needs more than the old 6k completion cap,
+  // but fits the documented 131,072-token GLM-4.7-Flash context and 48k output cap.
   const largePrompt = 'p'.repeat(150_000);
   const largeSource = 's'.repeat(150_000);
   assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 24_000, 6_000), 0);
-  assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072, 48_000), 0);
-  const mediumPrompt = 'p'.repeat(100_000);
-  const mediumSource = 's'.repeat(100_000);
-  const glmTokens = getCloudflareRepairMaxTokens(mediumPrompt, mediumSource, 131_072, 48_000);
-  assert.equal(glmTokens, Math.ceil(mediumSource.length / 2.5) + 1_024);
-  assert.ok(Math.ceil(mediumPrompt.length / 3.6) + glmTokens + 512 <= 131_072);
+  const glmTokens = getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072, 48_000);
+  assert.ok(glmTokens >= 512);
+  assert.ok(Math.ceil(largePrompt.length / 3.6) + glmTokens + 512 <= 131_072);
 
   // Even the larger model budget fails closed when prompt + complete patch cannot fit.
   assert.equal(getCloudflareRepairMaxTokens('p'.repeat(400_000), largeSource, 131_072, 48_000), 0);
@@ -346,10 +343,28 @@ test('Firecrawl repair prompt includes only complete files and fails closed when
   assert.deepEqual(longDiagnostics.allowedFiles, ['index.html']);
   assert.ok(longDiagnostics.prompt.length <= REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS);
   assert.match(longDiagnostics.prompt, /COMPLETE SOURCE FILE: index.html/);
+  const oversizedCoreWithSmallMarkup = buildFirecrawlRepairPrompt('confirmed canvas defect', {
+    'game.js': 'x'.repeat(10_402),
+    'index.html': '<canvas id="game"></canvas>',
+  }, 'Very long research context '.repeat(500));
+  assert.ok(oversizedCoreWithSmallMarkup, 'an oversized game.js must not block another complete source file');
+  assert.deepEqual(oversizedCoreWithSmallMarkup.allowedFiles, ['index.html']);
+  assert.ok(oversizedCoreWithSmallMarkup.prompt.includes('<canvas id="game"></canvas>'));
+  assert.doesNotMatch(oversizedCoreWithSmallMarkup.prompt, /Very long research context/);
+  const largeButFittingCore = 'const game = ' + 'x'.repeat(8_700) + ';';
+  const compacted = buildFirecrawlRepairPrompt('confirmed defect '.repeat(500), {
+    'game.js': largeButFittingCore,
+    'index.html': '<canvas></canvas>',
+  }, 'research '.repeat(500));
+  assert.ok(compacted, 'verbose diagnostics and research must not crowd out a complete game.js that fits');
+  assert.deepEqual(compacted.allowedFiles, ['game.js']);
+  assert.ok(compacted.prompt.length <= REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS);
+  assert.ok(compacted.prompt.includes(largeButFittingCore), 'the complete source must be preserved');
+  assert.doesNotMatch(compacted.prompt, /research research/);
   assert.equal(buildFirecrawlRepairPrompt('confirmed defect', {
     'game.js': 'x'.repeat(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS),
-  }), null, 'an oversized complete core file must still fail closed rather than be truncated');
-  assert.equal(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS, 9_500);
+  }), null, 'an oversized complete file must still fail closed rather than be truncated');
+  assert.equal(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS, 9_900);
 });
 
 test('Firecrawl Agent is attempted as a bounded repair provider and validates the completed structured result', async () => {
