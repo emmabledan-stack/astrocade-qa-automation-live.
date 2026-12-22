@@ -166,7 +166,8 @@ export function isPrivateDraftEligible(
     raw.is_published === true ||
     Boolean(raw.publishedAt || raw.published_at || raw.publishedVersion || raw.published_version) ||
     rawVis === 'public' ||
-    rawVis === 'published';
+    rawVis === 'published' ||
+    String(raw.review_status || raw.reviewStatus || '').trim().toLowerCase() === 'approved';
   if (explicitlyPublished) return false;
 
   const pub = (game.publishedStatus || '').trim().toLowerCase();
