@@ -38,6 +38,27 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Verify Firecrawl GitHub secret names (values hidden)
+        shell: bash
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in FIRECRAWL_API_KEY FIRECRAWL_API_KEY1 FIRECRAWL_API_KEY2; do
+            if [ -n "${!name:-}" ]; then
+              echo "${name}_PRESENT=true"
+            else
+              echo "${name}_PRESENT=false"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::warning::One or more Firecrawl secret names are missing or empty. Confirm the exact names in GitHub Settings > Secrets and variables > Actions."
+          fi
+
       - name: Prove live repair-provider readiness (no Astrocade access)
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
