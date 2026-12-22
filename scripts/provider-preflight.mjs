@@ -287,9 +287,10 @@ async function theta(){
   }
   const resolvedModel=matchedAlias??model;
   const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
-  const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
+  const responseText=deepText(result?.structuredContent??result?.content??result);
+  const output=normalizeJson(responseText);
   if(result?.isError||!validRepair(String(output).trim())){
-   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result)),model);
+   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(responseText)+'; response_preview='+safeDiagnosticPreview(responseText),model);
   }
   record('theta',true,'live_actionable_repair_schema_passed',resolvedModel);
   put('validated_theta_model',resolvedModel);
