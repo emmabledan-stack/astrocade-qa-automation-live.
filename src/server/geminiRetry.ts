@@ -33,8 +33,18 @@ export interface GeminiAttemptRecord {
   message?: string;
 }
 
+export interface GeminiModelAttemptEvent {
+  model: string;
+  attempt: number;
+  outcome: 'started' | 'succeeded' | 'failed';
+  category?: GeminiErrorCategory;
+  status?: number;
+  message?: string;
+}
+
 export interface GeminiRetryOptions {
   models: readonly string[];
+  onModelAttempt?: (event: GeminiModelAttemptEvent) => void;
   retryDelaysMs?: readonly number[];
   maxModelsToTry?: number;
   wait?: (milliseconds: number) => Promise<void>;
@@ -385,9 +395,11 @@ export async function generateWithGeminiModelFallback<T>(
 
     const maxAttempts = retryDelaysMs.length + 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      options.onModelAttempt?.({ model, attempt, outcome: 'started' });
       try {
         const result = await invoke(model);
         attempts.push({ model, attempt, ok: true });
+        options.onModelAttempt?.({ model, attempt, outcome: 'succeeded' });
         return {
           model,
           result,
@@ -398,6 +410,9 @@ export async function generateWithGeminiModelFallback<T>(
         lastError = error;
         const classified = classifyGeminiError(error);
         lastClassified = classified;
+        const exactSafeMessage = sanitizeDiagnosticText(
+          error instanceof Error ? error.message : String(error)
+        );
 
         const record: GeminiAttemptRecord = {
           model,
@@ -405,9 +420,17 @@ export async function generateWithGeminiModelFallback<T>(
           ok: false,
           category: classified.category,
           status: classified.status,
-          message: classified.message,
+          message: exactSafeMessage,
         };
         attempts.push(record);
+        options.onModelAttempt?.({
+          model,
+          attempt,
+          outcome: 'failed',
+          category: classified.category,
+          status: classified.status,
+          message: exactSafeMessage,
+        });
         options.onModelFailed?.(record, classified);
 
         // Auth or non-recoverable 400 / project-wide quota -> stop immediately
@@ -440,8 +463,11 @@ export async function generateWithGeminiModelFallback<T>(
             // Do not endlessly rotate models to bypass real quota restrictions:
             // stop once 2 distinct entitled models both hit quota/rate limits
             if (consecutiveQuotaFailures >= 2) {
+              const attemptEvidence = attempts
+                .map((item) => `${item.model}#${item.attempt} ${item.category ?? (item.ok ? 'success' : 'failed')}: ${item.message ?? 'ok'}`)
+                .join(' | ');
               throw new GeminiFailoverExhaustedError(
-                `Quota limits reached across multiple Gemini models (${classified.message}). Stopping safely without further rotation.`,
+                `Quota limits reached across multiple Gemini models. Attempts: ${attemptEvidence}. Stopping safely without further rotation.`,
                 attempts,
                 classified
               );
@@ -467,8 +493,11 @@ export async function generateWithGeminiModelFallback<T>(
   }
 
   if (lastClassified) {
+    const attemptEvidence = attempts
+      .map((item) => `${item.model}#${item.attempt} ${item.category ?? (item.ok ? 'success' : 'failed')}: ${item.message ?? 'ok'}`)
+      .join(' | ');
     throw new GeminiFailoverExhaustedError(
-      lastClassified.message || 'All compatible Gemini models failed.',
+      `All compatible Gemini models failed. Attempts: ${attemptEvidence || lastClassified.message}`,
       attempts,
       lastClassified
     );

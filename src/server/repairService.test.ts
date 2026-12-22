@@ -1,7 +1,42 @@
 import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
+import assert from 'node:assert/strict';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax } from './repairService';
+
+
+test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
+  const genericQuota = new Error(
+    'RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details.'
+  );
+  const classified = classifyGeminiError(genericQuota);
+  assert.equal(classified.category, 'quota_rate_limit');
+  assert.equal(classified.tryFallbackModel, true);
+
+  const geminiError = new GeminiFailoverExhaustedError(
+    'Gemini model fallback exhausted. gemini-4-hydrogen#1 quota_rate_limit: RESOURCE_EXHAUSTED: You exceeded your current quota.',
+    [{
+      model: 'gemini-4-hydrogen',
+      attempt: 1,
+      ok: false,
+      category: 'quota_rate_limit',
+      status: 429,
+      message: genericQuota.message,
+    }],
+    classified
+  );
+  const groqError = new Error('Groq prompt exceeds the configured token budget.');
+  const thetaError = new Error('Theta preflight failed with HTTP 429 insufficient balance.');
+  const secondaryError = new AggregateError([groqError, thetaError], 'No secondary provider completed the repair.');
+  const combined = combineGeminiAndSecondaryProviderErrors(geminiError, secondaryError);
+
+  assert.ok(combined.errors.includes(geminiError));
+  assert.ok(combined.errors.includes(groqError));
+  assert.ok(combined.errors.includes(thetaError));
+  assert.match(combined.message, /RESOURCE_EXHAUSTED: You exceeded your current quota/);
+  assert.match(combined.message, /No secondary provider completed the repair/);
+  assert.equal(classifyGeminiError(combined.errors[0]).category, 'quota_rate_limit');
+});
 
 test('AI repair providers use bounded fast-fail time budgets before cascading', () => {
   assert.equal(REPAIR_OPENROUTER_TIMEOUT_MS, 120_000);
