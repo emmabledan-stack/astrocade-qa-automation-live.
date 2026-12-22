@@ -25,6 +25,7 @@ const repairShape = s => {
  }catch{return 'invalid_json; response_length='+String(s||'').length;}
 };
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
+const safeDiagnosticPreview = value => String(value||'').replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(?:api[_-]?key|token)\s*[:=]\s*[^\s,;]+/gi,'credential=[redacted]').replace(/\s+/g,' ').slice(0,180);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
 const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
 const cloudflareText = p => {
@@ -258,7 +259,49 @@ async function gemini(){
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
  }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
-async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})}); const p=await r.json().catch(()=>({})); if(!r.ok||!validRepair(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_repair_json; shape='+repairShape(chatText(p)),model); record('groq',true,'live_actionable_repair_schema_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
+async function groq(){
+ const k=process.env.GROQ_API_KEY?.trim();
+ if(!k)return record('groq',false,'missing_key');
+ try{
+  const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}});
+  const d=await l.json().catch(()=>({}));
+  if(!l.ok)return record('groq',false,'model_list_http_'+l.status);
+  const available=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)).map(x=>x.id);
+  const preference=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant'];
+  const candidates=[...new Set([process.env.GROQ_MODEL?.trim(),...preference.filter(id=>available.includes(id)),...available].filter(Boolean))].slice(0,4);
+  if(!candidates.length)return record('groq',false,'no_chat_model');
+  const attempts=[];
+  for(let index=0;index<candidates.length;index++){
+   const model=candidates[index];
+   try{
+    const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})});
+    const p=await r.json().catch(()=>({}));
+    const output=chatText(p);
+    if(r.ok&&validRepair(output)){
+     record('groq',true,'live_actionable_repair_schema_passed',model);
+     put('validated_groq_model',model);
+     return;
+    }
+    const message=typeof p?.error?.message==='string'?p.error.message:'';
+    const accountWideQuota=/requests per day|\bRPD\b|free-models-per-day|daily (?:quota|limit)|organization.*(?:quota|limit)|account.*(?:quota|limit)/i.test(message);
+    const modelSpecific=r.status===429&&!accountWideQuota&&(/per[\s-]?model|model[\s-]?specific/i.test(message)||(/for model\b/i.test(message)&&/tokens per minute|\bTPM\b|requests per minute|\bRPM\b/i.test(message)));
+    const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
+    const detail=r.status===200
+     ? 'HTTP_200_invalid_repair_json; shape='+repairShape(output)
+     : 'HTTP_'+r.status+'; '+safeDiagnosticPreview(message||'provider_error');
+    attempts.push(model+':'+detail);
+    console.log('GROQ_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' model_specific_rate_limit='+String(modelSpecific)+' retryable='+String(retryable));
+    if(!retryable||index===candidates.length-1)break;
+   }catch(error){
+    const detail=error?.name==='TimeoutError'?'TIMEOUT':(error?.name||'network_or_provider_error');
+    attempts.push(model+':'+detail);
+    console.log('GROQ_MODEL_PROBE model='+model+' status='+detail);
+    if(index===candidates.length-1)break;
+   }
+  }
+  record('groq',false,'all_candidate_models_failed; '+attempts.join(' | '),candidates[0]);
+ }catch(e){record('groq',false,e?.name==='TimeoutError'?'timeout':'network_or_provider_error');}
+}
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
  if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
@@ -285,10 +328,11 @@ async function theta(){
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliasesRaw.join(',')+'; catalog_preview='+preview,model);
   }
   const resolvedModel=matchedAlias??model;
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
-  const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
+  const responseText=deepText(result?.structuredContent??result?.content??result);
+  const output=normalizeJson(responseText);
   if(result?.isError||!validRepair(String(output).trim())){
-   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result)),model);
+   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(responseText)+'; response_preview='+safeDiagnosticPreview(responseText),model);
   }
   record('theta',true,'live_actionable_repair_schema_passed',resolvedModel);
   put('validated_theta_model',resolvedModel);
