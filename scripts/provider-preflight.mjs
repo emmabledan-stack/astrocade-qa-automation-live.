@@ -25,6 +25,7 @@ const repairShape = s => {
  }catch{return 'invalid_json; response_length='+String(s||'').length;}
 };
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
+const safeDiagnosticPreview = value => String(value||'').replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/(?:api[_-]?key|token)\\s*[:=]\\s*[^\\s,;]+/gi,'credential=[redacted]').replace(/\\s+/g,' ').slice(0,180);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
 const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
 const cloudflareText = p => {
@@ -285,7 +286,7 @@ async function theta(){
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliasesRaw.join(',')+'; catalog_preview='+preview,model);
   }
   const resolvedModel=matchedAlias??model;
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
   const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
   if(result?.isError||!validRepair(String(output).trim())){
    return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result)),model);
