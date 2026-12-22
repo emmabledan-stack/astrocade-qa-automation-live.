@@ -179,6 +179,9 @@ jobs:
           PORT: "3000"
           APP_URL: http://127.0.0.1:3000
           FIRECRAWL_RESEARCH_FILE: ${{ github.workspace }}/firecrawl-research.json
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
