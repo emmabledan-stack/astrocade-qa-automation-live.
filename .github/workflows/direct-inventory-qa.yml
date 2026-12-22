@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Inspect every eligible private unpublished draft by default; choose a smaller number only for a focused batch"
+        description: "Force a complete scan and repair of every eligible private unpublished draft"
         required: true
         type: choice
-        options: ["all", "5", "10", "20", "30"]
+        options: ["all"]
         default: "all"
       allow_smaller_batch:
         description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
