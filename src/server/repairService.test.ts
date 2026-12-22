@@ -2,7 +2,7 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -104,14 +104,30 @@ test('repair fallback completion budget leaves room under the Groq TPM ceiling',
   assert.equal(getRepairFallbackMaxTokens('x'.repeat(30_000)), 0);
 });
 
-test('provider output budgets reject complete-source patches that cannot fit provider limits', () => {
+test('Cloudflare repair budgets use GLM-4.7-Flash context and bounded completion limits', () => {
   assert.equal(REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, 24_000);
+  assert.equal(getCloudflareRepairContextWindowTokens('@cf/zai-org/glm-4.7-flash'), 131_072);
+  assert.equal(getCloudflareRepairContextWindowTokens('unknown-model'), 24_000);
+  assert.equal(getCloudflareRepairMaxOutputTokens('@cf/zai-org/glm-4.7-flash'), 48_000);
+  assert.equal(getCloudflareRepairMaxOutputTokens('unknown-model'), REPAIR_FALLBACK_MAX_OUTPUT_TOKENS);
+
   const smallPrompt = 'p'.repeat(6_000);
   const smallSource = 's'.repeat(6_000);
-  const cloudflareTokens = getCloudflareRepairMaxTokens(smallPrompt, smallSource);
-  assert.ok(cloudflareTokens >= 512);
-  assert.ok(Math.ceil(smallPrompt.length / 3.6) + cloudflareTokens + 512 <= REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS);
-  assert.equal(getCloudflareRepairMaxTokens('p'.repeat(110_000), 's'.repeat(108_000)), 0);
+  const defaultTokens = getCloudflareRepairMaxTokens(smallPrompt, smallSource, 24_000, 6_000);
+  assert.ok(defaultTokens >= 512);
+  assert.ok(Math.ceil(smallPrompt.length / 3.6) + defaultTokens + 512 <= 24_000);
+
+  // A full 150k-character bundle needs more than the old 6k completion cap,
+  // but fits the documented 131,072-token GLM-4.7-Flash context and 48k output cap.
+  const largePrompt = 'p'.repeat(150_000);
+  const largeSource = 's'.repeat(150_000);
+  assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 24_000, 6_000), 0);
+  const glmTokens = getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072, 48_000);
+  assert.ok(glmTokens >= 512);
+  assert.ok(Math.ceil(largePrompt.length / 3.6) + glmTokens + 512 <= 131_072);
+
+  // Even the larger model budget fails closed when prompt + complete patch cannot fit.
+  assert.equal(getCloudflareRepairMaxTokens('p'.repeat(400_000), largeSource, 131_072, 48_000), 0);
   assert.equal(getRepairFallbackMaxTokens('p'.repeat(18_000), 40_000), 0);
 });
 
