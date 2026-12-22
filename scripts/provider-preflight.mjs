@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { buildOpenRouterPreflightModels, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -23,12 +24,12 @@ const validRepair = s => {
    Array.isArray(x.patches) && x.patches.length===1 &&
    patch?.fileName==='game.js' &&
    typeof patch.updatedContent==='string' &&
-   patch.updatedContent.trim()==='const score = 1;';
+   /^const\\s+score\\s*=\\s*1\\s*;$/.test(patch.updatedContent.trim());
  } catch { return false; }
 };
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
-const chatText = p => typeof p?.choices?.[0]?.message?.content==='string' ? p.choices[0].message.content.trim() : '';
+const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
 const cloudflareText = p => {
  const result=p?.result&&typeof p.result==='object'?p.result:{};
  const response=result.response&&typeof result.response==='object'?result.response:{};
@@ -61,50 +62,74 @@ const openRouterFailureDetails = (response, payload) => {
  return details.join(';');
 };
 async function openrouter(){
- const model='openrouter/free';
  const k=process.env.OPENROUTER_API_KEY?.trim();
+ const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL);
  put('openrouter_http_status','0');
  put('openrouter_actual_model','');
  put('openrouter_request_id','');
- if(!k)return record('openrouter',false,'missing_key',model);
- try {
-  const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{
-   method:'POST',
-   headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},
-   body:JSON.stringify({
-    model,
-    messages:[
-     {role:'system',content:'Return strict JSON only, matching the requested complete-source repair schema.'},
-     {role:'user',content:openRouterRepairPrompt}
-    ],
-    response_format:{type:'json_object'},
-    temperature:0,
-    max_completion_tokens:256
-   })
-  },120000);
-  const payload=await r.json().catch(()=>({}));
-  const actualModel=typeof payload?.model==='string'?payload.model.trim():'';
-  const requestId=(typeof payload?.id==='string'&&payload.id.trim())||
-   r.headers.get('x-request-id')||r.headers.get('request-id')||'';
-  const cleanModel=safeOutput(actualModel);
-  const cleanRequestId=safeOutput(requestId);
-  const repairJsonValid=validRepair(chatText(payload));
-  put('openrouter_http_status',String(r.status));
-  put('openrouter_actual_model',cleanModel);
-  put('openrouter_request_id',cleanRequestId);
-  if(r.status===200&&repairJsonValid&&cleanModel&&cleanRequestId){
-   put('validated_openrouter_model',model);
-   console.log('OPENROUTER_PRIMARY_PROOF HTTP_STATUS=200 MODEL='+cleanModel+' REQUEST_ID='+cleanRequestId+' VALID_REPAIR_JSON=true');
-   return record('openrouter',true,'HTTP_200; valid_repair_json; actual_model='+cleanModel+'; request_id='+cleanRequestId,model);
+ put('validated_openrouter_model','');
+ if(!k)return record('openrouter',false,'missing_key',models[0]);
+ const attempts=[];
+ let lastStatus=0,lastModel=models[0]||'',lastActualModel='',lastRequestId='';
+ for(let index=0;index<models.length;index++){
+  const model=models[index];
+  console.log('OPENROUTER_MODEL_PROBE model='+model+' outcome=started attempt='+(index+1));
+  try{
+   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},
+    body:JSON.stringify({
+     model,
+     messages:[
+      {role:'system',content:'Return strict JSON only, matching the requested complete-source repair schema.'},
+      {role:'user',content:openRouterRepairPrompt}
+     ],
+     response_format:{type:'json_object'},
+     temperature:0,
+     max_completion_tokens:256
+    })
+   },120000);
+   const payload=await r.json().catch(()=>({}));
+   const actualModel=typeof payload?.model==='string'?payload.model.trim():'';
+   const requestId=(typeof payload?.id==='string'&&payload.id.trim())||
+    r.headers.get('x-request-id')||r.headers.get('request-id')||'';
+   const repairJsonValid=validRepair(chatText(payload));
+   const success=r.status===200&&repairJsonValid&&Boolean(actualModel)&&Boolean(requestId);
+   lastStatus=r.status;
+   lastModel=model;
+   lastActualModel=safeOutput(actualModel);
+   lastRequestId=safeOutput(requestId);
+   if(success){
+    put('openrouter_http_status','200');
+    put('openrouter_actual_model',lastActualModel);
+    put('openrouter_request_id',lastRequestId);
+    put('validated_openrouter_model',model);
+    console.log('OPENROUTER_MODEL_PROBE model='+model+' status=PASS actual_model='+lastActualModel+' request_id='+lastRequestId);
+    console.log('OPENROUTER_FINAL_FALLBACK_PROOF=PASS');
+    return record('openrouter',true,'live_actionable_repair_schema_passed; actual_model='+lastActualModel+'; request_id='+lastRequestId,model);
+   }
+   const errorMessage=typeof payload?.error?.message==='string'?payload.error.message:'';
+   const detail=r.status===200
+    ? 'HTTP_200_invalid_repair_json_or_missing_model_or_request_id; preview='+safeOutput(chatText(payload))
+    : openRouterFailureDetails(r,payload);
+   attempts.push(model+':'+detail);
+   console.log('OPENROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
+   if(!shouldContinueOpenRouterPreflight(r.status,errorMessage,success))break;
+  }catch(error){
+   const status=error?.name==='TimeoutError'?504:503;
+   lastStatus=status;
+   lastModel=model;
+   const detail=error?.name==='TimeoutError'?'TIMEOUT':(error?.name||'NETWORK_OR_PROVIDER_ERROR');
+   attempts.push(model+':'+detail);
+   console.log('OPENROUTER_MODEL_PROBE model='+model+' status='+detail);
+   if(!shouldContinueOpenRouterPreflight(status,detail,false))break;
   }
-  const status=r.status===200?'HTTP_200_invalid_repair_json_or_missing_model_or_request_id':openRouterFailureDetails(r,payload);
-  console.log('OPENROUTER_PRIMARY_PROOF HTTP_STATUS='+r.status+' MODEL='+(cleanModel||'missing')+' REQUEST_ID='+(cleanRequestId||'missing')+' VALID_REPAIR_JSON='+String(repairJsonValid));
-  return record('openrouter',false,status+'; actual_model='+(cleanModel||'missing')+'; request_id='+(cleanRequestId||'missing')+'; valid_repair_json='+String(repairJsonValid),model);
- } catch(error) {
-  put('openrouter_http_status','0');
-  console.log('OPENROUTER_PRIMARY_PROOF HTTP_STATUS=0 MODEL=missing REQUEST_ID=missing VALID_REPAIR_JSON=false');
-  return record('openrouter',false,error?.name==='TimeoutError'?'TIMEOUT':(error?.name||'NETWORK_OR_PROVIDER_ERROR'),model);
  }
+ put('openrouter_http_status',String(lastStatus));
+ put('openrouter_actual_model',lastActualModel);
+ put('openrouter_request_id',lastRequestId);
+ console.log('OPENROUTER_FINAL_FALLBACK_PROOF=FAIL');
+ return record('openrouter',false,attempts.join(' | ')||'all_model_routes_failed',lastModel);
 }
 async function cloudflare(){
  const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim();
