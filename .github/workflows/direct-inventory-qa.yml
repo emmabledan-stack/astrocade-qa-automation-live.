@@ -380,44 +380,64 @@ jobs:
             publishingBlocked: r.publishingBlocked,
             separatePublishingActive: payload.separatePublishingActive,
           };
-          const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => ({
-            gameId: report.gameId,
-            title: report.title,
-            priority: Array.isArray(r.priorityGameIds) && r.priorityGameIds.includes(report.gameId),
-            finalStatus: report.finalStatus,
-            realGameplayExecuted: report.realGameplayExecuted,
-            executionMode: report.executionMode,
-            loadingResult: report.loadingResult,
-            failedOrInconclusiveSteps: (report.featuresTested || [])
-              .filter(step => step.status === 'failed' || step.status === 'inconclusive')
-              .map(step => ({ id: step.id, status: step.status, detail: String(step.detail || '').slice(0, 240) })),
-            reviewReasons: (report.reviewReasons || []).slice(0, 5).map(reason => String(reason).slice(0, 240)),
-            confirmedBugs: (report.bugsDiscovered || []).slice(0, 5).map(bug => ({
-              severity: bug.severity,
-              category: bug.category,
-              message: String(bug.message || '').slice(0, 240),
-            })),
-            repair: report.repairRecord ? {
-              attempted: report.repairRecord.attempted,
-              applied: report.repairRecord.applied,
-              savedToAstrocade: report.repairRecord.savedToAstrocade,
-              provider: report.repairRecord.provider || 'not_recorded',
-              reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
-              summary: String(report.repairRecord.summary || '').slice(0, 240),
-            } : {
-              attempted: false,
-              applied: false,
-              savedToAstrocade: false,
-              provider: 'not_recorded',
-              reasonIfSkipped: 'REPORTING_GAP: no repairRecord was emitted for this tested game.',
-              summary: 'Repair outcome missing; this is not counted as a verified skip or repair.',
-            },
-            retest: report.retestReport ? {
-              ran: report.retestReport.ran,
-              passed: report.retestReport.passed,
-              summary: String(report.retestReport.summary || '').slice(0, 240),
-            } : null,
-          }));
+          const reportDiagnostics = (Array.isArray(r.reports) ? r.reports : []).map(report => {
+            const repairAttempts = Array.isArray(report.repairAttempts) ? report.repairAttempts : [];
+            const latestRetestAttempt = [...repairAttempts].reverse().find(attempt => attempt.retestRan === true);
+            const repairRetest = report.retestReport || (report.repairRecord?.retestRan === true
+              ? report.repairRecord
+              : latestRetestAttempt);
+            const repairWasExpected =
+              (report.bugsDiscovered || []).length > 0 ||
+              (report.featuresTested || []).some(step => step.status === 'failed') ||
+              repairAttempts.some(attempt => attempt.attempted === true);
+            return {
+              gameId: report.gameId,
+              title: report.title,
+              priority: Array.isArray(r.priorityGameIds) && r.priorityGameIds.includes(report.gameId),
+              finalStatus: report.finalStatus,
+              realGameplayExecuted: report.realGameplayExecuted,
+              executionMode: report.executionMode,
+              loadingResult: report.loadingResult,
+              failedOrInconclusiveSteps: (report.featuresTested || [])
+                .filter(step => step.status === 'failed' || step.status === 'inconclusive')
+                .map(step => ({ id: step.id, status: step.status, detail: String(step.detail || '').slice(0, 240) })),
+              reviewReasons: (report.reviewReasons || []).slice(0, 5).map(reason => String(reason).slice(0, 240)),
+              confirmedBugs: (report.bugsDiscovered || []).slice(0, 5).map(bug => ({
+                severity: bug.severity,
+                category: bug.category,
+                message: String(bug.message || '').slice(0, 240),
+              })),
+              repair: report.repairRecord ? {
+                attempted: report.repairRecord.attempted,
+                applied: report.repairRecord.applied,
+                savedToAstrocade: report.repairRecord.savedToAstrocade,
+                provider: report.repairRecord.provider || 'not_recorded',
+                reasonIfSkipped: String(report.repairRecord.reasonIfSkipped || '').slice(0, 240),
+                summary: String(report.repairRecord.summary || '').slice(0, 240),
+              } : repairWasExpected ? {
+                attempted: false,
+                applied: false,
+                savedToAstrocade: false,
+                provider: 'not_recorded',
+                reasonIfSkipped: 'REPORTING_GAP: a confirmed bug or failed step required repair, but no repair record was emitted.',
+                summary: 'Repair outcome missing; this is not counted as a verified skip or repair.',
+              } : {
+                attempted: false,
+                applied: false,
+                savedToAstrocade: false,
+                provider: 'not_required',
+                reasonIfSkipped: 'No confirmed bug or failed gameplay step triggered a repair attempt.',
+                summary: 'No repair was warranted; only passing or inconclusive QA findings were recorded.',
+              },
+              retest: repairRetest ? {
+                ran: repairRetest.ran === true || repairRetest.retestRan === true,
+                passed: repairRetest.passed === true || repairRetest.retestPassed === true,
+                summary: String(repairRetest.ran === true
+                  ? (repairRetest.summary || 'Independent retest ran; passed=' + String(repairRetest.passed === true))
+                  : (repairRetest.retestSummary || 'Independent retest ran; passed=' + String(repairRetest.retestPassed === true))).slice(0, 240),
+              } : null,
+            };
+          });
           console.log(JSON.stringify({ summary, reportDiagnostics }, null, 2));
           const lines = [
             '# Direct Inventory Test & Repair',
