@@ -16,3 +16,13 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   }
   return false;
 }
+export function isValidOpenRouterRepairPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (payload.canSafelyRepair !== true || typeof payload.rootCause !== 'string' || !payload.rootCause.trim() ||
+      typeof payload.summary !== 'string' || !payload.summary.trim() || !Array.isArray(payload.patches) ||
+      payload.patches.length !== 1) return false;
+  const patch = payload.patches[0];
+  return Boolean(patch && typeof patch === 'object' && patch.fileName === 'game.js' &&
+    typeof patch.updatedContent === 'string' &&
+    /(?:^|\\n)\\s*const\\s+score\\s*=\\s*1\\s*;/m.test(patch.updatedContent));
+}
