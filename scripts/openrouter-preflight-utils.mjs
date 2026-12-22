@@ -24,5 +24,5 @@ export function isValidOpenRouterRepairPayload(payload) {
   const patch = payload.patches[0];
   return Boolean(patch && typeof patch === 'object' && patch.fileName === 'game.js' &&
     typeof patch.updatedContent === 'string' &&
-    /(?:^|\\n)\\s*const\\s+score\\s*=\\s*1\\s*;/m.test(patch.updatedContent));
+    /(?:^|\n)\s*const\s+score\s*=\s*1\s*;/m.test(patch.updatedContent));
 }
