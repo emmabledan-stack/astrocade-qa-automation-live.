@@ -105,7 +105,7 @@ export function classifyThetaErrorStatus(message: string): number {
   return 502;
 }
 
-export interface ThetaInferArguments {
+export interface ThetaInferArguments extends Record<string, unknown> {
   service: string;
   input: {
     messages: Array<{ role: string; content: string }>;
