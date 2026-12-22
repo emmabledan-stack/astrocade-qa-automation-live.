@@ -21,13 +21,15 @@ export interface GroqFallbackResult<T = string> {
 export class GroqProviderError extends Error {
   public readonly status: number;
   public readonly quotaLimited: boolean;
+  public readonly modelSpecificRateLimit!: boolean;
   public readonly authError: boolean;
 
   public constructor(status: number, message: string) {
     super(sanitizeDiagnosticText(message));
     this.name = 'GroqProviderError';
     this.status = status;
-    this.quotaLimited = status === 402 || status === 429 || /insufficient credits|credits exhausted|payment required|billing|spend.?cap|tokens per minute|\bTPM\b/i.test(message);
+    this.modelSpecificRateLimit = status === 429 && /per[\s-]?model|model[\s-]?specific/i.test(message);
+    this.quotaLimited = status === 402 || (status === 429 && !this.modelSpecificRateLimit) || /insufficient credits|credits exhausted|payment required|billing|spend.?cap|tokens per minute|\bTPM\b/i.test(message);
     this.authError = status === 401 || status === 403;
   }
 }
@@ -202,6 +204,7 @@ export async function generateWithGroqFallback<T = string>(
             : new GroqProviderError(503, error instanceof Error ? error.message : String(error));
         lastError = normalized;
         const retryable = normalized.status === 404 || normalized.status >= 500 ||
+          (normalized.status === 429 && normalized.modelSpecificRateLimit) ||
           (normalized.status === 400 && /model|terms acceptance|requires terms|max_tokens|context_window|failed_generation|response.?format|json/i.test(normalized.message));
         console.info('[groq-model-attempt]', JSON.stringify({
           model,
