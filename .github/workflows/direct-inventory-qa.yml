@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       auto_repair:
-        description: "Immediately diagnose and repair source-confirmed private-draft bugs in this run; never defer actionable fixes"
+        description: "Force repair and independent retesting of actionable private-draft defects; the run must remain incomplete while any remain unresolved"
         required: true
         type: boolean
         default: true
@@ -290,7 +290,7 @@ jobs:
             echo "::error::Immediate repair mode is required. Re-run with auto_repair enabled; no test-only run is permitted by this workflow."
             exit 1
           fi
-          echo "Immediate repair mode confirmed: source-confirmed private-draft defects must be repaired and independently retested in this run."
+          echo "FORCED REPAIR MODE: every actionable private-draft defect must be repaired, saved, re-pulled, and independently retested. Any unresolved or blocked outcome keeps the workflow incomplete."
 
       - name: Run queue-independent Direct Inventory Test & Repair
         id: direct_inventory
@@ -483,7 +483,8 @@ jobs:
             process.exit(1);
           }
           if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
-            console.warn('::warning::Direct Inventory completed with partial QA outcomes. The durable report records unresolved bugs, provider limits, and unverified repairs; no unverified patch is counted as saved.');
+            console.error('::error::Forced-repair completion gate failed: unresolved QA outcomes, provider deferrals, or incomplete game processing remain. The workflow must not be marked complete until every selected draft is clear.');
+            process.exit(1);
           }
           if (summary.eligibleDraftCount > 0 && summary.testedCount === 0) {
             console.error('Eligible drafts existed, but no real gameplay tests completed.');
