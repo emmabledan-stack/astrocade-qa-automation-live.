@@ -429,9 +429,9 @@ jobs:
               retest: repairRetest ? {
                 ran: repairRetest.ran === true || repairRetest.retestRan === true,
                 passed: repairRetest.passed === true || repairRetest.retestPassed === true,
-                summary: String(repairRetest.summary || (repairRetest.retestRan === true
-                  ? 'Independent retest ran; passed=' + String(repairRetest.retestPassed === true)
-                  : '')).slice(0, 240),
+                summary: String(repairRetest.ran === true
+                  ? (repairRetest.summary || 'Independent retest ran; passed=' + String(repairRetest.passed === true))
+                  : (repairRetest.retestSummary || 'Independent retest ran; passed=' + String(repairRetest.retestPassed === true))).slice(0, 240),
               } : null,
             };
           });
