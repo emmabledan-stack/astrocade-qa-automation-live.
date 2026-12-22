@@ -170,7 +170,7 @@ jobs:
           FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         with:
-          query: site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging.
+          query: "site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging."
 
       - name: Start app with legacy queue scheduler disabled
         env:
