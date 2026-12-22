@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum eligible private unpublished drafts to inspect; this is a candidate cap, not a repair quota"
+        description: "Inspect every eligible private unpublished draft by default; choose a smaller number only for a focused batch"
         required: true
         type: choice
-        options: ["5", "10", "20", "30"]
-        default: "30"
+        options: ["all", "5", "10", "20", "30"]
+        default: "all"
       allow_smaller_batch:
         description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
         required: false
@@ -297,12 +297,13 @@ jobs:
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
-          MAX_GAMES: ${{ inputs.max_games || '30' }}
+          MAX_GAMES: ${{ inputs.max_games || 'all' }}
         run: |
           set -euo pipefail
-          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
-          # The requested max_games value is a hard candidate cap for both test and repair runs.
-          # The six-hour job timeout remains a safety ceiling, not a target to scan the full catalogue.
+          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:process.env.MAX_GAMES==='all'?0:Number(process.env.MAX_GAMES)}))")"
+          # Default to every eligible private unpublished draft. A numeric max_games value
+          # is retained only for explicitly requested focused batches; the six-hour timeout
+          # fails the run rather than silently declaring a partial catalogue complete.
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
           curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
