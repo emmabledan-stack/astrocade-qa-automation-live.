@@ -21,14 +21,16 @@ export interface GroqFallbackResult<T = string> {
 export class GroqProviderError extends Error {
   public readonly status: number;
   public readonly quotaLimited: boolean;
-  public readonly modelSpecificRateLimit!: boolean;
   public readonly authError: boolean;
+
+  public get modelSpecificRateLimit(): boolean {
+    return this.status === 429 && /per[\s-]?model|model[\s-]?specific/i.test(this.message);
+  }
 
   public constructor(status: number, message: string) {
     super(sanitizeDiagnosticText(message));
     this.name = 'GroqProviderError';
     this.status = status;
-    this.modelSpecificRateLimit = status === 429 && /per[\s-]?model|model[\s-]?specific/i.test(message);
     this.quotaLimited = status === 402 || (status === 429 && !this.modelSpecificRateLimit) || /insufficient credits|credits exhausted|payment required|billing|spend.?cap|tokens per minute|\bTPM\b/i.test(message);
     this.authError = status === 401 || status === 403;
   }
