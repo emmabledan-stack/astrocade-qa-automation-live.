@@ -322,7 +322,7 @@ export function getRepairFallbackMaxTokens(prompt: string, completeSourceChars =
     : Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens);
 }
 
-/** Return zero when Cloudflare cannot fit both the complete prompt and full-file patch in its 24k context. */
+/** Return zero when the complete prompt and full-file patch exceed the selected model's context or output budget. */
 export function getCloudflareRepairMaxTokens(
   prompt: string,
   completeSourceContext: string,
