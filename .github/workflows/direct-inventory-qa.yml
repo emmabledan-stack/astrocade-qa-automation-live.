@@ -56,6 +56,7 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           OPENROUTER_REPAIR_PRIMARY: "false"
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -98,6 +99,7 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
+          if [ -n "${FIRECRAWL_API_KEY:-}" ]; then echo "FIRECRAWL_API_KEY_PRESENT=true"; else echo "::warning::FIRECRAWL_API_KEY_PRESENT=false (reusable external QA research will be skipped)"; fi
           echo "Repair order: Cloudflare Workers AI primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
@@ -269,6 +271,7 @@ jobs:
           echo "Immediate repair mode confirmed: source-confirmed private-draft defects must be repaired and independently retested in this run."
 
       - name: Run queue-independent Direct Inventory Test & Repair
+        id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch || false }}
@@ -446,6 +449,44 @@ jobs:
           }
           NODE
 
+      - name: Prepare sanitised Firecrawl research query from QA findings
+        id: firecrawl_diagnostic_query
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s /tmp/direct-inventory-result.json ]; then
+            echo "query=" >> "$GITHUB_OUTPUT"
+            echo "No Direct Inventory result was available for external research."
+            exit 0
+          fi
+          node <<'NODE'
+          const fs = require('node:fs');
+          const payload = JSON.parse(fs.readFileSync('/tmp/direct-inventory-result.json', 'utf8'));
+          const reports = Array.isArray(payload.result?.reports) ? payload.result.reports : [];
+          const findings = [];
+          for (const report of reports) {
+            for (const bug of (Array.isArray(report.bugsDiscovered) ? report.bugsDiscovered : [])) {
+              const message = String(bug.message || '').replace(/\s+/g, ' ').trim();
+              if (message && !findings.includes(message)) findings.push(message.slice(0, 180));
+            }
+          }
+          const selected = findings.slice(0, 5);
+          const query = selected.length
+            ? 'Find reliable technical documentation and debugging guidance for these HTML5 JavaScript game defects: ' + selected.join('; ')
+            : 'Find reliable technical guidance for testing HTML5 JavaScript games with canvas rendering, browser input handling, HUD layout and gameplay state transitions.';
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'query=' + query.replace(/[\r\n]/g, ' ') + '\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n### Firecrawl research query\n\n' + query + '\n');
+          NODE
+
+      - name: Research QA findings with reusable Firecrawl action
+        if: always() && steps.firecrawl_diagnostic_query.outputs.query != ''
+        uses: ./.github/actions/firecrawl-research
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+        with:
+          query: ${{ steps.firecrawl_diagnostic_query.outputs.query }}
+
       - name: Upload Direct Inventory reports and gameplay screenshots
         if: always()
         uses: actions/upload-artifact@v7
@@ -457,6 +498,7 @@ jobs:
             /tmp/astrocade-server.log
             .qa-data/direct-inventory-reports.json
             .qa-data/screenshots/
+            firecrawl-research.json
           if-no-files-found: warn
           retention-days: 14
 
