@@ -15,8 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-// No arbitrary per-run candidate cap: the six-hour workflow timeout is the safety ceiling.
-export const DIRECT_INVENTORY_MAX_GAMES = Number.MAX_SAFE_INTEGER;
+// Keep each run bounded to a rotating window; later runs continue through remaining eligible drafts.
+export const DIRECT_INVENTORY_MAX_GAMES = 30;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -1125,13 +1125,11 @@ export async function runDirectInventoryTestAndRepair(params: {
     const repairTargetCount = 0;
     // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
     // success quota may cause the worker to abandon the rest of the selected window.
-    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : eligible.length;
-    // maxGames=0 means all eligible drafts. Explicit positive limits remain available
-    // for focused tests, but production's default path scans the entire eligible catalogue.
-    // Forced auto-repair always processes the entire eligible catalogue, even if a
-    // stale/manual maxGames value is supplied. Focused limits apply only to test-only runs.
-    const limit = params.autoRepair === true ? eligible.length : eligible.length === 0 ? 0 : requestedLimit <= 0
-      ? eligible.length
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
+    // Each run handles a bounded rotating window of up to 30 eligible drafts.
+    // Forced repair applies to every selected draft; later runs continue through the remaining catalogue.
+    const limit = eligible.length === 0 ? 0 : requestedLimit <= 0
+      ? Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES)
       : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
