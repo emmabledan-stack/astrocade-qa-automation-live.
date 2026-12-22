@@ -235,6 +235,42 @@ export function countQuotaDeferredReports(reports: GameQaReport[]): number {
   return reports.filter((report) => getRepairProviderQuotaDeferralReason(report) !== null).length;
 }
 
+export function createRepairPreSaveValidationFailureReport(
+  report: GameQaReport,
+  proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>,
+  issues: string[]
+): GameQaReport {
+  const detail = issues.map(sanitizeDiagnosticText).filter(Boolean).join(' | ') || 'Unknown source validation failure.';
+  const rejected = {
+    attempted: true,
+    eligiblePrivateDraft: true,
+    applied: false,
+    savedToAstrocade: false,
+    method: proposal.method,
+    provider: proposal.providerUsed,
+    rootCause: proposal.rootCause,
+    summary: 'Repair proposal failed independent pre-save source validation. No edited files were sent to save_draft.',
+    patchedFiles: proposal.patchedFileRecords,
+    reasonIfSkipped: detail,
+    timestamp: new Date().toISOString(),
+  };
+  return {
+    ...report,
+    finalStatus: 'NEEDS_REVIEW',
+    featuresTested: [...(report.featuresTested ?? []), {
+      id: 'repair_pre_save_validation',
+      name: 'Independent pre-save source validation',
+      passed: false,
+      status: 'failed',
+      detail: 'Proposed repair was rejected before save_draft: ' + detail,
+      evidence: detail,
+      durationMs: 0,
+    }],
+    repairRecord: rejected,
+    repairAttempts: [...(report.repairAttempts ?? []), rejected],
+  };
+}
+
 export function createRepairSaveFailureReport(
   report: GameQaReport,
   proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>,
@@ -781,6 +817,13 @@ async function testOne(params: {
     return { ...report, finalStatus: 'NEEDS_REVIEW', repairRecord: skipped, repairAttempts: [...priorRepairRecords, skipped] };
   }
 
+  // Independently validate the complete proposed source bundle before saving anything to Astrocade.
+  // The model's own confidence is not proof: reject syntax/JSON/entrypoint failures before save_draft.
+  const preSaveSourceCheck = inspectSourceDeterministically(proposal.patchedFilesMap);
+  if (!preSaveSourceCheck.passed) {
+    return createRepairPreSaveValidationFailureReport(report, proposal, preSaveSourceCheck.issues);
+  }
+
   // saveDraftForQa performs a fresh live-inventory visibility check and requires the fresh pull_game sync token.
   const confirmedBugEvidence = [
     ...(report.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
@@ -802,6 +845,8 @@ async function testOne(params: {
       stage: 'save_private_draft',
       durationMs: Date.now() - saveStartedAt,
       saved: true,
+      sourceFileCount: Object.keys(proposal.patchedFilesMap).length,
+      changedFileCount: proposal.patchedFileRecords.length,
     }));
   } catch (error) {
     console.error('[DirectInventory] stage_failed', JSON.stringify({
