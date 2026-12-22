@@ -105,6 +105,29 @@ export function classifyThetaErrorStatus(message: string): number {
   return 502;
 }
 
+export interface ThetaInferArguments {
+  service: string;
+  input: {
+    messages: Array<{ role: string; content: string }>;
+    max_tokens: number;
+    temperature: number;
+    reasoning_effort?: 'low' | 'medium' | 'high';
+  };
+  wait: number;
+}
+
+/** Build the documented Theta infer payload. Reasoning effort is opt-in because
+ * it is not part of the documented MCP input contract for every service. */
+export function buildThetaInferArguments(request: ThetaFallbackRequest, service: string): ThetaInferArguments {
+  const input: ThetaInferArguments['input'] = {
+    messages: toMessages(request.contents, request.systemInstruction),
+    max_tokens: request.maxTokens ?? 4096,
+    temperature: 0,
+  };
+  if (request.reasoningEffort) input.reasoning_effort = request.reasoningEffort;
+  return { service, input, wait: 60 };
+}
+
 export async function generateWithThetaFallback(
   request: ThetaFallbackRequest
 ): Promise<ThetaFallbackResult> {
@@ -143,7 +166,7 @@ export async function generateWithThetaFallback(
     const inference = await withTimeout(
       client.callTool({
         name: 'infer',
-        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction), max_tokens: request.maxTokens ?? 4096, temperature: 0, reasoning_effort: request.reasoningEffort ?? 'low' }, wait: 60 },
+        arguments: buildThetaInferArguments(request, model),
       }),
       'inference'
     );
