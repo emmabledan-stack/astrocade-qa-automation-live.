@@ -37,6 +37,13 @@ export interface DirectInventoryRun {
   status: 'completed' | 'partial' | 'failed';
   inventoryCount: number;
   eligibleDraftCount: number;
+  batchIndex?: number;
+  batchSize?: number;
+  batchCount?: number;
+  batchEligibleDraftCount?: number;
+  batchSkippedCount?: number;
+  remainingEligibleDraftCount?: number;
+  batchComplete?: boolean;
   priorityDraftCount: number;
   priorityGameIds: string[];
   retrievedCount: number;
@@ -1106,6 +1113,8 @@ export async function runDirectInventoryTestAndRepair(params: {
   localBaseUrl: string;
   autoRepair?: boolean;
   maxGames?: number;
+  batchIndex?: number;
+  batchSize?: number;
   /** Previously confirmed unresolved defect IDs, ordered oldest first. */
   priorityGameIds?: string[];
   persistReports?: (reports: Record<string, GameQaReport>) => Promise<void>;
@@ -1123,20 +1132,19 @@ export async function runDirectInventoryTestAndRepair(params: {
     const providerCircuitState = createRepairProviderCircuitState();
     const reports = loadReports();
     const eligible = filterSafePrivateDraftCandidates(params.games);
+    const orderedEligible = [...eligible].sort((a, b) => a.id.localeCompare(b.id));
+    const isBatchMode = Number.isInteger(params.batchIndex) && Number.isInteger(params.batchSize);
+    const batchIndex = isBatchMode ? Math.max(0, Math.floor(params.batchIndex as number)) : null;
+    const batchSize = isBatchMode ? Math.max(1, Math.min(100, Math.floor(params.batchSize as number))) : orderedEligible.length;
+    const batchStart = batchIndex === null ? 0 : batchIndex * batchSize;
+    const candidatePool = batchIndex === null ? orderedEligible : orderedEligible.slice(batchStart, batchStart + batchSize);
     const repairTargetCount = 0;
-    // Repairs are evidence-led; no fixed success quota may cause the worker to abandon
-    // an eligible draft. The job timeout and durable lease are the execution safety bounds.
-    const requestedLimit = Number.isFinite(params.maxGames)
-      ? Math.floor(params.maxGames as number)
-      : eligible.length;
-    // Explicit focused test batches remain supported. Normal full-catalogue runs
-    // and forced-repair runs must not silently stop at a smaller default or caller limit.
-    const limit = eligible.length === 0
-      ? 0
-      : params.autoRepair === true || !Number.isFinite(params.maxGames) || requestedLimit <= 0
-        ? eligible.length
-        : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
-    const eligibleById = new Map(eligible.map((game) => [game.id, game]));
+    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : candidatePool.length;
+    const limit = candidatePool.length === 0 ? 0 :
+      (params.autoRepair === true && batchIndex === null) || !Number.isFinite(params.maxGames) || requestedLimit <= 0
+        ? candidatePool.length
+        : Math.max(1, Math.min(candidatePool.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+    const eligibleById = new Map(candidatePool.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
     for (const gameId of params.priorityGameIds ?? []) {
@@ -1145,10 +1153,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       const game = eligibleById.get(gameId);
       if (game) priorityEligible.push(game);
     }
-    const rotating = selectRotatingEligibleGames(eligible, limit);
+    const rotating = selectRotatingEligibleGames(candidatePool, limit);
     const prioritySet = new Set(priorityEligible.map((game) => game.id));
     const remainingEligible = params.autoRepair === true
-      ? rotateEligibleGamesForRepair(eligible, limit)
+      ? rotateEligibleGamesForRepair(candidatePool, limit)
       : rotating;
     const selected = [
       ...priorityEligible,
@@ -1167,7 +1175,9 @@ export async function runDirectInventoryTestAndRepair(params: {
           gameId: game.id,
           title: game.title,
           reason: themeReason || (eligibility.eligible
-            ? 'Not selected in this bounded rotating candidate window.'
+            ? batchIndex !== null && !candidatePool.some((candidate) => candidate.id === game.id)
+              ? 'Scheduled for a later sequential full-catalogue batch.'
+              : 'Not selected in this bounded rotating candidate window.'
             : sanitizeDiagnosticText(eligibility.reason || 'Not an eligible private unpublished draft.')),
         };
       });
@@ -1249,6 +1259,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       });
     }
     const skippedCount = skippedGames.length;
+    const candidateIds = new Set(candidatePool.map((game) => game.id));
+    const batchSkippedCount = skippedGames.filter((item) => candidateIds.has(item.gameId)).length;
+    const remainingEligibleDraftCount = Math.max(0, eligible.length - Math.min(eligible.length, batchStart + candidatePool.length));
+    const batchCount = batchIndex === null ? 1 : Math.max(1, Math.ceil(eligible.length / batchSize));
     const reportMetrics = summarizeDirectInventoryReports(runReports);
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
@@ -1270,6 +1284,13 @@ export async function runDirectInventoryTestAndRepair(params: {
         : 'completed',
       inventoryCount: params.games.length,
       eligibleDraftCount: eligible.length,
+      batchIndex: batchIndex ?? undefined,
+      batchSize,
+      batchCount,
+      batchEligibleDraftCount: candidatePool.length,
+      batchSkippedCount,
+      remainingEligibleDraftCount,
+      batchComplete: remainingEligibleDraftCount === 0,
       priorityDraftCount: selectedPriorityGameIds.length,
       priorityGameIds: selectedPriorityGameIds,
       retrievedCount: reportMetrics.retrievedCount,

@@ -1001,6 +1001,29 @@ test('forced auto-repair scans the full eligible catalogue even when a smaller m
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
+test('forced auto-repair processes sequential full-catalogue batches without gaps or overlaps', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 75 }, (_, index) => ({ id: `draft-${String(index).padStart(3, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
+  const visited: string[] = [];
+  for (const batchIndex of [0, 1, 2]) {
+    const expectedCount = Math.min(30, games.length - batchIndex * 30);
+    const result = await runDirectInventoryTestAndRepair({
+      games,
+      bridge: { pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); }, saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); } },
+      localBaseUrl: 'http://127.0.0.1:3000', autoRepair: true, maxGames: 30, batchIndex, batchSize: 30,
+      runTestOne: async ({ game }) => ({ gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any),
+    });
+    assert.equal(result.batchIndex, batchIndex);
+    assert.equal(result.batchEligibleDraftCount, expectedCount);
+    assert.equal(result.batchSkippedCount, 0);
+    assert.equal(result.testedCount, expectedCount);
+    assert.equal(result.remainingEligibleDraftCount, Math.max(0, games.length - (batchIndex + 1) * 30));
+    assert.equal(result.batchComplete, batchIndex === 2);
+    visited.push(...result.reports.map((report) => report.gameId));
+  }
+  assert.deepEqual(visited, games.map((game) => game.id));
+});
+
 test('auto-repair continues through the full candidate window after ten verified repairs', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 12 }, (_, index) => ({
