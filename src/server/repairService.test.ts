@@ -51,7 +51,7 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
 });
 
 test('repair provider order is Cloudflare primary, then Gemini, Groq, Theta and OpenRouter last', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter', 'firecrawl']);
 });
 
 test('non-actionable Gemini JSON is treated as a failed provider result so the fallback chain can continue', () => {
