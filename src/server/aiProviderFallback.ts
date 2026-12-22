@@ -337,7 +337,6 @@ export async function generateWithAiFallback<T = string>(
         timeoutMs: Math.max(request.timeoutMs ?? 0, 60_000),
         model: process.env.THETA_MODEL,
         maxTokens: Math.max(request.maxTokens ?? 0, 512),
-        reasoningEffort: 'low',
       });
       request.validateResult?.(result.result);
       recordProviderAttempt('theta', 'succeeded', { model: result.model });
