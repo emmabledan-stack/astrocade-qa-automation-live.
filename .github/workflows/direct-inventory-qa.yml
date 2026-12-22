@@ -14,7 +14,7 @@ on:
         options: ["all"]
         default: "all"
       allow_smaller_batch:
-        description: "Legacy compatibility input; max_games now bounds every run, including auto-repair"
+        description: "Legacy compatibility input; forced repair always scans the full eligible catalogue"
         required: false
         type: boolean
         default: true
