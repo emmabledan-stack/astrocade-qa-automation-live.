@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { buildOpenRouterPreflightModels, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
+import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -14,9 +14,7 @@ const openRouterRepairPrompt = [
 ].join('\n');
 const normalizeJson = value => { let t=String(value||'').trim(); if(t.startsWith('```json'))t=t.slice(7).trim(); else if(t.startsWith('```'))t=t.slice(3).trim(); if(t.endsWith('```'))t=t.slice(0,-3).trim(); try{JSON.parse(t);return t;}catch{} const a=t.indexOf('{'),b=t.lastIndexOf('}'); if(a>=0&&b>a){const c=t.slice(a,b+1);try{JSON.parse(c);return c;}catch{}} return ''; };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
-const validRepair = s => {
- try {
-  const x=JSON.parse(normalizeJson(s));
+const validRepair = s => isValidOpenRouterRepairPayload(normalizeJson(s));
   const patch=x?.patches?.[0];
   return !!x && !Array.isArray(x) && x.canSafelyRepair===true &&
    typeof x.rootCause==='string' && x.rootCause.trim().length>0 &&
