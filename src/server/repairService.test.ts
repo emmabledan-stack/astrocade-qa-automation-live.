@@ -357,9 +357,10 @@ test('Firecrawl repair prompt includes only complete files and fails closed when
     'index.html': '<canvas></canvas>',
   }, 'research '.repeat(500));
   assert.ok(compacted, 'verbose diagnostics and research must not crowd out a complete game.js that fits');
-  assert.deepEqual(compacted.allowedFiles, ['game.js']);
+  assert.deepEqual(compacted.allowedFiles, ['game.js', 'index.html']);
   assert.ok(compacted.prompt.length <= REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS);
   assert.ok(compacted.prompt.includes(largeButFittingCore), 'the complete source must be preserved');
+  assert.ok(compacted.prompt.includes('<canvas></canvas>'), 'include additional complete source files whenever they fit');
   assert.doesNotMatch(compacted.prompt, /research research/);
   assert.equal(buildFirecrawlRepairPrompt('confirmed defect', {
     'game.js': 'x'.repeat(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS),
@@ -429,7 +430,7 @@ test('Firecrawl Agent does not send oversized prompts or retry an agent already 
     return new Response('{}', { status: 200 });
   }) as typeof fetch;
   try {
-    assert.equal(await fetchFirecrawlRepairProposal('x'.repeat(9_501), () => undefined, {}, mockFetch), null);
+    assert.equal(await fetchFirecrawlRepairProposal('x'.repeat(REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS + 1), () => undefined, {}, mockFetch), null);
     const circuit = { firecrawlAttempted: true };
     assert.equal(await fetchFirecrawlRepairProposal('small prompt', () => undefined, circuit, mockFetch), null);
     assert.equal(calls, 0);
