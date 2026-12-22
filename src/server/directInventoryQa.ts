@@ -944,6 +944,14 @@ async function testOne(params: {
   }
 }
 
+export function filterSafePrivateDraftCandidates(games: GameInventoryItem[]): GameInventoryItem[] {
+  return games.filter((game) =>
+    !getForbiddenGameThemeReason(game) &&
+    isPrivateDraftEligible(game) &&
+    verifyStrictPrivateUnpublishedDraft(game).eligible
+  );
+}
+
 export function getDirectInventoryReports(): Record<string, GameQaReport> {
   return loadReports();
 }
@@ -971,10 +979,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     // later games skip repeated doomed calls to that same provider.
     const providerCircuitState = createRepairProviderCircuitState();
     const reports = loadReports();
-    const eligible = params.games.filter((game) =>
-      !getForbiddenGameThemeReason(game) &&
-      isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
-    );
+    const eligible = filterSafePrivateDraftCandidates(params.games);
     const repairTargetCount = 0;
     // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
     // success quota may cause the worker to abandon the rest of the selected window.
