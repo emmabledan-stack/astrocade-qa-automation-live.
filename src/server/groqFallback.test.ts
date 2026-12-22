@@ -226,3 +226,12 @@ test('Groq fallback rejects missing credentials without making network requests'
   );
   assert.equal(calls, 0);
 });
+
+test('Groq recognizes rate limits scoped to a named model as retryable rather than account-wide', () => {
+  const error = new GroqProviderError(
+    429,
+    'Rate limit reached for model llama-3.3-70b-versatile on tokens per minute (TPM).'
+  );
+  assert.equal(error.modelSpecificRateLimit, true);
+  assert.equal(error.quotaLimited, false);
+});
