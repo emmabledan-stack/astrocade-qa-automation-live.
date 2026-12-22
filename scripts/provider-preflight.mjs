@@ -140,6 +140,13 @@ async function cloudflare(){
   // available text-generation model is not necessarily able to return the
   // structured repair payload this worker requires.
   const jsonModeModels=[
+   // Always probe the exact configured model first. Previously this value was
+   // only reported on failure and was never actually tested, so Cloudflare's
+   // current GLM-4.7-Flash configuration could be silently skipped.
+   configured,
+   '@cf/zai-org/glm-4.7-flash',
+   '@cf/google/gemma-4-26b-a4b-it',
+   // Retain older routes only when the live account catalogue still lists them.
    '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
    '@cf/meta/llama-3-8b-instruct',
    '@cf/meta/llama-3.1-8b-instruct',
@@ -147,8 +154,12 @@ async function cloudflare(){
    '@hf/thebloke/deepseek-coder-6.7b-instruct-awq',
    '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
   ];
-  const availableJsonModels=jsonModeModels.filter(id=>catalog.includes(id));
-  const candidates=availableJsonModels.length?availableJsonModels:jsonModeModels;
+  const candidates=[...new Set([
+   configured,
+   '@cf/zai-org/glm-4.7-flash',
+   '@cf/google/gemma-4-26b-a4b-it',
+   ...jsonModeModels.filter(id=>catalog.includes(id))
+  ].filter(Boolean))];
   const attempts=[];
   for(const model of candidates){
    try{
