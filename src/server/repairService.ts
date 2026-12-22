@@ -65,9 +65,17 @@ export function formatFirecrawlResearchContext(payload: unknown): string {
 /** Load Firecrawl's pre-repair research artifact when the workflow supplied one. Failure is non-fatal. */
 /** Build a per-defect search using diagnostic categories only; never send game source, titles, IDs, or raw logs to Firecrawl. */
 export function buildFirecrawlRepairQuery(categories: string[]): string {
-  const allowed = new Set(['runtime', 'syntax', 'input', 'controls', 'rendering', 'canvas', 'scoring', 'progression', 'audio', 'performance', 'mobile', 'accessibility', 'state']);
-  const normalized = [...new Set(categories.map((value) => value.toLowerCase().replace(/[^a-z]/g, '').slice(0, 40)).filter((value) => allowed.has(value)))].slice(0, 5);
-  const topics = normalized.length ? normalized.join(', ') : 'HTML5 game debugging';
+  const topicByCategory: Record<string, string> = {
+    load_failure: 'HTML document loading, script loading, browser network errors',
+    asset_failure: 'image and audio asset loading, fetch errors, MIME types and CORS',
+    runtime_error: 'JavaScript runtime exceptions, stack traces and browser debugging',
+    frozen_gameplay: 'requestAnimationFrame game loops, event loop stalls and performance debugging',
+    broken_controls: 'keyboard input, pointer events, touch controls and event listeners',
+    feature_failure: 'JavaScript game state, scoring, progression and feature logic',
+  };
+  const normalized = [...new Set(categories.map((value) => value.toLowerCase().replace(/[^a-z_]/g, '').slice(0, 40))
+    .filter((value) => Object.hasOwn(topicByCategory, value)))].slice(0, 5);
+  const topics = normalized.map((category) => topicByCategory[category]).join('; ') || 'HTML5 game debugging';
   return 'Official technical documentation and proven debugging guidance for JavaScript HTML5 browser games: ' + topics + '. Focus on browser APIs, safe minimal fixes, and relevant developer documentation.';
 }
 
