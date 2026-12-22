@@ -10,6 +10,59 @@ export const ASTROCADE_MCP_ENDPOINT = 'https://mcp.astrocade.com/mcp';
 export const PERMANENT_PUBLISHING_BANNER =
   'PUBLISHING PERMANENTLY BLOCKED — PRIVATE-DRAFT QA AND VERIFIED save_draft REPAIRS ONLY.';
 
+const FORBIDDEN_GAME_THEME_PATTERN = /\b(?:witch(?:craft|es)?|occult(?:ism)?|sorcer(?:y|er|ess|ers|esses)|spell[\s-]?casting|spellcasters?|warlocks?|necromanc(?:y|er|ers))\b/i;
+const GAME_THEME_TEXT_KEYS = new Set([
+  'description', 'summary', 'genre', 'category', 'theme', 'themes',
+  'tags', 'keywords', 'subject', 'setting', 'concept', 'game_type', 'gametype',
+]);
+const GAME_THEME_CONTAINER_KEYS = new Set(['metadata', 'details', 'game', 'settings', 'theme_metadata', 'thememetadata']);
+
+function collectGameThemeText(value: unknown, key = '', depth = 0): string[] {
+  if (depth > 4 || value === null || value === undefined) return [];
+  const normalizedKey = key.toLowerCase();
+  if (typeof value === 'string') {
+    return GAME_THEME_TEXT_KEYS.has(normalizedKey) ? [value] : [];
+  }
+  if (Array.isArray(value)) {
+    if (GAME_THEME_TEXT_KEYS.has(normalizedKey)) {
+      return value.filter((item): item is string => typeof item === 'string');
+    }
+    return value.flatMap((item) => collectGameThemeText(item, key, depth + 1));
+  }
+  if (typeof value !== 'object') return [];
+  const result: string[] = [];
+  for (const [childKey, childValue] of Object.entries(value as Record<string, unknown>)) {
+    const childNormalized = childKey.toLowerCase();
+    if (GAME_THEME_TEXT_KEYS.has(childNormalized) || GAME_THEME_CONTAINER_KEYS.has(childNormalized)) {
+      result.push(...collectGameThemeText(childValue, childNormalized, depth + 1));
+    }
+  }
+  return result;
+}
+
+/**
+ * Excludes games whose inventory title or descriptive theme metadata clearly
+ * identifies witchcraft, occult, spell-casting, or sorcery content. Opaque code,
+ * file names, and asset metadata are deliberately not scanned for these words.
+ */
+export function getForbiddenGameThemeReason(
+  game: Pick<GameInventoryItem, 'title' | 'rawMetadata'>,
+  pulledSummary?: string,
+): string | null {
+  const candidates = [
+    { field: 'title', value: game.title || '' },
+    ...collectGameThemeText(game.rawMetadata ?? {}).map((value) => ({ field: 'inventory theme metadata', value })),
+    ...(pulledSummary ? [{ field: 'pulled game description', value: pulledSummary }] : []),
+  ];
+  for (const candidate of candidates) {
+    const match = candidate.value.match(FORBIDDEN_GAME_THEME_PATTERN);
+    if (match) {
+      return `Skipped: prohibited witchcraft/occult/spell-casting/sorcery theme detected in ${candidate.field} (${match[0]}).`;
+    }
+  }
+  return null;
+}
+
 /**
  * Always-permitted read-only MCP inspection tools.
  */
