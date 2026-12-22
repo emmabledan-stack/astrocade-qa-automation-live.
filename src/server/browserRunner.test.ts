@@ -957,7 +957,7 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
       res.end();
       return;
     }
-    const match = (req.url || '').match(/^\\/qa-sandbox\\/([^/]+)\\/(.*)$/);
+    const match = (req.url || '').match(/^\/qa-sandbox\/([^/]+)\/(.*)$/);
     if (!match) {
       res.writeHead(404);
       res.end('Not found');
@@ -999,7 +999,7 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
     });
     assert.equal(report.realGameplayExecuted, true);
     assert.ok(
-      !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\\/rect/i.test(bug.message)),
+      !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\/rect/i.test(bug.message)),
       JSON.stringify(report.bugsDiscovered, null, 2),
     );
   } finally {
