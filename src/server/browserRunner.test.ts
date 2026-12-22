@@ -940,6 +940,17 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
         // The game then redraws the HUD above it; the final visible text is not occluded.
         ctx.fillStyle = '#fff';
         ctx.fillText('SCORE ' + score, 12, 32);
+        // These labels share an x-range and have baselines only 5px apart,
+        // but their measured glyph boxes do not intersect (top vs bottom baseline).
+        ctx.font = '20px Arial';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('TOP LABEL', 120, 200);
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('BOTTOM LABEL', 120, 195);
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('REAL OVERLAP A', 120, 250);
+        ctx.fillText('REAL OVERLAP B', 130, 250);
         ctx.fillStyle = '#22c55e';
         ctx.fillRect(40 + score * 5, 140, 36, 36);
       }
@@ -1001,6 +1012,14 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
     assert.ok(
       !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\/rect/i.test(bug.message)),
       JSON.stringify(report.bugsDiscovered, null, 2),
+    );
+    assert.ok(
+      !report.bugsDiscovered.some((bug) => /TOP LABEL|BOTTOM LABEL/.test(bug.message)),
+      'Vertically separated canvas text must not be reported as overlapping: ' + JSON.stringify(report.bugsDiscovered, null, 2),
+    );
+    assert.ok(
+      report.bugsDiscovered.some((bug) => /REAL OVERLAP A/.test(bug.message) && /REAL OVERLAP B/.test(bug.message)),
+      'A real same-line canvas text collision must still be detected: ' + JSON.stringify(report.bugsDiscovered, null, 2),
     );
   } finally {
     server.close();
