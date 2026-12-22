@@ -117,14 +117,17 @@ test('Cloudflare repair budgets use GLM-4.7-Flash context and bounded completion
   assert.ok(defaultTokens >= 512);
   assert.ok(Math.ceil(smallPrompt.length / 3.6) + defaultTokens + 512 <= 24_000);
 
-  // A full 150k-character bundle needs more than the old 6k completion cap,
-  // but fits the documented 131,072-token GLM-4.7-Flash context and 48k output cap.
+  // Large source bundles that need more output than the configured cap are
+  // skipped before calling Cloudflare rather than truncated at finish_reason=length.
   const largePrompt = 'p'.repeat(150_000);
   const largeSource = 's'.repeat(150_000);
   assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 24_000, 6_000), 0);
-  const glmTokens = getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072, 48_000);
-  assert.ok(glmTokens >= 512);
-  assert.ok(Math.ceil(largePrompt.length / 3.6) + glmTokens + 512 <= 131_072);
+  assert.equal(getCloudflareRepairMaxTokens(largePrompt, largeSource, 131_072, 48_000), 0);
+  const mediumPrompt = 'p'.repeat(100_000);
+  const mediumSource = 's'.repeat(100_000);
+  const glmTokens = getCloudflareRepairMaxTokens(mediumPrompt, mediumSource, 131_072, 48_000);
+  assert.equal(glmTokens, Math.ceil(mediumSource.length / 2.5) + 1_024);
+  assert.ok(Math.ceil(mediumPrompt.length / 3.6) + glmTokens + 512 <= 131_072);
 
   // Even the larger model budget fails closed when prompt + complete patch cannot fit.
   assert.equal(getCloudflareRepairMaxTokens('p'.repeat(400_000), largeSource, 131_072, 48_000), 0);
