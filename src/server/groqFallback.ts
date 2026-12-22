@@ -21,7 +21,7 @@ export interface GroqFallbackResult<T = string> {
 export class GroqProviderError extends Error {
   public readonly status: number;
   public readonly quotaLimited: boolean;
-  public readonly modelSpecificRateLimit: boolean;
+  public readonly modelSpecificRateLimit!: boolean;
   public readonly authError: boolean;
 
   public constructor(status: number, message: string) {
