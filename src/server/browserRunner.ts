@@ -322,7 +322,7 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
         __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
         __qaCanvasTexts?: Map<
           string,
-          { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+          { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
         >;
         __qaCanvasOcclusions?: Map<string, { text: string; y: number; ts: number }>;
       };
@@ -460,7 +460,8 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
           const a = entries[i];
           const b = entries[j];
           if (a.text === b.text) continue;
-          if (Math.abs(a.y - b.y) <= 10) {
+          const verticalOverlapPx = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (verticalOverlapPx > 0) {
             const overlapPx = Math.min(a.right, b.right) - Math.max(a.left, b.left);
             if (overlapPx > -1) {
               canvasOverlaps.push(
@@ -613,7 +614,7 @@ async function findCanvasLabelPoint(
         const win = window as unknown as {
           __qaCanvasTexts?: Map<
             string,
-            { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+            { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
           >;
         };
         if (!win.__qaCanvasTexts) return null;
@@ -807,11 +808,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const origClearRect = proto.clearRect;
       const store = new Map<
         string,
-        { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+        { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
       >();
       const frameTexts = new Map<
         string,
-        { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number }
+        { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number }
       >();
       const frameBoxes: Array<{ left: number; right: number; top: number; bottom: number; canvasW: number }> = [];
       const occlusions = new Map<string, { text: string; y: number; ts: number }>();
@@ -855,7 +856,15 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-            const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent) && metrics.actualBoundingBoxAscent > 0
+              ? metrics.actualBoundingBoxAscent
+              : sizePx * 0.8;
+            const descent = Number.isFinite(metrics.actualBoundingBoxDescent) && metrics.actualBoundingBoxDescent >= 0
+              ? metrics.actualBoundingBoxDescent
+              : sizePx * 0.2;
+            const top = y - ascent;
+            const bottom = y + descent;
+            const entry = { text: str, left, right, top, bottom, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
             // A later text draw at the same position repaints over anything
             // that was drawn there earlier in painter order. Clear that prior
             // occlusion so a background/sprite drawn before the HUD is not
@@ -867,7 +876,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
               for (const box of frameBoxes) {
                 if (box.canvasW !== cw) continue;
-                if (y >= box.top && y - sizePx <= box.bottom) {
+                if (bottom >= box.top && top <= box.bottom) {
                   const ox = Math.min(right, box.right) - Math.max(left, box.left);
                   if (ox > -2) {
                     const hit = { text: str, y, ts: Date.now() };
@@ -902,7 +911,15 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-            const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent) && metrics.actualBoundingBoxAscent > 0
+              ? metrics.actualBoundingBoxAscent
+              : sizePx * 0.8;
+            const descent = Number.isFinite(metrics.actualBoundingBoxDescent) && metrics.actualBoundingBoxDescent >= 0
+              ? metrics.actualBoundingBoxDescent
+              : sizePx * 0.2;
+            const top = y - ascent;
+            const bottom = y + descent;
+            const entry = { text: str, left, right, top, bottom, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
             // A later text draw at the same position repaints over anything
             // that was drawn there earlier in painter order. Clear that prior
             // occlusion so a background/sprite drawn before the HUD is not
@@ -914,7 +931,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
               for (const box of frameBoxes) {
                 if (box.canvasW !== cw) continue;
-                if (y >= box.top && y - sizePx <= box.bottom) {
+                if (bottom >= box.top && top <= box.bottom) {
                   const ox = Math.min(right, box.right) - Math.max(left, box.left);
                   if (ox > -2) {
                     const hit = { text: str, y, ts: Date.now() };
@@ -1234,7 +1251,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               __qaCanvasContextTypes?: WeakMap<HTMLCanvasElement, string>;
               __qaCanvasTexts?: Map<
                 string,
-                { text: string; left: number; right: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
+                { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number }
               >;
             };
             // The sequence-memory probe only reads pixels from a game-owned 2D
