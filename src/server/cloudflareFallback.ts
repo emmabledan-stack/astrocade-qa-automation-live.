@@ -42,6 +42,18 @@ function toCloudflareMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
+/** Cloudflare's documented JSON Mode allowlist. GLM-4.7/5.3 are text models, so request JSON in the prompt and validate it locally. */
+const CLOUDFLARE_JSON_MODE_MODELS = new Set([
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/meta/llama-3-8b-instruct',
+  '@cf/meta/llama-3.1-8b-instruct',
+  '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
+]);
+
+export function supportsCloudflareJsonMode(model: string): boolean {
+  return CLOUDFLARE_JSON_MODE_MODELS.has(model);
+}
+
 function normalizeJsonText(value: string): string {
   let trimmed = value.trim();
   if (trimmed.startsWith('```json')) trimmed = trimmed.slice(7).trim();
@@ -72,6 +84,7 @@ function extractResponse(payload: Record<string, unknown>): string {
   const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
   const candidates: unknown[] = [
     typeof response === 'string' ? response : undefined,
+    Object.keys(responseRecord).length > 0 ? JSON.stringify(responseRecord) : undefined,
     message.content,
     collectText(message.content),
     message.output_text,
@@ -164,7 +177,9 @@ export async function generateWithCloudflareFallback<T = string>(
           reasoning_effort: null,
           chat_template_kwargs: { enable_thinking: false },
           temperature: 0,
-          ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          ...(request.jsonMode && supportsCloudflareJsonMode(model)
+            ? { response_format: { type: 'json_object' } }
+            : {}),
         }),
         signal: controller.signal,
       }
