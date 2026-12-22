@@ -1,7 +1,20 @@
-export function buildOpenRouterPreflightModels(primaryModel, fallbackModel) {
+export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, availableModels = []) {
   const primary = String(primaryModel || '').trim() || 'openrouter/free';
   const fallback = String(fallbackModel || '').trim() || 'google/gemma-4-26b-a4b-it:free';
-  return [...new Set([primary, fallback, 'openrouter/free'].filter(Boolean))];
+  // Include the live account catalogue: free routes first, then lowest-input-cost
+  // text-capable routes. The API key/account decides which models are usable.
+  const catalog = (Array.isArray(availableModels) ? availableModels : [])
+    .map(item => typeof item === 'string' ? { id: item } : item)
+    .filter(item => typeof item?.id === 'string' && item.id.trim() &&
+      (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
+      !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(item.id))
+    .sort((a, b) => {
+      const af = /:free$/.test(a.id) ? 0 : 1, bf = /:free$/.test(b.id) ? 0 : 1;
+      if (af !== bf) return af - bf;
+      const ap = Number(a.pricing?.prompt ?? Infinity), bp = Number(b.pricing?.prompt ?? Infinity);
+      return ap - bp;
+    }).map(item => item.id);
+  return [...new Set([primary, fallback, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
 }
 
 export function shouldContinueOpenRouterPreflight(status, message = '', validRepair = false) {
