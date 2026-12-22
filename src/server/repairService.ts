@@ -529,7 +529,10 @@ export function getCloudflareRepairMaxTokens(
   maxOutputTokens = getCloudflareRepairMaxOutputTokens()
 ): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
-  // Full-file JSON patches expand source text through escaping and schema wrappers.\n  // Use a conservative output estimate so the model is not asked to emit a patch\n  // larger than its completion budget (which previously ended with finish_reason=length).\n  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 2.5) + 1_024);
+  // Full-file JSON patches expand source text through escaping and schema wrappers.
+  // Use a conservative output estimate so the model is not asked to emit a patch
+  // larger than its completion budget (which previously ended with finish_reason=length).
+  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 2.5) + 1_024);
   const availableOutputTokens = contextWindowTokens - estimatedInputTokens - 512;
   if (requiredOutputTokens > maxOutputTokens || requiredOutputTokens > availableOutputTokens) return 0;
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
