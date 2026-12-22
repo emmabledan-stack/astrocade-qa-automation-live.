@@ -11,7 +11,7 @@ on:
         description: "Force a complete scan and repair of every eligible private unpublished draft"
         required: true
         type: choice
-        options: ["all", "10"]
+        options: ["all"]
         default: "all"
       allow_smaller_batch:
         description: "Legacy compatibility input; forced repair always scans the full eligible catalogue"
@@ -344,7 +344,7 @@ jobs:
           const summary = {
             runId: r.runId,
             status: r.status,
-            maxGamesEffective: Number(process.env.MAX_GAMES || 30),
+            maxGamesEffective: process.env.MAX_GAMES === 'all' ? 'all' : Number(process.env.MAX_GAMES || 30),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
