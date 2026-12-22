@@ -8,7 +8,7 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   if (status === 200) return !validRepair;
   if (status === 402) return false;
   if (status === 429) {
-    return /per[\\s-]?model|model[\\s-]?specific|model.{0,40}(?:rate.?limit|quota)|(?:rate.?limit|quota).{0,40}model/i.test(String(message));
+    return /per[\s-]?model|model[\s-]?specific|model.{0,40}(?:rate.?limit|quota)|(?:rate.?limit|quota).{0,40}model/i.test(String(message));
   }
   if (status === 404 || status >= 500) return true;
   if (status === 400) {
