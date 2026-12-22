@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
+import { buildCloudflarePreflightModels, CLOUDFLARE_JSON_MODE_MODELS } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -10,11 +11,29 @@ const openRouterRepairPrompt = [
   'The complete source file game.js is exactly: const score = 0;',
   'Return one JSON object with canSafelyRepair true, non-empty rootCause and summary strings, and patches containing exactly one object.',
   'That patch must have fileName game.js and updatedContent containing the complete updated file source with a line that initializes const score = 1; (not a diff).',
-  'Return JSON only. Do not use Markdown or add prose.'
+  'Exact JSON shape example: {"canSafelyRepair":true,"rootCause":"The initial score is incorrect.","summary":"Set the starting score to one.","patches":[{"fileName":"game.js","updatedContent":"const score = 1;"}]}.',
+  'Use exactly these property names and value types. Return JSON only. Do not use Markdown or add prose.'
 ].join('\n');
 const normalizeJson = value => { let t=String(value||'').trim(); if(t.startsWith('```json'))t=t.slice(7).trim(); else if(t.startsWith('```'))t=t.slice(3).trim(); if(t.endsWith('```'))t=t.slice(0,-3).trim(); try{JSON.parse(t);return t;}catch{} const a=t.indexOf('{'),b=t.lastIndexOf('}'); if(a>=0&&b>a){const c=t.slice(a,b+1);try{JSON.parse(c);return c;}catch{}} return ''; };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
-const validRepair = s => isValidOpenRouterRepairPayload(normalizeJson(s));
+const repairValidationReason = s => {
+ const normalized=normalizeJson(s);
+ if(!normalized)return String(s||'').trim()?'invalid_json':'empty_output';
+ let payload;
+ try{payload=JSON.parse(normalized);}catch{return 'invalid_json';}
+ if(!payload||typeof payload!=='object'||Array.isArray(payload))return 'not_object';
+ if(payload.canSafelyRepair!==true)return 'canSafelyRepair_not_true';
+ if(typeof payload.rootCause!=='string'||!payload.rootCause.trim())return 'rootCause_missing';
+ if(typeof payload.summary!=='string'||!payload.summary.trim())return 'summary_missing';
+ if(!Array.isArray(payload.patches))return 'patches_not_array';
+ if(payload.patches.length!==1)return 'patch_count_not_one';
+ const patch=payload.patches[0];
+ if(!patch||typeof patch!=='object'||Array.isArray(patch))return 'patch_not_object';
+ if(patch.fileName!=='game.js')return 'patch_fileName_mismatch';
+ if(typeof patch.updatedContent!=='string'||!patch.updatedContent.trim())return 'updatedContent_missing';
+ return 'valid';
+};
+const validRepair = s => repairValidationReason(s)==='valid';
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
 const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
@@ -83,7 +102,7 @@ async function openrouter(){
      ],
      response_format:{type:'json_object'},
      temperature:0,
-     max_completion_tokens:256
+     max_completion_tokens:1024
     })
    },120000);
    const payload=await r.json().catch(()=>({}));
@@ -145,40 +164,28 @@ async function cloudflare(){
     catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>/^@(cf|hf)\//.test(id)&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
    }
   }catch{}
-  // Only probe models Cloudflare documents as supporting JSON Mode; an
-  // available text-generation model is not necessarily able to return the
-  // structured repair payload this worker requires.
-  const jsonModeModels=[
-   // Always probe the exact configured model first. Previously this value was
-   // only reported on failure and was never actually tested, so Cloudflare's
-   // current GLM-4.7-Flash configuration could be silently skipped.
-   configured,
-   '@cf/zai-org/glm-4.7-flash',
-   '@cf/google/gemma-4-26b-a4b-it',
-   // Retain older routes only when the live account catalogue still lists them.
-   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-   '@cf/meta/llama-3-8b-instruct',
-   '@cf/meta/llama-3.1-8b-instruct',
-   '@hf/nousresearch/hermes-2-pro-mistral-7b',
-   '@hf/thebloke/deepseek-coder-6.7b-instruct-awq',
-   '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
-  ];
-  const candidates=[...new Set([
-   configured,
-   '@cf/zai-org/glm-4.7-flash',
-   '@cf/google/gemma-4-26b-a4b-it',
-   ...jsonModeModels.filter(id=>catalog.includes(id))
-  ].filter(Boolean))];
+  // Cloudflare publishes an explicit JSON Mode support list. Do not probe
+  // arbitrary text models (including the configured GLM-4.7/Gemma routes) as
+  // if JSON Mode were available; choose only documented models in this account.
+  if(!CLOUDFLARE_JSON_MODE_MODELS.includes(configured)){
+   console.log('CLOUDFLARE_CONFIGURED_MODEL_SKIPPED model='+configured+' reason=not_in_documented_json_mode_support_list');
+  }
+  const candidates=buildCloudflarePreflightModels(configured,catalog);
+  if(!candidates.length){
+   put('cloudflare_catalog_models_tested','0');
+   return record('cloudflare',false,'no_documented_json_mode_model_available_in_account',configured);
+  }
   const attempts=[];
   for(const model of candidates){
    try{
     const r=await fetchT(base+'run/'+model,{method:'POST',headers,body:JSON.stringify({messages:[
      {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},
      {role:'user',content:openRouterRepairPrompt}
-    ],response_format:{type:'json_object'},max_completion_tokens:512,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})},30000);
+    ],response_format:{type:'json_schema',json_schema:{type:'object',properties:{canSafelyRepair:{type:'boolean'},rootCause:{type:'string',minLength:1},summary:{type:'string',minLength:1},patches:{type:'array',minItems:1,maxItems:1,items:{type:'object',properties:{fileName:{type:'string',enum:['game.js']},updatedContent:{type:'string',minLength:1}},required:['fileName','updatedContent']}}},required:['canSafelyRepair','rootCause','summary','patches']}},max_tokens:1024,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})},30000);
     const p=await r.json().catch(()=>({}));
     const output=cloudflareText(p);
-    if(r.ok&&p.success!==false&&validRepair(output)){
+    const validation=repairValidationReason(output);
+    if(r.ok&&p.success!==false&&validation==='valid'){
      put('validated_cloudflare_model',model);
      put('cloudflare_catalog_models_tested',String(attempts.length+1));
      console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=PASS');
@@ -209,19 +216,20 @@ async function gemini(){
    let completed=false;
    for(let attempt=1;attempt<=2;attempt++){
     try{
-     const response=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:openRouterRepairPrompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:512,temperature:0}})});
+     const response=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:openRouterRepairPrompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:1024,temperature:0}})});
      const payload=await response.json().catch(()=>({}));
      const output=(payload.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
-     if(response.ok&&validRepair(output)){
+     const validation=repairValidationReason(output);
+     if(response.ok&&validation==='valid'){
       const model=chosen.name.replace(/^models\//,'');
       console.log('GEMINI_MODEL_PROBE model='+chosen.name+' status='+(attempt===1?'PASS':'PASS_AFTER_RETRY'));
       record('gemini',true,'live_actionable_repair_schema_passed',model);
       put('validated_gemini_model',model);
       return;
      }
-     const status='HTTP_'+response.status+(response.ok?'_invalid_json':'');
-     const preview=response.ok?' response_preview='+JSON.stringify(output.slice(0,180)):'';
-     console.log('GEMINI_MODEL_PROBE model='+chosen.name+' attempt='+attempt+' status='+status+preview);
+     const status='HTTP_'+response.status+(response.ok?'_'+validation:'');
+     const finishReason=payload.candidates?.[0]?.finishReason||'unknown';
+     console.log('GEMINI_MODEL_PROBE model='+chosen.name+' attempt='+attempt+' status='+status+' finish_reason='+finishReason+' output_chars='+output.length);
      if(response.status===503&&attempt===1){await new Promise(resolve=>setTimeout(resolve,500));continue;}
      attempts.push(chosen.name+':'+status);
      completed=true;
@@ -240,7 +248,7 @@ async function gemini(){
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
  }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
-async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})}); const p=await r.json().catch(()=>({})); if(!r.ok||!validRepair(chatText(p)))return record('groq',false,'completion_http_'+r.status+'_or_invalid_repair_json',model); record('groq',true,'live_actionable_repair_schema_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
+async function groq(){ const k=process.env.GROQ_API_KEY?.trim(); if(!k)return record('groq',false,'missing_key'); try { const l=await fetchT('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+k}}); const d=await l.json().catch(()=>({})); if(!l.ok)return record('groq',false,'model_list_http_'+l.status); const a=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)); const pref=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant']; const model=pref.find(id=>a.some(x=>x.id===id))||a[0]?.id; if(!model)return record('groq',false,'no_chat_model'); const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:1024})}); const p=await r.json().catch(()=>({})); const output=chatText(p); const validation=repairValidationReason(output); if(!r.ok||validation!=='valid')return record('groq',false,'completion_http_'+r.status+'_repair_validation_'+validation+'_output_chars_'+output.length,model); record('groq',true,'live_actionable_repair_schema_passed',model); put('validated_groq_model',model); }catch(e){record('groq',false,e.name==='TimeoutError'?'timeout':'network_or_provider_error');} }
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
  if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
