@@ -497,6 +497,8 @@ jobs:
         uses: ./.github/actions/firecrawl-research
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         with:
           query: ${{ steps.firecrawl_diagnostic_query.outputs.query }}
 
