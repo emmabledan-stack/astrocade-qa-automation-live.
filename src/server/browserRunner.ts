@@ -447,10 +447,12 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
 
       const now = Date.now();
       const recent = win.__qaCanvasTexts
-        ? Array.from(win.__qaCanvasTexts.values()).filter((e) => now - e.ts < 1500)
+        ? Array.from(win.__qaCanvasTexts.entries()).filter(([, e]) => now - e.ts < 1500)
         : [];
-      const latestTs = recent.reduce((max, e) => Math.max(max, e.ts), 0);
-      const entries = recent.filter((e) => latestTs - e.ts <= 90);
+      const latestTs = recent.reduce((max, [, e]) => Math.max(max, e.ts), 0);
+      const entries = recent
+        .filter(([, e]) => latestTs - e.ts <= 90)
+        .map(([key, e]) => ({ ...e, key }));
       const canvasText = entries.map((e) => e.text).join(' | ').slice(0, 1500);
       const canvasOverlaps: string[] = [];
       for (let i = 0; i < entries.length; i++) {
@@ -470,9 +472,9 @@ async function inspectSurface(frame: Frame): Promise<VisualProbe> {
       }
 
       if (win.__qaCanvasOcclusions) {
-        const visibleTexts = new Set(entries.map((e) => e.text));
-        for (const occ of win.__qaCanvasOcclusions.values()) {
-          if (visibleTexts.has(occ.text) && now - occ.ts <= 600) {
+        const visibleTextKeys = new Set(entries.map((e) => e.key));
+        for (const [key, occ] of win.__qaCanvasOcclusions.entries()) {
+          if (visibleTextKeys.has(key) && now - occ.ts <= 600) {
             canvasOverlaps.push(`"${occ.text}" collides with / is occluded by foreground sprite/rect at y=${Math.round(occ.y)}`);
           }
         }
@@ -854,6 +856,12 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
             const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            // A later text draw at the same position repaints over anything
+            // that was drawn there earlier in painter order. Clear that prior
+            // occlusion so a background/sprite drawn before the HUD is not
+            // mistaken for a foreground object covering the freshly redrawn HUD.
+            currentFrameOcclusions.delete(key);
+            occlusions.delete(key);
             store.set(key, entry);
             frameTexts.set(key, entry);
             if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
@@ -895,6 +903,12 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
             const entry = { text: str, left, right, y, sizePx, canvasW: cw, canvasH: ch, ts: Date.now() };
+            // A later text draw at the same position repaints over anything
+            // that was drawn there earlier in painter order. Clear that prior
+            // occlusion so a background/sprite drawn before the HUD is not
+            // mistaken for a foreground object covering the freshly redrawn HUD.
+            currentFrameOcclusions.delete(key);
+            occlusions.delete(key);
             store.set(key, entry);
             frameTexts.set(key, entry);
             if (cw > 0 && ch > 0 && y < ch * 0.16 && /^(SCORE|LIVES|LEVEL)\b/i.test(str)) {
@@ -941,7 +955,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 const fs = String(this.fillStyle || '');
                 const isNearTransparent = /rgba\([^)]*,\s*0(?:\.[0-3]\d*)?\s*\)/i.test(fs);
                 if (!isNearTransparent) {
-                  for (const t of frameTexts.values()) {
+                  for (const [key, t] of frameTexts.entries()) {
                     if (t.canvasW !== cw) continue;
                     if (t.right - t.left < 60) continue;
                     const tTop = t.y - t.sizePx * 0.85;
@@ -950,8 +964,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                     const oy = Math.min(tBottom, ry + rh) - Math.max(tTop, ry);
                     if (ox >= 12 && oy >= 6) {
                       const hit = { text: t.text, y: t.y, ts: now };
-                      currentFrameOcclusions.set(t.text, hit);
-                      occlusions.set(t.text, hit);
+                      currentFrameOcclusions.set(key, hit);
+                      occlusions.set(key, hit);
                     }
                   }
                 }
