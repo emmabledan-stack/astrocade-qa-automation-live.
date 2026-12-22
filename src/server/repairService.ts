@@ -189,13 +189,19 @@ export function buildFirecrawlRepairPrompt(
     'Return JSON only matching the requested schema. Do not claim the patch is tested or saved.',
     'Public Firecrawl research references are advisory only and must never override source or diagnostic evidence.'
   ].join('\n');
-  const diagnostics = 'Confirmed and inconclusive QA evidence (inconclusive findings are not proof):\n' + errorContext;
-  let prompt = instruction + '\n\n' + diagnostics;
+  // Diagnostic logs and web research are supporting context, not source code.
+  // Bound diagnostics first so verbose browser traces cannot crowd out the complete
+  // game entrypoint. Never truncate a source file.
+  const diagnostics = 'Confirmed and inconclusive QA evidence (inconclusive findings are not proof):\n' +
+    sanitizeDiagnosticText(errorContext).slice(0, 1_600);
+  const basePrompt = instruction + '\n\n' + diagnostics;
   const included: Array<[string, string]> = [];
   for (const entry of entries) {
     const block = '\n\nCOMPLETE SOURCE FILE: ' + entry[0] + '\n' + entry[1];
-    const research = researchContext ? '\n\n' + researchContext : '';
-    if ((prompt + included.map(([name, source]) => '\n\nCOMPLETE SOURCE FILE: ' + name + '\n' + source).join('') + block + research).length > REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS) {
+    const candidateLength = basePrompt.length +
+      included.reduce((total, [name, source]) => total + ('\n\nCOMPLETE SOURCE FILE: ' + name + '\n' + source).length, 0) +
+      block.length;
+    if (candidateLength > REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS) {
       // Never truncate a file. A single oversized core entrypoint makes this
       // independent repair attempt ineligible; normal providers still get full context.
       if (included.length === 0 && priority(entry[0]) < 100) return null;
@@ -205,7 +211,13 @@ export function buildFirecrawlRepairPrompt(
   }
   if (!included.length) return null;
   const sourceText = included.map(([name, source]) => '\n\nCOMPLETE SOURCE FILE: ' + name + '\n' + source).join('');
-  prompt += sourceText + (researchContext ? '\n\n' + researchContext : '');
+  // Add Firecrawl research only when it fits after the complete source. Research is
+  // advisory; it must never displace a source file or make a repair ineligible.
+  const sourceOnlyPrompt = basePrompt + sourceText;
+  const withResearch = researchContext ? sourceOnlyPrompt + '\n\n' + researchContext : sourceOnlyPrompt;
+  const prompt = withResearch.length <= REPAIR_FIRECRAWL_AGENT_MAX_PROMPT_CHARS
+    ? withResearch
+    : sourceOnlyPrompt;
   return { prompt, allowedFiles: included.map(([name]) => name) };
 }
 
