@@ -283,7 +283,7 @@ async function groq(){
      return;
     }
     const message=typeof p?.error?.message==='string'?p.error.message:'';
-    const modelSpecific=r.status===429&&/per[\\s-]?model|model[\\s-]?specific/i.test(message);
+    const modelSpecific=r.status===429&&/per[\s-]?model|model[\s-]?specific/i.test(message);
     const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
     const detail=r.status===200
      ? 'HTTP_200_invalid_repair_json; shape='+repairShape(output)
