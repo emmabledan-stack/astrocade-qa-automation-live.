@@ -342,16 +342,12 @@ async function theta(){
 // Sequential live probes prove the approved Cloudflare-first fallback order; each provider is checked independently.
 await cloudflare(); await gemini(); await groq(); await theta(); await openrouter();
 for(const p of ['cloudflare','gemini','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const firecrawlAgentConfigured=Boolean(process.env.FIRECRAWL_API_KEY?.trim()||process.env.FIRECRAWL_API_KEY1?.trim()||process.env.FIRECRAWL_API_KEY2?.trim());
-put('firecrawl_agent_credentials_present',firecrawlAgentConfigured?'true':'false');
-const order=['cloudflare','gemini','groq','theta','openrouter','firecrawl-agent'];
-const healthy=order.filter(p=>p!=='firecrawl-agent'&&results.find(x=>x.p===p)?.ok);
+const order=['cloudflare','gemini','groq','theta','openrouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
-const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{if(p==='firecrawl-agent')return '| '+(i+1)+' | firecrawl-agent | '+(firecrawlAgentConfigured?'CONFIGURED_NOT_PROBED':'UNAVAILABLE')+' | final repair fallback; credential names checked; no paid Agent request is made during preflight |';const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy live-probed providers: '+(healthy.join(' → ')||'none')+'. Firecrawl Agent is a final repair fallback; its keys are checked here but its paid Agent endpoint is invoked only during an eligible repair attempt.'];
+const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
-if(!healthy.length&&!firecrawlAgentConfigured){console.warn('::warning::No repair provider passed the actionable repair-schema preflight and no Firecrawl Agent key is configured. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
+if(!healthy.length){console.warn('::warning::No repair provider passed the actionable repair-schema preflight. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
 console.log('OPENROUTER_FINAL_FALLBACK_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
-console.log('FIRECRAWL_AGENT_CREDENTIALS_PRESENT='+String(firecrawlAgentConfigured));
 console.log('REPAIR_PROVIDER_ORDER='+order.join(' -> '));
 console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+healthy.join(' -> '));
