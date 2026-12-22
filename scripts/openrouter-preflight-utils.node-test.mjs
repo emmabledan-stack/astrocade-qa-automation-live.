@@ -31,6 +31,14 @@ test('OpenRouter repair-schema probe accepts a complete game.js source patch, no
   assert.equal(isValidOpenRouterRepairPayload(valid), true);
   assert.equal(isValidOpenRouterRepairPayload({
     ...valid,
+    patches: [{ fileName: 'game.js', updatedContent: 'let score = 1; // provider may format the code differently' }],
+  }), true);
+  assert.equal(isValidOpenRouterRepairPayload({
+    ...valid,
+    patches: [{ fileName: 'game.js', updatedContent: '   ' }],
+  }), false);
+  assert.equal(isValidOpenRouterRepairPayload({
+    ...valid,
     patches: [{ fileName: 'index.html', updatedContent: 'const score = 1;' }],
   }), false);
   assert.equal(isValidOpenRouterRepairPayload({
