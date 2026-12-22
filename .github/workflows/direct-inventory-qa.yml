@@ -163,12 +163,22 @@ jobs:
           echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
+      - name: Research repair guidance with Firecrawl before game testing
+        uses: ./.github/actions/firecrawl-research
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
+        with:
+          query: Find reliable technical documentation for repairing HTML5 JavaScript games: canvas rendering and HUD layout, keyboard, pointer and touch input events, browser runtime errors, and asset loading.
+
       - name: Start app with legacy queue scheduler disabled
         env:
           NODE_ENV: production
           HOST: 127.0.0.1
           PORT: "3000"
           APP_URL: http://127.0.0.1:3000
+          FIRECRAWL_RESEARCH_FILE: ${{ github.workspace }}/firecrawl-research.json
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
@@ -457,50 +467,6 @@ jobs:
             process.exit(1);
           }
           NODE
-
-      - name: Prepare sanitised Firecrawl research query from QA findings
-        id: firecrawl_diagnostic_query
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -s /tmp/direct-inventory-result.json ]; then
-            echo "query=" >> "$GITHUB_OUTPUT"
-            echo "No Direct Inventory result was available for external research."
-            exit 0
-          fi
-          node <<'NODE'
-          const fs = require('node:fs');
-          const payload = JSON.parse(fs.readFileSync('/tmp/direct-inventory-result.json', 'utf8'));
-          const reports = Array.isArray(payload.result?.reports) ? payload.result.reports : [];
-          const topics = new Set();
-          for (const report of reports) {
-            for (const bug of (Array.isArray(report.bugsDiscovered) ? report.bugsDiscovered : [])) {
-              const evidence = String(bug.category || '') + ' ' + String(bug.message || '');
-              if (/canvas|hud|overlap|collid|occluded/i.test(evidence)) topics.add('HTML5 canvas HUD text measurement and non-overlapping responsive layout');
-              if (/touch|mobile|pointer|mouse|input/i.test(evidence)) topics.add('HTML5 game pointer events and reliable mobile touch input handling');
-              if (/cdn|mime|module|script|404|three\\.js/i.test(evidence)) topics.add('JavaScript module and Three.js CDN loading, MIME type and versioned URL troubleshooting');
-              if (/runtime|exception|syntax|undefined|null/i.test(evidence)) topics.add('JavaScript browser runtime exception diagnosis and safe error handling');
-              if (/score|progress|state|gameplay/i.test(evidence)) topics.add('HTML5 game loop, scoring state transitions and input-driven gameplay testing');
-            }
-          }
-          const selected = [...topics].slice(0, 5);
-          const query = selected.length
-            ? 'Find reliable technical documentation and debugging guidance for these general HTML5 JavaScript game QA topics: ' + selected.join('; ')
-            : 'Find reliable technical guidance for testing HTML5 JavaScript games with canvas rendering, browser input handling, HUD layout and gameplay state transitions.';
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'query=' + query.replace(/[\r\n]/g, ' ') + '\n');
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n### Firecrawl research query\n\n' + query + '\n');
-          NODE
-
-      - name: Research QA findings with reusable Firecrawl action
-        if: always() && steps.firecrawl_diagnostic_query.outputs.query != ''
-        uses: ./.github/actions/firecrawl-research
-        env:
-          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
-          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
-        with:
-          query: ${{ steps.firecrawl_diagnostic_query.outputs.query }}
 
       - name: Upload Direct Inventory reports and gameplay screenshots
         if: always()
