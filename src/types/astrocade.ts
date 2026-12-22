@@ -180,7 +180,7 @@ export interface DraftRepairRecord {
   applied: boolean;
   savedToAstrocade: boolean;
   method: 'deterministic' | 'ai_assisted' | 'none';
-  provider?: 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter';
+  provider?: 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'firecrawl';
   rootCause?: string;
   summary: string;
   patchedFiles: PatchedFileRecord[];
