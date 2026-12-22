@@ -283,8 +283,8 @@ async function groq(){
      return;
     }
     const message=typeof p?.error?.message==='string'?p.error.message:'';
-    const accountWideQuota=/requests per day|\bRPD\b|free-models-per-day|daily (?:quota|limit)|organization.*(?:quota|limit)|account.*(?:quota|limit)/i.test(message);
-    const modelSpecific=r.status===429&&!accountWideQuota&&(/per[\s-]?model|model[\s-]?specific/i.test(message)||(/for model\b/i.test(message)&&/tokens per minute|\bTPM\b|requests per minute|\bRPM\b/i.test(message)));
+    const accountWideQuota=/free-models-per-day|insufficient credits|credits exhausted|payment required|billing|spend.?cap|organization-wide.*(?:quota|limit)|account-wide.*(?:quota|limit)|organization daily quota|account daily quota/i.test(message);
+    const modelSpecific=r.status===429&&!accountWideQuota&&/rate limit reached for model\\b/i.test(message)&&/requests per day|\\bRPD\\b|tokens per day|\\bTPD\\b|tokens per minute|\\bTPM\\b|requests per minute|\\bRPM\\b/i.test(message);
     const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
     const detail=r.status===200
      ? 'HTTP_200_invalid_repair_json; shape='+repairShape(output)
