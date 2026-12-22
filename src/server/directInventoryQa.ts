@@ -15,7 +15,9 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-export const DIRECT_INVENTORY_MAX_GAMES = 30;
+// No arbitrary per-run game cap: the workflow timeout and durable lease bound execution.
+// Forced repair must cover every strict eligible private draft in the current inventory.
+export const DIRECT_INVENTORY_MAX_GAMES = Number.MAX_SAFE_INTEGER;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -348,8 +350,10 @@ function getRotatingEligibleWindow(
 ): { ordered: GameInventoryItem[]; start: number; count: number } | null {
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 10;
-  const boundedLimit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : ordered.length;
+  const boundedLimit = requestedLimit <= 0
+    ? ordered.length
+    : Math.max(1, Math.min(ordered.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
     new Date(Number.isFinite(nowMs) ? nowMs : Date.now())
@@ -628,7 +632,13 @@ export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   );
 }
 
-export function shouldRetrySavedRepair(report: GameQaReport, attempt: number, maxAttempts = 3): boolean {
+export const DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS = 5;
+
+export function shouldRetrySavedRepair(
+  report: GameQaReport,
+  attempt: number,
+  maxAttempts = DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS
+): boolean {
   return Number.isInteger(attempt) && attempt >= 0 && Number.isInteger(maxAttempts) && maxAttempts > 0 &&
     attempt + 1 < maxAttempts && report.repairRecord?.savedToAstrocade === true &&
     report.retestReport?.ran === true && report.retestReport.passed === false && needsDiagnosticRepairAttempt(report);
@@ -996,7 +1006,15 @@ async function testOne(params: {
       finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
     };
     if (shouldRetrySavedRepair(finalReport, repairAttempt)) {
-      // Re-pull and run fresh gameplay before allowing another evidence-led minimal patch.
+      // Keep repairing from the freshly re-pulled private draft, not the previous
+      // in-memory proposal. Every cycle must save, exactly re-pull, and independently
+      // retest before another patch is allowed.
+      console.warn('[DirectInventory] repair_retry_scheduled', JSON.stringify({
+        gameId: game.id,
+        nextAttempt: repairAttempt + 2,
+        maxAttempts: DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
+        reason: 'Saved repair failed independent Chromium retest with actionable evidence remaining.',
+      }));
       try {
         return await testOne({ ...params, repairAttempt: repairAttempt + 1, priorRepairRecords: history });
       } catch (retryError) {
@@ -1011,6 +1029,29 @@ async function testOne(params: {
           repairAttempts: history,
         };
       }
+    }
+    if (repairAttempt + 1 >= DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS &&
+        finalReport.finalStatus !== 'REPAIRED_RETEST_PASSED' &&
+        needsDiagnosticRepairAttempt(finalReport)) {
+      const limitReason = `Repair safety limit reached after ${DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS} independently saved and retested attempts. The game remains NEEDS_REVIEW; the run cannot be marked complete while actionable errors remain.`;
+      console.warn('[DirectInventory] repair_retry_limit_reached', JSON.stringify({
+        gameId: game.id,
+        attempts: DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
+        unresolved: true,
+      }));
+      return {
+        ...finalReport,
+        finalStatus: 'NEEDS_REVIEW',
+        reviewReasons: [...new Set([...(finalReport.reviewReasons ?? []), limitReason])],
+        featuresTested: [...(finalReport.featuresTested ?? []), {
+          id: 'repair_retry_limit',
+          name: 'Repair retry safety limit',
+          passed: false,
+          status: 'inconclusive',
+          detail: limitReason,
+          durationMs: 0,
+        }],
+      };
     }
     return finalReport;
   } catch (error) {
@@ -1083,10 +1124,18 @@ export async function runDirectInventoryTestAndRepair(params: {
     const reports = loadReports();
     const eligible = filterSafePrivateDraftCandidates(params.games);
     const repairTargetCount = 0;
-    // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
-    // success quota may cause the worker to abandon the rest of the selected window.
-    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    const limit = Math.max(1, Math.min(DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+    // Repairs are evidence-led; no fixed success quota may cause the worker to abandon
+    // an eligible draft. The job timeout and durable lease are the execution safety bounds.
+    const requestedLimit = Number.isFinite(params.maxGames)
+      ? Math.floor(params.maxGames as number)
+      : eligible.length;
+    // Explicit focused test batches remain supported. Normal full-catalogue runs
+    // and forced-repair runs must not silently stop at a smaller default or caller limit.
+    const limit = eligible.length === 0
+      ? 0
+      : params.autoRepair === true || !Number.isFinite(params.maxGames) || requestedLimit <= 0
+        ? eligible.length
+        : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
