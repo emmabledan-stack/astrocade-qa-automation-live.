@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildOpenRouterPreflightModels, shouldContinueOpenRouterPreflight } from '../../scripts/openrouter-preflight-utils.mjs';
 import { isProviderPreflightHealthy } from './aiProviderFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
@@ -843,4 +844,31 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
     else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = previousPreflight;
     restoreProviders();
   }
+});
+
+test('OpenRouter preflight mirrors runtime model order and quota-safe continuation', () => {
+  assert.deepEqual(
+    buildOpenRouterPreflightModels('model-primary:free', 'model-fallback:free'),
+    ['model-primary:free', 'model-fallback:free', 'openrouter/free']
+  );
+  assert.deepEqual(
+    buildOpenRouterPreflightModels('', ''),
+    ['openrouter/free', 'google/gemma-4-26b-a4b-it:free']
+  );
+  assert.deepEqual(
+    buildOpenRouterPreflightModels('openrouter/free', 'openrouter/free'),
+    ['openrouter/free']
+  );
+
+  assert.equal(shouldContinueOpenRouterPreflight(200, '', false), true);
+  assert.equal(shouldContinueOpenRouterPreflight(200, '', true), false);
+  assert.equal(shouldContinueOpenRouterPreflight(402, 'Insufficient account credits.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Free daily quota exhausted.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Rate limit exceeded.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Per-model rate limit reached.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Model-specific quota exhausted.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(404, 'Model not found.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(503, 'Service unavailable.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(400, 'Model does not support response_format json_object.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(400, 'Malformed request payload.'), false);
 });
