@@ -370,10 +370,11 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }
   assert.equal(covered.size, 426, '43 scheduled midnight/02:00 stages should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
-  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the ten-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the ten-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, Math.min(games.length, DIRECT_INVENTORY_MAX_GAMES), 'explicit limits cannot exceed the configured 30-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
+  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, games.length, 'non-finite limits default to the full eligible catalogue');
+  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
+  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
+  assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
+  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 426, 'a single all-inventory window includes every eligible draft above 30');
 });
 
 test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
