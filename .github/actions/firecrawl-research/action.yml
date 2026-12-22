@@ -1,0 +1,81 @@
+name: Firecrawl QA Research
+description: Reusable Firecrawl search helper for external technical references related to confirmed QA diagnostics.
+inputs:
+  query:
+    description: Sanitised technical diagnostic query. Do not include source code, credentials, private game data, or user information.
+    required: true
+outputs:
+  research-file:
+    description: Path to the JSON file containing the returned public references.
+    value: firecrawl-research.json
+  result-count:
+    description: Number of public web references returned.
+    value: ${{ steps.search.outputs.result_count }}
+runs:
+  using: composite
+  steps:
+    - id: search
+      shell: bash
+      env:
+        FIRECRAWL_API_KEY: ${{ env.FIRECRAWL_API_KEY }}
+        FIRECRAWL_QUERY: ${{ inputs.query }}
+      run: |
+        set -euo pipefail
+        if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
+          echo "::warning::FIRECRAWL_API_KEY is not configured; external research was skipped."
+          printf '{"success":false,"skipped":"missing_api_key","results":[] }\n' > firecrawl-research.json
+          echo "result_count=0" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        node --input-type=module <<'NODE'
+        import fs from 'node:fs';
+        const query = String(process.env.FIRECRAWL_QUERY || '').trim().slice(0, 1800);
+        if (!query) {
+          fs.writeFileSync('firecrawl-research.json', JSON.stringify({success:false, skipped:'empty_query', results:[]}, null, 2));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\n');
+          process.exit(0);
+        }
+        const response = await fetch('https://api.firecrawl.dev/v2/search', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + process.env.FIRECRAWL_API_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            query,
+            limit: 5,
+            sources: [{type: 'web'}],
+            lane: 'instant',
+            safe: true,
+            highlights: true,
+          }),
+          signal: AbortSignal.timeout(45000),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) {
+          const message = String(payload.error || payload.message || 'Firecrawl search failed').slice(0, 300);
+          fs.writeFileSync('firecrawl-research.json', JSON.stringify({
+            success: false,
+            httpStatus: response.status,
+            error: message,
+            results: [],
+          }, null, 2));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=0\n');
+          console.log('::warning::Firecrawl research unavailable (HTTP ' + response.status + '); QA continues without external references.');
+          process.exit(0);
+        }
+        const web = Array.isArray(payload.data?.web) ? payload.data.web : [];
+        const results = web.slice(0, 5).map(item => ({
+          title: String(item.title || '').slice(0, 240),
+          url: String(item.url || '').slice(0, 1000),
+          description: String(item.description || item.markdown || '').slice(0, 1600),
+        })).filter(item => /^https:\/\//.test(item.url));
+        fs.writeFileSync('firecrawl-research.json', JSON.stringify({
+          success: true,
+          query,
+          creditsUsed: Number(payload.creditsUsed || 0),
+          results,
+        }, null, 2));
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, 'result_count=' + results.length + '\n');
+        console.log('Firecrawl research completed; references returned: ' + results.length + '.');
+        NODE
