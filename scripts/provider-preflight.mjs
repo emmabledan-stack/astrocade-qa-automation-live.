@@ -24,7 +24,16 @@ const cloudflareText = p => {
  const choices=Array.isArray(result.choices)?result.choices:Array.isArray(response.choices)?response.choices:Array.isArray(p?.choices)?p.choices:[];
  const first=choices[0]&&typeof choices[0]==='object'?choices[0]:{};
  const message=first.message&&typeof first.message==='object'?first.message:{};
- const candidates=[typeof result.response==='string'?result.response:'',message.content,deepText(message.content),message.output_text,first.text,result.output_text,result.content,result.text,response.content,response.text,p?.output_text,p?.content,p?.text,typeof p?.response==='string'?p.response:''];
+ const candidates=[
+  typeof result.response==='string'?result.response:'',
+  message.content,deepText(message.content),message.output_text,first.text,
+  result.output_text,result.content,result.text,response.content,response.text,
+  p?.output_text,p?.content,p?.text,typeof p?.response==='string'?p.response:'',
+  // Cloudflare JSON Mode wraps structured model output as result.response: { ... }.
+  // Serialise that object instead of treating it as absent text.
+  result.response&&typeof result.response==='object'&&!Array.isArray(result.response)?JSON.stringify(result.response):'',
+  p?.response&&typeof p.response==='object'&&!Array.isArray(p.response)?JSON.stringify(p.response):''
+ ];
  return candidates.find(value=>typeof value==='string'&&value.trim())?.trim()||'';
 };
 const openRouterFailureDetails = (response, payload) => {
@@ -140,6 +149,13 @@ async function cloudflare(){
   // available text-generation model is not necessarily able to return the
   // structured repair payload this worker requires.
   const jsonModeModels=[
+   // Always probe the exact configured model first. Previously this value was
+   // only reported on failure and was never actually tested, so Cloudflare's
+   // current GLM-4.7-Flash configuration could be silently skipped.
+   configured,
+   '@cf/zai-org/glm-4.7-flash',
+   '@cf/google/gemma-4-26b-a4b-it',
+   // Retain older routes only when the live account catalogue still lists them.
    '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
    '@cf/meta/llama-3-8b-instruct',
    '@cf/meta/llama-3.1-8b-instruct',
@@ -147,8 +163,12 @@ async function cloudflare(){
    '@hf/thebloke/deepseek-coder-6.7b-instruct-awq',
    '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
   ];
-  const availableJsonModels=jsonModeModels.filter(id=>catalog.includes(id));
-  const candidates=availableJsonModels.length?availableJsonModels:jsonModeModels;
+  const candidates=[...new Set([
+   configured,
+   '@cf/zai-org/glm-4.7-flash',
+   '@cf/google/gemma-4-26b-a4b-it',
+   ...jsonModeModels.filter(id=>catalog.includes(id))
+  ].filter(Boolean))];
   const attempts=[];
   for(const model of candidates){
    try{
