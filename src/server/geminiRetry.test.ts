@@ -144,6 +144,43 @@ test("treats generic quota guidance mentioning billing as ambiguous and tries a 
   assert.deepEqual(calls, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
 });
 
+test("records exact per-model quota fallback attempts and the successful fallback model", async () => {
+  const events: Array<{
+    model: string;
+    attempt: number;
+    outcome: string;
+    category?: string;
+    status?: number;
+    message?: string;
+  }> = [];
+  const genericQuotaMessage =
+    "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details.";
+
+  const result = await generateWithGeminiModelFallback(
+    async (model) => {
+      if (model === "gemini-4-hydrogen") throw providerError(429, genericQuotaMessage);
+      return "flash-result";
+    },
+    {
+      models: ["gemini-4-hydrogen", "gemini-3.8-flash"],
+      retryDelaysMs: [],
+      onModelAttempt: (event) => events.push(event),
+    }
+  );
+
+  assert.equal(result.model, "gemini-3.8-flash");
+  assert.equal(result.result, "flash-result");
+  assert.deepEqual(events.map(({ model, attempt, outcome }) => ({ model, attempt, outcome })), [
+    { model: "gemini-4-hydrogen", attempt: 1, outcome: "started" },
+    { model: "gemini-4-hydrogen", attempt: 1, outcome: "failed" },
+    { model: "gemini-3.8-flash", attempt: 1, outcome: "started" },
+    { model: "gemini-3.8-flash", attempt: 1, outcome: "succeeded" },
+  ]);
+  assert.equal(events[1].category, "quota_rate_limit");
+  assert.equal(events[1].status, 429);
+  assert.match(events[1].message || "", /RESOURCE_EXHAUSTED: You exceeded your current quota/);
+});
+
 test("stops immediately without rotating models on project-wide quota exhaustion", async () => {
   const calls: string[] = [];
 
