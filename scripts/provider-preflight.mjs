@@ -285,10 +285,11 @@ async function theta(){
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliasesRaw.join(',')+'; catalog_preview='+preview,model);
   }
   const resolvedModel=matchedAlias??model;
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0,reasoning_effort:'low'},wait:60}}),65000,'inference');
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
   const output=normalizeJson(deepText(result?.structuredContent??result?.content??result));
   if(result?.isError||!validRepair(String(output).trim())){
-   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result)),model);
+   const rawError=deepText(result?.content??result?.structuredContent??result).replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/[\\r\\n]+/g,' ').replace(/\\s+/g,' ').trim().slice(0,180);
+   return record('theta',false,'inference_failed_or_invalid_json; isError='+(result?.isError?'true':'false')+'; response_shape='+repairShape(deepText(result?.content??result?.structuredContent??result))+'; detail='+rawError,model);
   }
   record('theta',true,'live_actionable_repair_schema_passed',resolvedModel);
   put('validated_theta_model',resolvedModel);
