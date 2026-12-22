@@ -150,6 +150,37 @@ test('parseGamesInventoryResponse handles JSON text content with games wrapper',
   assert.equal(games[1].playCount, 0);
 });
 
+test('inventory parser never classifies published private games or ambiguous visibility as private drafts', () => {
+  const games = parseGamesInventoryResponse({
+    structuredContent: {
+      games: [
+        { id: 'published-private', title: 'Published Private', visibility: 'private', published_at: '2026-11-01T00:00:00Z', has_draft: true },
+        { id: 'private-only', title: 'Private Only', visibility: 'private', has_draft: true },
+        { id: 'confirmed-draft', title: 'Confirmed Draft', visibility: 'private', unpublished_edits: true, review_status: 'not_ready' },
+        { id: 'published-flag', title: 'Published Flag', visibility: 'private', published: true, has_draft: true },
+        { id: 'no-draft', title: 'No Draft', visibility: 'private', published: false, has_draft: false, isPrivateDraft: true },
+        { id: 'published-edits', title: 'Published With Edits', visibility: 'private', published: true, unpublished_edits: true, has_draft: true },
+        { id: 'public-with-edits', title: 'Public With Edits', visibility: 'public', unpublished_edits: true, review_status: 'not_ready' },
+        { id: 'approved-private', title: 'Approved Private Original', visibility: 'private', unpublished_edits: true, review_status: 'approved' },
+      ],
+    },
+  });
+
+  assert.equal(games.find((game) => game.id === 'published-private')?.publishedStatus, 'Published');
+  assert.equal(games.find((game) => game.id === 'published-private')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'private-only')?.publishedStatus, 'Unknown');
+  assert.equal(games.find((game) => game.id === 'private-only')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'confirmed-draft')?.publishedStatus, 'Unpublished');
+  assert.equal(games.find((game) => game.id === 'confirmed-draft')?.draftStatus, 'Has Draft');
+  assert.equal(games.find((game) => game.id === 'confirmed-draft')?.isPrivateDraft, true);
+  assert.equal(games.find((game) => game.id === 'published-flag')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'no-draft')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'published-edits')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'public-with-edits')?.publishedStatus, 'Published');
+  assert.equal(games.find((game) => game.id === 'public-with-edits')?.isPrivateDraft, false);
+  assert.equal(games.find((game) => game.id === 'approved-private')?.isPrivateDraft, false);
+});
+
 test('parseGamesInventoryResponse handles structuredContent array and rejects error tool output', () => {
   const games = parseGamesInventoryResponse({
     structuredContent: {

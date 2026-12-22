@@ -158,68 +158,63 @@ export function assertQaToolAllowed(
 export function isPrivateDraftEligible(
   game: Pick<GameInventoryItem, 'publishedStatus' | 'draftStatus' | 'isPrivateDraft' | 'rawMetadata'>
 ): boolean {
-  const raw = game.rawMetadata;
-  if (raw && typeof raw === 'object') {
-    if (
-      raw.published === true ||
-      raw.isPublished === true ||
-      raw.is_published === true
-    ) {
-      return false;
-    }
-    const rawVis = typeof raw.visibility === 'string' ? raw.visibility.trim().toLowerCase() : '';
-    if (rawVis === 'public' || rawVis === 'published') {
-      return false;
-    }
-    // Published game with pending edits must NEVER be repaired automatically
-    if (
-      (raw.unpublished_edits === true || raw.unpublishedEdits === true) &&
-      raw.published !== false &&
-      raw.isPublished !== false &&
-      raw.is_published !== false &&
-      rawVis !== 'private'
-    ) {
-      return false;
-    }
-  }
+  const raw = game.rawMetadata && typeof game.rawMetadata === 'object' ? game.rawMetadata : {};
+  const rawVis = typeof raw.visibility === 'string' ? raw.visibility.trim().toLowerCase() : '';
+  const explicitlyPublished =
+    raw.published === true ||
+    raw.isPublished === true ||
+    raw.is_published === true ||
+    Boolean(raw.publishedAt || raw.published_at || raw.publishedVersion || raw.published_version) ||
+    rawVis === 'public' ||
+    rawVis === 'published' ||
+    String(raw.review_status || raw.reviewStatus || '').trim().toLowerCase() === 'approved';
+  if (explicitlyPublished) return false;
 
   const pub = (game.publishedStatus || '').trim().toLowerCase();
   const draft = (game.draftStatus || '').trim().toLowerCase();
-
-  // Reject missing or ambiguous visibility
-  if (!pub || pub === 'unknown') {
-    return false;
-  }
+  if (!pub || pub === 'unknown') return false;
 
   const isPublished =
     (pub === 'published' || pub === 'public' || pub.includes('published')) &&
     !pub.includes('unpublished');
+  if (isPublished) return false;
 
-  // Never modify a published original even if isPrivateDraft or hasDraft appears set
-  if (isPublished) {
-    return false;
-  }
-
-  if (typeof game.isPrivateDraft === 'boolean') {
-    return game.isPrivateDraft;
-  }
+  // Private visibility alone does not prove that a game is unpublished.
+  // Require separate positive private, unpublished, and draft evidence.
+  const isExplicitlyPrivate =
+    rawVis === 'private' ||
+    raw.private === true ||
+    raw.isPrivate === true ||
+    raw.is_private === true ||
+    raw.isPrivateDraft === true ||
+    raw.is_private_draft === true ||
+    game.isPrivateDraft === true;
 
   const isExplicitlyUnpublished =
+    raw.published === false ||
+    raw.isPublished === false ||
+    raw.is_published === false ||
+    (rawVis === 'private' && (raw.unpublished_edits === true || raw.unpublishedEdits === true)) ||
     pub === 'unpublished' ||
-    pub === 'private' ||
-    pub === 'draft' ||
     pub.includes('unpublished') ||
-    pub.includes('private');
+    pub === 'draft';
 
   const hasDraft =
+    raw.hasDraft === true ||
+    raw.has_draft === true ||
+    raw.isDraft === true ||
+    raw.is_draft === true ||
+    (rawVis === 'private' && (raw.unpublished_edits === true || raw.unpublishedEdits === true)) ||
+    Boolean(raw.draftVersion || raw.draft_version || raw.draftUpdatedAt || raw.draft_updated_at) ||
     draft.includes('has draft') ||
     draft === 'draft' ||
-    draft.includes('draft available') ||
-    draft.includes('private');
+    draft.includes('draft available');
 
-  return isExplicitlyUnpublished && (hasDraft || pub.includes('draft') || pub.includes('private'));
+  if (game.isPrivateDraft === false || !isExplicitlyPrivate || !isExplicitlyUnpublished || !hasDraft) {
+    return false;
+  }
+  return true;
 }
-
 export function verifyStrictPrivateUnpublishedDraft(
   game: GameInventoryItem,
   pulled?: PulledGameDetails
@@ -429,22 +424,35 @@ function pickNumber(obj: Record<string, unknown>, keys: string[]): number | null
 }
 
 function derivePublishedStatus(obj: Record<string, unknown>): string {
-  if (typeof obj.published === 'boolean') {
-    return obj.published ? 'Published' : 'Unpublished';
-  }
-  if (typeof obj.isPublished === 'boolean') {
-    return obj.isPublished ? 'Published' : 'Unpublished';
-  }
-  if (typeof obj.is_published === 'boolean') {
-    return obj.is_published ? 'Published' : 'Unpublished';
-  }
-  const explicit = pickString(obj, ['publishedStatus', 'published_status', 'status', 'visibility', 'state']);
-  if (explicit) {
-    return explicit;
-  }
-  if (obj.publishedAt || obj.published_at || obj.publishedVersion || obj.published_version) {
+  // Positive publication evidence wins over private visibility or draft metadata.
+  if (
+    obj.published === true ||
+    obj.isPublished === true ||
+    obj.is_published === true ||
+    obj.publishedAt ||
+    obj.published_at ||
+    obj.publishedVersion ||
+    obj.published_version
+  ) {
     return 'Published';
   }
+  if (obj.published === false || obj.isPublished === false || obj.is_published === false) {
+    return 'Unpublished';
+  }
+  const explicit = pickString(obj, ['publishedStatus', 'published_status']);
+  if (explicit) return explicit;
+
+  // Generic status/state is accepted only when it explicitly says published or unpublished.
+  const status = pickString(obj, ['status', 'state']);
+  if (status) {
+    const normalized = status.trim().toLowerCase();
+    if (normalized === 'published' || normalized === 'public' || normalized.includes('published')) return 'Published';
+    if (normalized === 'unpublished' || normalized.includes('unpublished') || normalized === 'draft') return 'Unpublished';
+  }
+  const visibility = typeof obj.visibility === 'string' ? obj.visibility.trim().toLowerCase() : '';
+  if (visibility === 'public' || visibility === 'published') return 'Published';
+  if (visibility === 'private' && (obj.unpublished_edits === true || obj.unpublishedEdits === true)) return 'Unpublished';
+  // A private visibility label alone describes access, not publication state.
   return 'Unknown';
 }
 
@@ -454,6 +462,12 @@ function deriveDraftStatus(obj: Record<string, unknown>): string {
   }
   if (typeof obj.has_draft === 'boolean') {
     return obj.has_draft ? 'Has Draft' : 'No Draft';
+  }
+  if (typeof obj.unpublished_edits === 'boolean') {
+    return obj.unpublished_edits ? 'Has Draft' : 'No Draft';
+  }
+  if (typeof obj.unpublishedEdits === 'boolean') {
+    return obj.unpublishedEdits ? 'Has Draft' : 'No Draft';
   }
   if (typeof obj.isDraft === 'boolean') {
     return obj.isDraft ? 'Draft' : 'Published Only';
