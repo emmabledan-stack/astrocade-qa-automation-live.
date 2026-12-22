@@ -143,7 +143,7 @@ async function cloudflare(){
    const body=await listed.json().catch(()=>({}));
    if(listed.ok&&body.success!==false&&Array.isArray(body.result)){
     // Runtime repair accepts @cf model IDs only; do not preflight @hf models that runtime cannot call.
-    catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>/^@cf\\//.test(id)&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
+    catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>/^@cf\//.test(id)&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
    }
   }catch{}
   // GLM-4.7/5.3 are valid text-generation models but are not in Cloudflare's
