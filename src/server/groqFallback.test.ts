@@ -150,7 +150,7 @@ test('Groq retries another available model after an explicitly model-specific 42
     attemptedModels.push(body.model);
     if (body.model === 'llama-3.3-70b-versatile') {
       return new Response(JSON.stringify({
-        error: { message: 'Per-model rate limit reached for llama-3.3-70b-versatile.' },
+        error: { message: 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org-test` on tokens per minute (TPM).' },
       }), { status: 429 });
     }
     return new Response(JSON.stringify({
@@ -171,6 +171,9 @@ test('Groq retries another available model after an explicitly model-specific 42
   const modelSpecific = new GroqProviderError(429, 'Per-model rate limit reached.');
   assert.equal(modelSpecific.modelSpecificRateLimit, true);
   assert.equal(modelSpecific.quotaLimited, false);
+  const groqTpm = new GroqProviderError(429, 'Rate limit reached for model `llama-3.3-70b-versatile` on tokens per minute (TPM).');
+  assert.equal(groqTpm.modelSpecificRateLimit, true);
+  assert.equal(groqTpm.quotaLimited, false);
 });
 
 test('Groq retries another chat model after a model-specific 400 response', async () => {
@@ -236,10 +239,19 @@ test('Groq recognizes rate limits scoped to a named model as retryable rather th
   assert.equal(error.quotaLimited, false);
 });
 
-test('Groq does not mistake an account-wide daily RPD quota for a per-model rate limit', () => {
+test('Groq rotates models when one named model reaches its daily RPD quota', () => {
   const error = new GroqProviderError(
     429,
-    'Rate limit reached for model openai/gpt-oss-120b on requests per day (RPD): Limit 100, Used 100.'
+    'Rate limit reached for model openai/gpt-oss-120b in organization org-test service tier on requests per day (RPD): Limit 100, Used 100.'
+  );
+  assert.equal(error.modelSpecificRateLimit, true);
+  assert.equal(error.quotaLimited, false);
+});
+
+test('Groq stops on an explicitly organization-wide daily quota', () => {
+  const error = new GroqProviderError(
+    429,
+    'Organization-wide daily request quota exceeded for this API account.'
   );
   assert.equal(error.modelSpecificRateLimit, false);
   assert.equal(error.quotaLimited, true);
