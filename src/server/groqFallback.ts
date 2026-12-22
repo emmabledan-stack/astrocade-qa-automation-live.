@@ -24,7 +24,7 @@ export class GroqProviderError extends Error {
   public readonly authError: boolean;
 
   public get modelSpecificRateLimit(): boolean {
-    return this.status === 429 && /per[\s-]?model|model[\s-]?specific|for model\b/i.test(this.message);
+    return this.status === 429 && !/requests per day|\bRPD\b|free-models-per-day|daily (?:quota|limit)|organization.*(?:quota|limit)|account.*(?:quota|limit)/i.test(this.message) && (/per[\s-]?model|model[\s-]?specific/i.test(this.message) || (/for model\b/i.test(this.message) && /tokens per minute|\bTPM\b|requests per minute|\bRPM\b/i.test(this.message)));
   }
 
   public constructor(status: number, message: string) {
