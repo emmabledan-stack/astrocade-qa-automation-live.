@@ -9,6 +9,7 @@ import type { GameBugReport, GameInventoryItem, PatchedFileRecord } from '../typ
 import { aiBrainService } from './aiBrainService.ts';
 import {
   classifyGeminiError,
+  GeminiFailoverExhaustedError,
   generateWithGeminiModelFallback,
   InvalidGeminiResponseError,
 } from './geminiRetry.ts';
@@ -61,6 +62,25 @@ export function hasActionableRepairPatch(payload: { canSafelyRepair?: boolean; p
 
 export type RepairProviderCircuitState = SecondaryProviderCircuitState;
 export function createRepairProviderCircuitState(): RepairProviderCircuitState { return {}; }
+
+export function combineGeminiAndSecondaryProviderErrors(
+  geminiError: unknown,
+  secondaryError: unknown,
+): AggregateError {
+  const secondaryErrors = secondaryError instanceof AggregateError
+    ? Array.from(secondaryError.errors)
+    : [secondaryError];
+  const geminiMessage = sanitizeDiagnosticText(
+    geminiError instanceof Error ? geminiError.message : String(geminiError)
+  );
+  const secondaryMessage = sanitizeDiagnosticText(
+    secondaryError instanceof Error ? secondaryError.message : String(secondaryError)
+  );
+  return new AggregateError(
+    [geminiError, ...secondaryErrors],
+    `Gemini model fallback failed: ${geminiMessage}; secondary provider fallback failed: ${secondaryMessage}`
+  );
+}
 const repairProviderCircuitState: RepairProviderCircuitState = createRepairProviderCircuitState();
 
 export function selectCompleteRepairSourceFiles(
@@ -630,10 +650,16 @@ Rules:
             // Try at most two discovered models once each, then cascade to Groq/Theta.
             maxModelsToTry: REPAIR_GEMINI_MAX_MODELS,
             retryDelaysMs: [],
+            onModelAttempt: (event) => {
+              console.info('[gemini-model-attempt]', JSON.stringify({
+                phase: 'repair-second-fallback',
+                ...event,
+              }));
+            },
             onModelFailed: (record, classified) => {
               aiBrainService.recordExternalModelFailure(
                 record.model,
-                classified.message,
+                record.message || classified.message,
                 classified.category === 'model_not_found'
               );
             },
@@ -650,21 +676,31 @@ Rules:
           detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
         }));
         if (!(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) throw geminiError;
-        const fallback = await generateWithAiFallback<string>({
-          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
-          contents: prompt,
-          jsonMode: true,
-          maxTokens: fallbackMaxTokens,
-          timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
-          validateResult: (raw) => {
-            const candidate = validateRepairPayload(String(raw));
-            if (!hasActionableRepairPatch(candidate)) {
-              throw new InvalidGeminiResponseError('Fallback provider did not return a safe actionable patch; continue to the next eligible provider.');
-            }
-          },
-        }, undefined, { skipCloudflare: true, circuitState: providerCircuitState });
-        modelUsed = `${fallback.provider}:${fallback.model}`;
-        parsed = validateRepairPayload(fallback.result);
+        try {
+          const fallback = await generateWithAiFallback<string>({
+            systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+            contents: prompt,
+            jsonMode: true,
+            maxTokens: fallbackMaxTokens,
+            timeoutMs: REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS,
+            validateResult: (raw) => {
+              const candidate = validateRepairPayload(String(raw));
+              if (!hasActionableRepairPatch(candidate)) {
+                throw new InvalidGeminiResponseError('Fallback provider did not return a safe actionable patch; continue to the next eligible provider.');
+              }
+            },
+          }, undefined, { skipCloudflare: true, circuitState: providerCircuitState });
+          modelUsed = `${fallback.provider}:${fallback.model}`;
+          parsed = validateRepairPayload(fallback.result);
+          console.info('[ai-provider-attempt]', JSON.stringify({
+            provider: fallback.provider,
+            outcome: 'succeeded',
+            model: fallback.model,
+            phase: 'repair-final-fallback',
+          }));
+        } catch (secondaryError) {
+          throw combineGeminiAndSecondaryProviderErrors(geminiError, secondaryError);
+        }
       }
     }
     const providerUsed = getRepairProvider(modelUsed);
@@ -763,8 +799,12 @@ Rules:
     const providerErrors = err instanceof AggregateError ? Array.from(err.errors) : [err];
     const classifiedErrors = providerErrors.map((providerError) => classifyGeminiError(providerError));
     const classified = classifyGeminiError(err);
+    const aggregateIncludesGemini = err instanceof AggregateError && providerErrors.some((providerError) =>
+      providerError instanceof GeminiFailoverExhaustedError ||
+      (providerError instanceof Error && /Gemini model fallback|Gemini repair model/i.test(providerError.message))
+    );
     const providerLabel = err instanceof CloudflareProviderError ? 'Cloudflare fallback' : err instanceof AggregateError
-      ? 'All configured secondary AI providers'
+      ? aggregateIncludesGemini ? 'Gemini and secondary AI providers' : 'All configured secondary AI providers'
       : err instanceof GroqProviderError
         ? 'Groq fallback'
         : err instanceof ThetaProviderError
