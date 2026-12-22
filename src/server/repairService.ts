@@ -33,6 +33,15 @@ export interface ProposedDraftRepair {
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
 export const REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS = 24_000;
+export const REPAIR_CLOUDFLARE_GLM_4_7_FLASH_CONTEXT_WINDOW_TOKENS = 131_072;
+
+export function getCloudflareRepairContextWindowTokens(
+  model = process.env.CLOUDFLARE_MODEL
+): number {
+  return /glm-4\.7-flash/i.test(model ?? '')
+    ? REPAIR_CLOUDFLARE_GLM_4_7_FLASH_CONTEXT_WINDOW_TOKENS
+    : REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS;
+}
 export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
@@ -314,10 +323,14 @@ export function getRepairFallbackMaxTokens(prompt: string, completeSourceChars =
 }
 
 /** Return zero when Cloudflare cannot fit both the complete prompt and full-file patch in its 24k context. */
-export function getCloudflareRepairMaxTokens(prompt: string, completeSourceContext: string): number {
+export function getCloudflareRepairMaxTokens(
+  prompt: string,
+  completeSourceContext: string,
+  contextWindowTokens = getCloudflareRepairContextWindowTokens()
+): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 3.6) + 256);
-  const availableOutputTokens = REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS - estimatedInputTokens - 512;
+  const availableOutputTokens = contextWindowTokens - estimatedInputTokens - 512;
   if (requiredOutputTokens > REPAIR_FALLBACK_MAX_OUTPUT_TOKENS || requiredOutputTokens > availableOutputTokens) return 0;
   return Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens, requiredOutputTokens);
 }
