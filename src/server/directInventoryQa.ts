@@ -628,7 +628,13 @@ export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   );
 }
 
-export function shouldRetrySavedRepair(report: GameQaReport, attempt: number, maxAttempts = 3): boolean {
+export const DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS = 5;
+
+export function shouldRetrySavedRepair(
+  report: GameQaReport,
+  attempt: number,
+  maxAttempts = DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS
+): boolean {
   return Number.isInteger(attempt) && attempt >= 0 && Number.isInteger(maxAttempts) && maxAttempts > 0 &&
     attempt + 1 < maxAttempts && report.repairRecord?.savedToAstrocade === true &&
     report.retestReport?.ran === true && report.retestReport.passed === false && needsDiagnosticRepairAttempt(report);
@@ -996,7 +1002,15 @@ async function testOne(params: {
       finalStatus: passed ? 'REPAIRED_RETEST_PASSED' : 'NEEDS_REVIEW',
     };
     if (shouldRetrySavedRepair(finalReport, repairAttempt)) {
-      // Re-pull and run fresh gameplay before allowing another evidence-led minimal patch.
+      // Keep repairing from the freshly re-pulled private draft, not the previous
+      // in-memory proposal. Every cycle must save, exactly re-pull, and independently
+      // retest before another patch is allowed.
+      console.warn('[DirectInventory] repair_retry_scheduled', JSON.stringify({
+        gameId: game.id,
+        nextAttempt: repairAttempt + 2,
+        maxAttempts: DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
+        reason: 'Saved repair failed independent Chromium retest with actionable evidence remaining.',
+      }));
       try {
         return await testOne({ ...params, repairAttempt: repairAttempt + 1, priorRepairRecords: history });
       } catch (retryError) {
@@ -1011,6 +1025,29 @@ async function testOne(params: {
           repairAttempts: history,
         };
       }
+    }
+    if (repairAttempt + 1 >= DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS &&
+        finalReport.finalStatus !== 'REPAIRED_RETEST_PASSED' &&
+        needsDiagnosticRepairAttempt(finalReport)) {
+      const limitReason = `Repair safety limit reached after ${DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS} independently saved and retested attempts. The game remains NEEDS_REVIEW; the run cannot be marked complete while actionable errors remain.`;
+      console.warn('[DirectInventory] repair_retry_limit_reached', JSON.stringify({
+        gameId: game.id,
+        attempts: DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
+        unresolved: true,
+      }));
+      return {
+        ...finalReport,
+        finalStatus: 'NEEDS_REVIEW',
+        reviewReasons: [...new Set([...(finalReport.reviewReasons ?? []), limitReason])],
+        featuresTested: [...(finalReport.featuresTested ?? []), {
+          id: 'repair_retry_limit',
+          name: 'Repair retry safety limit',
+          passed: false,
+          status: 'inconclusive',
+          detail: limitReason,
+          durationMs: 0,
+        }],
+      };
     }
     return finalReport;
   } catch (error) {
