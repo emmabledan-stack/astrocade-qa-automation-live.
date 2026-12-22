@@ -69,7 +69,14 @@ const openRouterFailureDetails = (response, payload) => {
 };
 async function openrouter(){
  const k=process.env.OPENROUTER_API_KEY?.trim();
- const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL);
+ let availableModels=[];
+ try {
+  const catalogResponse=await fetchT('https://openrouter.ai/api/v1/models',{headers:{Authorization:'Bearer '+(process.env.OPENROUTER_API_KEY?.trim()||'')}});
+  const catalogPayload=await catalogResponse.json().catch(()=>({}));
+  if(catalogResponse.ok&&Array.isArray(catalogPayload.data)) availableModels=catalogPayload.data;
+  console.log('OPENROUTER_CATALOG_DISCOVERY status=HTTP_'+catalogResponse.status+' text_models='+availableModels.filter(x=>String(x.architecture?.modality||'').includes('->text')&&!/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(String(x.id||''))).length);
+ } catch(error) { console.log('OPENROUTER_CATALOG_DISCOVERY status='+(error?.name||'unavailable')); }
+ const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL,availableModels);
  put('openrouter_http_status','0');
  put('openrouter_actual_model','');
  put('openrouter_request_id','');
