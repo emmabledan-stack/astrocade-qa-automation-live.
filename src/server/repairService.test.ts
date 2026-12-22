@@ -349,7 +349,7 @@ test('Firecrawl repair prompt includes only complete files and fails closed when
   }, 'Very long research context '.repeat(500));
   assert.ok(oversizedCoreWithSmallMarkup, 'an oversized game.js must not block another complete source file');
   assert.deepEqual(oversizedCoreWithSmallMarkup.allowedFiles, ['index.html']);
-  assert.match(oversizedCoreWithSmallMarkup.prompt, /<canvas id="game"><\\/canvas>/);
+  assert.ok(oversizedCoreWithSmallMarkup.prompt.includes('<canvas id="game"></canvas>'));
   assert.doesNotMatch(oversizedCoreWithSmallMarkup.prompt, /Very long research context/);
   const largeButFittingCore = 'const game = ' + 'x'.repeat(8_700) + ';';
   const compacted = buildFirecrawlRepairPrompt('confirmed defect '.repeat(500), {
