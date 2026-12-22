@@ -150,7 +150,7 @@ test('Groq retries another available model after an explicitly model-specific 42
     attemptedModels.push(body.model);
     if (body.model === 'llama-3.3-70b-versatile') {
       return new Response(JSON.stringify({
-        error: { message: 'Per-model rate limit reached for llama-3.3-70b-versatile.' },
+        error: { message: 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org-test` on tokens per minute (TPM).' },
       }), { status: 429 });
     }
     return new Response(JSON.stringify({
@@ -171,6 +171,9 @@ test('Groq retries another available model after an explicitly model-specific 42
   const modelSpecific = new GroqProviderError(429, 'Per-model rate limit reached.');
   assert.equal(modelSpecific.modelSpecificRateLimit, true);
   assert.equal(modelSpecific.quotaLimited, false);
+  const groqTpm = new GroqProviderError(429, 'Rate limit reached for model `llama-3.3-70b-versatile` on tokens per minute (TPM).');
+  assert.equal(groqTpm.modelSpecificRateLimit, true);
+  assert.equal(groqTpm.quotaLimited, false);
 });
 
 test('Groq retries another chat model after a model-specific 400 response', async () => {
