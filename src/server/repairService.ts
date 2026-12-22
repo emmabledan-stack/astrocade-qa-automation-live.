@@ -42,6 +42,16 @@ export function getCloudflareRepairContextWindowTokens(
     ? REPAIR_CLOUDFLARE_GLM_4_7_FLASH_CONTEXT_WINDOW_TOKENS
     : REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS;
 }
+
+export const REPAIR_CLOUDFLARE_GLM_4_7_FLASH_MAX_OUTPUT_TOKENS = 48_000;
+
+export function getCloudflareRepairMaxOutputTokens(
+  model = process.env.CLOUDFLARE_MODEL
+): number {
+  return /glm-4\.7-flash/i.test(model ?? '')
+    ? REPAIR_CLOUDFLARE_GLM_4_7_FLASH_MAX_OUTPUT_TOKENS
+    : REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
+}
 export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
@@ -326,13 +336,14 @@ export function getRepairFallbackMaxTokens(prompt: string, completeSourceChars =
 export function getCloudflareRepairMaxTokens(
   prompt: string,
   completeSourceContext: string,
-  contextWindowTokens = getCloudflareRepairContextWindowTokens()
+  contextWindowTokens = getCloudflareRepairContextWindowTokens(),
+  maxOutputTokens = getCloudflareRepairMaxOutputTokens()
 ): number {
   const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
   const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 3.6) + 256);
   const availableOutputTokens = contextWindowTokens - estimatedInputTokens - 512;
-  if (requiredOutputTokens > REPAIR_FALLBACK_MAX_OUTPUT_TOKENS || requiredOutputTokens > availableOutputTokens) return 0;
-  return Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens, requiredOutputTokens);
+  if (requiredOutputTokens > maxOutputTokens || requiredOutputTokens > availableOutputTokens) return 0;
+  return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
 }
 
 export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' {
