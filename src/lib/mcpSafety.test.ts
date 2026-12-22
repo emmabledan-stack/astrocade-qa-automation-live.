@@ -26,7 +26,7 @@ test('forbidden occult-theme filter blocks explicit themes in titles, inventory 
     assert.match(getForbiddenGameThemeReason(game) || '', /prohibited witchcraft\/occult\/spell-casting\/sorcery theme/i);
   }
   assert.match(
-    getForbiddenGameThemeReason({ title: 'Quiet Garden', rawMetadata: {} }, 'An occult-themed adventure.'),
+    getForbiddenGameThemeReason({ title: 'Quiet Garden', rawMetadata: {} }, 'An occult-themed adventure.') || '',
     /pulled game description/
   );
 });
