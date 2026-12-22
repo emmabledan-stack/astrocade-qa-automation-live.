@@ -15,8 +15,9 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-// Keep each run bounded to a rotating window; later runs continue through remaining eligible drafts.
-export const DIRECT_INVENTORY_MAX_GAMES = 30;
+// No arbitrary per-run game cap: the workflow timeout and durable lease bound execution.
+// Forced repair must cover every strict eligible private draft in the current inventory.
+export const DIRECT_INVENTORY_MAX_GAMES = Number.MAX_SAFE_INTEGER;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -1125,12 +1126,16 @@ export async function runDirectInventoryTestAndRepair(params: {
     const repairTargetCount = 0;
     // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
     // success quota may cause the worker to abandon the rest of the selected window.
-    const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : 10;
-    // Each run handles a bounded rotating window of up to 30 eligible drafts.
-    // Forced repair applies to every selected draft; later runs continue through the remaining catalogue.
-    const limit = eligible.length === 0 ? 0 : requestedLimit <= 0
-      ? Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES)
-      : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
+    const requestedLimit = Number.isFinite(params.maxGames)
+      ? Math.floor(params.maxGames as number)
+      : eligible.length;
+    // Explicit focused test batches remain supported. Normal full-catalogue runs
+    // and forced-repair runs must not silently stop at a smaller default or caller limit.
+    const limit = eligible.length === 0
+      ? 0
+      : params.autoRepair === true || !Number.isFinite(params.maxGames) || requestedLimit <= 0
+        ? eligible.length
+        : Math.max(1, Math.min(eligible.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
     const eligibleById = new Map(eligible.map((game) => [game.id, game]));
     const priorityEligible: GameInventoryItem[] = [];
     const seenPriorityIds = new Set<string>();
