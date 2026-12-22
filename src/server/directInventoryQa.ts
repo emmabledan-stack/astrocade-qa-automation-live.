@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpublishedDraft } from '../lib/mcpSafety.ts';
+import { getForbiddenGameThemeReason, isPrivateDraftEligible, sanitizeDiagnosticText, verifyStrictPrivateUnpublishedDraft } from '../lib/mcpSafety.ts';
 import type { GameInventoryItem, GameQaReport, PulledGameDetails } from '../types/astrocade.ts';
 import { runRealGameplayTest } from './browserRunner.ts';
 import { saveScreenshotBuffer } from './qaStore.ts';
@@ -569,6 +569,8 @@ async function testOne(params: {
   providerCircuitState?: RepairProviderCircuitState;
 }): Promise<GameQaReport> {
   const { game, bridge, localBaseUrl, autoRepair } = params;
+  const inventoryThemeReason = getForbiddenGameThemeReason(game);
+  if (inventoryThemeReason) throw new Error(inventoryThemeReason);
   params.assertLease?.();
   const repairAttempt = params.repairAttempt ?? 0;
   const priorRepairRecords = params.priorRepairRecords ?? [];
@@ -582,6 +584,8 @@ async function testOne(params: {
     durationMs: pullDurationMs,
     fileCount: Object.keys(pulled.filesMap ?? {}).length,
   }));
+  const pulledThemeReason = getForbiddenGameThemeReason(game, pulled.summary);
+  if (pulledThemeReason) throw new Error(pulledThemeReason);
   const gate = verifyStrictPrivateUnpublishedDraft(game, pulled);
   if (!gate.eligible) {
     throw new Error(gate.reason);
@@ -940,6 +944,14 @@ async function testOne(params: {
   }
 }
 
+export function filterSafePrivateDraftCandidates(games: GameInventoryItem[]): GameInventoryItem[] {
+  return games.filter((game) =>
+    !getForbiddenGameThemeReason(game) &&
+    isPrivateDraftEligible(game) &&
+    verifyStrictPrivateUnpublishedDraft(game).eligible
+  );
+}
+
 export function getDirectInventoryReports(): Record<string, GameQaReport> {
   return loadReports();
 }
@@ -967,9 +979,7 @@ export async function runDirectInventoryTestAndRepair(params: {
     // later games skip repeated doomed calls to that same provider.
     const providerCircuitState = createRepairProviderCircuitState();
     const reports = loadReports();
-    const eligible = params.games.filter((game) =>
-      isPrivateDraftEligible(game) && verifyStrictPrivateUnpublishedDraft(game).eligible
-    );
+    const eligible = filterSafePrivateDraftCandidates(params.games);
     const repairTargetCount = 0;
     // Every run is bounded only by maxGames. Repairs are evidence-led; no fixed
     // success quota may cause the worker to abandon the rest of the selected window.
@@ -1000,13 +1010,14 @@ export async function runDirectInventoryTestAndRepair(params: {
     const skippedGames: DirectInventorySkippedGame[] = params.games
       .filter((game) => !selectedIds.has(game.id))
       .map((game) => {
+        const themeReason = getForbiddenGameThemeReason(game);
         const eligibility = verifyStrictPrivateUnpublishedDraft(game);
         return {
           gameId: game.id,
           title: game.title,
-          reason: eligibility.eligible
+          reason: themeReason || (eligibility.eligible
             ? 'Not selected in this bounded rotating candidate window.'
-            : sanitizeDiagnosticText(eligibility.reason || 'Not an eligible private unpublished draft.'),
+            : sanitizeDiagnosticText(eligibility.reason || 'Not an eligible private unpublished draft.')),
         };
       });
     let processedCount = 0;

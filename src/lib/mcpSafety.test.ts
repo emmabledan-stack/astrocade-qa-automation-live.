@@ -5,6 +5,7 @@ import {
   assertQaToolAllowed,
   classifyDiscoveredTool,
   evaluateAcceptanceCriteria,
+  getForbiddenGameThemeReason,
   extractPullGameFileDownloads,
   isReadOnlyToolAllowed,
   parseGamesInventoryResponse,
@@ -13,6 +14,34 @@ import {
   pickGameIdArgKey,
   sanitizeDiagnosticText,
 } from './mcpSafety';
+
+test('forbidden occult-theme filter blocks explicit themes in titles, inventory metadata and pulled descriptions', () => {
+  const cases = [
+    { title: 'Witchcraft Cauldron Challenge', rawMetadata: {} },
+    { title: 'Puzzle Garden', rawMetadata: { description: 'A sorceress casts spells to solve each level.' } },
+    { title: 'Night Market', rawMetadata: { tags: ['family puzzle', 'spell casting'] } },
+    { title: 'Mystery Manor', rawMetadata: { metadata: { themes: ['occult mystery'] } } },
+  ];
+  for (const game of cases) {
+    assert.match(getForbiddenGameThemeReason(game) || '', /prohibited witchcraft\/occult\/spell-casting\/sorcery theme/i);
+  }
+  assert.match(
+    getForbiddenGameThemeReason({ title: 'Quiet Garden', rawMetadata: {} }, 'An occult-themed adventure.') || '',
+    /pulled game description/
+  );
+});
+
+test('forbidden occult-theme filter does not scan opaque code/assets or generic wizard wording', () => {
+  assert.equal(getForbiddenGameThemeReason({
+    title: "Wizard's Logic Garden",
+    rawMetadata: {
+      description: 'A bright logic puzzle about astronomy.',
+      sourceCode: 'const spellCasting = false;',
+      assets: ['witchcraft-background.png'],
+    },
+  }), null);
+  assert.equal(getForbiddenGameThemeReason({ title: 'Sorcerer', rawMetadata: {} }), 'Skipped: prohibited witchcraft/occult/spell-casting/sorcery theme detected in title (Sorcerer).');
+});
 
 test('read-only safety allowlist permits only list_my_games and pull_game', () => {
   assert.equal(isReadOnlyToolAllowed('list_my_games'), true);

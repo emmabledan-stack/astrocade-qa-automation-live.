@@ -4,6 +4,7 @@ import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } f
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
   DIRECT_INVENTORY_MAX_GAMES,
+  filterSafePrivateDraftCandidates,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
@@ -1340,4 +1341,46 @@ test('fast source preflight flags empty runnable source files', () => {
 
 test('Direct Inventory candidate selection supports a hard maximum of 30 games per run', () => {
   assert.equal(DIRECT_INVENTORY_MAX_GAMES, 30);
+});
+
+test('candidate selection excludes prohibited occult themes before the rotating window', () => {
+  const games = [
+    {
+      id: 'safe-game',
+      title: 'Solar Garden Puzzle',
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+      rawMetadata: { description: 'A family-friendly solar-system logic game.' },
+    },
+    {
+      id: 'witch-game',
+      title: 'Witchcraft Cauldron Challenge',
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+      rawMetadata: {},
+    },
+    {
+      id: 'occult-game',
+      title: 'Night Museum',
+      publishedStatus: 'Unpublished',
+      draftStatus: 'Has Draft',
+      playCount: 0,
+      isPrivateDraft: true,
+      rawMetadata: { tags: ['occult', 'mystery'] },
+    },
+    {
+      id: 'published-game',
+      title: 'Public Platformer',
+      publishedStatus: 'Published',
+      draftStatus: 'Has Draft',
+      playCount: 100,
+      isPrivateDraft: false,
+    },
+  ];
+  const selected = filterSafePrivateDraftCandidates(games);
+  assert.deepEqual(selected.map((game) => game.id), ['safe-game']);
 });
