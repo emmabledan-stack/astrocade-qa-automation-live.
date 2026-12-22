@@ -142,40 +142,42 @@ async function cloudflare(){
    const listed=await fetchT(base+'models/search?task=Text%20Generation&per_page=100',{headers},20000);
    const body=await listed.json().catch(()=>({}));
    if(listed.ok&&body.success!==false&&Array.isArray(body.result)){
-    catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>/^@(cf|hf)\//.test(id)&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
+    // Runtime repair accepts @cf model IDs only; do not preflight @hf models that runtime cannot call.
+    catalog=body.result.map(x=>String(x.model_id||'')).filter(id=>/^@cf\\//.test(id)&&!/(embedding|rerank|whisper|tts|speech|audio|image|video|transcription)/i.test(id));
    }
   }catch{}
-  // Only probe models Cloudflare documents as supporting JSON Mode; an
-  // available text-generation model is not necessarily able to return the
-  // structured repair payload this worker requires.
-  const jsonModeModels=[
-   // Always probe the exact configured model first. Previously this value was
-   // only reported on failure and was never actually tested, so Cloudflare's
-   // current GLM-4.7-Flash configuration could be silently skipped.
-   configured,
-   '@cf/zai-org/glm-4.7-flash',
-   '@cf/google/gemma-4-26b-a4b-it',
-   // Retain older routes only when the live account catalogue still lists them.
-   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-   '@cf/meta/llama-3-8b-instruct',
-   '@cf/meta/llama-3.1-8b-instruct',
-   '@hf/nousresearch/hermes-2-pro-mistral-7b',
-   '@hf/thebloke/deepseek-coder-6.7b-instruct-awq',
-   '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
-  ];
+  // GLM-4.7/5.3 are valid text-generation models but are not in Cloudflare's
+  // documented JSON Mode allowlist. Probe the configured model with prompt-only
+  // JSON first, then other account-listed @cf text-generation models. Runtime
+  // validates every response against the complete repair schema.
   const candidates=[...new Set([
    configured,
    '@cf/zai-org/glm-4.7-flash',
-   '@cf/google/gemma-4-26b-a4b-it',
-   ...jsonModeModels.filter(id=>catalog.includes(id))
-  ].filter(Boolean))];
+   '@cf/zai-org/glm-5.3',
+   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+   ...catalog
+  ].filter(Boolean))].slice(0,12);
+  const jsonModeModels=new Set([
+   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+   '@cf/meta/llama-3-8b-instruct',
+   '@cf/meta/llama-3.1-8b-instruct',
+   '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b'
+  ]);
   const attempts=[];
   for(const model of candidates){
    try{
-    const r=await fetchT(base+'run/'+model,{method:'POST',headers,body:JSON.stringify({messages:[
-     {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},
-     {role:'user',content:openRouterRepairPrompt}
-    ],response_format:{type:'json_object'},max_completion_tokens:512,reasoning_effort:null,chat_template_kwargs:{enable_thinking:false},temperature:0})},30000);
+    const requestBody={
+     messages:[
+      {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. If structured JSON mode is unavailable, still return one valid JSON object and no Markdown.'},
+      {role:'user',content:openRouterRepairPrompt}
+     ],
+     max_completion_tokens:512,
+     reasoning_effort:null,
+     chat_template_kwargs:{enable_thinking:false},
+     temperature:0
+    };
+    if(jsonModeModels.has(model))requestBody.response_format={type:'json_object'};
+    const r=await fetchT(base+'run/'+model,{method:'POST',headers,body:JSON.stringify(requestBody)},30000);
     const p=await r.json().catch(()=>({}));
     const output=cloudflareText(p);
     if(r.ok&&p.success!==false&&validRepair(output)){
