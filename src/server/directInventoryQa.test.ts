@@ -4,6 +4,7 @@ import { createDeterministicCanvasHudRepair, selectCompleteRepairSourceFiles } f
 import {
   DIRECT_INVENTORY_REPAIR_TARGET,
   DIRECT_INVENTORY_MAX_GAMES,
+  DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
   filterSafePrivateDraftCandidates,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
@@ -369,10 +370,11 @@ test('direct inventory selection rotates across the eligible private-draft catal
   }
   assert.equal(covered.size, 426, '43 scheduled midnight/02:00 stages should cover the full 426-draft catalogue');
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
-  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, 10, 'non-finite limits fall back to the ten-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, 10, 'infinite limits fall back to the ten-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, Math.min(games.length, DIRECT_INVENTORY_MAX_GAMES), 'explicit limits cannot exceed the configured 30-game hard cap');
-  assert.equal(selectRotatingEligibleGames(games, 0, 0).length, 1, 'finite limits remain clamped to at least one');
+  assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, games.length, 'non-finite limits default to the full eligible catalogue');
+  assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
+  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
+  assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
+  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 426, 'a single all-inventory window includes every eligible draft above 30');
 });
 
 test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
@@ -899,7 +901,7 @@ test('Direct Inventory places eligible unresolved bug IDs first without touching
   assert.equal(result.reports.length, 2);
 });
 
-test('test-only Direct Inventory run respects the 30-game hard cap', async () => {
+test('test-only Direct Inventory run honors an explicit focused batch limit', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 60 }, (_, index) => ({
     id: `draft-${String(index).padStart(2, '0')}`,
@@ -940,7 +942,7 @@ test('test-only Direct Inventory run respects the 30-game hard cap', async () =>
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
-test('Direct Inventory defaults to ten candidates for a non-finite batch limit', async () => {
+test('test-only Direct Inventory defaults to the full catalogue for a non-finite batch limit', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 50 }, (_, index) => ({ id: `invalid-limit-${String(index).padStart(2, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
   let testedCount = 0;
@@ -950,12 +952,12 @@ test('Direct Inventory defaults to ten candidates for a non-finite batch limit',
     localBaseUrl: 'http://127.0.0.1:3000', autoRepair: false, maxGames: Number.NaN,
     runTestOne: async ({ game }) => { testedCount++; return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any; },
   });
-  assert.equal(testedCount, 10);
-  assert.equal(result.testedCount, 10);
-  assert.equal(result.reports.length, 10);
+  assert.equal(testedCount, 50);
+  assert.equal(result.testedCount, 50);
+  assert.equal(result.reports.length, 50);
 });
 
-test('auto-repair respects the candidate cap without requiring a fixed repair count', async () => {
+test('forced auto-repair scans the full eligible catalogue even when a smaller maxGames value is supplied', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 32 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
@@ -987,15 +989,15 @@ test('auto-repair respects the candidate cap without requiring a fixed repair co
       } as any;
     },
   });
-  assert.equal(testedCount, 5);
-  assert.equal(result.testedCount, 5);
+  assert.equal(testedCount, 32);
+  assert.equal(result.testedCount, 32);
   assert.equal(result.eligibleDraftCount, 32);
   assert.equal(result.repairedCount, 0);
   assert.equal(result.repairTargetCount, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
-  assert.equal(result.skippedCount, 27);
+  assert.equal(result.skippedCount, 0);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
@@ -1222,7 +1224,7 @@ test('Direct Inventory stops processing when durable report persistence fails', 
 });
 
 
-test('a saved repair that fails real gameplay gets at most two further evidence-led attempts', () => {
+test('a saved repair that fails real gameplay gets four further evidence-led attempts before remaining incomplete', () => {
   const base = {
     gameId: 'retry-game', title: 'Retry Game', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
@@ -1231,9 +1233,12 @@ test('a saved repair that fails real gameplay gets at most two further evidence-
     repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Moved target hitbox.', patchedFiles: [], timestamp: new Date().toISOString() },
     retestReport: { ran: true, passed: false, summary: 'Still fails.', testedAt: new Date().toISOString() }, finalStatus: 'NEEDS_REVIEW', testedAt: new Date().toISOString(), durationMs: 1,
   } as unknown as import('../types/astrocade.ts').GameQaReport;
+  assert.equal(DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS, 5);
   assert.equal(shouldRetrySavedRepair(base, 0), true);
   assert.equal(shouldRetrySavedRepair(base, 1), true);
-  assert.equal(shouldRetrySavedRepair(base, 2), false);
+  assert.equal(shouldRetrySavedRepair(base, 2), true);
+  assert.equal(shouldRetrySavedRepair(base, 3), true);
+  assert.equal(shouldRetrySavedRepair(base, 4), false);
   assert.equal(shouldRetrySavedRepair({ ...base, retestReport: { ...base.retestReport!, passed: true } }, 0), false);
   assert.equal(shouldRetrySavedRepair({ ...base, repairRecord: { ...base.repairRecord!, savedToAstrocade: false } }, 0), false);
 });
@@ -1363,8 +1368,8 @@ test('fast source preflight flags empty runnable source files', () => {
 });
 
 
-test('Direct Inventory candidate selection supports a hard maximum of 30 games per run', () => {
-  assert.equal(DIRECT_INVENTORY_MAX_GAMES, 30);
+test('Direct Inventory candidate selection has no arbitrary per-run game cap', () => {
+  assert.equal(DIRECT_INVENTORY_MAX_GAMES, Number.MAX_SAFE_INTEGER, 'there is no arbitrary per-run candidate cap');
 });
 
 test('candidate selection excludes prohibited occult themes before the rotating window', () => {
