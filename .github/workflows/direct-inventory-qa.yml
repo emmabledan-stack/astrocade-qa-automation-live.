@@ -483,6 +483,17 @@ jobs:
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
+          if (summary.skippedCount > 0 || summary.inspectedCount < summary.eligibleDraftCount ||
+              summary.testedCount < summary.eligibleDraftCount) {
+            console.error('::error::Forced-repair inventory coverage gate failed: one or more eligible private drafts were skipped, not inspected, or did not complete real gameplay testing.');
+            console.error(JSON.stringify({
+              eligibleDraftCount: summary.eligibleDraftCount,
+              inspectedCount: summary.inspectedCount,
+              testedCount: summary.testedCount,
+              skippedCount: summary.skippedCount
+            }));
+            process.exit(1);
+          }
           if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
             console.error('::error::Forced-repair completion gate failed: unresolved QA outcomes, provider deferrals, or incomplete game processing remain. The workflow must not be marked complete until every selected draft is clear.');
             process.exit(1);
