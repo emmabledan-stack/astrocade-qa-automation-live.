@@ -668,6 +668,11 @@ Rules:
         );
         modelUsed = generated.model;
         parsed = generated.result;
+        console.info('[ai-provider-attempt]', JSON.stringify({
+          provider: 'gemini', outcome: 'succeeded', model: generated.model,
+          phase: 'repair-second-fallback', usedFallback: generated.usedFallback,
+          modelAttempts: generated.attempts.length,
+        }));
       } catch (geminiError) {
         console.info('[ai-provider-attempt]', JSON.stringify({
           provider: 'gemini',
