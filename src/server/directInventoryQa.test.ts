@@ -13,6 +13,7 @@ import {
   selectUnresolvedBugPriorityGameIds,
   summarizeDirectInventoryReports,
   createSourceDiagnosticReport,
+  createRepairDiagnosisFailureReport,
   inspectSourceDeterministically,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
@@ -1383,4 +1384,33 @@ test('candidate selection excludes prohibited occult themes before the rotating 
   ];
   const selected = filterSafePrivateDraftCandidates(games);
   assert.deepEqual(selected.map((game) => game.id), ['safe-game']);
+});
+
+
+
+test('unexpected repair diagnosis errors are recorded as unverified per-game outcomes', () => {
+  const report = createSourceDiagnosticReport({
+    id: 'private-draft-1',
+    title: 'Example Private Draft',
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }, undefined, [], 100);
+
+  const failed = createRepairDiagnosisFailureReport(
+    report,
+    new Error('Cloudflare repair request timed out'),
+    75
+  );
+
+  assert.equal(failed.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(failed.repairRecord?.attempted, true);
+  assert.equal(failed.repairRecord?.applied, false);
+  assert.equal(failed.repairRecord?.savedToAstrocade, false);
+  assert.match(failed.repairRecord?.reasonIfSkipped ?? '', /Cloudflare repair request timed out/);
+  assert.equal(failed.repairAttempts?.length, 1);
+  assert.equal(failed.featuresTested.at(-1)?.id, 'repair_diagnosis');
+  assert.equal(failed.featuresTested.at(-1)?.status, 'inconclusive');
+  assert.equal(failed.durationMs, report.durationMs + 75);
 });
