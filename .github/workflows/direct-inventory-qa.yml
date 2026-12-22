@@ -464,16 +464,20 @@ jobs:
           const fs = require('node:fs');
           const payload = JSON.parse(fs.readFileSync('/tmp/direct-inventory-result.json', 'utf8'));
           const reports = Array.isArray(payload.result?.reports) ? payload.result.reports : [];
-          const findings = [];
+          const topics = new Set();
           for (const report of reports) {
             for (const bug of (Array.isArray(report.bugsDiscovered) ? report.bugsDiscovered : [])) {
-              const message = String(bug.message || '').replace(/\s+/g, ' ').trim();
-              if (message && !findings.includes(message)) findings.push(message.slice(0, 180));
+              const evidence = String(bug.category || '') + ' ' + String(bug.message || '');
+              if (/canvas|hud|overlap|collid|occluded/i.test(evidence)) topics.add('HTML5 canvas HUD text measurement and non-overlapping responsive layout');
+              if (/touch|mobile|pointer|mouse|input/i.test(evidence)) topics.add('HTML5 game pointer events and reliable mobile touch input handling');
+              if (/cdn|mime|module|script|404|three\\.js/i.test(evidence)) topics.add('JavaScript module and Three.js CDN loading, MIME type and versioned URL troubleshooting');
+              if (/runtime|exception|syntax|undefined|null/i.test(evidence)) topics.add('JavaScript browser runtime exception diagnosis and safe error handling');
+              if (/score|progress|state|gameplay/i.test(evidence)) topics.add('HTML5 game loop, scoring state transitions and input-driven gameplay testing');
             }
           }
-          const selected = findings.slice(0, 5);
+          const selected = [...topics].slice(0, 5);
           const query = selected.length
-            ? 'Find reliable technical documentation and debugging guidance for these HTML5 JavaScript game defects: ' + selected.join('; ')
+            ? 'Find reliable technical documentation and debugging guidance for these general HTML5 JavaScript game QA topics: ' + selected.join('; ')
             : 'Find reliable technical guidance for testing HTML5 JavaScript games with canvas rendering, browser input handling, HUD layout and gameplay state transitions.';
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'query=' + query.replace(/[\r\n]/g, ' ') + '\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n### Firecrawl research query\n\n' + query + '\n');
