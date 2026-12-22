@@ -260,6 +260,46 @@ export function createRepairSaveFailureReport(
   };
 }
 
+/** Preserve an explicit unverified repair record when diagnosis throws before returning a proposal. */
+export function createRepairDiagnosisFailureReport(
+  report: GameQaReport,
+  error: unknown,
+  durationMs = 0
+): GameQaReport {
+  const detail = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
+  const safeDuration = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+  const failedRecord = {
+    attempted: true,
+    eligiblePrivateDraft: true,
+    applied: false,
+    savedToAstrocade: false,
+    method: 'none' as const,
+    rootCause: 'Repair diagnosis did not complete before returning a validated proposal.',
+    summary: 'Repair diagnosis failed unexpectedly. No patch was saved and the private draft was left unchanged.',
+    patchedFiles: [],
+    reasonIfSkipped: detail || 'Unknown repair diagnosis error.',
+    timestamp: new Date().toISOString(),
+  };
+  return {
+    ...report,
+    finalStatus: 'NEEDS_REVIEW',
+    durationMs: report.durationMs + safeDuration,
+    featuresTested: [
+      ...(report.featuresTested ?? []),
+      {
+        id: 'repair_diagnosis',
+        name: 'Evidence-led repair diagnosis',
+        passed: false,
+        status: 'inconclusive',
+        detail: 'Repair diagnosis failed before a validated patch was returned. ' + (detail || 'Unknown error.'),
+        durationMs: safeDuration,
+      },
+    ],
+    repairRecord: failedRecord,
+    repairAttempts: [...(report.repairAttempts ?? []), failedRecord],
+  };
+}
+
 /**
  * Select a deterministic rotating window so repeated scheduled runs do not
  * retest only the first page of drafts. The two configured London-time slots
@@ -687,16 +727,28 @@ async function testOne(params: {
 
   const diagnosisStartedAt = Date.now();
   console.info('[DirectInventory] stage_started', JSON.stringify({ gameId: game.id, stage: 'repair_diagnosis' }));
-  const proposal = await generateTargetedPrivateDraftRepair({
-    game,
-    filesMap: originalFiles,
-    bugs: report.bugsDiscovered,
-    consoleErrors: report.consoleErrors,
-    pageErrors: report.pageErrors,
-    reviewReasons: report.reviewReasons ?? [],
-    gameplaySteps: report.featuresTested ?? [],
-    providerCircuitState: params.providerCircuitState,
-  });
+  let proposal: Awaited<ReturnType<typeof generateTargetedPrivateDraftRepair>>;
+  try {
+    proposal = await generateTargetedPrivateDraftRepair({
+      game,
+      filesMap: originalFiles,
+      bugs: report.bugsDiscovered,
+      consoleErrors: report.consoleErrors,
+      pageErrors: report.pageErrors,
+      reviewReasons: report.reviewReasons ?? [],
+      gameplaySteps: report.featuresTested ?? [],
+      providerCircuitState: params.providerCircuitState,
+    });
+  } catch (error) {
+    const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
+    console.error('[DirectInventory] stage_failed', JSON.stringify({
+      gameId: game.id,
+      stage: 'repair_diagnosis',
+      durationMs: diagnosisDurationMs,
+      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    }));
+    return createRepairDiagnosisFailureReport(report, error, diagnosisDurationMs);
+  }
   const diagnosisDurationMs = Date.now() - diagnosisStartedAt;
   console.info('[DirectInventory] stage_complete', JSON.stringify({
     gameId: game.id,
