@@ -25,7 +25,7 @@ const repairShape = s => {
  }catch{return 'invalid_json; response_length='+String(s||'').length;}
 };
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
-const safeDiagnosticPreview = value => String(value||'').replace(/Bearer\\s+[^\\s]+/gi,'Bearer [redacted]').replace(/(?:api[_-]?key|token)\\s*[:=]\\s*[^\\s,;]+/gi,'credential=[redacted]').replace(/\\s+/g,' ').slice(0,180);
+const safeDiagnosticPreview = value => String(value||'').replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/(?:api[_-]?key|token)\s*[:=]\s*[^\s,;]+/gi,'credential=[redacted]').replace(/\s+/g,' ').slice(0,180);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
 const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
 const cloudflareText = p => {
