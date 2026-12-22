@@ -910,6 +910,105 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
 });
 
 
+test('canvas HUD repaint clears a prior overlapping paint in canvas draw order', async () => {
+  const health = await checkBrowserRunnerHealth();
+  assert.equal(health.connected, true);
+
+  const fixture = `<!doctype html><html><body style="margin:0">
+    <canvas id="game" width="360" height="640"></canvas>
+    <script>
+      const canvas = document.querySelector('canvas');
+      const ctx = canvas.getContext('2d');
+      const background = document.createElement('canvas');
+      background.width = 360;
+      background.height = 640;
+      const bg = background.getContext('2d');
+      bg.fillStyle = '#101827';
+      bg.fillRect(0, 0, 360, 640);
+      let score = 0;
+      function draw() {
+        // Many Astrocade games redraw a full-canvas image instead of clearRect/fillRect.
+        ctx.drawImage(background, 0, 0, 360, 640);
+        ctx.font = 'bold 24px Arial';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#fff';
+        ctx.fillText('SCORE ' + score, 12, 32);
+        // A foreground rect temporarily paints over the previous frame's HUD position.
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(10, 10, 150, 30);
+        // The game then redraws the HUD above it; the final visible text is not occluded.
+        ctx.fillStyle = '#fff';
+        ctx.fillText('SCORE ' + score, 12, 32);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(40 + score * 5, 140, 36, 36);
+      }
+      canvas.addEventListener('pointerdown', () => { score += 1; draw(); });
+      window.addEventListener('keydown', (event) => {
+        if (event.code === 'Space') { score += 1; draw(); }
+      });
+      draw();
+    </script>
+  </body></html>`;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const match = (req.url || '').match(/^\\/qa-sandbox\\/([^/]+)\\/(.*)$/);
+    if (!match) {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    const asset = resolveSandboxAsset(match[1], match[2]);
+    if (!asset) {
+      res.writeHead(404);
+      res.end('Asset missing');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': asset.contentType });
+    res.end(asset.content);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const localBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    let shotSeq = 0;
+    const report = await runRealGameplayTest({
+      game: {
+        id: 'canvas-hud-repaint-regression',
+        title: 'Canvas HUD Repaint Regression',
+        publishedStatus: 'Unpublished',
+        draftStatus: 'Has Draft',
+        playCount: 0,
+        isPrivateDraft: true,
+      },
+      filesMap: { 'index.html': fixture },
+      localBaseUrl,
+      saveScreenshot: (label, _buf) => ({
+        id: `hud-shot-${++shotSeq}`,
+        label,
+        url: `/api/qa/screenshots/hud-shot-${shotSeq}.png`,
+        capturedAt: new Date().toISOString(),
+      }),
+    });
+    assert.equal(report.realGameplayExecuted, true);
+    assert.ok(
+      !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\\/rect/i.test(bug.message)),
+      JSON.stringify(report.bugsDiscovered, null, 2),
+    );
+  } finally {
+    server.close();
+    await closeBrowserRunner();
+  }
+});
+
+
 test('createSingleFlight shares concurrent work and allows retry after rejection', async () => {
   let calls = 0;
   let release!: (value: string) => void;
