@@ -143,7 +143,7 @@ export async function generateWithThetaFallback(
     const inference = await withTimeout(
       client.callTool({
         name: 'infer',
-        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction), max_tokens: request.maxTokens ?? 4096, temperature: 0, reasoning_effort: request.reasoningEffort ?? 'low' }, wait: 60 },
+        arguments: { service: model, input: { messages: toMessages(request.contents, request.systemInstruction), max_tokens: request.maxTokens ?? 4096, temperature: 0 }, wait: 60 },
       }),
       'inference'
     );
