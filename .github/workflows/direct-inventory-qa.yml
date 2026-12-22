@@ -57,6 +57,8 @@ jobs:
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           OPENROUTER_REPAIR_PRIMARY: "false"
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         run: |
           set -euo pipefail
           GEMINI_CONFIGURED=false
@@ -99,7 +101,14 @@ jobs:
           else
             echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
           fi
-          if [ -n "${FIRECRAWL_API_KEY:-}" ]; then echo "FIRECRAWL_API_KEY_PRESENT=true"; else echo "::warning::FIRECRAWL_API_KEY_PRESENT=false (reusable external QA research will be skipped)"; fi
+          for name in FIRECRAWL_API_KEY FIRECRAWL_API_KEY1 FIRECRAWL_API_KEY2; do
+            if [ -n "${!name:-}" ]; then
+              echo "${name}_PRESENT=true"
+            else
+              echo "::warning::${name}_PRESENT=false"
+            fi
+          done
+          echo "Firecrawl secret-name verification only: values are never displayed. Expected names: FIRECRAWL_API_KEY, FIRECRAWL_API_KEY1, FIRECRAWL_API_KEY2."
           echo "Repair order: Cloudflare Workers AI primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
