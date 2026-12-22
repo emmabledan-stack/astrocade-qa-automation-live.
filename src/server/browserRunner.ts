@@ -856,10 +856,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent) && metrics.actualBoundingBoxAscent > 0
+            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent)
               ? metrics.actualBoundingBoxAscent
               : sizePx * 0.8;
-            const descent = Number.isFinite(metrics.actualBoundingBoxDescent) && metrics.actualBoundingBoxDescent >= 0
+            const descent = Number.isFinite(metrics.actualBoundingBoxDescent)
               ? metrics.actualBoundingBoxDescent
               : sizePx * 0.2;
             const top = y - ascent;
@@ -911,10 +911,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             const cw = this.canvas?.width || 0;
             const ch = this.canvas?.height || 0;
             const key = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent) && metrics.actualBoundingBoxAscent > 0
+            const ascent = Number.isFinite(metrics.actualBoundingBoxAscent)
               ? metrics.actualBoundingBoxAscent
               : sizePx * 0.8;
-            const descent = Number.isFinite(metrics.actualBoundingBoxDescent) && metrics.actualBoundingBoxDescent >= 0
+            const descent = Number.isFinite(metrics.actualBoundingBoxDescent)
               ? metrics.actualBoundingBoxDescent
               : sizePx * 0.2;
             const top = y - ascent;
