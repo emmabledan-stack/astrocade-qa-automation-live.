@@ -9,22 +9,12 @@ const openRouterRepairPrompt = [
   'You are validating the exact Astrocade repair response schema.',
   'The complete source file game.js is exactly: const score = 0;',
   'Return one JSON object with canSafelyRepair true, non-empty rootCause and summary strings, and patches containing exactly one object.',
-  'That patch must have fileName game.js and updatedContent exactly const score = 1; (the complete updated file, not a diff).',
+  'That patch must have fileName game.js and updatedContent containing the complete updated file source with a line that initializes const score = 1; (not a diff).',
   'Return JSON only. Do not use Markdown or add prose.'
 ].join('\n');
 const normalizeJson = value => { let t=String(value||'').trim(); if(t.startsWith('```json'))t=t.slice(7).trim(); else if(t.startsWith('```'))t=t.slice(3).trim(); if(t.endsWith('```'))t=t.slice(0,-3).trim(); try{JSON.parse(t);return t;}catch{} const a=t.indexOf('{'),b=t.lastIndexOf('}'); if(a>=0&&b>a){const c=t.slice(a,b+1);try{JSON.parse(c);return c;}catch{}} return ''; };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
 const validRepair = s => isValidOpenRouterRepairPayload(normalizeJson(s));
-  const patch=x?.patches?.[0];
-  return !!x && !Array.isArray(x) && x.canSafelyRepair===true &&
-   typeof x.rootCause==='string' && x.rootCause.trim().length>0 &&
-   typeof x.summary==='string' && x.summary.trim().length>0 &&
-   Array.isArray(x.patches) && x.patches.length===1 &&
-   patch?.fileName==='game.js' &&
-   typeof patch.updatedContent==='string' &&
-   /^const\s+score\s*=\s*1\s*;$/.test(patch.updatedContent.trim());
- } catch { return false; }
-};
 const safeOutput = value => String(value||'').replace(/[\r\n]/g,'').slice(0,160);
 const deepText = value => { if(typeof value==='string')return value; if(Array.isArray(value))return value.map(deepText).filter(Boolean).join('\\n'); if(!value||typeof value!=='object')return ''; if(typeof value.text==='string')return value.text; if(typeof value.content==='string')return value.content; if(Array.isArray(value.choices)&&typeof value.choices[0]?.message?.content==='string')return value.choices[0].message.content; for(const key of ['structuredContent','result','data','output','response','content','parts']){const found=deepText(value[key]);if(found)return found;} return ''; };
 const chatText = p => { const content=p?.choices?.[0]?.message?.content; return (typeof content==='string'?content:deepText(content)).trim(); };
