@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildOpenRouterPreflightModels,
+  isValidOpenRouterRepairPayload,
   shouldContinueOpenRouterPreflight,
 } from './openrouter-preflight-utils.mjs';
 
@@ -18,6 +19,28 @@ test('OpenRouter preflight mirrors runtime primary, configured/default fallback,
     buildOpenRouterPreflightModels('openrouter/free', 'openrouter/free'),
     ['openrouter/free']
   );
+});
+
+test('OpenRouter repair-schema probe accepts a complete game.js source patch, not only an exact snippet', () => {
+  const valid = {
+    canSafelyRepair: true,
+    rootCause: 'Initial score is incorrect.',
+    summary: 'Set the initial score to one.',
+    patches: [{ fileName: 'game.js', updatedContent: '// Existing game source\\nconst score = 1;\\nfunction draw() {}' }],
+  };
+  assert.equal(isValidOpenRouterRepairPayload(valid), true);
+  assert.equal(isValidOpenRouterRepairPayload({
+    ...valid,
+    patches: [{ fileName: 'index.html', updatedContent: 'const score = 1;' }],
+  }), false);
+  assert.equal(isValidOpenRouterRepairPayload({
+    ...valid,
+    canSafelyRepair: false,
+  }), false);
+  assert.equal(isValidOpenRouterRepairPayload({
+    ...valid,
+    patches: [{ fileName: 'game.js', updatedContent: 'const score = 0;' }],
+  }), false);
 });
 
 test('invalid HTTP 200 repair output may continue to the next free model, but a valid response stops', () => {
