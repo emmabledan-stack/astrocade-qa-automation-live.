@@ -462,6 +462,12 @@ function deriveDraftStatus(obj: Record<string, unknown>): string {
   if (typeof obj.has_draft === 'boolean') {
     return obj.has_draft ? 'Has Draft' : 'No Draft';
   }
+  if (typeof obj.unpublished_edits === 'boolean') {
+    return obj.unpublished_edits ? 'Has Draft' : 'No Draft';
+  }
+  if (typeof obj.unpublishedEdits === 'boolean') {
+    return obj.unpublishedEdits ? 'Has Draft' : 'No Draft';
+  }
   if (typeof obj.isDraft === 'boolean') {
     return obj.isDraft ? 'Draft' : 'Published Only';
   }
