@@ -731,4 +731,6 @@ test('Neon OAuth migration reader decrypts existing credentials using SELECT onl
   assert.equal(statements.length, 1);
   assert.match(statements[0], /^SELECT /i);
   assert.equal(statements.some((sql) => /CREATE|INSERT|UPDATE|DELETE|ALTER/i.test(sql)), false);
-});\n\n
+});
+
+
