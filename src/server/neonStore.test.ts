@@ -701,3 +701,34 @@ test('NeonPostgresDurableStore.verifyReadOnlyConnectivity checks SELECT 1 and in
   assert.equal(errorResult.error.includes('postgresql://[REDACTED]'), true);
 });
 
+
+
+test('Neon OAuth migration reader decrypts existing credentials using SELECT only and never bootstraps schema', async () => {
+  const key = 'strong-automation-token-key-alpha-1234';
+  const snapshot = {
+    savedAt: '2026-12-23T12:00:00.000Z',
+    redirectUri: 'https://example.test/oauth/callback',
+    tokens: { access_token: 'private-token-value', token_type: 'Bearer' },
+  } as any;
+  const envelope = encryptCredentialSnapshot(snapshot, key);
+  const statements: string[] = [];
+  const executor: PostgresQueryExecutor = {
+    query: async <Row = Record<string, unknown>>(sql: string): Promise<PostgresQueryResult<Row>> => {
+      statements.push(sql.replace(/\\s+/g, ' ').trim());
+      if (/^SELECT alg, iv, tag, ciphertext FROM oauth_credentials/i.test(sql.trim())) {
+        return { rows: [envelope as Row], rowCount: 1 };
+      }
+      throw new Error('Unexpected non-read-only Neon query: ' + sql);
+    },
+  };
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: key,
+    queryExecutor: executor,
+    maxRetries: 1,
+  });
+  const loaded = await store.loadEncryptedOAuthCredentialsReadOnly();
+  assert.deepEqual(loaded, snapshot);
+  assert.equal(statements.length, 1);
+  assert.match(statements[0], /^SELECT /i);
+  assert.equal(statements.some((sql) => /CREATE|INSERT|UPDATE|DELETE|ALTER/i.test(sql)), false);
+});
