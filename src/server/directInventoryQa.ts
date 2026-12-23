@@ -1220,7 +1220,9 @@ export async function runDirectInventoryTestAndRepair(params: {
         persistReports(reports);
         if (params.persistReports) {
           try {
-            await params.persistReports(reports);
+            // Persist only the newly completed report. The durable adapter receives deltas,
+            // avoiding a quadratic rewrite of the full historical inventory after every game.
+            await params.persistReports({ [game.id]: report });
           } catch (storageError) {
             const detail = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
             errors.push('Durable Direct Inventory report persistence failed after ' + game.id + ': ' + detail);
