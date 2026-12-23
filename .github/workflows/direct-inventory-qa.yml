@@ -136,6 +136,12 @@ jobs:
       - name: Fail on critical npm advisories
         run: npm audit --audit-level=critical
 
+      - name: Type-check app
+        run: npm run lint
+
+      - name: Test Firestore persistence and GitHub OIDC
+        run: npm run test:firestore
+
       - name: Build app
         run: npm run build
 
