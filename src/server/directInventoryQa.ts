@@ -1257,7 +1257,6 @@ export async function runDirectInventoryTestAndRepair(params: {
       });
     }
     const skippedCount = skippedGames.length;
-    const candidateIds = new Set(candidatePool.map((game) => game.id));
     const batchSkippedCount = 0;
     const remainingEligibleDraftCount = Math.max(0, eligible.length - Math.min(eligible.length, batchStart + selected.length));
     const batchCount = batchIndex === null ? 1 : Math.max(1, Math.ceil(eligible.length / batchSize));
