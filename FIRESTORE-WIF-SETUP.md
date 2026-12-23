@@ -53,6 +53,10 @@ echo "GCP_SERVICE_ACCOUNT=$SERVICE_ACCOUNT"
 
 If the existing project has not enabled the required APIs, an administrator may need to enable the Security Token Service, IAM Credentials, and Cloud Firestore APIs. API enablement is separate from billing and does not create a billing account.
 
+## Safe first test
+
+After the two GitHub Actions variables are configured, run **Actions → Firestore WIF Preflight (No Game Access) → Run workflow**. This checks the existing database and OAuth credential first, then verifies the worker lease and synthetic report/audit write-read-delete paths. It does not call Astrocade, run Firecrawl, call AI repair providers, or start a game batch. Only after this workflow passes should you run Direct Inventory.
+
 ## Safety and verification
 
 - The workflow first performs a read-only Firestore database check and reads/decrypts the existing `astrocade_qa_automation/oauth_credentials` document before any writes or provider/Firecrawl requests. It then tests worker-lock acquire/renew/release and writes/reads/deletes uniquely named synthetic report and audit documents.
