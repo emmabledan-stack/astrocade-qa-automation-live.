@@ -148,13 +148,15 @@ test('Firestore persists and reads Direct Inventory reports and repair audit rec
       return new Response(JSON.stringify(stored), { status: 200 });
     }
     if (url.pathname.endsWith('/documents/direct_inventory_qa_reports') ||
-        url.pathname.endsWith('/documents/repair_audit_records')) {
+        url.pathname.endsWith('/documents/repair_audit_records') ||
+        url.pathname.endsWith('/documents/ready_to_publish_queue')) {
       const collection = url.pathname.split('/documents/')[1];
       const documents = [...docs.entries()]
         .filter(([key]) => key.startsWith(collection + '/'))
         .map(([, value]) => value);
       return new Response(JSON.stringify({ documents }), { status: 200 });
     }
+    if (docs.has(docPath)) return new Response(JSON.stringify(docs.get(docPath)), { status: 200 });
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
   };
 
@@ -184,6 +186,28 @@ test('Firestore persists and reads Direct Inventory reports and repair audit rec
     assert.equal(loadedAudit.length, 1);
     assert.equal(loadedAudit[0].reportId, 'report-123');
     assert.deepEqual(loadedAudit[0].repairRecord, audit.repairRecord);
+
+    await store.setControlSignal('pause');
+    assert.equal(await store.getControlSignal(), 'pause');
+    const readyItem = {
+      gameId: 'ready-game',
+      runId: 'run-123',
+      orderIndex: 1,
+      title: 'Verified Private Draft',
+      verifiedVisibility: 'private_draft' as const,
+      finalQaStatus: 'PASS' as const,
+      passedAllQaChecks: true as const,
+      repaired: false,
+      verifiedAt: new Date().toISOString(),
+      publishState: 'ready_to_publish' as const,
+    };
+    await store.upsertReadyToPublishItem(readyItem);
+    assert.equal((await store.listReadyToPublishQueue()).length, 1);
+    await store.holdFromReadyToPublish('ready-game', 'Manual review requested');
+    assert.equal((await store.listReadyToPublishQueue()).length, 0);
+    await store.upsertReadyToPublishItem(readyItem);
+    await store.markReadyToPublishPublished('ready-game', 'Submission confirmed externally');
+    assert.equal((await store.listReadyToPublishQueue()).length, 0);
   } finally {
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
