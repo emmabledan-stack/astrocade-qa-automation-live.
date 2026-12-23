@@ -1406,6 +1406,55 @@ async function startServer(): Promise<void> {
 
     const storageBackend = defaultDurableStore.getStorageStatus().backend;
 
+    if (storageBackend === 'firestore') {
+      if (!isConfiguredEncryptionSecret(tokenKeyRaw)) {
+        res.status(503).json({
+          ok: false,
+          authMethod: auth.method,
+          secrets,
+          storageBackend,
+          firestoreConnection: 'FAIL',
+          oauthCredentialsPresent: false,
+          error: 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.',
+        });
+        return;
+      }
+      if (!defaultDurableStore.verifyReadOnlyConnectivity) {
+        res.status(503).json({
+          ok: false,
+          authMethod: auth.method,
+          secrets,
+          storageBackend,
+          firestoreConnection: 'FAIL',
+          oauthCredentialsPresent: false,
+          error: 'Firestore read-only connectivity verification is unavailable.',
+        });
+        return;
+      }
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      let oauthDecryptionVerified = false;
+      if (connectivity.connected && connectivity.oauthCredentialsPresent) {
+        try {
+          oauthDecryptionVerified = Boolean(await defaultDurableStore.loadEncryptedOAuthCredentials());
+        } catch {
+          oauthDecryptionVerified = false;
+        }
+      }
+      const ok = connectivity.connected && connectivity.oauthCredentialsPresent && oauthDecryptionVerified;
+      res.status(ok ? 200 : 503).json({
+        ok,
+        authMethod: auth.method,
+        secrets,
+        storageBackend,
+        firestoreConnection: connectivity.connected ? 'PASS' : 'FAIL',
+        select1: connectivity.select1Passed ? 'PASS' : 'FAIL',
+        oauthCredentialsPresent: connectivity.oauthCredentialsPresent,
+        oauthDecryptionVerified,
+        error: connectivity.error ?? (ok ? null : 'Firestore OAuth credential document is missing or cannot be decrypted with the configured AUTOMATION_TOKEN_KEY. No migration or replacement was attempted.'),
+      });
+      return;
+    }
+
     if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
       const reasons: string[] = [];
       if (!secrets.DATABASE_URL.present) {
