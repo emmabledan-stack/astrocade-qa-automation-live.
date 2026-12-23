@@ -15,6 +15,11 @@ test('Groq named-model quota detection normalizes multiline provider diagnostics
   assert.equal(isModelSpecificGroqRateLimit(429, message), true);
 });
 
+test('A generic billing help link does not override a named-model daily RPD limit', () => {
+  const message = 'Rate limit reached for model openai/gpt-oss-120b on requests per day (RPD). See https://console.groq.com/settings/billing for account information.';
+  assert.equal(isModelSpecificGroqRateLimit(429, message), true);
+});
+
 test('Groq account-wide quota and billing limits do not trigger model rotation', () => {
   assert.equal(isModelSpecificGroqRateLimit(429, 'Organization-wide daily quota exhausted.'), false);
   assert.equal(isModelSpecificGroqRateLimit(429, 'Rate limit exceeded: free-models-per-day.'), false);
