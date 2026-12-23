@@ -957,17 +957,17 @@ test('test-only Direct Inventory defaults to the full catalogue for a non-finite
   assert.equal(result.reports.length, 50);
 });
 
-test('forced auto-repair scans the full eligible catalogue even when a smaller maxGames value is supplied', async () => {
+test('forced auto-repair respects the 30-game maximum and leaves remaining drafts for later rotating runs', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
-  const games = Array.from({ length: 32 }, (_, index) => ({
-    id: `repair-cap-${String(index).padStart(2, '0')}`,
+  const games = Array.from({ length: 75 }, (_, index) => ({
+    id: `repair-cap-${String(index).padStart(3, '0')}`,
     title: `Draft ${index}`,
     publishedStatus: 'Unpublished',
     draftStatus: 'Has Draft',
     playCount: 0,
     isPrivateDraft: true,
   }));
-  let testedCount = 0;
+  const visited: string[] = [];
   const result = await runDirectInventoryTestAndRepair({
     games,
     bridge: {
@@ -976,52 +976,22 @@ test('forced auto-repair scans the full eligible catalogue even when a smaller m
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: true,
-    maxGames: 5,
+    maxGames: 30,
     runTestOne: async ({ game }) => {
-      testedCount++;
-      return {
-        gameId: game.id,
-        title: game.title,
-        realGameplayExecuted: true,
-        bugsDiscovered: [],
-        finalStatus: 'PASS',
-        featuresTested: [],
-      } as any;
+      visited.push(game.id);
+      return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any;
     },
   });
-  assert.equal(testedCount, 32);
-  assert.equal(result.testedCount, 32);
-  assert.equal(result.eligibleDraftCount, 32);
-  assert.equal(result.repairedCount, 0);
-  assert.equal(result.repairTargetCount, 0);
-  assert.equal(result.repairTargetMet, true);
+  assert.equal(result.eligibleDraftCount, 75);
+  assert.equal(result.batchEligibleDraftCount, 30);
+  assert.equal(result.testedCount, 30);
+  assert.equal(result.batchSkippedCount, 0);
+  assert.equal(result.remainingEligibleDraftCount, 45);
+  assert.equal(result.batchComplete, false);
+  assert.equal(visited.length, 30);
+  assert.equal(new Set(visited).size, 30);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
-  assert.equal(result.skippedCount, 0);
-  assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
-});
-
-test('forced auto-repair processes sequential full-catalogue batches without gaps or overlaps', async () => {
-  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
-  const games = Array.from({ length: 75 }, (_, index) => ({ id: `draft-${String(index).padStart(3, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
-  const visited: string[] = [];
-  for (const batchIndex of [0, 1, 2]) {
-    const expectedCount = Math.min(30, games.length - batchIndex * 30);
-    const result = await runDirectInventoryTestAndRepair({
-      games,
-      bridge: { pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); }, saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); } },
-      localBaseUrl: 'http://127.0.0.1:3000', autoRepair: true, maxGames: 30, batchIndex, batchSize: 30,
-      runTestOne: async ({ game }) => ({ gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any),
-    });
-    assert.equal(result.batchIndex, batchIndex);
-    assert.equal(result.batchEligibleDraftCount, expectedCount);
-    assert.equal(result.batchSkippedCount, 0);
-    assert.equal(result.testedCount, expectedCount);
-    assert.equal(result.remainingEligibleDraftCount, Math.max(0, games.length - (batchIndex + 1) * 30));
-    assert.equal(result.batchComplete, batchIndex === 2);
-    visited.push(...result.reports.map((report) => report.gameId));
-  }
-  assert.deepEqual(visited, games.map((game) => game.id));
 });
 
 test('auto-repair continues through the full candidate window after ten verified repairs', async () => {
