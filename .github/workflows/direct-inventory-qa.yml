@@ -266,23 +266,25 @@ jobs:
           tail -n 100 /tmp/astrocade-server.log
           exit 1
 
-      - name: Verify Neon database and saved Astrocade OAuth session
+      - name: Verify Firestore database health and restored Astrocade OAuth session
+        shell: bash
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
-          CODE="$(curl --silent --show-error --output /tmp/db-health.json --write-out '%{http_code}' \
-            --header "x-scheduler-token: $SCHEDULER_SECRET" \
-            http://127.0.0.1:3000/api/automation/db-health)"
+          CODE="$(curl --silent --show-error --output /tmp/db-health.json --write-out '%{http_code}'             -H "x-scheduler-secret: ${SCHEDULER_SECRET}"             http://127.0.0.1:3000/api/automation/db-health)"
           if [ "$CODE" != "200" ]; then
-            echo "::error::Neon database health check returned HTTP $CODE"
-            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); } catch { console.log('Non-JSON database health response'); }"
+            echo "::error::Firestore database health check returned HTTP $CODE. No inventory batch will start."
+            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,databaseReachability:x.databaseReachability,oauthCredentials:x.oauthCredentials},null,2)); } catch { console.log('Non-JSON database health response'); }"
             exit 1
           fi
-          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); process.exit(1); } console.log('Neon connection and schema verified.');"
-          curl --silent --show-error --fail http://127.0.0.1:3000/api/status -o /tmp/astrocade-status.json
-          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
-          # OAuth restoration alone is not an MCP connection: establish and verify the live session explicitly.
+          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.databaseReachability!=='PASS' || x.oauthCredentials!=='PRESENT_AND_DECRYPTABLE') { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,databaseReachability:x.databaseReachability,oauthCredentials:x.oauthCredentials},null,2)); process.exit(1); } console.log('Firestore database connectivity and encrypted OAuth credential decryption verified.');"
+          CODE="$(curl --silent --show-error --output /tmp/astrocade-status.json --write-out '%{http_code}'             http://127.0.0.1:3000/api/status)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Astrocade session status endpoint returned HTTP $CODE."
+            exit 1
+          fi
+          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus); if(x.oauthStatus!=='authenticated') { console.error('Encrypted Astrocade OAuth credentials did not restore to an authenticated session from Firestore.'); process.exit(1); }"
           MCP_CODE="$(curl --silent --show-error --output /tmp/astrocade-mcp-connect.json --write-out '%{http_code}' -X POST http://127.0.0.1:3000/api/mcp/connect)"
           if [ "$MCP_CODE" != "200" ]; then
             echo "::error::Astrocade MCP handshake failed (HTTP $MCP_CODE)."
