@@ -83,7 +83,14 @@ echo "GCP_WORKLOAD_IDENTITY_PROVIDER=projects/$PROJECT_NUMBER/locations/global/w
 echo "GCP_SERVICE_ACCOUNT=$SERVICE_ACCOUNT"
 ```
 
-If the existing project has not enabled the required APIs, an administrator may need to enable the Security Token Service, IAM Credentials, and Cloud Firestore APIs. API enablement is separate from billing and does not create a billing account.
+If the existing project has not enabled the required APIs, an administrator may enable the Security Token Service, IAM Credentials, and Cloud Firestore APIs with:
+
+```bash
+gcloud services enable sts.googleapis.com iamcredentials.googleapis.com firestore.googleapis.com \
+  --project="gen-lang-client-0360512290"
+```
+
+API enablement is separate from billing and does not create a billing account.
 
 ## First no-game preflight
 
