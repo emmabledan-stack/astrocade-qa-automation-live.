@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { FirestoreDurableStore } from '../src/server/durableStore.ts';
-import { isConfiguredEncryptionSecret } from '../src/server/storeShared.ts';
+import { isConfiguredEncryptionSecret, isGoogleServiceAccountEmail } from '../src/server/storeShared.ts';
 
 const projectId = process.env.FIRESTORE_PROJECT_ID?.trim() || process.env.FIREBASE_PROJECT_ID?.trim() || '';
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '';
@@ -17,7 +17,7 @@ if (databaseId !== 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197') {
 if (!provider.startsWith('projects/') || !provider.includes('/locations/global/workloadIdentityPools/') || !provider.includes('/providers/')) {
   throw new Error('FIRESTORE_WIF_PROVIDER must be the full Google Workload Identity Provider resource name.');
 }
-if (!/^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(serviceAccount)) {
+if (!isGoogleServiceAccountEmail(serviceAccount)) {
   throw new Error('FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email.');
 }
 const suppliedGoogleAccessToken = Boolean(
