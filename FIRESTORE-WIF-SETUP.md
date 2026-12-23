@@ -55,9 +55,11 @@ If the existing project has not enabled the required APIs, an administrator may 
 
 ## Safety and verification
 
-- The workflow performs a read-only Firestore database check and reads/decrypts the existing `astrocade_qa_automation/oauth_credentials` document before provider or Firecrawl requests.
-- If the credential document is missing or cannot be decrypted with the existing `AUTOMATION_TOKEN_KEY`, the workflow stops. It does not replace, clear, or migrate credentials automatically.
-- Worker leases, Direct Inventory reports, and repair audit records are stored in Firestore.
+- The workflow first checks Firestore and preserves any existing OAuth credential document. If a Firestore credential already exists, Neon is not queried and the document is never overwritten.
+- Only when the Firestore credential document is absent, the workflow performs a strictly read-only Neon `SELECT` against the existing OAuth row. It does not run schema creation or any Neon write. The source envelope must decrypt with the unchanged `AUTOMATION_TOKEN_KEY` and contain an access or refresh token before it is copied and re-encrypted into Firestore.
+- The Firestore copy is read back and compared before the migration is considered successful. Neon is never cleared or modified. If the Neon read fails (including quota exhaustion), or Firestore read-after-write verification fails, the workflow stops before provider/Firecrawl calls and before any game testing. No Firestore credential is written when the source cannot be read and decrypted.
+- If an existing Firestore document is unreadable or lacks usable token material, it is preserved and the workflow fails closed; it does not replace that document from Neon.
+- Worker leases, Direct Inventory reports, repair audit records, worker control signals, ready-to-publish state, and AI Brain conversations are stored in Firestore.
 - GitHub OIDC tokens are exchanged again when the short-lived Firestore access token expires, so long-running runs do not depend on a single one-hour token.
 - Firecrawl remains in the workflow. The AI provider order remains Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter.
 - The Direct Inventory workflow continues to block publishing and only handles eligible private unpublished drafts.
