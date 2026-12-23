@@ -610,6 +610,18 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     }
   }
 
+  private async deleteJsonDoc(docPath: string): Promise<void> {
+    const token = await this.getAccessToken();
+    const response = await fetch(this.getDocUrl(docPath), {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok && response.status !== 404) {
+      throw new Error('Firestore document delete failed (' + response.status + ') for ' + docPath);
+    }
+  }
+
   private getDocumentsEndpoint(): string {
     return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       this.projectId
@@ -937,6 +949,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       .map((doc) => [doc.data.gameId!, doc.data.report]));
   }
 
+  public async deleteDirectInventoryQaReport(gameId: string): Promise<void> {
+    await this.deleteJsonDoc('direct_inventory_qa_reports/' + this.encodeDocumentId(gameId));
+  }
+
   public async saveRepairAuditRecord(record: {
     reportId: string; gameId: string; gameTitle: string; visibility: string;
     qaStatus: string; status: string; eligibilityPassed: boolean;
@@ -948,6 +964,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
     const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
     return docs.map((doc) => doc.data).slice(0, 200);
+  }
+
+  public async deleteRepairAuditRecord(reportId: string): Promise<void> {
+    await this.deleteJsonDoc('repair_audit_records/' + this.encodeDocumentId(reportId));
   }
 
   public async verifyReadOnlyConnectivity(): Promise<{
