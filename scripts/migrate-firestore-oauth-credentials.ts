@@ -21,8 +21,13 @@ if (!isConfiguredEncryptionSecret(encryptionSecret)) {
 const firestore = new FirestoreDurableStore({ projectId, databaseId, encryptionSecret });
 const connectivity = await firestore.verifyReadOnlyConnectivity();
 if (!connectivity.connected) {
-  throw new Error('Firestore read-only connectivity failed; no credential migration was attempted.');
+  throw new Error('STAGE 1 FAIL: Firestore read-only connectivity/configuration check failed: ' +
+    (connectivity.error || 'unknown error') + '. No credential migration or Firestore write was attempted.');
 }
+console.log('STAGE 1 PASS: verified existing Firestore database metadata and read-only connectivity; location=' +
+  connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' +
+  connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode +
+  ', freeTier=' + String(connectivity.freeTier) + '.');
 
 const legacyNeon = isConfiguredDatabaseUrl(databaseUrl)
   ? new NeonPostgresDurableStore({
