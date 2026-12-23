@@ -456,9 +456,68 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
-    if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
+    if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > Date.now()) {
       return this.cachedToken.token;
     }
+
+    // GitHub Actions uses short-lived OIDC identity tokens and Google STS. No
+    // service-account key or long-lived Google credential is stored in GitHub.
+    const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim();
+    const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim();
+    const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    if (provider && serviceAccount && oidcUrl && oidcRequestToken) {
+      const audience = `//iam.googleapis.com/${provider}`;
+      const oidcEndpoint = new URL(oidcUrl);
+      oidcEndpoint.searchParams.set('audience', audience);
+      const oidcResponse = await fetch(oidcEndpoint.toString(), {
+        headers: { Authorization: `Bearer ${oidcRequestToken}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!oidcResponse.ok) throw new Error(`GitHub OIDC token request failed (${oidcResponse.status}).`);
+      const oidc = await oidcResponse.json() as { value?: string };
+      if (!oidc.value) throw new Error('GitHub OIDC response did not contain an identity token.');
+
+      const stsResponse = await fetch('https://sts.googleapis.com/v1/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grantType: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          audience,
+          scope: 'https://www.googleapis.com/auth/cloud-platform',
+          requestedTokenType: 'urn:ietf:params:oauth:token-type:access_token',
+          subjectTokenType: 'urn:ietf:params:oauth:token-type:jwt',
+          subjectToken: oidc.value,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!stsResponse.ok) throw new Error(`Google STS token exchange failed (${stsResponse.status}).`);
+      const sts = await stsResponse.json() as { access_token?: string; expires_in?: number };
+      if (!sts.access_token) throw new Error('Google STS did not return a federated access token.');
+
+      const impersonationResponse = await fetch(
+        `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${sts.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scope: ['https://www.googleapis.com/auth/datastore'],
+            lifetime: '3600s',
+          }),
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      if (!impersonationResponse.ok) throw new Error(`Google service-account impersonation failed (${impersonationResponse.status}).`);
+      const impersonated = await impersonationResponse.json() as { accessToken?: string; expireTime?: string };
+      if (!impersonated.accessToken) throw new Error('Google IAM Credentials did not return an access token.');
+      this.cachedToken = {
+        token: impersonated.accessToken,
+        expiresAtMs: impersonated.expireTime ? Date.parse(impersonated.expireTime) : Date.now() + 3_500_000,
+      };
+      return this.cachedToken.token;
+    }
+
+    // Cloud Run continues to use its attached service account via metadata.
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -467,7 +526,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+      throw new Error(`Unable to obtain Google OAuth token (${resp.status}); configure GitHub OIDC/WIF or Cloud Run service identity.`);
     }
     const data = (await resp.json()) as { access_token: string; expires_in: number };
     this.cachedToken = {
@@ -782,9 +841,9 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
   const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
+  if (projectId && projectId.length > 0 && (Boolean(process.env.K_SERVICE) || Boolean(process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT))) {
     return new FirestoreDurableStore({
       projectId,
       databaseId,
