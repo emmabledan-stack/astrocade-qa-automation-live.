@@ -132,7 +132,7 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           DURABLE_STORE_BACKEND: firestore
-        run: npx tsx scripts/verifyFirestore.ts
+        run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before daily worker startup
         if: steps.london-time.outputs.skip == 'false'
