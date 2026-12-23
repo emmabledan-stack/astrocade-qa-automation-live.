@@ -94,7 +94,7 @@ API enablement is separate from billing and does not create a billing account.
 
 ## First no-game preflight
 
-GitHub only offers `workflow_dispatch` for a workflow file once that file exists on the repository's default branch. Merge the small preflight-bootstrap PR first. Then open **Actions → Firestore WIF Preflight (No Game Access) → Run workflow** and select `feat/firestore-wif-durable-store-20261223` in the Branch dropdown. This runs the migration branch's code while using the preflight workflow registered on the default branch. Do not start Direct Inventory until this no-game preflight passes.
+GitHub only offers `workflow_dispatch` for a workflow file once that file exists on the repository's default branch. The preflight-bootstrap workflow is now on the default branch (PR #274 is merged). Open **Actions → Firestore WIF Preflight (No Game Access) → Run workflow** and select `feat/firestore-wif-durable-store-20261223` in the Branch dropdown. This runs the migration branch's code while using the preflight workflow registered on the default branch. Do not start Direct Inventory until this no-game preflight passes.
 
 ## Safety and verification
 
