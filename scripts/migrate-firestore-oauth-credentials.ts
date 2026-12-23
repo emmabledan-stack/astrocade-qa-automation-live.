@@ -40,7 +40,7 @@ try {
   );
 } catch (error) {
   // Never print the Neon URL, credential material, or raw driver diagnostics.
-  if (error instanceof Error && /existing Firestore OAuth credential document is present but cannot be decrypted/.test(error.message)) {
+  if (error instanceof Error && /existing Firestore OAuth credential document.*preserved/i.test(error.message)) {
     throw new Error('An existing Firestore OAuth credential document is unreadable and was preserved. Neon was not queried and no credential was overwritten.');
   }
   throw new Error(
