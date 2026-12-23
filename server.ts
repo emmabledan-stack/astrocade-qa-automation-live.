@@ -184,16 +184,21 @@ async function startServer(): Promise<void> {
     },
   });
 
-  try {
-    await automationWorker.recoverOnStartup();
-  } catch (err) {
-    console.warn(
-      '[Startup] Durable automation store recovery deferred:',
-      sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
-    );
-  }
+  const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
+  if (!preflightReadOnly) {
+    try {
+      await automationWorker.recoverOnStartup();
+    } catch (err) {
+      console.warn(
+        '[Startup] Durable automation store recovery deferred:',
+        sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+      );
+    }
 
-  await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+    await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+  } else {
+    console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
+  }
 
   const app = express();
   const port = resolveServerPort();
