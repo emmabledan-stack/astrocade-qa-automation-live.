@@ -929,18 +929,29 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     connected: boolean;
     projectId: string;
     databaseId: string;
-    oauthCredentialsPresent: boolean;
     error?: string;
   }> {
     try {
-      // A 404 for this known document is a valid read-only response from an
-      // existing database; the OAuth document is read separately and never changed.
-      await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
-      return {
-        connected: true,
-        projectId: this.projectId,
-        databaseId: this.databaseId,
-      };
+      const token = await this.getAccessToken();
+      const resp = await fetch(this.getDocUrl('astrocade_qa_automation/state'), {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok || resp.status === 404) {
+        if (resp.status === 404) {
+          const body = await resp.json().catch(() => ({})) as { error?: { message?: string } };
+          const message = body.error?.message ?? '';
+          if (/database.{0,40}(not found|does not exist)|(?:not found|does not exist).{0,40}database/i.test(message)) {
+            throw new Error('The configured Firestore database does not exist or is not accessible.');
+          }
+        }
+        return {
+          connected: true,
+          projectId: this.projectId,
+          databaseId: this.databaseId,
+        };
+      }
+      throw new Error(`Firestore read-only connectivity request failed (${resp.status}).`);
     } catch (error) {
       return {
         connected: false,
