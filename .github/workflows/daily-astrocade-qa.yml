@@ -250,6 +250,18 @@ jobs:
           fi
           node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.oauthCredentialsPresent!==true || x.oauthCredentialsDecryptable!==true) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,oauthCredentialsPresent:x.oauthCredentialsPresent,oauthCredentialsDecryptable:x.oauthCredentialsDecryptable},null,2)); process.exit(1); } console.log('Firestore connectivity and existing encrypted OAuth credentials verified.');"
 
+      - name: Verify authenticated Astrocade MCP tools before daily worker
+        if: steps.london-time.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          MCP_CODE="$(curl --silent --show-error --output /tmp/astrocade-mcp-connect.json --write-out '%{http_code}' -X POST http://127.0.0.1:3000/api/mcp/connect)"
+          if [ "$MCP_CODE" != "200" ]; then
+            echo "::error::Astrocade MCP handshake failed (HTTP $MCP_CODE)."
+            node -e "try { const x=require('/tmp/astrocade-mcp-connect.json'); console.log(JSON.stringify({error:x.error,mcpStatus:x.state?.mcpStatus,lastError:x.state?.lastError,checks:x.state?.checks?.filter(c=>c.id==='mcp_connect')},null,2)); } catch { console.log('Non-JSON MCP connection response'); }"
+            exit 1
+          fi
+          node -e "const x=require('/tmp/astrocade-mcp-connect.json').state||{}; const names=(x.discoveredTools||[]).map(t=>t.name); const required=['list_my_games','pull_game','save_draft']; console.log('Astrocade MCP status after handshake:',x.mcpStatus,'tools discovered:',names.length); const missing=required.filter(n=>!names.includes(n)); if(x.mcpStatus!=='connected'||missing.length){ console.error('MCP handshake incomplete. Missing required tools:',missing.join(', ')||'none'); process.exit(1); } console.log('MCP handshake and required QA tool discovery verified.');"
+
       - name: Trigger authenticated daily QA worker locally
         if: steps.london-time.outputs.skip == 'false'
         env:
