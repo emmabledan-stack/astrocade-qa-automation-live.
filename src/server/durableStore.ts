@@ -456,9 +456,78 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
-    if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
+    if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > Date.now()) {
       return this.cachedToken.token;
     }
+
+    // GitHub Actions: exchange a per-run GitHub OIDC assertion through Google STS,
+    // then impersonate the narrowly scoped Firestore service account. No JSON key
+    // or long-lived Google credential is stored in GitHub.
+    const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim();
+    const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim();
+    const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim();
+    const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
+    if (provider && serviceAccount && oidcUrl && oidcRequestToken) {
+      const assertionUrl = new URL(oidcUrl);
+      assertionUrl.searchParams.set('audience', `https://iam.googleapis.com/${provider}`);
+      const assertionResponse = await fetch(assertionUrl, {
+        headers: { Authorization: `Bearer ${oidcRequestToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!assertionResponse.ok) {
+        throw new Error(`GitHub OIDC assertion request failed (${assertionResponse.status}).`);
+      }
+      const assertionBody = await assertionResponse.json() as { value?: string };
+      if (!assertionBody.value) throw new Error('GitHub OIDC response did not contain an assertion.');
+
+      const stsResponse = await fetch('https://sts.googleapis.com/v1/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          audience: `//iam.googleapis.com/${provider}`,
+          scope: 'https://www.googleapis.com/auth/cloud-platform',
+          requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+          subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+          subject_token: assertionBody.value,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!stsResponse.ok) throw new Error(`Google STS token exchange failed (${stsResponse.status}).`);
+      const sts = await stsResponse.json() as { access_token?: string };
+      if (!sts.access_token) throw new Error('Google STS did not return a federated access token.');
+
+      const impersonationResponse = await fetch(
+        `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${sts.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            scope: [
+              'https://www.googleapis.com/auth/datastore',
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+            lifetime: '3600s',
+          }),
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      if (!impersonationResponse.ok) {
+        throw new Error(`Google service-account token impersonation failed (${impersonationResponse.status}).`);
+      }
+      const impersonated = await impersonationResponse.json() as { accessToken?: string; expireTime?: string };
+      if (!impersonated.accessToken) throw new Error('Google IAM Credentials did not return an access token.');
+      this.cachedToken = {
+        token: impersonated.accessToken,
+        expiresAtMs: impersonated.expireTime ? Date.parse(impersonated.expireTime) : Date.now() + 3_300_000,
+      };
+      return this.cachedToken.token;
+    }
+
+    // Cloud Run uses its attached service account via the metadata server.
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -467,7 +536,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}); GitHub OIDC/WIF is not configured.`);
     }
     const data = (await resp.json()) as { access_token: string; expires_in: number };
     this.cachedToken = {
@@ -760,10 +829,113 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
     const token = await this.getAccessToken();
-    await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => undefined);
+    });
+    if (!resp.ok && resp.status !== 404) {
+      throw new Error(`Firestore OAuth credential deletion failed (${resp.status}).`);
+    }
+  }
+
+  private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
+    const token = await this.getAccessToken();
+    const results: Array<{ id: string; data: T }> = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(`${this.getDocumentsEndpoint()}/${collectionPath}`);
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (resp.status === 404) return results;
+      if (!resp.ok) throw new Error(`Firestore collection read failed (${resp.status}) for ${collectionPath}.`);
+      const body = await resp.json() as {
+        documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      for (const doc of body.documents ?? []) {
+        const raw = doc.fields?.jsonPayload?.stringValue;
+        const id = doc.name?.split('/').pop();
+        if (!raw || !id) continue;
+        results.push({ id, data: JSON.parse(raw) as T });
+      }
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+    return results;
+  }
+
+  private documentId(value: string): string {
+    return Buffer.from(value, 'utf8').toString('base64url');
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    // One Firestore document per game keeps each write below Firestore's 1 MiB limit.
+    for (const [gameId, report] of Object.entries(reports)) {
+      await this.writeJsonDoc(
+        `direct_inventory_qa_reports/${this.documentId(gameId)}`,
+        { gameId, report }
+      );
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const docs = await this.listJsonDocs<{ gameId?: string; report?: unknown }>('direct_inventory_qa_reports');
+    const reports: Record<string, unknown> = {};
+    for (const doc of docs) {
+      if (typeof doc.data.gameId === 'string' && doc.data.report !== undefined) {
+        reports[doc.data.gameId] = doc.data.report;
+      }
+    }
+    return reports;
+  }
+
+  public async saveRepairAuditRecord(record: unknown): Promise<void> {
+    if (!record || typeof record !== 'object' || typeof (record as { reportId?: unknown }).reportId !== 'string') {
+      throw new Error('Firestore repair audit record requires a reportId.');
+    }
+    const reportId = (record as { reportId: string }).reportId;
+    await this.writeJsonDoc(`repair_audit_records/${this.documentId(reportId)}`, record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<unknown[]> {
+    const docs = await this.listJsonDocs<unknown>('repair_audit_records');
+    return docs.map((doc) => doc.data);
+  }
+
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    projectId: string;
+    databaseId: string;
+    oauthCredentialsPresent: boolean;
+    error?: string;
+  }> {
+    try {
+      // A 404 for this known document is a valid read-only response from an
+      // existing database; the OAuth document is read separately and never changed.
+      const oauthDoc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
+        'astrocade_qa_automation/oauth_credentials'
+      );
+      const oauthCredentialsPresent = Boolean(
+        oauthDoc?.data && decryptCredentialSnapshot(oauthDoc.data, this.encryptionSecret)
+      );
+      return {
+        connected: true,
+        projectId: this.projectId,
+        databaseId: this.databaseId,
+        oauthCredentialsPresent,
+      };
+    } catch (error) {
+      return {
+        connected: false,
+        projectId: this.projectId,
+        databaseId: this.databaseId,
+        oauthCredentialsPresent: false,
+        error: error instanceof Error ? error.message : 'Firestore read-only connectivity check failed.',
+      };
+    }
   }
 }
 
