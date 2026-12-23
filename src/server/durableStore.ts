@@ -871,6 +871,26 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return Buffer.from(value, 'utf8').toString('base64url');
   }
 
+  private async deleteJsonDoc(docPath: string): Promise<void> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(this.getDocUrl(docPath), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok && resp.status !== 404) {
+      throw new Error(`Firestore document delete failed (${resp.status}) for ${docPath}.`);
+    }
+  }
+
+  public async deleteDirectInventoryQaReport(gameId: string): Promise<void> {
+    await this.deleteJsonDoc(`direct_inventory_qa_reports/${this.documentId(gameId)}`);
+  }
+
+  public async deleteRepairAuditRecord(reportId: string): Promise<void> {
+    await this.deleteJsonDoc(`repair_audit_records/${this.documentId(reportId)}`);
+  }
+
   public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
     // One Firestore document per game keeps each write below Firestore's 1 MiB limit.
     for (const [gameId, report] of Object.entries(reports)) {
