@@ -43,7 +43,8 @@ gcloud iam service-accounts create "$SERVICE_ACCOUNT_ID" \
   --project="$PROJECT_ID" --display-name="Astrocade QA Firestore access"
 
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:$SERVICE_ACCOUNT" --role="roles/datastore.user"
+  --member="serviceAccount:$SERVICE_ACCOUNT" --role="roles/datastore.user" \
+  --condition='expression=resource.name=="projects/'"$PROJECT_ID"'/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197",title=astrocade-firestore-database-only,description=Restrict QA automation access to the existing Firestore database'
 
 gcloud iam service-accounts add-iam-policy-binding "$SERVICE_ACCOUNT" \
   --project="$PROJECT_ID" --role="roles/iam.workloadIdentityUser" \
