@@ -80,3 +80,19 @@ test('credential migration reports a failed read-after-write verification', asyn
   };
   await assert.rejects(() => migrateOAuthCredentialsIfMissing(firestore, neon), /read-after-write verification failed/);
 });
+
+test('credential migration refuses to copy a decryptable legacy snapshot without access or refresh token material', async () => {
+  let targetWrites = 0;
+  const firestore = {
+    loadEncryptedOAuthCredentials: async () => null,
+    saveEncryptedOAuthCredentials: async () => { targetWrites++; },
+  };
+  const neon = {
+    loadEncryptedOAuthCredentials: async () => ({ savedAt: snapshot.savedAt, redirectUri: snapshot.redirectUri } as any),
+  };
+  await assert.rejects(
+    () => migrateOAuthCredentialsIfMissing(firestore, neon),
+    /usable token material/
+  );
+  assert.equal(targetWrites, 0);
+});
