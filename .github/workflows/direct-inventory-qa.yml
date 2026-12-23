@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: astrocade-direct-inventory-qa
@@ -39,7 +40,8 @@ jobs:
       - name: Validate required secrets without displaying values
         shell: bash
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -65,7 +67,7 @@ jobs:
           if [ -n "${GEMINI_API_KEY//[[:space:]]/}" ] && [ "${GEMINI_API_KEY}" != "MY_GEMINI_API_KEY" ]; then
             GEMINI_CONFIGURED=true
           fi
-          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+          for name in AUTOMATION_TOKEN_KEY SCHEDULER_SECRET FIRESTORE_WIF_PROVIDER FIRESTORE_SERVICE_ACCOUNT; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
@@ -75,10 +77,6 @@ jobs:
             echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OpenRouter."
             exit 1
           fi
-          [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
-            echo "::error::DATABASE_URL format invalid"
-            exit 1
-          }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY too short"
             exit 1
@@ -131,59 +129,35 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Verify Neon availability before paid provider and Firecrawl requests
+      - name: Verify Firestore read-only connectivity and existing OAuth credentials before provider requests
         shell: bash
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import pg from 'pg';
-          const connectionString = String(process.env.DATABASE_URL || '').trim();
-          if (!connectionString.startsWith('postgres://') && !connectionString.startsWith('postgresql://')) {
-            console.error('::error::DATABASE_URL is missing or invalid; no provider or Firecrawl requests will be made.');
-            process.exit(1);
-          }
-          const disableSsl = /sslmode=disable/i.test(connectionString);
-          const pool = new pg.Pool({
-            connectionString,
-            ssl: disableSsl ? false : { rejectUnauthorized: true },
-            max: 1,
-            connectionTimeoutMillis: 12000,
-            query_timeout: 12000,
-            statement_timeout: 12000,
+          npx tsx --input-type=module <<'NODE'
+          import { FirestoreDurableStore } from './src/server/durableStore.ts';
+          const store = new FirestoreDurableStore({
+            projectId: process.env.FIRESTORE_PROJECT_ID,
+            databaseId: process.env.FIRESTORE_DATABASE_ID,
+            encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
           });
           try {
-            await pool.query('SELECT 1');
-            const expected = [
-              'automation_state', 'automation_runs', 'automation_queue_items',
-              'automation_audit_history', 'ready_to_publish_queue', 'repair_audit_records',
-              'direct_inventory_qa_reports', 'worker_locks', 'oauth_credentials',
-            ];
-            const result = await pool.query(
-              'SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name = ANY($2::text[])',
-              ['public', expected]
-            );
-            const present = new Set(result.rows.map(row => String(row.table_name)));
-            const missing = expected.filter(name => !present.has(name));
-            if (missing.length) {
-              console.error('::error::Neon schema preflight failed; missing required tables: ' + missing.join(', ') + '. No provider or Firecrawl requests will be made.');
-              process.exitCode = 1;
-            } else {
-              const oauth = await pool.query('SELECT EXISTS (SELECT 1 FROM oauth_credentials) AS present');
-              if (oauth.rows[0]?.present !== true) {
-                console.error('::error::No encrypted Astrocade OAuth session is stored in Neon. Reconnect Astrocade before running; no provider or Firecrawl requests will be made.');
-                process.exitCode = 1;
-              } else {
-                console.log('Neon connection, required schema, and encrypted OAuth-session presence verified using read-only queries.');
-              }
+            await store.loadState();
+            console.log('Firestore read-only document connectivity: PASS');
+            const credentials = await store.loadEncryptedOAuthCredentials();
+            if (!credentials) {
+              console.error('::error::No decryptable encrypted Astrocade OAuth credential snapshot exists in Firestore. Existing Neon credentials were not modified; reconnect/sync credentials before starting a batch.');
+              process.exit(1);
             }
+            console.log('Existing encrypted Astrocade OAuth credential retrieval: PASS (values not displayed).');
           } catch (error) {
-            const errorCode = String(error?.code || error?.name || 'connection_error').slice(0, 80);
-            console.error('::error::Neon preflight failed before paid provider or Firecrawl requests (error type: ' + errorCode + ').');
-            process.exitCode = 1;
-          } finally {
-            await pool.end().catch(() => undefined);
+            console.error('::error::Firestore read-only preflight failed: ' + String(error?.message || error).slice(0, 300));
+            process.exit(1);
           }
           NODE
 
@@ -229,7 +203,10 @@ jobs:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
