@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { LocalAtomicDurableStore, FirestoreDurableStore } from './durableStore';
+import { LocalAtomicDurableStore, FirestoreDurableStore, createDefaultDurableStore } from './durableStore';
 import { createEmptyPersistedAutomationState } from './storeShared';
 
 test('LocalAtomicDurableStore enforces lock ownership on saveState', async () => {
@@ -411,3 +411,42 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
     if (originalEnv.account === undefined) delete process.env.FIRESTORE_SERVICE_ACCOUNT; else process.env.FIRESTORE_SERVICE_ACCOUNT = originalEnv.account;
   }
 });
+
+test('createDefaultDurableStore selects the configured Firestore database ahead of an exhausted Neon URL', () => {
+  const keys = [
+    'FIRESTORE_PROJECT_ID',
+    'FIREBASE_PROJECT_ID',
+    'FIRESTORE_DATABASE_ID',
+    'DURABLE_STORE_BACKEND',
+    'DATABASE_URL',
+    'AUTOMATION_TOKEN_KEY',
+    'FIRESTORE_WIF_PROVIDER',
+    'FIRESTORE_SERVICE_ACCOUNT',
+    'GCP_WORKLOAD_IDENTITY_PROVIDER',
+    'GCP_SERVICE_ACCOUNT',
+    'K_SERVICE',
+  ] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.FIRESTORE_PROJECT_ID = 'gen-lang-client-0360512290';
+    process.env.FIRESTORE_DATABASE_ID = 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197';
+    process.env.DURABLE_STORE_BACKEND = 'firestore';
+    process.env.DATABASE_URL = 'postgresql://quota-exhausted.invalid/legacy';
+    process.env.AUTOMATION_TOKEN_KEY = 'test-automation-token-key-32-chars';
+    process.env.FIRESTORE_WIF_PROVIDER = 'projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github';
+    process.env.FIRESTORE_SERVICE_ACCOUNT = 'astrocade-qa@test-project.iam.gserviceaccount.com';
+    delete process.env.K_SERVICE;
+
+    const store = createDefaultDurableStore();
+    assert.equal(store.getStorageStatus().backend, 'firestore');
+    assert.match(store.getStorageStatus().label, /gen-lang-client-0360512290/);
+    assert.match(store.getStorageStatus().label, /ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/);
+  } finally {
+    for (const key of keys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
