@@ -286,6 +286,12 @@ test('Groq runtime recognizes multiline named-model RPD diagnostics', () => {
   assert.equal(error.quotaLimited, false);
 });
 
+test('A generic billing help link does not override runtime named-model RPD classification', () => {
+  const error = new GroqProviderError(429, 'Rate limit reached for model openai/gpt-oss-120b on requests per day (RPD). See https://console.groq.com/settings/billing for account information.');
+  assert.equal(error.modelSpecificRateLimit, true);
+  assert.equal(error.quotaLimited, false);
+});
+
 test('Groq account-wide quota overrides a named-model rate-limit phrase', () => {
   const error = new GroqProviderError(429, 'Rate limit reached for model openai/gpt-oss-120b; organization-wide daily quota exhausted.');
   assert.equal(error.modelSpecificRateLimit, false);
