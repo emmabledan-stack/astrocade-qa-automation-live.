@@ -20,7 +20,11 @@ if (!provider.startsWith('projects/') || !provider.includes('/locations/global/w
 if (!/^[^@\\s]+@[^@\\s]+\\.iam\\.gserviceaccount\\.com$/.test(serviceAccount)) {
   throw new Error('FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email.');
 }
-if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
+const suppliedGoogleAccessToken = Boolean(
+  process.env.FIRESTORE_ACCESS_TOKEN?.trim() || process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim()
+);
+if (!suppliedGoogleAccessToken &&
+    (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)) {
   throw new Error('GitHub Actions OIDC token permission is unavailable; refusing key-based authentication.');
 }
 if (!isConfiguredEncryptionSecret(encryptionSecret)) {
