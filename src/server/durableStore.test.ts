@@ -261,7 +261,7 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
       stored.delete(docPath);
       return new Response('{}', { status: 200 });
     }
-    if ((init?.method === 'GET' || init?.method === undefined) && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records')) {
+    if ((init?.method === 'GET' || init?.method === undefined) && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records' || docPath === 'ready_to_publish_queue')) {
       const prefix = docPath + '/';
       const documents = [...stored.entries()]
         .filter(([key]) => key.startsWith(prefix))
@@ -295,6 +295,33 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     assert.equal(patchCount, patchCountAfterFirstSave, 'unchanged reports should not be rewritten');
     const reports = await store.loadDirectInventoryQaReports();
     assert.deepEqual(reports['game-123'], report);
+
+    await store.setControlSignal('pause');
+    assert.equal(await store.getControlSignal(), 'pause');
+    await store.setControlSignal('none');
+    assert.equal(await store.getControlSignal(), 'none');
+
+    const readyItem = {
+      gameId: 'ready-game-123',
+      runId: 'run-123',
+      orderIndex: 1,
+      title: 'Ready Draft',
+      verifiedVisibility: 'private_draft',
+      finalQaStatus: 'PASS',
+      passedAllQaChecks: true,
+      repaired: false,
+      verifiedAt: new Date().toISOString(),
+      publishState: 'ready_to_publish',
+    } as any;
+    await store.upsertReadyToPublishItem(readyItem);
+    assert.deepEqual(await store.listReadyToPublishQueue(), [readyItem]);
+    await assert.rejects(
+      () => store.upsertReadyToPublishItem({ ...readyItem, verifiedVisibility: 'public' }),
+      /Safety violation/
+    );
+    await store.holdFromReadyToPublish('ready-game-123', 'manual hold');
+    assert.deepEqual(await store.listReadyToPublishQueue(), []);
+    await store.markReadyToPublishPublished('ready-game-123', 'confirmed by publisher');
 
     const audit = {
       reportId: 'audit-123',
