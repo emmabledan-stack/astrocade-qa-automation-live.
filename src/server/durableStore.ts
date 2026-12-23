@@ -918,9 +918,9 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       return {
         connected: true,
         select1Passed: true,
-        tablesStatus: 'PRESENT',
+        tablesStatus: 'UNCHECKED',
         expectedTables: expectedDocuments,
-        presentTables: expectedDocuments,
+        presentTables: [],
         missingTables: [],
         oauthCredentialsPresent: Boolean(oauth?.data),
         oauthCredentialsDecryptable: Boolean(credentials),
