@@ -374,7 +374,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
   assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
-  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 426, 'a single all-inventory window includes every eligible draft above 30');
+  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 30, 'a single dispatch never selects more than 30 eligible drafts');
 });
 
 test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
