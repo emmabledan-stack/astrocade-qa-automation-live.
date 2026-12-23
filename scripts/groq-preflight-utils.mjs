@@ -10,9 +10,8 @@ export function isModelSpecificGroqRateLimit(status, message) {
   const text = String(message || '').replace(/\s+/g, ' ').trim();
   const accountWideQuota =
     /free-models-per-day|insufficient credits|credits exhausted|payment required|billing|spend.?cap|organization-wide.*(?:quota|limit)|account-wide.*(?:quota|limit)|organization daily quota|account daily quota/i.test(text);
-  return !accountWideQuota &&
-    /rate limit reached for model\b/i.test(text) &&
-    /requests per day|\bRPD\b|tokens per day|\bTPD\b|tokens per minute|\bTPM\b|requests per minute|\bRPM\b/i.test(text);
+  // The provider explicitly names the model in this 429. Account-wide/billing markers above take precedence.
+  return !accountWideQuota && text.includes('rate limit reached for model');
 }
 
 export function buildGroqPreflightCandidates(configuredModel, availableModels = []) {
