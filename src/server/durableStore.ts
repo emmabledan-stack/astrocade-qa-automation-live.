@@ -468,7 +468,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     const serviceAccount = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
     if (oidcUrl && oidcRequestToken && workloadIdentityProvider && serviceAccount) {
       const assertionUrl = new URL(oidcUrl);
-      assertionUrl.searchParams.set('audience', workloadIdentityProvider);
+      assertionUrl.searchParams.set('audience', `//iam.googleapis.com/${workloadIdentityProvider}`);
       const assertionResponse = await fetch(assertionUrl.toString(), {
         headers: { Authorization: `Bearer ${oidcRequestToken}` },
         signal: AbortSignal.timeout(8000),
