@@ -26,12 +26,22 @@ export async function migrateOAuthCredentialsIfMissing(
   firestore: CredentialWriter,
   legacyNeon?: CredentialReader
 ): Promise<FirestoreCredentialMigrationResult> {
-  const existing = await firestore.loadEncryptedOAuthCredentials();
-  if (existing) return { status: 'already_present' };
   if (firestore.hasEncryptedOAuthCredentialDocument &&
       await firestore.hasEncryptedOAuthCredentialDocument()) {
-    throw new Error('An existing Firestore OAuth credential document is present but cannot be decrypted; it was preserved and not overwritten.');
+    let existing: OAuthCredentialSnapshot | null;
+    try {
+      existing = await firestore.loadEncryptedOAuthCredentials();
+    } catch {
+      throw new Error('An existing Firestore OAuth credential document is unreadable and was preserved; it was not overwritten.');
+    }
+    if (!existing) {
+      throw new Error('An existing Firestore OAuth credential document is present but cannot be decrypted; it was preserved and not overwritten.');
+    }
+    return { status: 'already_present' };
   }
+
+  const existing = await firestore.loadEncryptedOAuthCredentials();
+  if (existing) return { status: 'already_present' };
   if (!legacyNeon) {
     throw new Error('Firestore has no decryptable OAuth credential snapshot and no legacy Neon source is available.');
   }
