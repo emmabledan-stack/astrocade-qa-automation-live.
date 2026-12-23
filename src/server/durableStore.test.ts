@@ -225,3 +225,69 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
     global.fetch = originalFetch;
   }
 });
+
+
+test('FirestoreDurableStore exchanges GitHub Actions OIDC for short-lived Firestore access without metadata credentials', async () => {
+  const originalFetch = global.fetch;
+  const originalEnv = {
+    provider: process.env.FIRESTORE_WIF_PROVIDER,
+    serviceAccount: process.env.FIRESTORE_SERVICE_ACCOUNT,
+    oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+  };
+  process.env.FIRESTORE_WIF_PROVIDER = 'projects/123456789/locations/global/workloadIdentityPools/qa-pool/providers/github';
+  process.env.FIRESTORE_SERVICE_ACCOUNT = 'qa-runner@example.iam.gserviceaccount.com';
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/oidc';
+  process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'mock-runner-request-token';
+  const calls: string[] = [];
+
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith('https://token.actions.githubusercontent.com/oidc?')) {
+      assert.equal(new URL(url).searchParams.get('audience'),
+        '//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/qa-pool/providers/github');
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer mock-runner-request-token');
+      return new Response(JSON.stringify({ value: 'mock-github-oidc-jwt' }), { status: 200 });
+    }
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.subjectToken, 'mock-github-oidc-jwt');
+      return new Response(JSON.stringify({ access_token: 'mock-federated-token', expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes('iamcredentials.googleapis.com')) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer mock-federated-token');
+      return new Response(JSON.stringify({
+        accessToken: 'mock-firestore-access-token',
+        expireTime: new Date(Date.now() + 3600_000).toISOString(),
+      }), { status: 200 });
+    }
+    if (url.includes('firestore.googleapis.com')) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer mock-firestore-access-token');
+      return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    }
+    throw new Error('Unexpected network request in WIF test: ' + url);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: 'test-automation-token-key-32-characters',
+    });
+    await store.loadState();
+    assert.ok(calls.some((url) => url === 'https://sts.googleapis.com/v1/token'));
+    assert.ok(calls.some((url) => url.includes('iamcredentials.googleapis.com')));
+    assert.ok(!calls.some((url) => url.includes('metadata.google.internal')));
+  } finally {
+    global.fetch = originalFetch;
+    if (originalEnv.provider === undefined) delete process.env.FIRESTORE_WIF_PROVIDER;
+    else process.env.FIRESTORE_WIF_PROVIDER = originalEnv.provider;
+    if (originalEnv.serviceAccount === undefined) delete process.env.FIRESTORE_SERVICE_ACCOUNT;
+    else process.env.FIRESTORE_SERVICE_ACCOUNT = originalEnv.serviceAccount;
+    if (originalEnv.oidcUrl === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = originalEnv.oidcUrl;
+    if (originalEnv.oidcToken === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = originalEnv.oidcToken;
+  }
+});
