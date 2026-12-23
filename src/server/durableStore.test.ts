@@ -4,7 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { LocalAtomicDurableStore, FirestoreDurableStore, createDefaultDurableStore } from './durableStore';
-import { createEmptyPersistedAutomationState } from './storeShared';
+import { createEmptyPersistedAutomationState, isGoogleServiceAccountEmail } from './storeShared';
+
+
+test('Firestore WIF service-account email validation rejects malformed identities', () => {
+  assert.equal(isGoogleServiceAccountEmail('astrocade-qa@gen-lang-client-0360512290.iam.gserviceaccount.com'), true);
+  assert.equal(isGoogleServiceAccountEmail('not-an-email'), false);
+  assert.equal(isGoogleServiceAccountEmail('astrocade-qa@gen-lang-client-0360512290.iam.gserviceaccount.com.evil.test'), false);
+  assert.equal(isGoogleServiceAccountEmail('astrocade-qa@gen-lang-client-0360512290.iam.gserviceaccount.com '), true);
+  assert.equal(isGoogleServiceAccountEmail(''), false);
+});
 
 test('LocalAtomicDurableStore enforces lock ownership on saveState', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-store-test-'));
