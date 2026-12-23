@@ -14,6 +14,35 @@ In the repository, open **Settings → Secrets and variables → Actions → Var
 
 Both workflows already pin the Firestore target to project `gen-lang-client-0360512290` and database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`. Keep the existing `AUTOMATION_TOKEN_KEY` repository secret unchanged; it is required to decrypt the existing encrypted Astrocade OAuth document.
 
+## Verify the existing database before connecting
+
+First inspect the existing database; do not create, delete, or recreate it:
+
+```bash
+gcloud firestore databases describe \
+  --project="gen-lang-client-0360512290" \
+  --database="ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197"
+```
+
+The migration preflight requires all of these exact values:
+
+- `locationId: europe-west2`
+- `type: FIRESTORE_NATIVE`
+- `databaseEdition: ENTERPRISE`
+- `firestoreDataAccessMode: DATA_ACCESS_MODE_ENABLED`
+- `freeTier: true`
+
+**Important:** Firestore Enterprise defaults Firestore API data access to disabled unless it was explicitly enabled. If the existing database reports `DATA_ACCESS_MODE_DISABLED`, the API can be enabled on that same database (this does not create or delete a database and does not enable billing):
+
+```bash
+gcloud firestore databases update \
+  --project="gen-lang-client-0360512290" \
+  --database="ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" \
+  --enable-firestore-data-access
+```
+
+Do not run that update without checking the current database details first. If `freeTier` is not `true`, stop: this workflow will refuse to write anything rather than risk billable usage while no billing account is linked. The free tier is available to only one eligible database per project.
+
 ## One-time Google Cloud setup
 
 Run these commands from an identity that already has permission to administer IAM in the existing project. They create IAM identity configuration only; they do not create, delete, or recreate the Firestore database and do not enable billing.
