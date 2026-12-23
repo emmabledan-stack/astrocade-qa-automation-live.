@@ -131,6 +131,66 @@ test('Firestore read-only preflight refreshes GitHub OIDC through WIF and decryp
   }
 });
 
+
+test('Firestore persists and reads Direct Inventory reports and repair audit records', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+  const docs = new Map<string, any>();
+  process.env.GOOGLE_OAUTH_ACCESS_TOKEN = 'mock-firestore-token';
+
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    const docPath = url.pathname.split('/documents/')[1] ?? '';
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      const stored = { name: url.pathname.replace('/v1/', ''), fields: body.fields, updateTime: new Date().toISOString() };
+      docs.set(docPath, stored);
+      return new Response(JSON.stringify(stored), { status: 200 });
+    }
+    if (url.pathname.endsWith('/documents/direct_inventory_qa_reports') ||
+        url.pathname.endsWith('/documents/repair_audit_records')) {
+      const collection = url.pathname.split('/documents/')[1];
+      const documents = [...docs.entries()]
+        .filter(([key]) => key.startsWith(collection + '/'))
+        .map(([, value]) => value);
+      return new Response(JSON.stringify({ documents }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-database',
+      encryptionSecret: 'test-automation-token-key-123456',
+    });
+    const reports = { 'game-123': { finalStatus: 'REPAIRED_RETEST_PASSED', realGameplayExecuted: true } };
+    await store.saveDirectInventoryQaReports(reports);
+    assert.deepEqual(await store.loadDirectInventoryQaReports(), reports);
+
+    const audit = {
+      reportId: 'report-123',
+      gameId: 'game-123',
+      gameTitle: 'Private Draft',
+      visibility: 'private_draft',
+      qaStatus: 'FAIL',
+      status: 'saved',
+      eligibilityPassed: true,
+      updatedAt: new Date().toISOString(),
+      repairRecord: { savedToAstrocade: true },
+    };
+    await store.saveRepairAuditRecord(audit);
+    const loadedAudit = await store.loadRepairAuditRecords();
+    assert.equal(loadedAudit.length, 1);
+    assert.equal(loadedAudit[0].reportId, 'report-123');
+    assert.deepEqual(loadedAudit[0].repairRecord, audit.repairRecord);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+    else process.env.GOOGLE_OAUTH_ACCESS_TOKEN = originalToken;
+  }
+});
+
 test('FirestoreDurableStore transactional lock and state save safety (mocked fetch)', async () => {
   let storedDocs = new Map<string, any>();
   let txCounter = 0;
