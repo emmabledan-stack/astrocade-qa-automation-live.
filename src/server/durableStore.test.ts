@@ -229,6 +229,7 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
 test('FirestoreDurableStore persists and reads Direct Inventory reports and repair audit records', async () => {
   const originalFetch = global.fetch;
   const stored = new Map<string, any>();
+  let patchCount = 0;
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     if (url.hostname === 'metadata.google.internal') {
@@ -238,6 +239,7 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     const index = url.pathname.indexOf(marker);
     const docPath = index >= 0 ? decodeURIComponent(url.pathname.slice(index + marker.length)) : '';
     if (init?.method === 'PATCH') {
+      patchCount++;
       const body = JSON.parse(String(init.body));
       stored.set(docPath, { name: `projects/test-project/databases/test-db/documents/${docPath}`, fields: body.fields });
       return new Response(JSON.stringify({ name: docPath }), { status: 200 });
@@ -275,6 +277,9 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
 
     const report = { gameId: 'game-123', finalStatus: 'NEEDS_REVIEW', realGameplayExecuted: true };
     await store.saveDirectInventoryQaReports({ 'game-123': report });
+    const patchCountAfterFirstSave = patchCount;
+    await store.saveDirectInventoryQaReports({ 'game-123': report });
+    assert.equal(patchCount, patchCountAfterFirstSave, 'unchanged reports should not be rewritten');
     const reports = await store.loadDirectInventoryQaReports();
     assert.deepEqual(reports['game-123'], report);
 
