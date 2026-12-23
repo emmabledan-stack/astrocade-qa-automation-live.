@@ -766,7 +766,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async getControlSignal(): Promise<WorkerControlSignal> {
     const doc = await this.readJsonDoc<{ signal?: string }>('astrocade_qa_automation/control_signal');
-    if (doc?.data.signal === 'pause' || doc?.data.signal === 'stop') return doc.data.signal;
+    if (doc) return doc.data.signal === 'pause' || doc.data.signal === 'stop' ? doc.data.signal : 'none';
     const legacyState = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
     const legacySignal = legacyState?.data.controlSignal;
     return legacySignal === 'pause' || legacySignal === 'stop' ? legacySignal : 'none';
