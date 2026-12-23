@@ -456,6 +456,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
+    const suppliedToken = process.env.FIRESTORE_ACCESS_TOKEN?.trim() ||
+      process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
+    if (suppliedToken && !this.cachedToken) {
+      this.cachedToken = { token: suppliedToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
+    }
     if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > Date.now()) {
       return this.cachedToken.token;
     }
