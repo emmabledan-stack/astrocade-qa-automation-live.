@@ -91,6 +91,7 @@ try {
     eligibilityPassed: false,
     rejectionReason: 'Synthetic infrastructure probe; not a game QA report.',
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   };
   await store.saveRepairAuditRecord(auditRecord);
   const auditRecords = await store.loadRepairAuditRecords();
