@@ -24,13 +24,15 @@ if (!connectivity.connected) {
   throw new Error('Firestore read-only connectivity failed; no credential migration was attempted.');
 }
 
-let legacyNeon: NeonPostgresDurableStore | undefined;
-if (isConfiguredDatabaseUrl(databaseUrl)) {
-  legacyNeon = new NeonPostgresDurableStore({
+const legacyNeon = isConfiguredDatabaseUrl(databaseUrl)
+  ? new NeonPostgresDurableStore({
     connectionString: databaseUrl,
     encryptionSecret,
-  });
-}
+  })
+  : undefined;
+const legacyReadOnlySource = legacyNeon
+  ? { loadEncryptedOAuthCredentials: () => legacyNeon!.loadEncryptedOAuthCredentialsReadOnly() }
+  : undefined;
 
 let result;
 try {
