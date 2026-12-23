@@ -452,6 +452,15 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
         expireTime: new Date(Date.now() + 3_600_000).toISOString(),
       }), { status: 200 });
     }
+    if (url === 'https://firestore.googleapis.com/v1/projects/test-project/databases/test-db') {
+      return new Response(JSON.stringify({
+        locationId: 'europe-west2',
+        type: 'FIRESTORE_NATIVE',
+        databaseEdition: 'ENTERPRISE',
+        firestoreDataAccessMode: 'DATA_ACCESS_MODE_ENABLED',
+        freeTier: true,
+      }), { status: 200 });
+    }
     if (url.includes('firestore.googleapis.com') && url.includes('/documents/astrocade_qa_automation/state')) {
       assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer mock-impersonated-firestore-token');
       return new Response(JSON.stringify({ error: { message: 'Document not found' } }), { status: 404 });
@@ -463,6 +472,11 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
     const store = new FirestoreDurableStore({ projectId: 'test-project', databaseId: 'test-db' });
     const result = await store.verifyReadOnlyConnectivity();
     assert.equal(result.connected, true);
+    assert.equal(result.locationId, 'europe-west2');
+    assert.equal(result.databaseType, 'FIRESTORE_NATIVE');
+    assert.equal(result.databaseEdition, 'ENTERPRISE');
+    assert.equal(result.firestoreDataAccessMode, 'DATA_ACCESS_MODE_ENABLED');
+    assert.equal(result.freeTier, true);
     assert.ok(calls.some((url) => url === 'https://sts.googleapis.com/v1/token'));
     assert.ok(calls.some((url) => url.includes('iamcredentials.googleapis.com')));
   } finally {
@@ -471,6 +485,40 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
     if (originalEnv.token === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN; else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = originalEnv.token;
     if (originalEnv.provider === undefined) delete process.env.FIRESTORE_WIF_PROVIDER; else process.env.FIRESTORE_WIF_PROVIDER = originalEnv.provider;
     if (originalEnv.account === undefined) delete process.env.FIRESTORE_SERVICE_ACCOUNT; else process.env.FIRESTORE_SERVICE_ACCOUNT = originalEnv.account;
+  }
+});
+
+test('Firestore read-only preflight refuses a database that is not free-tier eligible or has the wrong configuration', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+  process.env.GOOGLE_OAUTH_ACCESS_TOKEN = 'mock-firestore-access-token';
+  const calls: string[] = [];
+  global.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === 'https://firestore.googleapis.com/v1/projects/test-project/databases/test-db') {
+      return new Response(JSON.stringify({
+        locationId: 'us-central1',
+        type: 'FIRESTORE_NATIVE',
+        databaseEdition: 'ENTERPRISE',
+        firestoreDataAccessMode: 'DATA_ACCESS_MODE_DISABLED',
+        freeTier: false,
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'Unexpected request' }), { status: 500 });
+  }) as typeof fetch;
+  try {
+    const store = new FirestoreDurableStore({ projectId: 'test-project', databaseId: 'test-db' });
+    const result = await store.verifyReadOnlyConnectivity();
+    assert.equal(result.connected, false);
+    assert.match(result.error || '', /locationId must be europe-west2/);
+    assert.match(result.error || '', /Firestore API data access must be enabled/);
+    assert.match(result.error || '', /not marked free-tier eligible/);
+    assert.equal(calls.some((url) => url.includes('/documents/astrocade_qa_automation/state')), false);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+    else process.env.GOOGLE_OAUTH_ACCESS_TOKEN = originalToken;
   }
 });
 
