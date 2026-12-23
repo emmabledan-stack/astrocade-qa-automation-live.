@@ -915,24 +915,17 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     try {
       // A 404 for this known document is a valid read-only response from an
       // existing database; the OAuth document is read separately and never changed.
-      const oauthDoc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
-        'astrocade_qa_automation/oauth_credentials'
-      );
-      const oauthCredentialsPresent = Boolean(
-        oauthDoc?.data && decryptCredentialSnapshot(oauthDoc.data, this.encryptionSecret)
-      );
+      await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
       return {
         connected: true,
         projectId: this.projectId,
         databaseId: this.databaseId,
-        oauthCredentialsPresent,
       };
     } catch (error) {
       return {
         connected: false,
         projectId: this.projectId,
         databaseId: this.databaseId,
-        oauthCredentialsPresent: false,
         error: error instanceof Error ? error.message : 'Firestore read-only connectivity check failed.',
       };
     }
