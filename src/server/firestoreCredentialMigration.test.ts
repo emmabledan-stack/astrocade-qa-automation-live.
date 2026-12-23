@@ -115,3 +115,40 @@ test('credential migration refuses to copy a decryptable legacy snapshot without
   );
   assert.equal(targetWrites, 0);
 });
+
+
+test('credential migration uses Firestore atomic create-only write and never falls back to overwrite', async () => {
+  let conditionalWrites = 0;
+  let ordinaryWrites = 0;
+  let reads = 0;
+  const firestore = {
+    loadEncryptedOAuthCredentials: async () => (++reads === 1 ? null : structuredClone(snapshot)),
+    hasEncryptedOAuthCredentialDocument: async () => false,
+    saveEncryptedOAuthCredentials: async () => { ordinaryWrites++; },
+    saveEncryptedOAuthCredentialsIfMissing: async () => { conditionalWrites++; },
+  };
+  const neon = {
+    loadEncryptedOAuthCredentials: async () => structuredClone(snapshot),
+  };
+  assert.deepEqual(await migrateOAuthCredentialsIfMissing(firestore, neon), { status: 'migrated_and_verified' });
+  assert.equal(conditionalWrites, 1);
+  assert.equal(ordinaryWrites, 0);
+});
+
+test('credential migration fails safely if the atomic Firestore create-only precondition detects a concurrent document', async () => {
+  let ordinaryWrites = 0;
+  const firestore = {
+    loadEncryptedOAuthCredentials: async () => null,
+    hasEncryptedOAuthCredentialDocument: async () => false,
+    saveEncryptedOAuthCredentials: async () => { ordinaryWrites++; },
+    saveEncryptedOAuthCredentialsIfMissing: async () => { throw new Error('Firestore create-only precondition failed'); },
+  };
+  const neon = {
+    loadEncryptedOAuthCredentials: async () => structuredClone(snapshot),
+  };
+  await assert.rejects(
+    () => migrateOAuthCredentialsIfMissing(firestore, neon),
+    /create-only precondition failed/
+  );
+  assert.equal(ordinaryWrites, 0);
+});
