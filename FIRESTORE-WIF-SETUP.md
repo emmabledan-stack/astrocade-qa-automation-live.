@@ -2,6 +2,8 @@
 
 The Direct Inventory and manually dispatched daily QA workflows use GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing. The provider trust condition below restricts token exchange to this repository's `main` branch and only the `workflow_dispatch` or `schedule` events; pull-request and feature-branch jobs cannot impersonate the service account.
 
+**No-billing limit:** Google documents a Firestore Enterprise free tier of 1 GiB stored data, 50,000 read units/day, 40,000 write units/day, and 10 GiB outbound transfer/month. The free tier applies to only one Firestore database per project. Confirm that this exact existing database is the project's free-tier database; this workflow never enables billing. If the applicable free quota is exhausted or this database is not the free-tier database, operations may be rejected rather than covered by a new billing account. Keep the report/audit volume bounded and monitor Firestore usage.
+
 ## Required GitHub Actions variables
 
 In the repository, open **Settings → Secrets and variables → Actions → Variables** and add:
