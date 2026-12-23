@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { FirestoreDurableStore } from '../src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from '../src/server/storeShared.ts';
 
-const projectId = process.env.FIRESTORE_PROJECT_ID?.trim() || '';
+const projectId = process.env.FIRESTORE_PROJECT_ID?.trim() || process.env.FIREBASE_PROJECT_ID?.trim() || '';
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '';
-const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim() || '';
-const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim() || '';
+const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim() || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER?.trim() || '';
+const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim() || process.env.GCP_SERVICE_ACCOUNT?.trim() || '';
 const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
 
 if (projectId !== 'gen-lang-client-0360512290') {
