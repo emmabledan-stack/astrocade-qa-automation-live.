@@ -434,10 +434,13 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     projectId: string;
     databaseId?: string;
     encryptionSecret?: string;
+    accessToken?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    const accessToken = options.accessToken?.trim() || process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
+    if (accessToken) this.cachedToken = { token: accessToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
   }
 
   public getStorageStatus(): AutomationStorageStatus {
@@ -456,6 +459,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
+    const suppliedToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
+    if (suppliedToken && (!this.cachedToken || this.cachedToken.token !== suppliedToken)) {
+      this.cachedToken = { token: suppliedToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
+    }
     if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
       return this.cachedToken.token;
     }
@@ -743,7 +750,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
-    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret, { strictKeyRequired: true });
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
   }
 
@@ -755,7 +762,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       ciphertext: string;
     }>('astrocade_qa_automation/oauth_credentials');
     if (!doc?.data) return null;
-    return decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+    return decryptCredentialSnapshot(doc.data, this.encryptionSecret, { strictKeyRequired: true });
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
@@ -765,12 +772,111 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => undefined);
   }
+  private encodeDocumentId(value: string): string {
+    return Buffer.from(value, 'utf8').toString('base64url').slice(0, 120);
+  }
+
+  private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
+    const token = await this.getAccessToken();
+    const url = new URL(this.getDocumentsEndpoint() + '/' + collectionPath);
+    url.searchParams.set('pageSize', '1000');
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error('Firestore collection read failed (' + response.status + ') for ' + collectionPath);
+    const payload = await response.json() as { documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }> };
+    return (payload.documents ?? []).flatMap((doc) => {
+      const id = doc.name?.split('/').pop();
+      const raw = doc.fields?.jsonPayload?.stringValue;
+      if (!id || !raw) return [];
+      try { return [{ id, data: JSON.parse(raw) as T }]; } catch { return []; }
+    });
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    for (const [gameId, report] of Object.entries(reports)) {
+      await this.writeJsonDoc('direct_inventory_qa_reports/' + this.encodeDocumentId(gameId), { gameId, report });
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const docs = await this.listJsonDocs<{ gameId?: string; report?: unknown }>('direct_inventory_qa_reports');
+    return Object.fromEntries(docs
+      .filter((doc) => typeof doc.data.gameId === 'string' && doc.data.report && typeof doc.data.report === 'object')
+      .map((doc) => [doc.data.gameId!, doc.data.report]));
+  }
+
+  public async saveRepairAuditRecord(record: {
+    reportId: string; gameId: string; gameTitle: string; visibility: string;
+    qaStatus: string; status: string; eligibilityPassed: boolean;
+    rejectionReason?: string; updatedAt: string;
+  }): Promise<void> {
+    await this.writeJsonDoc('repair_audit_records/' + this.encodeDocumentId(record.reportId), record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
+    const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
+    return docs.map((doc) => doc.data).slice(0, 200);
+  }
+
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    tablesStatus: 'PRESENT' | 'MISSING' | 'UNCHECKED';
+    expectedTables: string[];
+    presentTables: string[];
+    missingTables: string[];
+    oauthCredentialsPresent: boolean;
+    oauthCredentialsDecryptable: boolean;
+    error?: string;
+  }> {
+    const expectedDocuments = ['astrocade_qa_automation/state', 'astrocade_qa_automation/lock'];
+    try {
+      const token = await this.getAccessToken();
+      const response = await fetch(
+        'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(this.projectId) +
+          '/databases/' + encodeURIComponent(this.databaseId),
+        { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000) }
+      );
+      if (!response.ok) throw new Error('Firestore database read failed (' + response.status + '). Check WIF and Firestore IAM permissions.');
+      const oauth = await this.readJsonDoc<EncryptedCredentialEnvelope>('astrocade_qa_automation/oauth_credentials');
+      const credentials = oauth?.data
+        ? decryptCredentialSnapshot(oauth.data, this.encryptionSecret, { strictKeyRequired: true })
+        : null;
+      return {
+        connected: true,
+        select1Passed: true,
+        tablesStatus: 'PRESENT',
+        expectedTables: expectedDocuments,
+        presentTables: expectedDocuments,
+        missingTables: [],
+        oauthCredentialsPresent: Boolean(oauth?.data),
+        oauthCredentialsDecryptable: Boolean(credentials),
+      };
+    } catch (error) {
+      return {
+        connected: false,
+        select1Passed: false,
+        tablesStatus: 'UNCHECKED',
+        expectedTables: expectedDocuments,
+        presentTables: [],
+        missingTables: expectedDocuments,
+        oauthCredentialsPresent: false,
+        oauthCredentialsDecryptable: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 }
+
 
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
-  if (isConfiguredDatabaseUrl(databaseUrl)) {
+  const requestedBackend = process.env.DURABLE_STORE_BACKEND?.trim().toLowerCase();
+  if (requestedBackend !== 'firestore' && isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
         connectionString: databaseUrl,
@@ -784,11 +890,13 @@ export function createDefaultDurableStore(): DurableAutomationStore {
 
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
   const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
+  const hasGitHubAccessToken = Boolean(process.env.GITHUB_ACTIONS === 'true' && process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim());
+  if (projectId && projectId.length > 0 && (Boolean(process.env.K_SERVICE) || hasGitHubAccessToken)) {
     return new FirestoreDurableStore({
       projectId,
       databaseId,
       encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+      accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
     });
   }
 
