@@ -875,6 +875,155 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return docs.map((doc) => doc.data).filter((item) => item.publishState === 'ready_to_publish');
   }
 
+  private async readChatDoc(
+    conversationId: string
+  ): Promise<(AiBrainChatConversationDetail & { ownerSessionId?: string }) | null> {
+    const doc = await this.readJsonDoc<AiBrainChatConversationDetail & { ownerSessionId?: string }>(
+      `ai_brain_chat_conversations/${this.documentId(conversationId)}`
+    );
+    return doc?.data ?? null;
+  }
+
+  private async writeChatDoc(
+    conversation: AiBrainChatConversationDetail & { ownerSessionId?: string }
+  ): Promise<void> {
+    const serialized = JSON.stringify(conversation);
+    if (Buffer.byteLength(serialized, 'utf8') > 900_000) {
+      throw new Error('AI Brain conversation exceeds the safe Firestore document size limit.');
+    }
+    await this.writeJsonDoc(
+      `ai_brain_chat_conversations/${this.documentId(conversation.id)}`,
+      conversation
+    );
+  }
+
+  public async listChatConversations(
+    limit = 50,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversation[]> {
+    const docs = await this.listJsonDocs<AiBrainChatConversationDetail & { ownerSessionId?: string }>(
+      'ai_brain_chat_conversations'
+    );
+    return docs
+      .map((doc) => doc.data)
+      .filter((conversation) => !ownerSessionId || conversation.ownerSessionId === ownerSessionId)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map(({ messages: _messages, ownerSessionId: _ownerSessionId, ...summary }) => summary);
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversation> {
+    const existing = await this.readChatDoc(params.id);
+    if (existing) {
+      if (params.ownerSessionId && existing.ownerSessionId !== params.ownerSessionId) {
+        throw new Error('Chat conversation is not available to this session.');
+      }
+      const { messages: _messages, ownerSessionId: _ownerSessionId, ...summary } = existing;
+      return summary;
+    }
+    const now = new Date().toISOString();
+    const conversation: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      id: params.id,
+      title: params.title.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      ownerSessionId: params.ownerSessionId,
+    };
+    await this.writeChatDoc(conversation);
+    const { messages: _messages, ownerSessionId: _ownerSessionId, ...summary } = conversation;
+    return summary;
+  }
+
+  public async getChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const conversation = await this.readChatDoc(conversationId);
+    if (!conversation || (ownerSessionId && conversation.ownerSessionId !== ownerSessionId)) return null;
+    const { ownerSessionId: _ownerSessionId, ...detail } = conversation;
+    return { ...detail, messages: [...detail.messages] };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversationDetail> {
+    const existing = await this.readChatDoc(params.conversationId);
+    if (existing && params.ownerSessionId && existing.ownerSessionId !== params.ownerSessionId) {
+      throw new Error('Chat conversation is not available to this session.');
+    }
+    const now = new Date().toISOString();
+    const current = existing ?? {
+      id: params.conversationId,
+      title: params.title?.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      ownerSessionId: params.ownerSessionId,
+    };
+    const nextTitle = current.title === 'New QA Chat' && params.title && params.title !== 'New QA Chat'
+      ? params.title.slice(0, 120)
+      : current.title;
+    const existingIds = new Set(current.messages.map((message) => message.id));
+    const messages = [
+      ...current.messages,
+      ...params.messages.filter((message) => !existingIds.has(message.id)),
+    ].slice(-200);
+    const last = messages[messages.length - 1];
+    const updated: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      ...current,
+      title: nextTitle,
+      messageCount: messages.length,
+      lastMessagePreview: last ? last.content.slice(0, 140) : null,
+      updatedAt: now,
+      messages,
+      ownerSessionId: current.ownerSessionId ?? params.ownerSessionId,
+    };
+    await this.writeChatDoc(updated);
+    const { ownerSessionId: _ownerSessionId, ...detail } = updated;
+    return { ...detail, messages: [...detail.messages] };
+  }
+
+  public async clearChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const existing = await this.readChatDoc(conversationId);
+    if (!existing || (ownerSessionId && existing.ownerSessionId !== ownerSessionId)) return null;
+    const cleared: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: new Date().toISOString(),
+      messages: [],
+    };
+    await this.writeChatDoc(cleared);
+    const { ownerSessionId: _ownerSessionId, ...detail } = cleared;
+    return { ...detail, messages: [] };
+  }
+
+  public async deleteChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<boolean> {
+    const existing = await this.readChatDoc(conversationId);
+    if (!existing || (ownerSessionId && existing.ownerSessionId !== ownerSessionId)) return false;
+    await this.deleteJsonDoc(`ai_brain_chat_conversations/${this.documentId(conversationId)}`);
+    return true;
+  }
+
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
