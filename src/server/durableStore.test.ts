@@ -248,14 +248,14 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
       stored.delete(docPath);
       return new Response('{}', { status: 200 });
     }
-    if (init?.method === 'GET' && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records')) {
+    if ((init?.method === 'GET' || init?.method === undefined) && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records')) {
       const prefix = docPath + '/';
       const documents = [...stored.entries()]
         .filter(([key]) => key.startsWith(prefix))
         .map(([, value]) => value);
       return new Response(JSON.stringify({ documents }), { status: 200 });
     }
-    if (init?.method === 'GET' && stored.has(docPath)) {
+    if ((init?.method === 'GET' || init?.method === undefined) && stored.has(docPath)) {
       return new Response(JSON.stringify(stored.get(docPath)), { status: 200 });
     }
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
