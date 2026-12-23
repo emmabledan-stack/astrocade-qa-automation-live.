@@ -855,7 +855,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     let pageToken: string | undefined;
     do {
       const url = new URL(`${this.getDocumentsEndpoint()}/${collectionPath}`);
-      url.searchParams.set('pageSize', '1000');
+      url.searchParams.set('pageSize', '100');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
       const resp = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
