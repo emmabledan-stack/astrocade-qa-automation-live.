@@ -1407,36 +1407,48 @@ async function startServer(): Promise<void> {
 
     const storageBackend = defaultDurableStore.getStorageStatus().backend;
 
+    if (defaultDurableStore instanceof FirestoreDurableStore) {
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
+      const ok = connectivity.connected && keyConfigured;
+      res.status(ok ? 200 : 503).json({
+        ok,
+        authMethod: auth.method,
+        secrets,
+        storageBackend,
+        firestoreConnection: connectivity.connected ? 'PASS' : 'FAIL',
+        projectId: connectivity.projectId,
+        databaseId: connectivity.databaseId,
+        oauthCredentialsPresent: connectivity.oauthCredentialsPresent,
+        oauthCredentialsReadOnlyCheck: connectivity.oauthCredentialsPresent ? 'PASS' : 'FAIL',
+        neonConnection: 'NOT_USED',
+        error: !keyConfigured
+          ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
+          : connectivity.error ?? (!connectivity.oauthCredentialsPresent
+            ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
+            : null),
+      });
+      return;
+    }
+
     if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
       const reasons: string[] = [];
-      if (!secrets.DATABASE_URL.present) {
-        reasons.push('DATABASE_URL is not set.');
-      } else if (!secrets.DATABASE_URL.validPostgresUrl) {
-        reasons.push('DATABASE_URL is not a valid postgres:// or postgresql:// connection string.');
+      if (!secrets.AUTOMATION_TOKEN_KEY.present || !secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
+        reasons.push('AUTOMATION_TOKEN_KEY is missing or invalid.');
       }
-      if (!secrets.AUTOMATION_TOKEN_KEY.present) {
-        reasons.push('AUTOMATION_TOKEN_KEY is not set.');
-      } else if (!secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
-        reasons.push(
-          `AUTOMATION_TOKEN_KEY is ${secrets.AUTOMATION_TOKEN_KEY.length} characters (minimum 16 characters required; 64-character hex recommended).`
-        );
-      }
-
       res.status(503).json({
         ok: false,
         authMethod: auth.method,
         secrets,
         storageBackend,
         neonConnection: 'FAIL',
+        firestoreConnection: 'NOT_CONFIGURED',
         select1: 'FAIL',
         existingTables: 'UNCHECKED',
         expectedTables: [...EXPECTED_NEON_TABLES],
         presentTables: [],
         missingTables: [...EXPECTED_NEON_TABLES],
-        error:
-          reasons.length > 0
-            ? reasons.join(' ')
-            : `NeonPostgresDurableStore is not active (current storageBackend: ${storageBackend}).`,
+        error: reasons.join(' ') || `No shared durable database is active (current storageBackend: ${storageBackend}).`,
       });
       return;
     }
