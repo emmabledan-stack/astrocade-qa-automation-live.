@@ -1410,7 +1410,11 @@ async function startServer(): Promise<void> {
     if (defaultDurableStore instanceof FirestoreDurableStore) {
       const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
       const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
-      const ok = connectivity.connected && keyConfigured;
+      const oauthSnapshot = connectivity.connected && keyConfigured
+        ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
+        : null;
+      const oauthCredentialsPresent = Boolean(oauthSnapshot);
+      const ok = connectivity.connected && keyConfigured && oauthCredentialsPresent;
       res.status(ok ? 200 : 503).json({
         ok,
         authMethod: auth.method,
@@ -1419,12 +1423,12 @@ async function startServer(): Promise<void> {
         firestoreConnection: connectivity.connected ? 'PASS' : 'FAIL',
         projectId: connectivity.projectId,
         databaseId: connectivity.databaseId,
-        oauthCredentialsPresent: connectivity.oauthCredentialsPresent,
-        oauthCredentialsReadOnlyCheck: connectivity.oauthCredentialsPresent ? 'PASS' : 'FAIL',
+        oauthCredentialsPresent,
+        oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
         neonConnection: 'NOT_USED',
         error: !keyConfigured
           ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
-          : connectivity.error ?? (!connectivity.oauthCredentialsPresent
+          : connectivity.error ?? (!oauthCredentialsPresent
             ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
             : null),
       });
