@@ -273,6 +273,7 @@ jobs:
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           MAX_GAMES: ${{ inputs.max_games || 30 }}
+          ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
           set -euo pipefail
           if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ]; then
@@ -284,7 +285,7 @@ jobs:
             exit 1
           fi
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
-          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES)}))")"
+          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true'}))")"
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
           curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
