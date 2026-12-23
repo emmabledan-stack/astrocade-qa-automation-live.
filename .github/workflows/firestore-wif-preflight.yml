@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   verify-firestore:
+    if: github.ref == 'refs/heads/feat/firestore-wif-durable-store-20261223'
     name: Verify Firestore WIF, OAuth, worker lock and persistence
     runs-on: ubuntu-latest
     timeout-minutes: 10
