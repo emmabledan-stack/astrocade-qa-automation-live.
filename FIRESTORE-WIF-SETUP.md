@@ -1,6 +1,6 @@
 # Firestore GitHub Actions authentication (no service-account keys)
 
-The Direct Inventory and manually dispatched daily QA workflows use GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing.
+The Direct Inventory and manually dispatched daily QA workflows use GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing. The provider trust condition below restricts token exchange to this repository's `main` branch and only the `workflow_dispatch` or `schedule` events; pull-request and feature-branch jobs cannot impersonate the service account.
 
 ## Required GitHub Actions variables
 
@@ -35,7 +35,7 @@ gcloud iam workload-identity-pools providers create-oidc "$PROVIDER_ID" \
   --display-name="Astrocade QA GitHub" \
   --issuer-uri="https://token.actions.githubusercontent.com" \
   --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-  --attribute-condition="assertion.repository == '$REPOSITORY'"
+  --attribute-condition="assertion.repository == '$REPOSITORY' && assertion.ref == 'refs/heads/main' && (assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')"
 
 gcloud iam service-accounts create "$SERVICE_ACCOUNT_ID" \
   --project="$PROJECT_ID" --display-name="Astrocade QA Firestore access"
