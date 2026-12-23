@@ -496,14 +496,14 @@ test('Firestore OAuth credential migration uses an atomic create-only document p
     googleToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
   };
   for (const key of ['ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'FIRESTORE_WIF_PROVIDER', 'FIRESTORE_SERVICE_ACCOUNT', 'FIRESTORE_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN']) delete process.env[key];
-  let patchUrl: URL | null = null;
+  const patchUrls: URL[] = [];
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     if (url.hostname === 'metadata.google.internal') {
       return new Response(JSON.stringify({ access_token: 'mock-firestore-token', expires_in: 3600 }), { status: 200 });
     }
     if (init?.method === 'PATCH') {
-      patchUrl = url;
+      patchUrls.push(url);
       return new Response(JSON.stringify({ name: 'oauth_credentials' }), { status: 200 });
     }
     throw new Error('Unexpected request in create-only credential test: ' + url.toString());
