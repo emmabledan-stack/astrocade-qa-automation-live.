@@ -161,6 +161,7 @@ export async function generateWithGroqFallback<T = string>(
       configuredModel,
       ...preference.filter((candidate) => available.includes(candidate)),
       ...available,
+      ...preference,
     ].filter(Boolean))].slice(0, 4);
     if (candidates.length === 0) {
       throw new GroqProviderError(503, 'Groq did not report an available chat-completions model.');
