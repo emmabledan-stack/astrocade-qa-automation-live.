@@ -282,37 +282,6 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     }
   }
 
-  public async saveRepairAuditRecord(record: {
-    reportId: string;
-    gameId: string;
-    gameTitle: string;
-    visibility: string;
-    qaStatus: string;
-    status: string;
-    eligibilityPassed: boolean;
-    rejectionReason?: string;
-    updatedAt: string;
-  }): Promise<void> {
-    const safeId = encodeURIComponent(record.reportId);
-    await this.writeJsonDoc(`repair_audit_records/${safeId}`, record);
-  }
-
-  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
-    const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
-    return docs.map((doc) => doc.data);
-  }
-
-  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
-    for (const [gameId, report] of Object.entries(reports)) {
-      await this.writeJsonDoc(`direct_inventory_qa_reports/${encodeURIComponent(gameId)}`, report);
-    }
-  }
-
-  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
-    const docs = await this.listJsonDocs<unknown>('direct_inventory_qa_reports');
-    return Object.fromEntries(docs.map((doc) => [decodeURIComponent(doc.id), doc.data]));
-  }
-
   public async clearEncryptedOAuthCredentials(): Promise<void> {
     try {
       if (fs.existsSync(this.oauthPath)) {
@@ -942,6 +911,37 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     }>('astrocade_qa_automation/oauth_credentials');
     if (!doc?.data) return null;
     return decryptCredentialSnapshot(doc.data, this.encryptionSecret, { strictKeyRequired: true });
+  }
+
+  public async saveRepairAuditRecord(record: {
+    reportId: string;
+    gameId: string;
+    gameTitle: string;
+    visibility: string;
+    qaStatus: string;
+    status: string;
+    eligibilityPassed: boolean;
+    rejectionReason?: string;
+    updatedAt: string;
+  }): Promise<void> {
+    const safeId = encodeURIComponent(record.reportId);
+    await this.writeJsonDoc(`repair_audit_records/${safeId}`, record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
+    const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
+    return docs.map((doc) => doc.data);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    for (const [gameId, report] of Object.entries(reports)) {
+      await this.writeJsonDoc(`direct_inventory_qa_reports/${encodeURIComponent(gameId)}`, report);
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const docs = await this.listJsonDocs<unknown>('direct_inventory_qa_reports');
+    return Object.fromEntries(docs.map((doc) => [decodeURIComponent(doc.id), doc.data]));
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
