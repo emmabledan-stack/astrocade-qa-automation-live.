@@ -546,7 +546,7 @@ async function startServer(): Promise<void> {
   app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
     let reports: Record<string, unknown> = getDirectInventoryReports();
     let durableReportsAvailable = false;
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadDirectInventoryQaReports) {
       try {
         const durableReports = await defaultDurableStore.loadDirectInventoryQaReports();
         reports = { ...durableReports, ...reports };
