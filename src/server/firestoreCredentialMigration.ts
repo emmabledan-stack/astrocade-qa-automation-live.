@@ -6,7 +6,9 @@ import type {
 type CredentialWriter = Pick<
   DurableAutomationStore,
   'loadEncryptedOAuthCredentials' | 'saveEncryptedOAuthCredentials'
->;
+> & {
+  hasEncryptedOAuthCredentialDocument?: () => Promise<boolean>;
+};
 type CredentialReader = Pick<DurableAutomationStore, 'loadEncryptedOAuthCredentials'>;
 
 export type FirestoreCredentialMigrationResult =
@@ -25,6 +27,10 @@ export async function migrateOAuthCredentialsIfMissing(
 ): Promise<FirestoreCredentialMigrationResult> {
   const existing = await firestore.loadEncryptedOAuthCredentials();
   if (existing) return { status: 'already_present' };
+  if (firestore.hasEncryptedOAuthCredentialDocument &&
+      await firestore.hasEncryptedOAuthCredentialDocument()) {
+    throw new Error('An existing Firestore OAuth credential document is present but cannot be decrypted; it was preserved and not overwritten.');
+  }
   if (!legacyNeon) {
     throw new Error('Firestore has no decryptable OAuth credential snapshot and no legacy Neon source is available.');
   }
