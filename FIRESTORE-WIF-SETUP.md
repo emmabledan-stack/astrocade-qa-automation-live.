@@ -55,9 +55,9 @@ If the existing project has not enabled the required APIs, an administrator may 
 
 ## Safety and verification
 
-- The workflow performs a read-only Firestore database check and reads/decrypts the existing `astrocade_qa_automation/oauth_credentials` document before provider or Firecrawl requests.
+- The workflow first performs a read-only Firestore database check and reads/decrypts the existing `astrocade_qa_automation/oauth_credentials` document before any writes or provider/Firecrawl requests. It then tests worker-lock acquire/renew/release and writes/reads/deletes uniquely named synthetic report and audit documents.
 - If the credential document is missing or cannot be decrypted with the existing `AUTOMATION_TOKEN_KEY`, the workflow stops. It does not replace, clear, or migrate credentials automatically.
-- Worker leases, Direct Inventory reports, and repair audit records are stored in Firestore.
+- Worker leases, Direct Inventory reports, and repair audit records are stored in Firestore. Synthetic preflight records use unique run-scoped IDs and are deleted in a `finally` cleanup.
 - GitHub OIDC tokens are exchanged again when the short-lived Firestore access token expires, so long-running runs do not depend on a single one-hour token.
 - Firecrawl remains in the workflow. The AI provider order remains Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter.
 - The Direct Inventory workflow continues to block publishing and only handles eligible private unpublished drafts.
