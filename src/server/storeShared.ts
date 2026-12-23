@@ -85,6 +85,7 @@ export interface DurableAutomationStore {
   clearEncryptedOAuthCredentials(): Promise<void>;
   saveDirectInventoryQaReports?(reports: Record<string, unknown>): Promise<void>;
   loadDirectInventoryQaReports?(): Promise<Record<string, unknown>>;
+  deleteDirectInventoryQaReport?(gameId: string): Promise<void>;
   saveRepairAuditRecord?(record: {
     reportId: string;
     gameId: string;
@@ -97,6 +98,7 @@ export interface DurableAutomationStore {
     updatedAt: string;
   }): Promise<void>;
   loadRepairAuditRecords?(): Promise<Array<Record<string, unknown>>>;
+  deleteRepairAuditRecord?(reportId: string): Promise<void>;
   verifyReadOnlyConnectivity?(): Promise<{
     connected: boolean;
     select1Passed: boolean;
