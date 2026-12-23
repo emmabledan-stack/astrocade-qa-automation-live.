@@ -95,7 +95,13 @@ try {
   }
   console.log('STAGE 4 PASS: Firestore repair-audit persistence and read-after-write verified.');
 } finally {
-  await store.deleteDirectInventoryQaReport(probeGameId).catch(() => undefined);
-  await store.deleteRepairAuditRecord(probeReportId).catch(() => undefined);
+  const cleanup = await Promise.allSettled([
+    store.deleteDirectInventoryQaReport(probeGameId),
+    store.deleteRepairAuditRecord(probeReportId),
+  ]);
+  const cleanupFailures = cleanup.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (cleanupFailures.length > 0) {
+    throw new Error(`Firestore preflight could not remove ${cleanupFailures.length} synthetic probe document(s); no existing OAuth credential or game data was modified.`);
+  }
 }
-console.log('Firestore persistence preflight complete. No OAuth credential or existing game data was modified.');
+console.log('Firestore persistence preflight complete. Both synthetic probe documents were removed; no OAuth credential or existing game data was modified.');
