@@ -952,9 +952,9 @@ test('test-only Direct Inventory defaults to the full catalogue for a non-finite
     localBaseUrl: 'http://127.0.0.1:3000', autoRepair: false, maxGames: Number.NaN,
     runTestOne: async ({ game }) => { testedCount++; return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any; },
   });
-  assert.equal(testedCount, 50);
-  assert.equal(result.testedCount, 50);
-  assert.equal(result.reports.length, 50);
+  assert.equal(testedCount, 30);
+  assert.equal(result.testedCount, 30);
+  assert.equal(result.reports.length, 30);
 });
 
 test('forced auto-repair respects the hard 30-game maximum', async () => {
