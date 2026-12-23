@@ -978,6 +978,29 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
     });
   }
 
+  /**
+   * Strictly read-only source access for one-time migration. Unlike the normal
+   * store methods, this deliberately does not call ensureSchema(), because
+   * ensureSchema() executes DDL and INSERT statements. It issues only SELECT.
+   */
+  public async loadEncryptedOAuthCredentialsReadOnly(): Promise<OAuthCredentialSnapshot | null> {
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{
+        alg: string;
+        iv: string;
+        tag: string;
+        ciphertext: string;
+      }>(
+        `SELECT alg, iv, tag, ciphertext FROM oauth_credentials WHERE id = 'astrocade_default' LIMIT 1`
+      )
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return decryptCredentialSnapshot(row, this.encryptionSecret, {
+      strictKeyRequired: true,
+    });
+  }
+
   public async clearEncryptedOAuthCredentials(): Promise<void> {
     await this.ensureSchema();
     await this.runWithRetry(() =>
