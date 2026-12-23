@@ -7,7 +7,7 @@ const preferredGroqModels = [
 
 export function isModelSpecificGroqRateLimit(status, message) {
   if (status !== 429) return false;
-  const text = String(message || '').replace(/\\s+/g, ' ').trim();
+  const text = String(message || '').replace(/\s+/g, ' ').trim();
   const accountWideQuota =
     /free-models-per-day|insufficient credits|credits exhausted|payment required|billing|spend.?cap|organization-wide.*(?:quota|limit)|account-wide.*(?:quota|limit)|organization daily quota|account daily quota/i.test(text);
   return !accountWideQuota &&
