@@ -3,10 +3,11 @@ import type {
   OAuthCredentialSnapshot,
 } from './storeShared.ts';
 
-type CredentialStore = Pick<
+type CredentialWriter = Pick<
   DurableAutomationStore,
   'loadEncryptedOAuthCredentials' | 'saveEncryptedOAuthCredentials'
 >;
+type CredentialReader = Pick<DurableAutomationStore, 'loadEncryptedOAuthCredentials'>;
 
 export type FirestoreCredentialMigrationResult =
   | { status: 'already_present' }
@@ -19,8 +20,8 @@ export type FirestoreCredentialMigrationResult =
  * The source store is never modified or cleared.
  */
 export async function migrateOAuthCredentialsIfMissing(
-  firestore: CredentialStore,
-  legacyNeon?: CredentialStore
+  firestore: CredentialWriter,
+  legacyNeon?: CredentialReader
 ): Promise<FirestoreCredentialMigrationResult> {
   const existing = await firestore.loadEncryptedOAuthCredentials();
   if (existing) return { status: 'already_present' };
