@@ -81,6 +81,8 @@ export interface DurableAutomationStore {
   releaseLock(holderId: string): Promise<void>;
   getLockHolder(): Promise<string | null>;
   saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void>;
+  saveEncryptedOAuthCredentialsIfMissing?(snapshot: OAuthCredentialSnapshot): Promise<void>;
+  hasEncryptedOAuthCredentialDocument?(): Promise<boolean>;
   loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null>;
   clearEncryptedOAuthCredentials(): Promise<void>;
   setControlSignal?(signal: WorkerControlSignal): Promise<void>;
