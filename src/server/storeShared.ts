@@ -123,12 +123,6 @@ export interface DurableAutomationStore {
     updatedAt: string;
   }): Promise<void>;
   loadRepairAuditRecords?(): Promise<Array<Record<string, unknown>>>;
-  verifyReadOnlyConnectivity?(): Promise<{
-    connected: boolean;
-    select1Passed: boolean;
-    oauthCredentialsPresent: boolean;
-    error?: string;
-  }>;
   close?(): Promise<void>;
 }
 
