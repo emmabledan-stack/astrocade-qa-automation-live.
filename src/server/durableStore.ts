@@ -842,6 +842,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         `Safety violation: refusing to mark "${item.gameId}" READY_TO_PUBLISH without verified private_draft visibility and full QA pass.`
       );
     }
+    if (item.finalQaStatus !== 'PASS' && item.finalQaStatus !== 'REPAIRED_RETEST_PASSED') {
+      throw new Error(
+        `Safety violation: invalid finalQaStatus "${item.finalQaStatus}" for READY_TO_PUBLISH queue.`
+      );
+    }
     await this.writeJsonDoc(
       `ready_to_publish_queue/${this.documentId(item.gameId)}`,
       item
@@ -872,7 +877,12 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
     const docs = await this.listJsonDocs<ReadyToPublishItem>('ready_to_publish_queue');
-    return docs.map((doc) => doc.data).filter((item) => item.publishState === 'ready_to_publish');
+    return docs
+      .map((doc) => doc.data)
+      .filter((item) => item.publishState === 'ready_to_publish')
+      .sort((a, b) =>
+        a.orderIndex - b.orderIndex || Date.parse(b.verifiedAt) - Date.parse(a.verifiedAt)
+      );
   }
 
   private async readChatDoc(
