@@ -470,21 +470,20 @@ async function startServer(): Promise<void> {
       // Fresh read-only inventory, explicitly bypassing qaManager.syncInventory and its queue state.
       const games = await fetchMyGames(session, { syncQueue: false });
       await flushPendingCredentialSaves({ throwOnError: true });
-      const neonStore = defaultDurableStore instanceof NeonPostgresDurableStore
-        ? defaultDurableStore as NeonPostgresDurableStore
-        : null;
-      if (!neonStore) {
+      const durableStore = defaultDurableStore;
+      if (!['firestore', 'postgres_neon'].includes(durableStore.getStorageStatus().backend) ||
+          !durableStore.loadDirectInventoryQaReports || !durableStore.saveDirectInventoryQaReports) {
         return res.status(503).json({
-          error: 'Durable Neon worker lease is unavailable; no Direct Inventory batch was started.',
+          error: 'A supported durable Firestore/Postgres store with QA report persistence is unavailable; no Direct Inventory batch was started.',
           batchStarted: false,
           publishingBlocked: true,
           separatePublishingActive: false,
         });
       }
       const leaseHolderId = `direct-inventory:${process.env.GITHUB_RUN_ID || 'local'}:${randomUUID()}`;
-      const leaseResult = await withDirectInventoryWorkerLease(neonStore, leaseHolderId, async (assertLease) => {
+      const leaseResult = await withDirectInventoryWorkerLease(durableStore, leaseHolderId, async (assertLease) => {
         assertLease();
-        const previousReports = await neonStore.loadDirectInventoryQaReports();
+        const previousReports = await durableStore.loadDirectInventoryQaReports!();
         const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
         const result = await runDirectInventoryTestAndRepair({
           games,
@@ -496,12 +495,12 @@ async function startServer(): Promise<void> {
           batchIndex: Number.isInteger(Number(req.body?.batchIndex)) && Number(req.body.batchIndex) >= 0 ? Number(req.body.batchIndex) : undefined,
           batchSize: Number.isInteger(Number(req.body?.batchSize)) && Number(req.body.batchSize) > 0 ? Number(req.body.batchSize) : undefined,
           priorityGameIds,
-          persistReports: (reports) => neonStore.saveDirectInventoryQaReports(reports),
+          persistReports: (reports) => durableStore.saveDirectInventoryQaReports!(reports),
         });
         let durableReportsSaved = false;
         let durableReportsError: string | undefined;
         try {
-          await neonStore.saveDirectInventoryQaReports(getDirectInventoryReports());
+          await durableStore.saveDirectInventoryQaReports!(getDirectInventoryReports());
           durableReportsSaved = true;
         } catch (storageError) {
           durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
@@ -515,7 +514,7 @@ async function startServer(): Promise<void> {
         };
       });
       if (!leaseResult.acquired) {
-        const lockHolder = await neonStore.getLockHolder().catch(() => null);
+        const lockHolder = await durableStore.getLockHolder().catch(() => null);
         return res.status(409).json({
           error: 'Another worker holds the shared daily_worker lease. Direct Inventory did not start.',
           lockHolder,
@@ -637,7 +636,7 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: result.error });
       return;
     }
-    if (result.record && defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (result.record && defaultDurableStore.saveRepairAuditRecord) {
       await defaultDurableStore.saveRepairAuditRecord(result.record).catch(() => undefined);
     }
     res.json({ success: true, reportId: result.reportId, record: result.record });
@@ -645,7 +644,7 @@ async function startServer(): Promise<void> {
 
   app.get('/api/qa/reports/audit', async (_req, res) => {
     const store = loadRepairAuditStore();
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
         for (const rec of dbRecords) {
@@ -672,7 +671,7 @@ async function startServer(): Promise<void> {
         bridge: createQaBridge(session),
         localBaseUrl,
       });
-      if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+      if (defaultDurableStore.saveRepairAuditRecord) {
         await defaultDurableStore.saveRepairAuditRecord(record).catch(() => undefined);
       }
       res.json({ success: true, record, state: serializeSessionState(session), sessionId: session.id });
@@ -1006,7 +1005,7 @@ async function startServer(): Promise<void> {
 
   const loadMergedAuditData = async () => {
     const store = loadRepairAuditStore();
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
         for (const rec of dbRecords) {
@@ -1385,69 +1384,49 @@ async function startServer(): Promise<void> {
     const dbUrlRaw = process.env.DATABASE_URL?.trim() ?? '';
     const tokenKeyRaw = process.env.AUTOMATION_TOKEN_KEY?.trim() ?? '';
     const schedSecretRaw = process.env.SCHEDULER_SECRET?.trim() ?? '';
-
+    const storageBackend = defaultDurableStore.getStorageStatus().backend;
     const secrets = {
-      DATABASE_URL: {
-        present: dbUrlRaw.length > 0,
-        validPostgresUrl: isConfiguredDatabaseUrl(dbUrlRaw),
-        length: dbUrlRaw.length,
-      },
-      AUTOMATION_TOKEN_KEY: {
-        present: tokenKeyRaw.length > 0,
-        meetsMinLength16: isConfiguredEncryptionSecret(tokenKeyRaw),
-        isHex64: /^[0-9a-fA-F]{64}$/.test(tokenKeyRaw),
-        length: tokenKeyRaw.length,
-      },
-      SCHEDULER_SECRET: {
-        present: schedSecretRaw.length > 0,
-        meetsMinLength8: schedSecretRaw.length >= 8,
-        isHex64: /^[0-9a-fA-F]{64}$/.test(schedSecretRaw),
-        length: schedSecretRaw.length,
-      },
+      DATABASE_URL: { present: dbUrlRaw.length > 0, validPostgresUrl: isConfiguredDatabaseUrl(dbUrlRaw), length: dbUrlRaw.length },
+      AUTOMATION_TOKEN_KEY: { present: tokenKeyRaw.length > 0, meetsMinLength16: isConfiguredEncryptionSecret(tokenKeyRaw), isHex64: /^[0-9a-fA-F]{64}$/.test(tokenKeyRaw), length: tokenKeyRaw.length },
+      SCHEDULER_SECRET: { present: schedSecretRaw.length > 0, meetsMinLength8: schedSecretRaw.length >= 8, isHex64: /^[0-9a-fA-F]{64}$/.test(schedSecretRaw), length: schedSecretRaw.length },
+      FIRESTORE_WIF_PROVIDER: { present: Boolean(process.env.FIRESTORE_WIF_PROVIDER) },
+      FIRESTORE_SERVICE_ACCOUNT: { present: Boolean(process.env.FIRESTORE_SERVICE_ACCOUNT) },
     };
 
-    const storageBackend = defaultDurableStore.getStorageStatus().backend;
+    if (storageBackend === 'firestore') {
+      try {
+        await defaultDurableStore.loadState();
+        const credentials = await defaultDurableStore.loadEncryptedOAuthCredentials();
+        const credentialsPresent = Boolean(credentials);
+        const ok = credentialsPresent && secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
+        res.status(ok ? 200 : 503).json({
+          ok, authMethod: auth.method, secrets, storageBackend,
+          firestoreConnection: 'PASS',
+          oauthCredentials: credentialsPresent ? 'PASS' : 'FAIL',
+          error: credentialsPresent ? null : 'No decryptable encrypted Astrocade OAuth credential snapshot exists in Firestore. No existing credential store was modified.',
+        });
+      } catch (error) {
+        res.status(503).json({
+          ok: false, authMethod: auth.method, secrets, storageBackend,
+          firestoreConnection: 'FAIL', oauthCredentials: 'UNCHECKED',
+          error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+        });
+      }
+      return;
+    }
 
     if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
-      const reasons: string[] = [];
-      if (!secrets.DATABASE_URL.present) {
-        reasons.push('DATABASE_URL is not set.');
-      } else if (!secrets.DATABASE_URL.validPostgresUrl) {
-        reasons.push('DATABASE_URL is not a valid postgres:// or postgresql:// connection string.');
-      }
-      if (!secrets.AUTOMATION_TOKEN_KEY.present) {
-        reasons.push('AUTOMATION_TOKEN_KEY is not set.');
-      } else if (!secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
-        reasons.push(
-          `AUTOMATION_TOKEN_KEY is ${secrets.AUTOMATION_TOKEN_KEY.length} characters (minimum 16 characters required; 64-character hex recommended).`
-        );
-      }
-
       res.status(503).json({
-        ok: false,
-        authMethod: auth.method,
-        secrets,
-        storageBackend,
-        neonConnection: 'FAIL',
-        select1: 'FAIL',
-        existingTables: 'UNCHECKED',
-        expectedTables: [...EXPECTED_NEON_TABLES],
-        presentTables: [],
-        missingTables: [...EXPECTED_NEON_TABLES],
-        error:
-          reasons.length > 0
-            ? reasons.join(' ')
-            : `NeonPostgresDurableStore is not active (current storageBackend: ${storageBackend}).`,
+        ok: false, authMethod: auth.method, secrets, storageBackend,
+        firestoreConnection: 'FAIL', oauthCredentials: 'UNCHECKED',
+        error: `No supported durable database is active (current storageBackend: ${storageBackend}).`,
       });
       return;
     }
 
     const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
     res.status(connectivity.connected ? 200 : 503).json({
-      ok: connectivity.connected,
-      authMethod: auth.method,
-      secrets,
-      storageBackend,
+      ok: connectivity.connected, authMethod: auth.method, secrets, storageBackend,
       neonConnection: connectivity.connected ? 'PASS' : 'FAIL',
       select1: connectivity.select1Passed ? 'PASS' : 'FAIL',
       existingTables: connectivity.tablesStatus,
