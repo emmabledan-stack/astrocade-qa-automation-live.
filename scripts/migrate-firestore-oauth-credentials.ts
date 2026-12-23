@@ -47,6 +47,8 @@ try {
       ? 'OAuth credential migration stopped: Firestore did not already contain a decryptable credential and the legacy Neon credential read or Firestore verification failed. No Neon data was modified.'
       : 'Firestore has no decryptable OAuth credential and DATABASE_URL is unavailable for a read-only legacy Neon check. No Firestore credential was written.'
   );
+} finally {
+  await legacyNeon?.close().catch(() => undefined);
 }
 if (result.status === 'already_present') {
   console.log('Existing Firestore encrypted Astrocade OAuth credentials are decryptable. No migration or overwrite was performed.');
