@@ -942,6 +942,28 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const explicitFirestoreProject = process.env.FIRESTORE_PROJECT_ID?.trim();
+  const projectId = explicitFirestoreProject || process.env.FIREBASE_PROJECT_ID?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  const firestoreRequested = Boolean(
+    projectId && (explicitFirestoreProject || process.env.K_SERVICE ||
+      (process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT))
+  );
+
+  // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
+  // Never silently fall back to ephemeral local files when a shared Firestore
+  // backend was requested: doing so could lose OAuth state or worker leases.
+  if (firestoreRequested && projectId) {
+    if (!isConfiguredEncryptionSecret(encryptionSecret)) {
+      throw new Error('AUTOMATION_TOKEN_KEY (minimum 16 characters, non-placeholder) is required for Firestore OAuth credential encryption.');
+    }
+    return new FirestoreDurableStore({
+      projectId,
+      databaseId,
+      encryptionSecret,
+    });
+  }
+
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -954,17 +976,7 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
-    return new FirestoreDurableStore({
-      projectId,
-      databaseId,
-      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-    });
-  }
-
   return new LocalAtomicDurableStore({
-    encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+    encryptionSecret,
   });
 }
