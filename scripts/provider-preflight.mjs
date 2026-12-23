@@ -284,7 +284,7 @@ async function groq(){
     }
     const message=typeof p?.error?.message==='string'?p.error.message:'';
     const modelSpecific=isModelSpecificGroqRateLimit(r.status,message);
-    const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
+    const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===200&&!validRepair(output))||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
     const detail=r.status===200
      ? 'HTTP_200_invalid_repair_json; shape='+repairShape(output)
      : 'HTTP_'+r.status+'; '+safeDiagnosticPreview(message||'provider_error');
