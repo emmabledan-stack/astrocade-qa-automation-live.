@@ -1413,7 +1413,9 @@ async function startServer(): Promise<void> {
       const oauthSnapshot = connectivity.connected && keyConfigured
         ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
         : null;
-      const oauthCredentialsPresent = Boolean(oauthSnapshot);
+      const oauthCredentialsPresent = Boolean(
+        oauthSnapshot?.tokens && (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)
+      );
       const ok = connectivity.connected && keyConfigured && oauthCredentialsPresent;
       res.status(ok ? 200 : 503).json({
         ok,
