@@ -314,11 +314,17 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
     const url = String(input);
     calls.push(url);
     if (url.startsWith('https://token.actions.githubusercontent.com/')) {
+      const oidcUrl = new URL(url);
+      assert.equal(
+        oidcUrl.searchParams.get('audience'),
+        'projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github'
+      );
       return new Response(JSON.stringify({ value: 'mock-github-oidc-assertion' }), { status: 200 });
     }
     if (url === 'https://sts.googleapis.com/v1/token') {
       const form = new URLSearchParams(String(init?.body || ''));
       assert.equal(form.get('subject_token'), 'mock-github-oidc-assertion');
+      assert.equal(form.get('audience'), '//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github');
       return new Response(JSON.stringify({ access_token: 'mock-federated-token' }), { status: 200 });
     }
     if (url.includes('iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/')) {
