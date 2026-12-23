@@ -428,6 +428,8 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly workloadIdentityProvider?: string;
+  private readonly serviceAccount?: string;
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
   constructor(options: {
@@ -435,10 +437,14 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     databaseId?: string;
     encryptionSecret?: string;
     accessToken?: string;
+    workloadIdentityProvider?: string;
+    serviceAccount?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    this.workloadIdentityProvider = options.workloadIdentityProvider?.trim() || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER?.trim();
+    this.serviceAccount = options.serviceAccount?.trim() || process.env.GCP_SERVICE_ACCOUNT?.trim();
     const accessToken = options.accessToken?.trim() || process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
     if (accessToken) this.cachedToken = { token: accessToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
   }
@@ -458,6 +464,68 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     )}/databases/${encodeURIComponent(this.databaseId)}/documents/${docPath}`;
   }
 
+  private async refreshGitHubWifAccessToken(): Promise<string | null> {
+    const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim();
+    const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
+    const provider = this.workloadIdentityProvider;
+    if (!requestUrl || !requestToken || !provider) return null;
+
+    const audience = '//iam.googleapis.com/' + provider.replace(/^\\/+/, '');
+    const oidcUrl = new URL(requestUrl);
+    oidcUrl.searchParams.set('audience', audience);
+    const oidcResponse = await fetch(oidcUrl.toString(), {
+      headers: { Authorization: 'Bearer ' + requestToken, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!oidcResponse.ok) throw new Error('GitHub OIDC token request failed (' + oidcResponse.status + ').');
+    const oidcPayload = await oidcResponse.json() as { value?: string };
+    if (!oidcPayload.value) throw new Error('GitHub OIDC endpoint returned no identity token.');
+
+    const stsResponse = await fetch('https://sts.googleapis.com/v1/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+        requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+        subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+        audience,
+        scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/cloud-platform',
+        subject_token: oidcPayload.value,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!stsResponse.ok) throw new Error('Google STS Workload Identity exchange failed (' + stsResponse.status + ').');
+    const sts = await stsResponse.json() as { access_token?: string; expires_in?: number };
+    if (!sts.access_token) throw new Error('Google STS returned no federated access token.');
+
+    let accessToken = sts.access_token;
+    let expiresAtMs = Date.now() + Math.max(60, sts.expires_in ?? 300) * 1000;
+    if (this.serviceAccount) {
+      const impersonationUrl = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' +
+        encodeURIComponent(this.serviceAccount) + ':generateAccessToken';
+      const impersonation = await fetch(impersonationUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + sts.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scope: ['https://www.googleapis.com/auth/datastore'],
+          lifetime: '3600s',
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!impersonation.ok) throw new Error('Google service-account token impersonation failed (' + impersonation.status + ').');
+      const result = await impersonation.json() as { accessToken?: string; expireTime?: string };
+      if (!result.accessToken) throw new Error('Google IAM Credentials returned no service-account access token.');
+      accessToken = result.accessToken;
+      expiresAtMs = result.expireTime ? Date.parse(result.expireTime) : Date.now() + 3600_000;
+    }
+
+    this.cachedToken = { token: accessToken, expiresAtMs };
+    return accessToken;
+  }
+
   private async getAccessToken(): Promise<string> {
     const suppliedToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
     if (suppliedToken && (!this.cachedToken || this.cachedToken.token !== suppliedToken)) {
@@ -466,6 +534,8 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
       return this.cachedToken.token;
     }
+    const refreshed = await this.refreshGitHubWifAccessToken();
+    if (refreshed) return refreshed;
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -897,6 +967,8 @@ export function createDefaultDurableStore(): DurableAutomationStore {
       databaseId,
       encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
       accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
+      workloadIdentityProvider: process.env.GCP_WORKLOAD_IDENTITY_PROVIDER,
+      serviceAccount: process.env.GCP_SERVICE_ACCOUNT,
     });
   }
 
