@@ -1039,6 +1039,16 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
   }
 
+  public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
+    const doc = await this.readJsonDoc<{
+      alg: string;
+      iv: string;
+      tag: string;
+      ciphertext: string;
+    }>('astrocade_qa_automation/oauth_credentials');
+    return Boolean(doc?.data);
+  }
+
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
     const doc = await this.readJsonDoc<{
       alg: string;
