@@ -36,8 +36,8 @@ gcloud iam workload-identity-pools providers create-oidc "$PROVIDER_ID" \
   --project="$PROJECT_ID" --location="global" --workload-identity-pool="$POOL_ID" \
   --display-name="Astrocade QA GitHub" \
   --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-  --attribute-condition="assertion.repository == '$REPOSITORY' && assertion.ref == 'refs/heads/main' && (assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')"
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref,attribute.workflow_ref=assertion.workflow_ref" \
+  --attribute-condition="assertion.repository == '$REPOSITORY' && ((assertion.ref == 'refs/heads/main' && (assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')) || (assertion.ref == 'refs/heads/feat/firestore-wif-durable-store-20261223' && assertion.event_name == 'workflow_dispatch' && assertion.workflow_ref == '$REPOSITORY/.github/workflows/firestore-wif-preflight.yml@refs/heads/feat/firestore-wif-durable-store-20261223'))"
 
 gcloud iam service-accounts create "$SERVICE_ACCOUNT_ID" \
   --project="$PROJECT_ID" --display-name="Astrocade QA Firestore access"
