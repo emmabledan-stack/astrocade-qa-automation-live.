@@ -261,7 +261,7 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
       stored.delete(docPath);
       return new Response('{}', { status: 200 });
     }
-    if ((init?.method === 'GET' || init?.method === undefined) && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records' || docPath === 'ready_to_publish_queue')) {
+    if ((init?.method === 'GET' || init?.method === undefined) && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records' || docPath === 'ready_to_publish_queue' || docPath === 'ai_brain_chat_conversations')) {
       const prefix = docPath + '/';
       const documents = [...stored.entries()]
         .filter(([key]) => key.startsWith(prefix))
@@ -295,6 +295,32 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     assert.equal(patchCount, patchCountAfterFirstSave, 'unchanged reports should not be rewritten');
     const reports = await store.loadDirectInventoryQaReports();
     assert.deepEqual(reports['game-123'], report);
+
+    const chat = await store.createChatConversation({
+      id: 'chat-123',
+      title: 'Game QA',
+      ownerSessionId: 'session-a',
+    });
+    assert.equal(chat.title, 'Game QA');
+    const message = {
+      id: 'message-123',
+      conversationId: 'chat-123',
+      role: 'user' as const,
+      content: 'Please inspect this private draft.',
+      modelUsed: null,
+      usedFallback: false,
+      createdAt: new Date().toISOString(),
+    };
+    const appendedChat = await store.appendChatMessages({
+      conversationId: 'chat-123',
+      messages: [message],
+      ownerSessionId: 'session-a',
+    });
+    assert.equal(appendedChat.messageCount, 1);
+    assert.equal((await store.getChatConversation('chat-123', 'session-b')), null);
+    assert.equal((await store.listChatConversations(10, 'session-b')).length, 0);
+    assert.equal((await store.clearChatConversation('chat-123', 'session-a'))?.messageCount, 0);
+    assert.equal(await store.deleteChatConversation('chat-123', 'session-a'), true);
 
     await store.setControlSignal('pause');
     assert.equal(await store.getControlSignal(), 'pause');
