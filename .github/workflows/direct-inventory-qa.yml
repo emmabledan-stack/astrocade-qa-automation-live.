@@ -152,6 +152,16 @@ jobs:
           echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
+      - name: Research repair guidance with Firecrawl before game testing
+        uses: ./.github/actions/firecrawl-research
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
+        with:
+          query: "site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging."
+
+
       - name: Start app with legacy queue scheduler disabled
         env:
           NODE_ENV: production
