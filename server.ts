@@ -37,6 +37,7 @@ import {
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
+import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -1407,6 +1408,27 @@ async function startServer(): Promise<void> {
     };
 
     const storageBackend = defaultDurableStore.getStorageStatus().backend;
+
+    if (defaultDurableStore instanceof FirestoreDurableStore) {
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const encryptionKeyReady = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
+      const ok = connectivity.connected && connectivity.select1Passed && connectivity.tablesStatus === 'PRESENT' && connectivity.oauthCredentialPresent && encryptionKeyReady;
+      res.status(ok ? 200 : 503).json({
+        ok,
+        authMethod: auth.method,
+        secrets: { AUTOMATION_TOKEN_KEY: secrets.AUTOMATION_TOKEN_KEY, SCHEDULER_SECRET: secrets.SCHEDULER_SECRET },
+        storageBackend,
+        firestoreConnection: connectivity.connected ? 'PASS' : 'FAIL',
+        select1: connectivity.select1Passed ? 'PASS' : 'FAIL',
+        existingTables: connectivity.tablesStatus,
+        expectedTables: connectivity.expectedTables,
+        presentTables: connectivity.presentTables,
+        missingTables: connectivity.missingTables,
+        oauthCredentialPresent: connectivity.oauthCredentialPresent,
+        error: connectivity.error ?? (!encryptionKeyReady ? 'AUTOMATION_TOKEN_KEY is missing or invalid.' : null),
+      });
+      return;
+    }
 
     if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
       const reasons: string[] = [];
