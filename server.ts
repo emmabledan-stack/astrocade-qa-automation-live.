@@ -33,6 +33,7 @@ import {
 } from './src/server/browserRunner.ts';
 import {
   EXPECTED_NEON_TABLES,
+  FirestoreDurableStore,
   NeonPostgresDurableStore,
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
@@ -1419,23 +1420,12 @@ async function startServer(): Promise<void> {
         });
         return;
       }
-      if (!defaultDurableStore.verifyReadOnlyConnectivity) {
-        res.status(503).json({
-          ok: false,
-          authMethod: auth.method,
-          secrets,
-          storageBackend,
-          firestoreConnection: 'FAIL',
-          oauthCredentialsPresent: false,
-          error: 'Firestore read-only connectivity verification is unavailable.',
-        });
-        return;
-      }
-      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const firestoreStore = defaultDurableStore as FirestoreDurableStore;
+      const connectivity = await firestoreStore.verifyReadOnlyConnectivity();
       let oauthDecryptionVerified = false;
       if (connectivity.connected && connectivity.oauthCredentialsPresent) {
         try {
-          oauthDecryptionVerified = Boolean(await defaultDurableStore.loadEncryptedOAuthCredentials());
+          oauthDecryptionVerified = Boolean(await firestoreStore.loadEncryptedOAuthCredentials());
         } catch {
           oauthDecryptionVerified = false;
         }
