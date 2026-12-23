@@ -463,13 +463,16 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     // GitHub Actions: exchange a per-run GitHub OIDC assertion through Google STS,
     // then impersonate the narrowly scoped Firestore service account. No JSON key
     // or long-lived Google credential is stored in GitHub.
-    const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim();
-    const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim();
+    const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim() ||
+      process.env.GCP_WORKLOAD_IDENTITY_PROVIDER?.trim();
+    const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim() ||
+      process.env.GCP_SERVICE_ACCOUNT?.trim();
     const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim();
     const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
     if (provider && serviceAccount && oidcUrl && oidcRequestToken) {
       const assertionUrl = new URL(oidcUrl);
-      assertionUrl.searchParams.set('audience', `https://iam.googleapis.com/${provider}`);
+      const audience = `//iam.googleapis.com/${provider}`;
+      assertionUrl.searchParams.set('audience', audience);
       const assertionResponse = await fetch(assertionUrl, {
         headers: { Authorization: `Bearer ${oidcRequestToken}` },
         signal: AbortSignal.timeout(8000),
@@ -485,7 +488,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-          audience: `//iam.googleapis.com/${provider}`,
+          audience,
           scope: 'https://www.googleapis.com/auth/cloud-platform',
           requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
           subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
@@ -972,9 +975,11 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     (projectId === 'gen-lang-client-0360512290'
       ? 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197'
       : '(default)');
+  const requestedBackend = process.env.DURABLE_STORE_BACKEND?.trim().toLowerCase();
   const firestoreRequested = Boolean(
-    projectId && (explicitFirestoreProject || process.env.K_SERVICE ||
-      (process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT))
+    projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || process.env.K_SERVICE ||
+      ((process.env.FIRESTORE_WIF_PROVIDER || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER) &&
+        (process.env.FIRESTORE_SERVICE_ACCOUNT || process.env.GCP_SERVICE_ACCOUNT)))
   );
 
   // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
