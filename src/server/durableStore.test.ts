@@ -147,6 +147,10 @@ test('Firestore persists and reads Direct Inventory reports and repair audit rec
       docs.set(docPath, stored);
       return new Response(JSON.stringify(stored), { status: 200 });
     }
+    if (init?.method === 'DELETE') {
+      docs.delete(docPath);
+      return new Response(null, { status: 200 });
+    }
     if (url.pathname.endsWith('/documents/direct_inventory_qa_reports') ||
         url.pathname.endsWith('/documents/repair_audit_records') ||
         url.pathname.endsWith('/documents/ready_to_publish_queue')) {
@@ -208,6 +212,10 @@ test('Firestore persists and reads Direct Inventory reports and repair audit rec
     await store.upsertReadyToPublishItem(readyItem);
     await store.markReadyToPublishPublished('ready-game', 'Submission confirmed externally');
     assert.equal((await store.listReadyToPublishQueue()).length, 0);
+    await store.deleteDirectInventoryQaReport('game-123');
+    await store.deleteRepairAuditRecord('report-123');
+    assert.deepEqual(await store.loadDirectInventoryQaReports(), {});
+    assert.equal((await store.loadRepairAuditRecords()).length, 0);
   } finally {
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
