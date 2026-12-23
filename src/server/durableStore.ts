@@ -1040,13 +1040,14 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
-    const doc = await this.readJsonDoc<{
-      alg: string;
-      iv: string;
-      tag: string;
-      ciphertext: string;
-    }>('astrocade_qa_automation/oauth_credentials');
-    return Boolean(doc?.data);
+    const token = await this.getAccessToken();
+    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (resp.ok) return true;
+    if (resp.status === 404) return false;
+    throw new Error(`Firestore OAuth credential document check failed (${resp.status}).`);
   }
 
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
