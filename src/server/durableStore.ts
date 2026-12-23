@@ -1227,10 +1227,14 @@ export function createDefaultDurableStore(): DurableAutomationStore {
       ? 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197'
       : '(default)');
   const requestedBackend = process.env.DURABLE_STORE_BACKEND?.trim().toLowerCase();
+  const githubWifConfigured = Boolean(
+    process.env.GITHUB_ACTIONS === 'true' &&
+    (process.env.FIRESTORE_WIF_PROVIDER || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER) &&
+    (process.env.FIRESTORE_SERVICE_ACCOUNT || process.env.GCP_SERVICE_ACCOUNT)
+  );
   const firestoreRequested = Boolean(
-    projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || process.env.K_SERVICE ||
-      ((process.env.FIRESTORE_WIF_PROVIDER || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER) &&
-        (process.env.FIRESTORE_SERVICE_ACCOUNT || process.env.GCP_SERVICE_ACCOUNT)))
+    projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || githubWifConfigured ||
+      (process.env.K_SERVICE && !isConfiguredDatabaseUrl(databaseUrl)))
   );
 
   // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
