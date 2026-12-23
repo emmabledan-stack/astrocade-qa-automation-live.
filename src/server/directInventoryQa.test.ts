@@ -957,7 +957,7 @@ test('test-only Direct Inventory defaults to the full catalogue for a non-finite
   assert.equal(result.reports.length, 50);
 });
 
-test('forced auto-repair scans the full eligible catalogue even when a smaller maxGames value is supplied', async () => {
+test('forced auto-repair respects the hard 30-game maximum', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 32 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
@@ -976,7 +976,7 @@ test('forced auto-repair scans the full eligible catalogue even when a smaller m
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: true,
-    maxGames: 5,
+    maxGames: 30,
     runTestOne: async ({ game }) => {
       testedCount++;
       return {
@@ -989,15 +989,17 @@ test('forced auto-repair scans the full eligible catalogue even when a smaller m
       } as any;
     },
   });
-  assert.equal(testedCount, 32);
-  assert.equal(result.testedCount, 32);
+  assert.equal(testedCount, 30);
+  assert.equal(result.testedCount, 30);
   assert.equal(result.eligibleDraftCount, 32);
+  assert.equal(result.batchEligibleDraftCount, 30);
+  assert.equal(result.remainingEligibleDraftCount, 2);
   assert.equal(result.repairedCount, 0);
   assert.equal(result.repairTargetCount, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
-  assert.equal(result.skippedCount, 0);
+  assert.equal(result.skippedCount, 2);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
@@ -1391,8 +1393,8 @@ test('fast source preflight flags empty runnable source files', () => {
 });
 
 
-test('Direct Inventory candidate selection has no arbitrary per-run game cap', () => {
-  assert.equal(DIRECT_INVENTORY_MAX_GAMES, Number.MAX_SAFE_INTEGER, 'there is no arbitrary per-run candidate cap');
+test('Direct Inventory candidate selection enforces the hard 30-game maximum', () => {
+  assert.equal(DIRECT_INVENTORY_MAX_GAMES, 30, 'no dispatch may select more than 30 candidates');
 });
 
 test('candidate selection excludes prohibited occult themes before the rotating window', () => {
