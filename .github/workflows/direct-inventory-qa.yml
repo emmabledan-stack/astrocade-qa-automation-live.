@@ -71,7 +71,7 @@ jobs:
           fi
           for name in AUTOMATION_TOKEN_KEY SCHEDULER_SECRET GOOGLE_WORKLOAD_IDENTITY_PROVIDER GOOGLE_SERVICE_ACCOUNT_EMAIL; do
             if [ -z "${!name:-}" ]; then
-              echo "::error::Missing repository secret: $name"
+              echo "::error::Missing required repository secret or variable: $name"
               exit 1
             fi
           done
