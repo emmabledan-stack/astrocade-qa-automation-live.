@@ -10,6 +10,11 @@ test('Groq named-model daily RPD limit is model-specific and permits rotation', 
   assert.equal(isModelSpecificGroqRateLimit(429, message), true);
 });
 
+test('Groq named-model quota detection normalizes multiline provider diagnostics', () => {
+  const message = 'Rate limit reached for model `openai/gpt-oss-120b`\n in organization `org-test` service tier on requests  per day (RPD): Limit 100, Used 100.';
+  assert.equal(isModelSpecificGroqRateLimit(429, message), true);
+});
+
 test('Groq account-wide quota and billing limits do not trigger model rotation', () => {
   assert.equal(isModelSpecificGroqRateLimit(429, 'Organization-wide daily quota exhausted.'), false);
   assert.equal(isModelSpecificGroqRateLimit(429, 'Rate limit exceeded: free-models-per-day.'), false);
