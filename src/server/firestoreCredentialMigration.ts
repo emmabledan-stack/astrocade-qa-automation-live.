@@ -40,7 +40,9 @@ export async function migrateOAuthCredentialsIfMissing(
 
   await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
   const restored = await firestore.loadEncryptedOAuthCredentials();
-  if (!restored || JSON.stringify(restored) !== JSON.stringify(sourceSnapshot)) {
+  if (!restored?.tokens ||
+      (!restored.tokens.access_token && !restored.tokens.refresh_token) ||
+      JSON.stringify(restored) !== JSON.stringify(sourceSnapshot)) {
     throw new Error('Firestore OAuth credential read-after-write verification failed; the Neon source was left unchanged.');
   }
   return { status: 'migrated_and_verified' };
