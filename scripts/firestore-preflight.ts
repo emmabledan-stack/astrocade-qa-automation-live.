@@ -13,7 +13,7 @@ if (databaseId !== 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197') throw new E
 if (!provider.startsWith('projects/') || !provider.includes('/locations/global/workloadIdentityPools/') || !provider.includes('/providers/')) {
   throw new Error('GCP_WORKLOAD_IDENTITY_PROVIDER must be the full Google Workload Identity Provider resource name.');
 }
-if (!/^[^@\\s]+@[^@\\s]+\\.iam\\.gserviceaccount\\.com$/.test(serviceAccount)) {
+if (!/^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(serviceAccount)) {
   throw new Error('GCP_SERVICE_ACCOUNT must be a Google service-account email.');
 }
 if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
