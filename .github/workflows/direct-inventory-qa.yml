@@ -154,6 +154,7 @@ jobs:
           FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before game testing
