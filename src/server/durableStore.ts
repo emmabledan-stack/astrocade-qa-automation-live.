@@ -825,6 +825,56 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return existing.data.holderId;
   }
 
+  public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
+    await this.writeJsonDoc('astrocade_qa_automation/control_signal', { signal });
+  }
+
+  public async getControlSignal(): Promise<WorkerControlSignal> {
+    const doc = await this.readJsonDoc<{ signal?: string }>('astrocade_qa_automation/control_signal');
+    return doc?.data.signal === 'pause' || doc?.data.signal === 'stop'
+      ? doc.data.signal
+      : 'none';
+  }
+
+  public async upsertReadyToPublishItem(item: ReadyToPublishItem): Promise<void> {
+    if (item.verifiedVisibility !== 'private_draft' || item.passedAllQaChecks !== true) {
+      throw new Error(
+        `Safety violation: refusing to mark "${item.gameId}" READY_TO_PUBLISH without verified private_draft visibility and full QA pass.`
+      );
+    }
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(item.gameId)}`,
+      item
+    );
+  }
+
+  public async holdFromReadyToPublish(gameId: string, _reason: string): Promise<void> {
+    const doc = await this.readJsonDoc<ReadyToPublishItem>(
+      `ready_to_publish_queue/${this.documentId(gameId)}`
+    );
+    if (!doc) return;
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(gameId)}`,
+      { ...doc.data, publishState: 'held_needs_review' }
+    );
+  }
+
+  public async markReadyToPublishPublished(gameId: string, detail?: string): Promise<void> {
+    const doc = await this.readJsonDoc<ReadyToPublishItem>(
+      `ready_to_publish_queue/${this.documentId(gameId)}`
+    );
+    if (!doc) return;
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(gameId)}`,
+      { ...doc.data, publishState: 'published', repairSummary: detail || doc.data.repairSummary }
+    );
+  }
+
+  public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
+    const docs = await this.listJsonDocs<ReadyToPublishItem>('ready_to_publish_queue');
+    return docs.map((doc) => doc.data).filter((item) => item.publishState === 'ready_to_publish');
+  }
+
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
