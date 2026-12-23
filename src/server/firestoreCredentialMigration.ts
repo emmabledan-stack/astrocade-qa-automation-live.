@@ -8,6 +8,7 @@ type CredentialWriter = Pick<
   'loadEncryptedOAuthCredentials' | 'saveEncryptedOAuthCredentials'
 > & {
   hasEncryptedOAuthCredentialDocument?: () => Promise<boolean>;
+  saveEncryptedOAuthCredentialsIfMissing?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
 };
 type CredentialReader = Pick<DurableAutomationStore, 'loadEncryptedOAuthCredentials'>;
 
@@ -44,7 +45,14 @@ export async function migrateOAuthCredentialsIfMissing(
     throw new Error('Legacy Neon did not contain a decryptable Astrocade OAuth token set with usable token material; Firestore was not changed.');
   }
 
-  await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
+  if (firestore.saveEncryptedOAuthCredentialsIfMissing) {
+    await firestore.saveEncryptedOAuthCredentialsIfMissing(sourceSnapshot);
+  } else {
+    // Test doubles and legacy adapters without conditional writes still receive
+    // the preceding explicit document-existence check. Production Firestore
+    // always supplies the atomic create-only operation.
+    await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
+  }
   const restored = await firestore.loadEncryptedOAuthCredentials();
   if (!restored?.tokens ||
       (!restored.tokens.access_token && !restored.tokens.refresh_token) ||
