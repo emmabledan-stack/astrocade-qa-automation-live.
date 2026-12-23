@@ -590,12 +590,16 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private async writeJsonDoc(
     docPath: string,
     payload: unknown,
-    expectedUpdateTime?: string
+    expectedUpdateTime?: string,
+    mustNotExist = false
   ): Promise<void> {
     const token = await this.getAccessToken();
     const url = new URL(this.getDocUrl(docPath));
     if (expectedUpdateTime) {
       url.searchParams.set('currentDocument.updateTime', expectedUpdateTime);
+    }
+    if (mustNotExist) {
+      url.searchParams.set('currentDocument.exists', 'false');
     }
     const resp = await fetch(url.toString(), {
       method: 'PATCH',
@@ -1037,6 +1041,13 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
+  }
+
+  public async saveEncryptedOAuthCredentialsIfMissing(snapshot: OAuthCredentialSnapshot): Promise<void> {
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    // Firestore enforces the precondition atomically, closing the race between
+    // checking for an existing credential and migrating the verified source.
+    await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope, undefined, true);
   }
 
   public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
