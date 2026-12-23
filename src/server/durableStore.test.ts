@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { LocalAtomicDurableStore, FirestoreDurableStore } from './durableStore';
-import { createEmptyPersistedAutomationState } from './storeShared';
+import { createEmptyPersistedAutomationState, encryptCredentialSnapshot } from './storeShared';
 
 test('LocalAtomicDurableStore enforces lock ownership on saveState', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-store-test-'));
@@ -50,6 +50,85 @@ test('LocalAtomicDurableStore enforces lock ownership on saveState', async () =>
   try {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   } catch {}
+});
+
+
+test('Firestore read-only preflight refreshes GitHub OIDC through WIF and decrypts existing OAuth credentials', async () => {
+  const originalFetch = global.fetch;
+  const originalEnv = {
+    requestUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    requestToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+    provider: process.env.GCP_WORKLOAD_IDENTITY_PROVIDER,
+    serviceAccount: process.env.GCP_SERVICE_ACCOUNT,
+    accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
+  };
+  const encryptionSecret = 'test-automation-token-key-123456';
+  const snapshot = { savedAt: new Date().toISOString(), redirectUri: 'https://example.test/oauth/callback' };
+  const envelope = encryptCredentialSnapshot(snapshot as any, encryptionSecret, { strictKeyRequired: true });
+  const seen: Array<{ url: string; authorization?: string }> = [];
+
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/';
+  process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'mock-github-oidc-request-token';
+  process.env.GCP_WORKLOAD_IDENTITY_PROVIDER = 'projects/123456/locations/global/workloadIdentityPools/astrocade/providers/github';
+  process.env.GCP_SERVICE_ACCOUNT = 'astrocade-qa@gen-lang-client-0360512290.iam.gserviceaccount.com';
+  delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const authorization = new Headers(init?.headers).get('Authorization') ?? undefined;
+    seen.push({ url, authorization });
+    if (url.startsWith('https://token.actions.githubusercontent.com/')) {
+      return new Response(JSON.stringify({ value: 'mock-github-oidc-jwt' }), { status: 200 });
+    }
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      return new Response(JSON.stringify({ access_token: 'mock-sts-token', expires_in: 600 }), { status: 200 });
+    }
+    if (url.includes('iamcredentials.googleapis.com')) {
+      return new Response(JSON.stringify({
+        accessToken: 'mock-firestore-access-token',
+        expireTime: new Date(Date.now() + 3600_000).toISOString(),
+      }), { status: 200 });
+    }
+    if (url.endsWith('/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197')) {
+      return new Response(JSON.stringify({ name: 'projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response(JSON.stringify({
+        fields: { jsonPayload: { stringValue: JSON.stringify(envelope) } },
+        updateTime: new Date().toISOString(),
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'Unexpected mocked request' }), { status: 500 });
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret,
+    });
+    const result = await store.verifyReadOnlyConnectivity();
+    assert.equal(result.connected, true);
+    assert.equal(result.oauthCredentialsPresent, true);
+    assert.equal(result.oauthCredentialsDecryptable, true);
+    assert.ok(seen.some((item) => item.url === 'https://sts.googleapis.com/v1/token'));
+    assert.ok(seen.some((item) => item.url.includes('iamcredentials.googleapis.com')));
+    assert.ok(seen.some((item) => item.url.includes('/documents/astrocade_qa_automation/oauth_credentials') &&
+      item.authorization === 'Bearer mock-firestore-access-token'));
+    assert.equal(seen.some((item) => ['POST', 'PATCH', 'DELETE'].includes('GET')), false);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalEnv.requestUrl === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = originalEnv.requestUrl;
+    if (originalEnv.requestToken === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = originalEnv.requestToken;
+    if (originalEnv.provider === undefined) delete process.env.GCP_WORKLOAD_IDENTITY_PROVIDER;
+    else process.env.GCP_WORKLOAD_IDENTITY_PROVIDER = originalEnv.provider;
+    if (originalEnv.serviceAccount === undefined) delete process.env.GCP_SERVICE_ACCOUNT;
+    else process.env.GCP_SERVICE_ACCOUNT = originalEnv.serviceAccount;
+    if (originalEnv.accessToken === undefined) delete process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
+    else process.env.GOOGLE_OAUTH_ACCESS_TOKEN = originalEnv.accessToken;
+  }
 });
 
 test('FirestoreDurableStore transactional lock and state save safety (mocked fetch)', async () => {
