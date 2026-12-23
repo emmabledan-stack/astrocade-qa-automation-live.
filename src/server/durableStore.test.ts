@@ -483,3 +483,54 @@ test('createDefaultDurableStore selects the configured Firestore database ahead 
   }
 });
 
+
+
+test('Firestore OAuth credential migration uses an atomic create-only document precondition', async () => {
+  const originalFetch = global.fetch;
+  const originalAuth = {
+    oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+    provider: process.env.FIRESTORE_WIF_PROVIDER,
+    account: process.env.FIRESTORE_SERVICE_ACCOUNT,
+    token: process.env.FIRESTORE_ACCESS_TOKEN,
+    googleToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
+  };
+  for (const key of ['ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'FIRESTORE_WIF_PROVIDER', 'FIRESTORE_SERVICE_ACCOUNT', 'FIRESTORE_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN']) delete process.env[key];
+  let patchUrl: URL | null = null;
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    if (url.hostname === 'metadata.google.internal') {
+      return new Response(JSON.stringify({ access_token: 'mock-firestore-token', expires_in: 3600 }), { status: 200 });
+    }
+    if (init?.method === 'PATCH') {
+      patchUrl = url;
+      return new Response(JSON.stringify({ name: 'oauth_credentials' }), { status: 200 });
+    }
+    throw new Error('Unexpected request in create-only credential test: ' + url.toString());
+  };
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-db',
+      encryptionSecret: 'test-automation-token-key-32-chars',
+    });
+    await store.saveEncryptedOAuthCredentialsIfMissing({
+      savedAt: new Date().toISOString(),
+      redirectUri: 'https://example.test/oauth/callback',
+      tokens: { access_token: 'do-not-log', token_type: 'Bearer' },
+    } as any);
+    assert.ok(patchUrl);
+    assert.equal(patchUrl!.searchParams.get('currentDocument.exists'), 'false');
+  } finally {
+    global.fetch = originalFetch;
+    const restore = (key: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    };
+    restore('ACTIONS_ID_TOKEN_REQUEST_URL', originalAuth.oidcUrl);
+    restore('ACTIONS_ID_TOKEN_REQUEST_TOKEN', originalAuth.oidcToken);
+    restore('FIRESTORE_WIF_PROVIDER', originalAuth.provider);
+    restore('FIRESTORE_SERVICE_ACCOUNT', originalAuth.account);
+    restore('FIRESTORE_ACCESS_TOKEN', originalAuth.token);
+    restore('GOOGLE_OAUTH_ACCESS_TOKEN', originalAuth.googleToken);
+  }
+});
