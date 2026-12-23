@@ -73,3 +73,68 @@ test('FirestoreDurableStore exchanges GitHub OIDC through Google WIF and perform
     }
   }
 });
+
+test('Firestore persists and reads Direct Inventory reports and repair audit records', async () => {
+  const originalFetch = global.fetch;
+  const previous = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const docs = new Map<string, { fields: Record<string, unknown> }>();
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/instance/service-accounts/default/token')) {
+      return new Response(JSON.stringify({ access_token: 'mock-firestore-token', expires_in: 3600 }), { status: 200 });
+    }
+    const marker = '/documents/';
+    const index = url.pathname.indexOf(marker);
+    const path = index >= 0 ? decodeURIComponent(url.pathname.slice(index + marker.length)) : '';
+    if (init?.method === 'PATCH' && path) {
+      const body = JSON.parse(String(init.body));
+      docs.set(path, { fields: body.fields });
+      return new Response(JSON.stringify({ name: path, fields: body.fields }), { status: 200 });
+    }
+    if (url.pathname.endsWith('/documents/direct_inventory_qa_reports')) {
+      const documents = [...docs.entries()]
+        .filter(([key]) => key.startsWith('direct_inventory_qa_reports/'))
+        .map(([key, value]) => ({
+          name: `projects/p/databases/d/documents/${key}`,
+          fields: value.fields,
+        }));
+      return new Response(JSON.stringify({ documents }), { status: 200 });
+    }
+    if (url.pathname.endsWith('/documents/repair_audit_records')) {
+      const documents = [...docs.entries()]
+        .filter(([key]) => key.startsWith('repair_audit_records/'))
+        .map(([key, value]) => ({ name: `projects/p/databases/d/documents/${key}`, fields: value.fields }));
+      return new Response(JSON.stringify({ documents }), { status: 200 });
+    }
+    throw new Error('Unexpected Firestore test request: ' + url.toString());
+  };
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-database',
+      encryptionSecret: 'test-automation-token-key-32chars',
+    });
+    const report = { gameId: 'draft-1', finalStatus: 'REPAIRED_RETEST_PASSED', verified: true };
+    await store.saveDirectInventoryQaReports({ 'draft-1': report });
+    assert.deepEqual(await store.loadDirectInventoryQaReports(), { 'draft-1': report });
+
+    const audit = {
+      reportId: 'report-1',
+      gameId: 'draft-1',
+      gameTitle: 'Test Draft',
+      visibility: 'private_draft',
+      qaStatus: 'FAIL',
+      status: 'saved',
+      eligibilityPassed: true,
+      updatedAt: new Date().toISOString(),
+      repairRecord: { savedToAstrocade: true },
+    };
+    await store.saveRepairAuditRecord(audit);
+    assert.deepEqual(await store.loadRepairAuditRecords(), [audit]);
+  } finally {
+    global.fetch = originalFetch;
+    if (previous === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = previous;
+  }
+});
