@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { FirestoreDurableStore } from '../src/server/durableStore.ts';
+import { migrateOAuthCredentialsIfMissing } from '../src/server/firestoreCredentialMigration.ts';
+import { NeonPostgresDurableStore, isConfiguredDatabaseUrl } from '../src/server/neonStore.ts';
+import { sanitizeDiagnosticText } from '../src/lib/mcpSafety.ts';
 import { isConfiguredEncryptionSecret } from '../src/server/storeShared.ts';
 
 const projectId = process.env.FIRESTORE_PROJECT_ID?.trim() || process.env.FIREBASE_PROJECT_ID?.trim() || '';
@@ -39,12 +42,35 @@ if (!connectivity.connected) {
 }
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified for the configured project/database.');
 
-const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
+let oauthSnapshot = await store.loadEncryptedOAuthCredentials();
+let migrationStatus = 'already_present';
+if (!oauthSnapshot) {
+  const legacyDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+  if (!isConfiguredDatabaseUrl(legacyDatabaseUrl)) {
+    throw new Error('STAGE 2 FAIL: Firestore has no encrypted Astrocade OAuth snapshot and no usable legacy Neon source is configured. No credential was written or replaced.');
+  }
+  const legacyNeon = new NeonPostgresDurableStore({
+    connectionString: legacyDatabaseUrl,
+    encryptionSecret,
+  });
+  try {
+    const migration = await migrateOAuthCredentialsIfMissing(store, {
+      loadEncryptedOAuthCredentials: () => legacyNeon.loadEncryptedOAuthCredentialsReadOnly(),
+    });
+    migrationStatus = migration.status;
+    oauthSnapshot = await store.loadEncryptedOAuthCredentials();
+  } catch (migrationError) {
+    throw new Error(
+      'STAGE 2 FAIL: Firestore had no decryptable OAuth snapshot and the read-only Neon credential migration did not complete. Neon was never written or cleared; Firestore is not considered ready. ' +
+      sanitizeDiagnosticText(migrationError instanceof Error ? migrationError.message : String(migrationError))
+    );
+  }
+}
 if (!oauthSnapshot?.tokens ||
     (!oauthSnapshot.tokens.access_token && !oauthSnapshot.tokens.refresh_token)) {
-  throw new Error('STAGE 2 FAIL: no decryptable encrypted Astrocade OAuth token set exists in Firestore. Existing Neon credentials were not changed or replaced.');
+  throw new Error('STAGE 2 FAIL: no decryptable encrypted Astrocade OAuth token set with usable token material exists in Firestore. No existing credential was cleared or replaced.');
 }
-console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
+console.log(`STAGE 2 PASS: encrypted Astrocade OAuth credentials are decryptable and contain usable token material (migration status: ${migrationStatus}); credential values were not displayed.`);
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
 const lockHolder = 'firestore-preflight:' + runTag;
