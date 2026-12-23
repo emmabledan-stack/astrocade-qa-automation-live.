@@ -54,6 +54,25 @@ test('credential migration does not write Firestore when the legacy credential r
   assert.equal(targetWrites, 0);
 });
 
+test('credential migration preserves a present but undecryptable Firestore document without consulting Neon', async () => {
+  let legacyReads = 0;
+  let targetWrites = 0;
+  const firestore = {
+    loadEncryptedOAuthCredentials: async () => null,
+    hasEncryptedOAuthCredentialDocument: async () => true,
+    saveEncryptedOAuthCredentials: async () => { targetWrites++; },
+  };
+  const neon = {
+    loadEncryptedOAuthCredentials: async () => { legacyReads++; return structuredClone(snapshot); },
+  };
+  await assert.rejects(
+    () => migrateOAuthCredentialsIfMissing(firestore, neon),
+    /present but cannot be decrypted/
+  );
+  assert.equal(legacyReads, 0);
+  assert.equal(targetWrites, 0);
+});
+
 test('credential migration does not overwrite an unreadable existing Firestore credential', async () => {
   let targetWrites = 0;
   const firestore = {
