@@ -456,9 +456,72 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
-    if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
+    if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > Date.now()) {
       return this.cachedToken.token;
     }
+
+    // GitHub Actions uses short-lived GitHub OIDC assertions exchanged through
+    // Google STS and IAM Credentials. No service-account key is stored.
+    const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    const workloadIdentityProvider = process.env.GOOGLE_WORKLOAD_IDENTITY_PROVIDER?.trim();
+    const serviceAccount = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+    if (oidcUrl && oidcRequestToken && workloadIdentityProvider && serviceAccount) {
+      const assertionUrl = new URL(oidcUrl);
+      assertionUrl.searchParams.set('audience', workloadIdentityProvider);
+      const assertionResponse = await fetch(assertionUrl.toString(), {
+        headers: { Authorization: `Bearer ${oidcRequestToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!assertionResponse.ok) {
+        throw new Error(`GitHub OIDC assertion request failed (${assertionResponse.status}).`);
+      }
+      const assertion = (await assertionResponse.json()) as { value?: string };
+      if (!assertion.value) throw new Error('GitHub OIDC response did not contain an assertion.');
+
+      const stsResponse = await fetch('https://sts.googleapis.com/v1/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          audience: `//iam.googleapis.com/${workloadIdentityProvider}`,
+          scope: 'https://www.googleapis.com/auth/cloud-platform',
+          requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+          subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+          subject_token: assertion.value,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!stsResponse.ok) throw new Error(`Google STS token exchange failed (${stsResponse.status}).`);
+      const sts = (await stsResponse.json()) as { access_token?: string };
+      if (!sts.access_token) throw new Error('Google STS did not return a federated access token.');
+
+      const iamResponse = await fetch(
+        `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${sts.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            scope: ['https://www.googleapis.com/auth/datastore'],
+            lifetime: '3600s',
+          }),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (!iamResponse.ok) throw new Error(`Google IAM access-token generation failed (${iamResponse.status}).`);
+      const iam = (await iamResponse.json()) as { accessToken?: string; expireTime?: string };
+      if (!iam.accessToken) throw new Error('Google IAM Credentials did not return an access token.');
+      this.cachedToken = {
+        token: iam.accessToken,
+        expiresAtMs: iam.expireTime ? Date.parse(iam.expireTime) : Date.now() + 3_600_000,
+      };
+      return this.cachedToken.token;
+    }
+
+    // Cloud Run continues to use its attached service account via metadata.
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -467,7 +530,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}); configure GitHub OIDC/WIF or a Cloud Run service account.`);
     }
     const data = (await resp.json()) as { access_token: string; expires_in: number };
     this.cachedToken = {
@@ -475,6 +538,121 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       expiresAtMs: Date.now() + (data.expires_in ?? 300) * 1000,
     };
     return this.cachedToken.token;
+  }
+
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    oauthCredentialsPresent: boolean;
+    error?: string;
+  }> {
+    try {
+      // A Firestore GET is read-only. Never create, replace, or migrate the OAuth
+      // credential document during preflight.
+      const credential = await this.readJsonDoc<EncryptedCredentialEnvelope>(
+        'astrocade_qa_automation/oauth_credentials'
+      );
+      return {
+        connected: true,
+        select1Passed: true,
+        oauthCredentialsPresent: Boolean(credential?.data?.ciphertext),
+      };
+    } catch (error) {
+      return {
+        connected: false,
+        select1Passed: false,
+        oauthCredentialsPresent: false,
+        error: error instanceof Error ? error.message : 'Firestore read-only connectivity check failed.',
+      };
+    }
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    for (const [gameId, report] of Object.entries(reports)) {
+      const docId = encodeURIComponent(gameId);
+      const payload = JSON.stringify(report);
+      if (Buffer.byteLength(payload, 'utf8') > 900_000) {
+        throw new Error(`Direct Inventory report for ${gameId} exceeds the Firestore document safety limit.`);
+      }
+      await this.writeJsonDoc(`astrocade_qa_automation/direct_inventory_qa_reports/${docId}`, report);
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const token = await this.getAccessToken();
+    const reports: Record<string, unknown> = {};
+    let pageToken = '';
+    do {
+      const url = new URL(
+        `${this.getDocumentsEndpoint()}/astrocade_qa_automation/direct_inventory_qa_reports`
+      );
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (response.status === 404) return reports;
+      if (!response.ok) throw new Error(`Firestore Direct Inventory report listing failed (${response.status}).`);
+      const body = (await response.json()) as {
+        documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      for (const document of body.documents ?? []) {
+        const id = document.name?.split('/').pop();
+        const raw = document.fields?.jsonPayload?.stringValue;
+        if (id && raw) reports[decodeURIComponent(id)] = JSON.parse(raw) as unknown;
+      }
+      pageToken = body.nextPageToken ?? '';
+    } while (pageToken);
+    return reports;
+  }
+
+  public async saveRepairAuditRecord(record: {
+    reportId: string;
+    gameId: string;
+    gameTitle: string;
+    visibility: string;
+    qaStatus: string;
+    status: string;
+    eligibilityPassed: boolean;
+    rejectionReason?: string;
+    updatedAt: string;
+  }): Promise<void> {
+    const docId = encodeURIComponent(record.reportId);
+    await this.writeJsonDoc(
+      `astrocade_qa_automation/repair_audit_records/${docId}`,
+      record
+    );
+  }
+
+  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
+    const token = await this.getAccessToken();
+    const records: Array<Record<string, unknown>> = [];
+    let pageToken = '';
+    do {
+      const url = new URL(
+        `${this.getDocumentsEndpoint()}/astrocade_qa_automation/repair_audit_records`
+      );
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (response.status === 404) return records;
+      if (!response.ok) throw new Error(`Firestore repair-audit listing failed (${response.status}).`);
+      const body = (await response.json()) as {
+        documents?: Array<{ fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      for (const document of body.documents ?? []) {
+        const raw = document.fields?.jsonPayload?.stringValue;
+        if (raw) records.push(JSON.parse(raw) as Record<string, unknown>);
+      }
+      pageToken = body.nextPageToken ?? '';
+    } while (pageToken);
+    return records;
   }
 
   private async readJsonDoc<T>(
@@ -770,6 +948,18 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || 'gen-lang-client-0360512290';
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197';
+  const useFirestore = process.env.FIRESTORE_BACKEND_ENABLED === 'true' ||
+    (Boolean(process.env.K_SERVICE) && Boolean(process.env.FIREBASE_PROJECT_ID)) ||
+    (Boolean(process.env.ACTIONS_ID_TOKEN_REQUEST_URL) && Boolean(process.env.GOOGLE_WORKLOAD_IDENTITY_PROVIDER));
+  if (useFirestore) {
+    if (!isConfiguredEncryptionSecret(encryptionSecret)) {
+      throw new Error('AUTOMATION_TOKEN_KEY (minimum 16 characters) is required for Firestore OAuth credential encryption.');
+    }
+    return new FirestoreDurableStore({ projectId, databaseId, encryptionSecret });
+  }
+
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -780,16 +970,6 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     console.warn(
       '[Startup] DATABASE_URL is set, but AUTOMATION_TOKEN_KEY (16+ chars) is missing or placeholder. Using local fallback until AUTOMATION_TOKEN_KEY is configured.'
     );
-  }
-
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
-    return new FirestoreDurableStore({
-      projectId,
-      databaseId,
-      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-    });
   }
 
   return new LocalAtomicDurableStore({
