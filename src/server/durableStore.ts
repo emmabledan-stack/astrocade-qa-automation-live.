@@ -479,8 +479,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       const assertionUrl = new URL(oidcUrl);
       // GitHub's OIDC aud claim is the provider resource name. Google STS
       // receives the canonical //iam.googleapis.com/ resource audience below.
-      assertionUrl.searchParams.set('audience', provider);
       const stsAudience = `//iam.googleapis.com/${provider}`;
+      // The GitHub JWT's aud claim must exactly match the canonical Google
+      // provider audience that STS validates; the bare provider resource is
+      // not interchangeable with this audience string.
+      assertionUrl.searchParams.set('audience', stsAudience);
       const assertionResponse = await fetch(assertionUrl, {
         headers: { Authorization: `Bearer ${oidcRequestToken}` },
         signal: AbortSignal.timeout(8000),
