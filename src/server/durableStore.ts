@@ -428,6 +428,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly reportCache = new Map<string, string>();
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
   constructor(options: {
@@ -895,6 +896,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async deleteDirectInventoryQaReport(gameId: string): Promise<void> {
     await this.deleteJsonDoc(`direct_inventory_qa_reports/${this.documentId(gameId)}`);
+    this.reportCache.delete(gameId);
   }
 
   public async deleteRepairAuditRecord(reportId: string): Promise<void> {
@@ -904,19 +906,27 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
     // One Firestore document per game keeps each write below Firestore's 1 MiB limit.
     for (const [gameId, report] of Object.entries(reports)) {
+      const serialized = JSON.stringify(report);
+      if (this.reportCache.get(gameId) === serialized) continue;
+      if (Buffer.byteLength(serialized, 'utf8') > 900_000) {
+        throw new Error(`Direct Inventory report for ${gameId} exceeds the safe Firestore document size limit.`);
+      }
       await this.writeJsonDoc(
         `direct_inventory_qa_reports/${this.documentId(gameId)}`,
         { gameId, report }
       );
+      this.reportCache.set(gameId, serialized);
     }
   }
 
   public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
     const docs = await this.listJsonDocs<{ gameId?: string; report?: unknown }>('direct_inventory_qa_reports');
     const reports: Record<string, unknown> = {};
+    this.reportCache.clear();
     for (const doc of docs) {
       if (typeof doc.data.gameId === 'string' && doc.data.report !== undefined) {
         reports[doc.data.gameId] = doc.data.report;
+        this.reportCache.set(doc.data.gameId, JSON.stringify(doc.data.report));
       }
     }
     return reports;
