@@ -1176,7 +1176,16 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async loadRepairAuditRecords(): Promise<unknown[]> {
     const docs = await this.listJsonDocs<unknown>('repair_audit_records');
-    return docs.map((doc) => doc.data);
+    const records = docs.map((doc) => doc.data);
+    const updatedAt = (record: unknown): string =>
+      record && typeof record === 'object' &&
+      typeof (record as { updatedAt?: unknown }).updatedAt === 'string'
+        ? (record as { updatedAt: string }).updatedAt
+        : '';
+    // Match the Neon adapter's bounded latest-200 audit history contract.
+    return records
+      .sort((a, b) => updatedAt(b).localeCompare(updatedAt(a)))
+      .slice(0, 200);
   }
 
   public async verifyReadOnlyConnectivity(): Promise<{
