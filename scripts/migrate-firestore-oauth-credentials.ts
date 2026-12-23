@@ -38,11 +38,14 @@ try {
       ? { loadEncryptedOAuthCredentials: () => legacyNeon!.loadEncryptedOAuthCredentialsReadOnly() }
       : undefined
   );
-} catch {
+} catch (error) {
   // Never print the Neon URL, credential material, or raw driver diagnostics.
+  if (error instanceof Error && /existing Firestore OAuth credential document is present but cannot be decrypted/.test(error.message)) {
+    throw new Error('An existing Firestore OAuth credential document is unreadable and was preserved. Neon was not queried and no credential was overwritten.');
+  }
   throw new Error(
     legacyNeon
-      ? 'OAuth credential migration stopped: Firestore did not already contain a decryptable credential and the legacy Neon credential read or Firestore verification failed. No Neon data was modified.'
+      ? 'OAuth credential migration stopped: the read-only legacy Neon credential read or Firestore read-after-write verification failed. No Neon data was modified.'
       : 'Firestore has no decryptable OAuth credential and DATABASE_URL is unavailable for a read-only legacy Neon check. No Firestore credential was written.'
   );
 } finally {
