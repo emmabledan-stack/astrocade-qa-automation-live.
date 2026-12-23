@@ -1176,7 +1176,7 @@ test('Direct Inventory records exact per-game reasons when an eligible game thro
   assert.match(result.skippedGames.find((item) => item.gameId === 'public-skipped')?.reason || '', /private|unpublished|eligible/i);
 });
 
-test('Direct Inventory awaits durable report persistence after each completed game', async () => {
+test('Direct Inventory persists only each newly completed report to the durable store', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = ['draft-a', 'draft-b'].map((id) => ({
     id,
@@ -1208,7 +1208,7 @@ test('Direct Inventory awaits durable report persistence after each completed ga
   });
   assert.equal(result.status, 'completed');
   assert.equal(result.reports.length, 2);
-  assert.deepEqual(persistedSnapshots, [['draft-a'], ['draft-a', 'draft-b']]);
+  assert.deepEqual(persistedSnapshots, [['draft-a'], ['draft-b']]);
 });
 
 test('Direct Inventory stops processing when durable report persistence fails', async () => {
@@ -1240,12 +1240,12 @@ test('Direct Inventory stops processing when durable report persistence fails', 
         featuresTested: [],
       } as any;
     },
-    persistReports: async () => { throw new Error('Neon write unavailable'); },
+    persistReports: async () => { throw new Error('Firestore write unavailable'); },
   });
   assert.equal(runnerCalls, 1);
   assert.equal(result.status, 'partial');
   assert.equal(result.reports.length, 1);
-  assert.match(result.errors[0], /Durable Direct Inventory report persistence failed after draft-a: Neon write unavailable/);
+  assert.match(result.errors[0], /Durable Direct Inventory report persistence failed after draft-a: Firestore write unavailable/);
 });
 
 
