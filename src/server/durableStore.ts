@@ -968,7 +968,10 @@ export function createDefaultDurableStore(): DurableAutomationStore {
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
   const explicitFirestoreProject = process.env.FIRESTORE_PROJECT_ID?.trim();
   const projectId = explicitFirestoreProject || process.env.FIREBASE_PROJECT_ID?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() ||
+    (projectId === 'gen-lang-client-0360512290'
+      ? 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197'
+      : '(default)');
   const firestoreRequested = Boolean(
     projectId && (explicitFirestoreProject || process.env.K_SERVICE ||
       (process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT))
