@@ -103,6 +103,7 @@ jobs:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
+          AUTOMATION_PREFLIGHT_READ_ONLY: "true"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
           DISABLE_HMR: "true"
         run: |
