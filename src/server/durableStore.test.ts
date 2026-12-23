@@ -292,7 +292,7 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     assert.deepEqual(await store.loadEncryptedOAuthCredentials(), oauthSnapshot);
     await assert.rejects(
       () => store.saveEncryptedOAuthCredentialsIfMissing(oauthSnapshot),
-      /Firestore document write failed/
+      /Firestore write failed \(409\)/
     );
 
     const report = { gameId: 'game-123', finalStatus: 'NEEDS_REVIEW', realGameplayExecuted: true };
