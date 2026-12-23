@@ -134,19 +134,6 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
 
-      - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
-        shell: bash
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
-          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
-          FIREBASE_PROJECT_ID: gen-lang-client-0360512290
-          FIRESTORE_WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
-          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
-          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-        run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
-
       - name: Verify Firestore connectivity, OAuth and durable persistence before provider calls
         shell: bash
         env:
