@@ -1232,9 +1232,13 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     (process.env.FIRESTORE_WIF_PROVIDER || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER) &&
     (process.env.FIRESTORE_SERVICE_ACCOUNT || process.env.GCP_SERVICE_ACCOUNT)
   );
+  const cloudRunWithoutNeon = Boolean(process.env.K_SERVICE && !isConfiguredDatabaseUrl(databaseUrl));
+  if ((requestedBackend === 'firestore' || githubWifConfigured || cloudRunWithoutNeon) && !projectId) {
+    throw new Error('Firestore was explicitly requested or required, but FIRESTORE_PROJECT_ID/FIREBASE_PROJECT_ID is missing. Refusing to fall back to Neon or ephemeral local storage.');
+  }
   const firestoreRequested = Boolean(
     projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || githubWifConfigured ||
-      (process.env.K_SERVICE && !isConfiguredDatabaseUrl(databaseUrl)))
+      cloudRunWithoutNeon)
   );
 
   // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
