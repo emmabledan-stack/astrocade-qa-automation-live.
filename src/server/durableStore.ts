@@ -476,8 +476,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
     if (provider && serviceAccount && oidcUrl && oidcRequestToken) {
       const assertionUrl = new URL(oidcUrl);
-      const audience = `//iam.googleapis.com/${provider}`;
-      assertionUrl.searchParams.set('audience', audience);
+      // GitHub's OIDC aud claim is the provider resource name. Google STS
+      // receives the canonical //iam.googleapis.com/ resource audience below.
+      assertionUrl.searchParams.set('audience', provider);
+      const stsAudience = `//iam.googleapis.com/${provider}`;
       const assertionResponse = await fetch(assertionUrl, {
         headers: { Authorization: `Bearer ${oidcRequestToken}` },
         signal: AbortSignal.timeout(8000),
@@ -493,7 +495,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-          audience,
+          audience: stsAudience,
           scope: 'https://www.googleapis.com/auth/cloud-platform',
           requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
           subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
