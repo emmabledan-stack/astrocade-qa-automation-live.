@@ -470,7 +470,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     const provider = this.workloadIdentityProvider;
     if (!requestUrl || !requestToken || !provider) return null;
 
-    const audience = '//iam.googleapis.com/' + provider.replace(/^\\/+/, '');
+    const audience = '//iam.googleapis.com/' + provider;
     const oidcUrl = new URL(requestUrl);
     oidcUrl.searchParams.set('audience', audience);
     const oidcResponse = await fetch(oidcUrl.toString(), {
@@ -528,7 +528,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   private async getAccessToken(): Promise<string> {
     const suppliedToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
-    if (suppliedToken && (!this.cachedToken || this.cachedToken.token !== suppliedToken)) {
+    if (suppliedToken && !this.cachedToken) {
       this.cachedToken = { token: suppliedToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
     }
     if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
