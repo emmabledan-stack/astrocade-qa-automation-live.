@@ -193,6 +193,9 @@ test('Firestore persists and reads Direct Inventory reports and repair audit rec
 
     await store.setControlSignal('pause');
     assert.equal(await store.getControlSignal(), 'pause');
+    await store.setControlSignal('none');
+    assert.equal(await store.getControlSignal(), 'none');
+    await store.setControlSignal('pause');
     const readyItem = {
       gameId: 'ready-game',
       runId: 'run-123',
