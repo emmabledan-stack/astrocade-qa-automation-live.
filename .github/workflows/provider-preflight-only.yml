@@ -20,12 +20,16 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  provider-preflight:
+  firestore-wif-preflight:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/firestore-github-wif-migration'
+    name: Firestore WIF integration preflight (no game access)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -78,6 +82,24 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           DURABLE_STORE_BACKEND: firestore
         run: npx tsx scripts/firestore-preflight.ts
+
+  provider-preflight:
+    needs: firestore-wif-preflight
+    if: always() && (needs.firestore-wif-preflight.result == 'success' || needs.firestore-wif-preflight.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
 
       - name: Verify Firecrawl GitHub secret names (values hidden)
         shell: bash
