@@ -225,3 +225,33 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
     global.fetch = originalFetch;
   }
 });
+
+test('FirestoreDurableStore accepts a GitHub OIDC access token without metadata-server access', async () => {
+  const originalFetch = global.fetch;
+  let authorizationHeader = '';
+  let metadataRequests = 0;
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (url.includes('metadata.google.internal')) metadataRequests += 1;
+    authorizationHeader = new Headers(init?.headers).get('Authorization') || '';
+    if (url.endsWith('/databases/test-database')) {
+      return new Response(JSON.stringify({ name: 'projects/test-project/databases/test-database' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+  };
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-database',
+      accessToken: 'github-oidc-access-token',
+    });
+    const result = await store.verifyReadOnlyConnectivity();
+    assert.equal(result.connected, true);
+    assert.equal(result.select1Passed, true);
+    assert.equal(result.oauthCredentialPresent, false);
+    assert.equal(authorizationHeader, 'Bearer github-oidc-access-token');
+    assert.equal(metadataRequests, 0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
