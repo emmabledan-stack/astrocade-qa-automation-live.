@@ -33,10 +33,10 @@ import {
 } from './src/server/browserRunner.ts';
 import {
   EXPECTED_NEON_TABLES,
-  FirestoreDurableStore,
   NeonPostgresDurableStore,
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
+import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
