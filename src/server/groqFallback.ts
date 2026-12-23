@@ -27,8 +27,7 @@ export class GroqProviderError extends Error {
     const message = this.message.toLowerCase().replace(/\s+/g, ' ').trim();
     const accountWideQuota = /free-models-per-day|insufficient credits|credits exhausted|payment required|billing|spend.?cap|organization-wide.*(?:quota|limit)|account-wide.*(?:quota|limit)|organization daily quota|account daily quota/i.test(message);
     const explicitlyPerModel = /per[\s-]?model|model[\s-]?specific/i.test(message);
-    const namedModelLimit = message.includes('rate limit reached for model') &&
-      /rpd|tpd|tpm|rpm|requests per day|tokens per day|tokens per minute|requests per minute/i.test(message);
+    const namedModelLimit = message.includes('rate limit reached for model');
     return this.status === 429 && !accountWideQuota && (explicitlyPerModel || namedModelLimit);
   }
 
