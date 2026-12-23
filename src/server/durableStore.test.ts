@@ -65,7 +65,7 @@ test('Firestore read-only preflight refreshes GitHub OIDC through WIF and decryp
   const encryptionSecret = 'test-automation-token-key-123456';
   const snapshot = { savedAt: new Date().toISOString(), redirectUri: 'https://example.test/oauth/callback' };
   const envelope = encryptCredentialSnapshot(snapshot as any, encryptionSecret, { strictKeyRequired: true });
-  const seen: Array<{ url: string; authorization?: string }> = [];
+  const seen: Array<{ url: string; authorization?: string; method: string }> = [];
 
   process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/';
   process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'mock-github-oidc-request-token';
@@ -76,7 +76,7 @@ test('Firestore read-only preflight refreshes GitHub OIDC through WIF and decryp
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const authorization = new Headers(init?.headers).get('Authorization') ?? undefined;
-    seen.push({ url, authorization });
+    seen.push({ url, authorization, method: init?.method ?? 'GET' });
     if (url.startsWith('https://token.actions.githubusercontent.com/')) {
       return new Response(JSON.stringify({ value: 'mock-github-oidc-jwt' }), { status: 200 });
     }
@@ -115,7 +115,7 @@ test('Firestore read-only preflight refreshes GitHub OIDC through WIF and decryp
     assert.ok(seen.some((item) => item.url.includes('iamcredentials.googleapis.com')));
     assert.ok(seen.some((item) => item.url.includes('/documents/astrocade_qa_automation/oauth_credentials') &&
       item.authorization === 'Bearer mock-firestore-access-token'));
-    assert.equal(seen.some((item) => ['POST', 'PATCH', 'DELETE'].includes('GET')), false);
+    assert.equal(seen.some((item) => item.url.includes('firestore.googleapis.com') && item.method !== 'GET'), false);
   } finally {
     global.fetch = originalFetch;
     if (originalEnv.requestUrl === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
