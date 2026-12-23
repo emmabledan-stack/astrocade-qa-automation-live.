@@ -253,6 +253,9 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     const docPath = index >= 0 ? decodeURIComponent(url.pathname.slice(index + marker.length)) : '';
     if (init?.method === 'PATCH') {
       patchCount++;
+      if (url.searchParams.get('currentDocument.exists') === 'false' && stored.has(docPath)) {
+        return new Response(JSON.stringify({ error: { message: 'Document already exists' } }), { status: 409 });
+      }
       const body = JSON.parse(String(init.body));
       stored.set(docPath, { name: `projects/test-project/databases/test-db/documents/${docPath}`, fields: body.fields });
       return new Response(JSON.stringify({ name: docPath }), { status: 200 });
@@ -285,8 +288,12 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
       redirectUri: 'https://example.test/oauth/callback',
       tokens: { access_token: 'test-access-token', token_type: 'Bearer' } as any,
     };
-    await store.saveEncryptedOAuthCredentials(oauthSnapshot);
+    await store.saveEncryptedOAuthCredentialsIfMissing(oauthSnapshot);
     assert.deepEqual(await store.loadEncryptedOAuthCredentials(), oauthSnapshot);
+    await assert.rejects(
+      () => store.saveEncryptedOAuthCredentialsIfMissing(oauthSnapshot),
+      /Firestore document write failed/
+    );
 
     const report = { gameId: 'game-123', finalStatus: 'NEEDS_REVIEW', realGameplayExecuted: true };
     await store.saveDirectInventoryQaReports({ 'game-123': report });
