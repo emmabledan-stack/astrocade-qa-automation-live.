@@ -636,14 +636,32 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: result.error });
       return;
     }
-    if (result.record && defaultDurableStore.saveRepairAuditRecord) {
-      await defaultDurableStore.saveRepairAuditRecord(result.record).catch(() => undefined);
+    if (result.record) {
+      if (!defaultDurableStore.saveRepairAuditRecord) {
+        res.status(503).json({ success: false, error: 'The configured durable store does not support repair-audit persistence.' });
+        return;
+      }
+      try {
+        await defaultDurableStore.saveRepairAuditRecord(result.record);
+      } catch (storageError) {
+        res.status(503).json({
+          success: false,
+          error: 'The repair report was accepted locally, but its durable audit record could not be saved.',
+          persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          reportId: result.reportId,
+        });
+        return;
+      }
     }
     res.json({ success: true, reportId: result.reportId, record: result.record });
   });
 
   app.get('/api/qa/reports/audit', async (_req, res) => {
     const store = loadRepairAuditStore();
+    if (!defaultDurableStore.loadRepairAuditRecords && defaultDurableStore.getStorageStatus().backend === 'firestore') {
+      res.status(503).json({ error: 'Firestore repair-audit history is unavailable from the configured durable store.' });
+      return;
+    }
     if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
@@ -654,8 +672,14 @@ async function startServer(): Promise<void> {
           }
         }
         recalculateStats(store);
-      } catch {
-        // Fallback cleanly to local store view
+      } catch (storageError) {
+        if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+          res.status(503).json({
+            error: 'Firestore repair-audit history could not be read; stale local-only results were not presented as complete.',
+            persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          });
+          return;
+        }
       }
     }
     res.json(store);
@@ -671,8 +695,28 @@ async function startServer(): Promise<void> {
         bridge: createQaBridge(session),
         localBaseUrl,
       });
-      if (defaultDurableStore.saveRepairAuditRecord) {
-        await defaultDurableStore.saveRepairAuditRecord(record).catch(() => undefined);
+      if (!defaultDurableStore.saveRepairAuditRecord) {
+        res.status(503).json({
+          success: false,
+          error: 'The verification result was produced, but the configured durable store does not support repair-audit persistence.',
+          record,
+          state: serializeSessionState(session),
+          sessionId: session.id,
+        });
+        return;
+      }
+      try {
+        await defaultDurableStore.saveRepairAuditRecord(record);
+      } catch (storageError) {
+        res.status(503).json({
+          success: false,
+          error: 'The verification result was produced, but its durable audit record could not be saved.',
+          persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          record,
+          state: serializeSessionState(session),
+          sessionId: session.id,
+        });
+        return;
       }
       res.json({ success: true, record, state: serializeSessionState(session), sessionId: session.id });
     } catch (err) {
