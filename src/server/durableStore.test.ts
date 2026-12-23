@@ -228,6 +228,19 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
 
 test('FirestoreDurableStore persists and reads Direct Inventory reports and repair audit records', async () => {
   const originalFetch = global.fetch;
+  const originalAuthEnv = {
+    oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+    provider: process.env.FIRESTORE_WIF_PROVIDER,
+    providerAlias: process.env.GCP_WORKLOAD_IDENTITY_PROVIDER,
+    serviceAccount: process.env.FIRESTORE_SERVICE_ACCOUNT,
+    serviceAccountAlias: process.env.GCP_SERVICE_ACCOUNT,
+    accessToken: process.env.FIRESTORE_ACCESS_TOKEN,
+    googleAccessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN,
+  };
+  // This test intentionally exercises the metadata-token mock. Keep runner OIDC
+  // variables isolated; the dedicated WIF test below covers STS and impersonation.
+  for (const key of ['ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'FIRESTORE_WIF_PROVIDER', 'GCP_WORKLOAD_IDENTITY_PROVIDER', 'FIRESTORE_SERVICE_ACCOUNT', 'GCP_SERVICE_ACCOUNT', 'FIRESTORE_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN']) delete process.env[key];
   const stored = new Map<string, any>();
   let patchCount = 0;
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -299,6 +312,17 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
     assert.deepEqual(await store.loadRepairAuditRecords(), []);
   } finally {
     global.fetch = originalFetch;
+    const restoreEnv = (key: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    };
+    restoreEnv('ACTIONS_ID_TOKEN_REQUEST_URL', originalAuthEnv.oidcUrl);
+    restoreEnv('ACTIONS_ID_TOKEN_REQUEST_TOKEN', originalAuthEnv.oidcToken);
+    restoreEnv('FIRESTORE_WIF_PROVIDER', originalAuthEnv.provider);
+    restoreEnv('GCP_WORKLOAD_IDENTITY_PROVIDER', originalAuthEnv.providerAlias);
+    restoreEnv('FIRESTORE_SERVICE_ACCOUNT', originalAuthEnv.serviceAccount);
+    restoreEnv('GCP_SERVICE_ACCOUNT', originalAuthEnv.serviceAccountAlias);
+    restoreEnv('FIRESTORE_ACCESS_TOKEN', originalAuthEnv.accessToken);
+    restoreEnv('GOOGLE_OAUTH_ACCESS_TOKEN', originalAuthEnv.googleAccessToken);
   }
 });
 
