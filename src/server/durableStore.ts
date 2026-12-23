@@ -667,9 +667,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (state) {
         presentTables.push('automation_state');
         if (Array.isArray(state.data.auditHistory)) presentTables.push('repair_audit_records');
-        if (state.data.lastRunReport || state.data.activeRun) presentTables.push('direct_inventory_qa_reports');
+        if (Object.prototype.hasOwnProperty.call(state.data, 'lastRunReport') && Object.prototype.hasOwnProperty.call(state.data, 'activeRun')) presentTables.push('direct_inventory_qa_reports');
       }
-      if (lock) presentTables.push('worker_locks');
+      // An absent lock document is the normal unlocked state; a successful read proves the lock path is accessible.
+      presentTables.push('worker_locks');
       if (oauth) presentTables.push('oauth_credentials');
       const missingTables = expectedTables.filter((name) => !presentTables.includes(name));
       const oauthCredentialPresent = Boolean(oauth?.data && decryptCredentialSnapshot(oauth.data, this.encryptionSecret));
