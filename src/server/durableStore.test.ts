@@ -15,6 +15,26 @@ test('Firestore WIF service-account email validation rejects malformed identitie
   assert.equal(isGoogleServiceAccountEmail(''), false);
 });
 
+test('createDefaultDurableStore refuses local fallback when Firestore is explicitly requested without a project ID', () => {
+  const names = ['DURABLE_STORE_BACKEND', 'FIRESTORE_PROJECT_ID', 'FIREBASE_PROJECT_ID'];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    process.env.DURABLE_STORE_BACKEND = 'firestore';
+    delete process.env.FIRESTORE_PROJECT_ID;
+    delete process.env.FIREBASE_PROJECT_ID;
+    assert.throws(
+      () => createDefaultDurableStore(),
+      /Firestore was explicitly requested or required.*Refusing to fall back/
+    );
+  } finally {
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test('LocalAtomicDurableStore enforces lock ownership on saveState', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-store-test-'));
   const store = new LocalAtomicDurableStore({ dir: tmpDir, isTestDir: true });
