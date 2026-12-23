@@ -1,0 +1,144 @@
+name: Firestore WIF Preflight (No Game Access)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: firestore-wif-preflight
+  cancel-in-progress: false
+
+jobs:
+  verify-firestore:
+    if: github.ref == 'refs/heads/feat/firestore-wif-durable-store-20261223'
+    name: Verify Firestore WIF, OAuth, worker lock and persistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Validate WIF configuration without displaying values
+        shell: bash
+        env:
+          FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          for name in FIRESTORE_PROJECT_ID FIRESTORE_DATABASE_ID FIRESTORE_WIF_PROVIDER FIRESTORE_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required GitHub Actions variable/secret: $name"
+              exit 1
+            fi
+          done
+          [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::Unexpected Firestore project"; exit 1; }
+          [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::Unexpected Firestore database"; exit 1; }
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short; it will not be changed"; exit 1; }
+          echo "Required Firestore WIF configuration is present; values are hidden."
+
+      - name: Authenticate to Google Cloud with GitHub OIDC and Workload Identity Federation
+        id: google_auth
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: gen-lang-client-0360512290
+          workload_identity_provider: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
+        shell: bash
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
+
+      - name: Verify Firestore stages 1–4 (no Astrocade game access or provider calls)
+        shell: bash
+        env:
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: npx tsx scripts/firestore-preflight.ts
+
+      - name: Build app for database health endpoint verification
+        run: npm run build
+
+      - name: Start app with all automation schedulers disabled
+        env:
+          NODE_ENV: production
+          HOST: 127.0.0.1
+          PORT: "3000"
+          APP_URL: http://127.0.0.1:3000
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          DURABLE_STORE_BACKEND: firestore
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          EXTERNAL_SCHEDULER_CONFIGURED: "false"
+          AUTOMATION_SCHEDULER_ENABLED: "false"
+          AUTOMATION_PREFLIGHT_READ_ONLY: "true"
+          AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
+          DISABLE_HMR: "true"
+        run: |
+          nohup npx tsx server.ts > /tmp/firestore-preflight-server.log 2>&1 &
+          echo $! > /tmp/firestore-preflight-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:3000/api/health > /tmp/firestore-preflight-health.json; then
+              echo "Application health endpoint passed."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Application failed to start for the database health check."
+          tail -n 80 /tmp/firestore-preflight-server.log
+          exit 1
+
+      - name: Verify Firestore database health endpoint (no game inventory access)
+        env:
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          CODE="$(curl --silent --show-error --output /tmp/firestore-db-health.json --write-out '%{http_code}' \
+            --header "x-scheduler-token: $SCHEDULER_SECRET" \
+            http://127.0.0.1:3000/api/automation/db-health)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::Firestore database health endpoint returned HTTP $CODE."
+            node -e "try { const x=require('/tmp/firestore-db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); } catch { console.log('Non-JSON database health response'); }"
+            exit 1
+          fi
+          node -e "const x=require('/tmp/firestore-db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.oauthCredentialsReadOnlyCheck!=='PASS' || x.projectId!=='gen-lang-client-0360512290' || x.databaseId!=='ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' || x.locationId!=='europe-west2' || x.databaseType!=='FIRESTORE_NATIVE' || x.databaseEdition!=='ENTERPRISE' || x.firestoreDataAccessMode!=='DATA_ACCESS_MODE_ENABLED' || x.freeTier!==true) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); process.exit(1); } console.log('Firestore database health endpoint passed for the exact Enterprise Native database and its free-tier eligibility.');"
+
+      - name: Stop preflight app
+        if: always()
+        run: |
+          if [ -f /tmp/firestore-preflight-server.pid ]; then
+            kill "$(cat /tmp/firestore-preflight-server.pid)" 2>/dev/null || true
+          fi
