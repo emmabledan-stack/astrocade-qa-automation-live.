@@ -132,6 +132,8 @@ jobs:
       - name: Verify Firestore read-only connectivity and existing OAuth credentials before provider requests
         shell: bash
         env:
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
           FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
