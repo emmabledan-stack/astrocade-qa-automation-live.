@@ -1192,10 +1192,42 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     connected: boolean;
     projectId: string;
     databaseId: string;
+    locationId?: string;
+    databaseType?: string;
+    databaseEdition?: string;
+    firestoreDataAccessMode?: string;
+    freeTier?: boolean;
     error?: string;
   }> {
+    let metadata: {
+      locationId?: string;
+      type?: string;
+      databaseEdition?: string;
+      firestoreDataAccessMode?: string;
+      freeTier?: boolean;
+    } = {};
     try {
       const token = await this.getAccessToken();
+      const databaseEndpoint = this.getDocumentsEndpoint().replace(/\/documents$/, '');
+      const metadataResponse = await fetch(databaseEndpoint, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!metadataResponse.ok) {
+        throw new Error(`Firestore database metadata request failed (${metadataResponse.status}).`);
+      }
+      metadata = await metadataResponse.json() as typeof metadata;
+
+      const configurationErrors: string[] = [];
+      if (metadata.locationId !== 'europe-west2') configurationErrors.push('locationId must be europe-west2');
+      if (metadata.type !== 'FIRESTORE_NATIVE') configurationErrors.push('database type must be FIRESTORE_NATIVE');
+      if (metadata.databaseEdition !== 'ENTERPRISE') configurationErrors.push('database edition must be ENTERPRISE');
+      if (metadata.firestoreDataAccessMode !== 'DATA_ACCESS_MODE_ENABLED') configurationErrors.push('Firestore API data access must be enabled');
+      if (metadata.freeTier !== true) configurationErrors.push('database is not marked free-tier eligible; refusing to risk billable usage without a billing account');
+      if (configurationErrors.length) {
+        throw new Error('Firestore database configuration is not safe for this migration: ' + configurationErrors.join('; ') + '.');
+      }
+
       const resp = await fetch(this.getDocUrl('astrocade_qa_automation/state'), {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(8000),
@@ -1212,6 +1244,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
           connected: true,
           projectId: this.projectId,
           databaseId: this.databaseId,
+          locationId: metadata.locationId,
+          databaseType: metadata.type,
+          databaseEdition: metadata.databaseEdition,
+          firestoreDataAccessMode: metadata.firestoreDataAccessMode,
+          freeTier: metadata.freeTier,
         };
       }
       throw new Error(`Firestore read-only connectivity request failed (${resp.status}).`);
@@ -1220,6 +1257,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         connected: false,
         projectId: this.projectId,
         databaseId: this.databaseId,
+        locationId: metadata.locationId,
+        databaseType: metadata.type,
+        databaseEdition: metadata.databaseEdition,
+        firestoreDataAccessMode: metadata.firestoreDataAccessMode,
+        freeTier: metadata.freeTier,
         error: error instanceof Error ? error.message : 'Firestore read-only connectivity check failed.',
       };
     }
