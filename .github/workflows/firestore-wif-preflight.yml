@@ -98,6 +98,7 @@ jobs:
           FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          DURABLE_STORE_BACKEND: firestore
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
@@ -105,7 +106,7 @@ jobs:
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
           DISABLE_HMR: "true"
         run: |
-          nohup node server.js > /tmp/firestore-preflight-server.log 2>&1 &
+          nohup npx tsx server.ts > /tmp/firestore-preflight-server.log 2>&1 &
           echo $! > /tmp/firestore-preflight-server.pid
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:3000/api/health > /tmp/firestore-preflight-health.json; then
