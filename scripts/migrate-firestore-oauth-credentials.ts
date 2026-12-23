@@ -30,10 +30,6 @@ const legacyNeon = isConfiguredDatabaseUrl(databaseUrl)
     encryptionSecret,
   })
   : undefined;
-const legacyReadOnlySource = legacyNeon
-  ? { loadEncryptedOAuthCredentials: () => legacyNeon!.loadEncryptedOAuthCredentialsReadOnly() }
-  : undefined;
-
 let result;
 try {
   result = await migrateOAuthCredentialsIfMissing(
