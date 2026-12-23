@@ -919,21 +919,31 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
     const token = await this.getAccessToken();
-    const url = new URL(this.getDocumentsEndpoint() + '/' + collectionPath);
-    url.searchParams.set('pageSize', '1000');
-    const response = await fetch(url.toString(), {
-      headers: { Authorization: 'Bearer ' + token },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (response.status === 404) return [];
-    if (!response.ok) throw new Error('Firestore collection read failed (' + response.status + ') for ' + collectionPath);
-    const payload = await response.json() as { documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }> };
-    return (payload.documents ?? []).flatMap((doc) => {
-      const id = doc.name?.split('/').pop();
-      const raw = doc.fields?.jsonPayload?.stringValue;
-      if (!id || !raw) return [];
-      try { return [{ id, data: JSON.parse(raw) as T }]; } catch { return []; }
-    });
+    const documents: Array<{ id: string; data: T }> = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(this.getDocumentsEndpoint() + '/' + collectionPath);
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (response.status === 404) return documents;
+      if (!response.ok) throw new Error('Firestore collection read failed (' + response.status + ') for ' + collectionPath);
+      const payload = await response.json() as {
+        documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      documents.push(...(payload.documents ?? []).flatMap((doc) => {
+        const id = doc.name?.split('/').pop();
+        const raw = doc.fields?.jsonPayload?.stringValue;
+        if (!id || !raw) return [];
+        try { return [{ id, data: JSON.parse(raw) as T }]; } catch { return []; }
+      }));
+      pageToken = payload.nextPageToken;
+    } while (pageToken);
+    return documents;
   }
 
   public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
@@ -963,7 +973,9 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
     const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
-    return docs.map((doc) => doc.data).slice(0, 200);
+    return docs.map((doc) => doc.data)
+      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
+      .slice(0, 200);
   }
 
   public async deleteRepairAuditRecord(reportId: string): Promise<void> {
