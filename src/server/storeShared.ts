@@ -104,6 +104,17 @@ export interface DurableAutomationStore {
   }): Promise<AiBrainChatConversationDetail>;
   clearChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
   deleteChatConversation?(conversationId: string, ownerSessionId?: string): Promise<boolean>;
+  saveDirectInventoryQaReports?(reports: Record<string, unknown>): Promise<void>;
+  loadDirectInventoryQaReports?(): Promise<Record<string, unknown>>;
+  saveRepairAuditRecord?(record: unknown): Promise<void>;
+  loadRepairAuditRecords?(): Promise<unknown[]>;
+  verifyReadOnlyConnectivity?(): Promise<{
+    connected: boolean;
+    projectId?: string;
+    databaseId?: string;
+    oauthCredentialsPresent?: boolean;
+    error?: string;
+  }>;
   updateChatConfirmationStatus?(
     conversationId: string,
     confirmationId: string,
