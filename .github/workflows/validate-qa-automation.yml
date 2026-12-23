@@ -34,3 +34,6 @@ jobs:
 
       - name: Test Neon durable-store safety
         run: bun run test:neon
+
+      - name: Test Firestore durable-store and GitHub OIDC/WIF safety
+        run: bunx tsx --test src/server/durableStore.test.ts
