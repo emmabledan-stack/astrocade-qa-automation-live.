@@ -6,9 +6,9 @@ The Direct Inventory workflow uses GitHub OIDC and Google Workload Identity Fede
 
 In the repository, open **Settings → Secrets and variables → Actions → Variables** and add:
 
-- `GCP_WORKLOAD_IDENTITY_PROVIDER`: the full provider resource name:
+- `GCP_WORKLOAD_IDENTITY_PROVIDER` (or the existing alias `FIRESTORE_WIF_PROVIDER`): the full provider resource name:
   `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID`
-- `GCP_SERVICE_ACCOUNT`: the service-account email used for impersonation.
+- `GCP_SERVICE_ACCOUNT` (or the existing alias `FIRESTORE_SERVICE_ACCOUNT`): the service-account email used for impersonation.
 
 The workflow already pins the Firestore target to project `gen-lang-client-0360512290` and database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`. Keep the existing `AUTOMATION_TOKEN_KEY` repository secret unchanged; it is required to decrypt the existing encrypted Astrocade OAuth document.
 
