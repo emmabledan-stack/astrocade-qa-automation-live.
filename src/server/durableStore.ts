@@ -574,7 +574,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (Buffer.byteLength(payload, 'utf8') > 900_000) {
         throw new Error(`Direct Inventory report for ${gameId} exceeds the Firestore document safety limit.`);
       }
-      await this.writeJsonDoc(`astrocade_qa_automation/direct_inventory_qa_reports/${docId}`, report);
+      await this.writeJsonDoc(`direct_inventory_qa_reports/${docId}`, report);
     }
   }
 
@@ -584,7 +584,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     let pageToken = '';
     do {
       const url = new URL(
-        `${this.getDocumentsEndpoint()}/astrocade_qa_automation/direct_inventory_qa_reports`
+        `${this.getDocumentsEndpoint()}/direct_inventory_qa_reports`
       );
       url.searchParams.set('pageSize', '1000');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
@@ -621,7 +621,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }): Promise<void> {
     const docId = encodeURIComponent(record.reportId);
     await this.writeJsonDoc(
-      `astrocade_qa_automation/repair_audit_records/${docId}`,
+      `repair_audit_records/${docId}`,
       record
     );
   }
@@ -632,7 +632,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     let pageToken = '';
     do {
       const url = new URL(
-        `${this.getDocumentsEndpoint()}/astrocade_qa_automation/repair_audit_records`
+        `${this.getDocumentsEndpoint()}/repair_audit_records`
       );
       url.searchParams.set('pageSize', '1000');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
@@ -666,7 +666,13 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
     });
-    if (resp.status === 404) return null;
+    if (resp.status === 404) {
+      const body = await resp.json().catch(() => ({})) as { error?: { message?: string } };
+      if (/database.{0,80}(not found|does not exist)|not found.{0,80}database/i.test(body.error?.message ?? '')) {
+        throw new Error('Configured Firestore database was not found; verify the project and database IDs.');
+      }
+      return null;
+    }
     if (!resp.ok) {
       throw new Error(`Firestore read failed (${resp.status}) for ${docPath}`);
     }
