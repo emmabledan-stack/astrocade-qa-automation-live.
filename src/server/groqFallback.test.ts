@@ -135,6 +135,38 @@ test('Groq quota exhaustion is surfaced immediately without retrying', async () 
   assert.equal(calls, 2);
 });
 
+test('Groq rotates to static fallback models when the catalog lists only the exhausted model', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [{ id: 'openai/gpt-oss-120b', active: true }],
+      }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body));
+    attemptedModels.push(body.model);
+    if (body.model === 'openai/gpt-oss-120b') {
+      return new Response(JSON.stringify({
+        error: { message: 'Rate limit reached for model openai/gpt-oss-120b in organization org-test on requests per day (RPD).' },
+      }), { status: 429 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":false,"patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Inspect the confirmed source defect.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.deepEqual(attemptedModels, ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile']);
+  assert.equal(result.model, 'llama-3.3-70b-versatile');
+});
+
 test('Groq retries another available model after an explicitly model-specific 429', async () => {
   const attemptedModels: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
