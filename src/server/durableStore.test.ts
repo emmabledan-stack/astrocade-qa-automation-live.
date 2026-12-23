@@ -346,7 +346,7 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
       const oidcUrl = new URL(url);
       assert.equal(
         oidcUrl.searchParams.get('audience'),
-        'projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github'
+        '//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github'
       );
       return new Response(JSON.stringify({ value: 'mock-github-oidc-assertion' }), { status: 200 });
     }
