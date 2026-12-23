@@ -1039,8 +1039,14 @@ export function createDefaultDurableStore(): DurableAutomationStore {
 
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
   const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  const hasGitHubAccessToken = Boolean(process.env.GITHUB_ACTIONS === 'true' && process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim());
-  if (projectId && projectId.length > 0 && (Boolean(process.env.K_SERVICE) || hasGitHubAccessToken)) {
+  const hasGitHubFirestoreIdentity = Boolean(
+    process.env.GITHUB_ACTIONS === 'true' && (
+      process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim() ||
+      (process.env.GCP_WORKLOAD_IDENTITY_PROVIDER?.trim() && process.env.GCP_SERVICE_ACCOUNT?.trim() &&
+        process.env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim() && process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim())
+    )
+  );
+  if (projectId && projectId.length > 0 && (Boolean(process.env.K_SERVICE) || hasGitHubFirestoreIdentity)) {
     return new FirestoreDurableStore({
       projectId,
       databaseId,
