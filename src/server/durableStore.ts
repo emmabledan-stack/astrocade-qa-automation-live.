@@ -282,6 +282,37 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     }
   }
 
+  public async saveRepairAuditRecord(record: {
+    reportId: string;
+    gameId: string;
+    gameTitle: string;
+    visibility: string;
+    qaStatus: string;
+    status: string;
+    eligibilityPassed: boolean;
+    rejectionReason?: string;
+    updatedAt: string;
+  }): Promise<void> {
+    const safeId = encodeURIComponent(record.reportId);
+    await this.writeJsonDoc(`repair_audit_records/${safeId}`, record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
+    const docs = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
+    return docs.map((doc) => doc.data);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    for (const [gameId, report] of Object.entries(reports)) {
+      await this.writeJsonDoc(`direct_inventory_qa_reports/${encodeURIComponent(gameId)}`, report);
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const docs = await this.listJsonDocs<unknown>('direct_inventory_qa_reports');
+    return Object.fromEntries(docs.map((doc) => [decodeURIComponent(doc.id), doc.data]));
+  }
+
   public async clearEncryptedOAuthCredentials(): Promise<void> {
     try {
       if (fs.existsSync(this.oauthPath)) {
@@ -459,6 +490,81 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
       return this.cachedToken.token;
     }
+
+    // GitHub Actions uses its short-lived OIDC identity. No service-account key
+    // or long-lived Google credential is stored in repository secrets.
+    const oidcRequestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+    const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    const workloadIdentityProvider = process.env.GOOGLE_WORKLOAD_IDENTITY_PROVIDER?.trim();
+    if (oidcRequestUrl && oidcRequestToken && workloadIdentityProvider) {
+      const oidcUrl = new URL(oidcRequestUrl);
+      oidcUrl.searchParams.set('audience', `//iam.googleapis.com/${workloadIdentityProvider}`);
+      const oidcResponse = await fetch(oidcUrl, {
+        headers: { Authorization: `Bearer ${oidcRequestToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!oidcResponse.ok) {
+        throw new Error(`GitHub OIDC token request failed (${oidcResponse.status}).`);
+      }
+      const oidc = (await oidcResponse.json()) as { value?: string };
+      if (!oidc.value) throw new Error('GitHub OIDC endpoint returned no identity token.');
+
+      const exchange = await fetch('https://sts.googleapis.com/v1/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          audience: `//iam.googleapis.com/${workloadIdentityProvider}`,
+          grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+          scope: 'https://www.googleapis.com/auth/cloud-platform',
+          subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+          subject_token: oidc.value,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!exchange.ok) {
+        throw new Error(`Google STS workload identity exchange failed (${exchange.status}).`);
+      }
+      const federated = (await exchange.json()) as { access_token?: string; expires_in?: number };
+      if (!federated.access_token) throw new Error('Google STS returned no federated access token.');
+
+      const serviceAccount = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+      if (serviceAccount) {
+        const impersonation = await fetch(
+          `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${federated.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              scope: ['https://www.googleapis.com/auth/cloud-platform'],
+              lifetime: '3600s',
+            }),
+            signal: AbortSignal.timeout(12000),
+          }
+        );
+        if (!impersonation.ok) {
+          throw new Error(`Google service-account impersonation failed (${impersonation.status}).`);
+        }
+        const token = (await impersonation.json()) as { accessToken?: string; expireTime?: string };
+        if (!token.accessToken) throw new Error('Google IAM Credentials returned no access token.');
+        this.cachedToken = {
+          token: token.accessToken,
+          expiresAtMs: token.expireTime ? Date.parse(token.expireTime) : Date.now() + 3_600_000,
+        };
+        return this.cachedToken.token;
+      }
+
+      this.cachedToken = {
+        token: federated.access_token,
+        expiresAtMs: Date.now() + Math.max(60, federated.expires_in ?? 300) * 1000,
+      };
+      return this.cachedToken.token;
+    }
+
+    // Cloud Run / GCE fallback. This path is not used by GitHub Actions.
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -467,7 +573,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+      throw new Error(`Unable to obtain Google workload identity token (${resp.status}); configure GitHub OIDC/WIF or a GCP metadata identity.`);
     }
     const data = (await resp.json()) as { access_token: string; expires_in: number };
     this.cachedToken = {
@@ -530,6 +636,86 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     });
     if (!resp.ok) {
       throw new Error(`Firestore write failed (${resp.status}) for ${docPath}`);
+    }
+  }
+
+  private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
+    const token = await this.getAccessToken();
+    const results: Array<{ id: string; data: T }> = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(`${this.getDocumentsEndpoint()}/${collectionPath}`);
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        throw new Error(`Firestore collection read failed (${response.status}) for ${collectionPath}.`);
+      }
+      const payload = (await response.json()) as {
+        documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      for (const document of payload.documents ?? []) {
+        const id = document.name?.split('/').pop();
+        const raw = document.fields?.jsonPayload?.stringValue;
+        if (id && raw) results.push({ id, data: JSON.parse(raw) as T });
+      }
+      pageToken = payload.nextPageToken;
+    } while (pageToken);
+    return results;
+  }
+
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    tablesStatus: 'PRESENT' | 'MISSING' | 'UNCHECKED';
+    expectedTables: string[];
+    presentTables: string[];
+    missingTables: string[];
+    oauthCredentialsPresent?: boolean;
+    error?: string;
+  }> {
+    const expected = [
+      'astrocade_qa_automation/state',
+      'astrocade_qa_automation/lock',
+      'astrocade_qa_automation/oauth_credentials',
+      'direct_inventory_qa_reports',
+      'repair_audit_records',
+    ];
+    try {
+      const token = await this.getAccessToken();
+      const databaseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.projectId)}/databases/${encodeURIComponent(this.databaseId)}`;
+      const response = await fetch(databaseUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) {
+        throw new Error(`Firestore database connectivity check failed (${response.status}).`);
+      }
+      const credentials = await this.loadEncryptedOAuthCredentials();
+      return {
+        connected: true,
+        select1Passed: true,
+        tablesStatus: 'PRESENT',
+        expectedTables: expected,
+        presentTables: ['Firestore database'],
+        missingTables: [],
+        oauthCredentialsPresent: Boolean(credentials),
+      };
+    } catch (error) {
+      return {
+        connected: false,
+        select1Passed: false,
+        tablesStatus: 'UNCHECKED',
+        expectedTables: expected,
+        presentTables: [],
+        missingTables: expected,
+        oauthCredentialsPresent: false,
+        error: error instanceof Error ? error.message : 'Firestore connectivity check failed.',
+      };
     }
   }
 
@@ -743,7 +929,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
-    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret, { strictKeyRequired: true });
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
   }
 
@@ -755,7 +941,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       ciphertext: string;
     }>('astrocade_qa_automation/oauth_credentials');
     if (!doc?.data) return null;
-    return decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+    return decryptCredentialSnapshot(doc.data, this.encryptionSecret, { strictKeyRequired: true });
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
@@ -770,6 +956,31 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  const hasGitHubWif = Boolean(
+    process.env.ACTIONS_ID_TOKEN_REQUEST_URL &&
+    process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN &&
+    process.env.GOOGLE_WORKLOAD_IDENTITY_PROVIDER
+  );
+  const hasGcpMetadataIdentity = Boolean(process.env.K_SERVICE);
+  const firestoreConfigured = Boolean(
+    projectId &&
+    isConfiguredEncryptionSecret(encryptionSecret) &&
+    (hasGitHubWif || hasGcpMetadataIdentity)
+  );
+
+  // Prefer Firestore when explicitly configured for this runtime. Keeping the
+  // legacy Neon branch below allows rollback, but it is never required by the
+  // GitHub Actions Firestore workflow.
+  if (firestoreConfigured) {
+    return new FirestoreDurableStore({
+      projectId: projectId!,
+      databaseId,
+      encryptionSecret,
+    });
+  }
+
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -782,17 +993,5 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
-    return new FirestoreDurableStore({
-      projectId,
-      databaseId,
-      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-    });
-  }
-
-  return new LocalAtomicDurableStore({
-    encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-  });
+  return new LocalAtomicDurableStore({ encryptionSecret });
 }
