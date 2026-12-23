@@ -1059,9 +1059,17 @@ async function startServer(): Promise<void> {
           }
         }
         recalculateStats(store);
-      } catch {
-        // Use local store view if Neon query temporarily unavailable
+      } catch (storageError) {
+        if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+          throw new Error(
+            'Firestore repair-audit history could not be loaded for AI Brain context: ' +
+            sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError))
+          );
+        }
+        // Neon may be temporarily unavailable; retain the existing local view only for that legacy backend.
       }
+    } else if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+      throw new Error('Firestore repair-audit history is unavailable from the configured durable store.');
     }
     return {
       stats: store.stats,
