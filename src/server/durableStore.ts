@@ -212,62 +212,6 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     }
   }
 
-  public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
-    await this.writeJsonDoc('astrocade_qa_automation/control_signal', {
-      signal,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  public async getControlSignal(): Promise<WorkerControlSignal> {
-    const doc = await this.readJsonDoc<{ signal?: string }>('astrocade_qa_automation/control_signal');
-    if (doc?.data.signal === 'pause' || doc?.data.signal === 'stop') return doc.data.signal;
-    const legacyState = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
-    const legacySignal = legacyState?.data.controlSignal;
-    return legacySignal === 'pause' || legacySignal === 'stop' ? legacySignal : 'none';
-  }
-
-  public async upsertReadyToPublishItem(item: ReadyToPublishItem): Promise<void> {
-    if (item.verifiedVisibility !== 'private_draft' || item.passedAllQaChecks !== true ||
-        (item.finalQaStatus !== 'PASS' && item.finalQaStatus !== 'REPAIRED_RETEST_PASSED')) {
-      throw new Error('Safety violation: refusing to mark a game READY_TO_PUBLISH without verified private_draft visibility and a full QA pass.');
-    }
-    await this.writeJsonDoc('ready_to_publish_queue/' + this.encodeDocumentId(item.gameId), item);
-  }
-
-  public async holdFromReadyToPublish(gameId: string, reason: string): Promise<void> {
-    const docPath = 'ready_to_publish_queue/' + this.encodeDocumentId(gameId);
-    const existing = await this.readJsonDoc<ReadyToPublishItem>(docPath);
-    if (!existing) return;
-    await this.writeJsonDoc(docPath, {
-      ...existing.data,
-      publishState: 'held_needs_review',
-      repairSummary: [existing.data.repairSummary, reason].filter(Boolean).join(' | ').slice(0, 1000),
-    });
-  }
-
-  public async markReadyToPublishPublished(gameId: string, detail?: string): Promise<void> {
-    const docPath = 'ready_to_publish_queue/' + this.encodeDocumentId(gameId);
-    const existing = await this.readJsonDoc<ReadyToPublishItem>(docPath);
-    if (!existing) return;
-    await this.writeJsonDoc(docPath, {
-      ...existing.data,
-      publishState: 'published',
-      repairSummary: [existing.data.repairSummary, detail].filter(Boolean).join(' | ').slice(0, 1000),
-    });
-  }
-
-  public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
-    const docs = await this.listJsonDocs<ReadyToPublishItem>('ready_to_publish_queue');
-    if (docs.length) {
-      return docs.map((doc) => doc.data)
-        .filter((item) => item.publishState === 'ready_to_publish')
-        .sort((a, b) => a.orderIndex - b.orderIndex);
-    }
-    const state = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
-    return (state?.data.readyToPublishQueue ?? []).filter((item) => item.publishState === 'ready_to_publish');
-  }
-
   public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
     const now = Date.now();
     const existing = this.readLock();
@@ -799,6 +743,62 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       await this.rollbackTransaction(transaction);
       throw error;
     }
+  }
+
+  public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
+    await this.writeJsonDoc('astrocade_qa_automation/control_signal', {
+      signal,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  public async getControlSignal(): Promise<WorkerControlSignal> {
+    const doc = await this.readJsonDoc<{ signal?: string }>('astrocade_qa_automation/control_signal');
+    if (doc?.data.signal === 'pause' || doc?.data.signal === 'stop') return doc.data.signal;
+    const legacyState = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
+    const legacySignal = legacyState?.data.controlSignal;
+    return legacySignal === 'pause' || legacySignal === 'stop' ? legacySignal : 'none';
+  }
+
+  public async upsertReadyToPublishItem(item: ReadyToPublishItem): Promise<void> {
+    if (item.verifiedVisibility !== 'private_draft' || item.passedAllQaChecks !== true ||
+        (item.finalQaStatus !== 'PASS' && item.finalQaStatus !== 'REPAIRED_RETEST_PASSED')) {
+      throw new Error('Safety violation: refusing to mark a game READY_TO_PUBLISH without verified private_draft visibility and a full QA pass.');
+    }
+    await this.writeJsonDoc('ready_to_publish_queue/' + this.encodeDocumentId(item.gameId), item);
+  }
+
+  public async holdFromReadyToPublish(gameId: string, reason: string): Promise<void> {
+    const docPath = 'ready_to_publish_queue/' + this.encodeDocumentId(gameId);
+    const existing = await this.readJsonDoc<ReadyToPublishItem>(docPath);
+    if (!existing) return;
+    await this.writeJsonDoc(docPath, {
+      ...existing.data,
+      publishState: 'held_needs_review',
+      repairSummary: [existing.data.repairSummary, reason].filter(Boolean).join(' | ').slice(0, 1000),
+    });
+  }
+
+  public async markReadyToPublishPublished(gameId: string, detail?: string): Promise<void> {
+    const docPath = 'ready_to_publish_queue/' + this.encodeDocumentId(gameId);
+    const existing = await this.readJsonDoc<ReadyToPublishItem>(docPath);
+    if (!existing) return;
+    await this.writeJsonDoc(docPath, {
+      ...existing.data,
+      publishState: 'published',
+      repairSummary: [existing.data.repairSummary, detail].filter(Boolean).join(' | ').slice(0, 1000),
+    });
+  }
+
+  public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
+    const docs = await this.listJsonDocs<ReadyToPublishItem>('ready_to_publish_queue');
+    if (docs.length) {
+      return docs.map((doc) => doc.data)
+        .filter((item) => item.publishState === 'ready_to_publish')
+        .sort((a, b) => a.orderIndex - b.orderIndex);
+    }
+    const state = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
+    return (state?.data.readyToPublishQueue ?? []).filter((item) => item.publishState === 'ready_to_publish');
   }
 
   public async acquireLock(holderId: string, ttlMs: number): Promise<boolean> {
