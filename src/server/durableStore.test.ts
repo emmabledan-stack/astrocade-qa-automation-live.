@@ -225,3 +225,116 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
     global.fetch = originalFetch;
   }
 });
+
+test('FirestoreDurableStore persists and reads Direct Inventory reports and repair audit records', async () => {
+  const originalFetch = global.fetch;
+  const stored = new Map<string, any>();
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    if (url.hostname === 'metadata.google.internal') {
+      return new Response(JSON.stringify({ access_token: 'mock-firestore-token', expires_in: 3600 }), { status: 200 });
+    }
+    const marker = '/documents/';
+    const index = url.pathname.indexOf(marker);
+    const docPath = index >= 0 ? decodeURIComponent(url.pathname.slice(index + marker.length)) : '';
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      stored.set(docPath, { name: `projects/test-project/databases/test-db/documents/${docPath}`, fields: body.fields });
+      return new Response(JSON.stringify({ name: docPath }), { status: 200 });
+    }
+    if (init?.method === 'DELETE') {
+      stored.delete(docPath);
+      return new Response('{}', { status: 200 });
+    }
+    if (init?.method === 'GET' && (docPath === 'direct_inventory_qa_reports' || docPath === 'repair_audit_records')) {
+      const prefix = docPath + '/';
+      const documents = [...stored.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, value]) => value);
+      return new Response(JSON.stringify({ documents }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-db',
+      encryptionSecret: 'test-automation-token-key-32-chars',
+    });
+    const report = { gameId: 'game-123', finalStatus: 'NEEDS_REVIEW', realGameplayExecuted: true };
+    await store.saveDirectInventoryQaReports({ 'game-123': report });
+    const reports = await store.loadDirectInventoryQaReports();
+    assert.deepEqual(reports['game-123'], report);
+
+    const audit = {
+      reportId: 'audit-123',
+      gameId: 'game-123',
+      visibility: 'private_draft',
+      qaStatus: 'NEEDS_REVIEW',
+    };
+    await store.saveRepairAuditRecord(audit);
+    const audits = await store.loadRepairAuditRecords();
+    assert.ok(audits.some((item) => (item as { reportId?: string }).reportId === 'audit-123'));
+
+    await store.deleteDirectInventoryQaReport('game-123');
+    await store.deleteRepairAuditRecord('audit-123');
+    assert.deepEqual(await store.loadDirectInventoryQaReports(), {});
+    assert.deepEqual(await store.loadRepairAuditRecords(), []);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-account impersonation', async () => {
+  const originalFetch = global.fetch;
+  const originalEnv = {
+    url: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+    token: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+    provider: process.env.FIRESTORE_WIF_PROVIDER,
+    account: process.env.FIRESTORE_SERVICE_ACCOUNT,
+  };
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/oidc';
+  process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'mock-github-request-token';
+  process.env.FIRESTORE_WIF_PROVIDER = 'projects/123456789/locations/global/workloadIdentityPools/astrocade/providers/github';
+  process.env.FIRESTORE_SERVICE_ACCOUNT = 'astrocade-qa@test-project.iam.gserviceaccount.com';
+  const calls: string[] = [];
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith('https://token.actions.githubusercontent.com/')) {
+      return new Response(JSON.stringify({ value: 'mock-github-oidc-assertion' }), { status: 200 });
+    }
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      const form = new URLSearchParams(String(init?.body || ''));
+      assert.equal(form.get('subject_token'), 'mock-github-oidc-assertion');
+      return new Response(JSON.stringify({ access_token: 'mock-federated-token' }), { status: 200 });
+    }
+    if (url.includes('iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/')) {
+      assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer mock-federated-token');
+      return new Response(JSON.stringify({
+        accessToken: 'mock-impersonated-firestore-token',
+        expireTime: new Date(Date.now() + 3_600_000).toISOString(),
+      }), { status: 200 });
+    }
+    if (url.includes('firestore.googleapis.com') && url.includes('/documents/astrocade_qa_automation/state')) {
+      assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer mock-impersonated-firestore-token');
+      return new Response(JSON.stringify({ error: { message: 'Document not found' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ error: 'Unexpected request' }), { status: 500 });
+  };
+
+  try {
+    const store = new FirestoreDurableStore({ projectId: 'test-project', databaseId: 'test-db' });
+    const result = await store.verifyReadOnlyConnectivity();
+    assert.equal(result.connected, true);
+    assert.ok(calls.some((url) => url === 'https://sts.googleapis.com/v1/token'));
+    assert.ok(calls.some((url) => url.includes('iamcredentials.googleapis.com')));
+  } finally {
+    global.fetch = originalFetch;
+    if (originalEnv.url === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL; else process.env.ACTIONS_ID_TOKEN_REQUEST_URL = originalEnv.url;
+    if (originalEnv.token === undefined) delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN; else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = originalEnv.token;
+    if (originalEnv.provider === undefined) delete process.env.FIRESTORE_WIF_PROVIDER; else process.env.FIRESTORE_WIF_PROVIDER = originalEnv.provider;
+    if (originalEnv.account === undefined) delete process.env.FIRESTORE_SERVICE_ACCOUNT; else process.env.FIRESTORE_SERVICE_ACCOUNT = originalEnv.account;
+  }
+});
