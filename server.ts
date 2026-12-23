@@ -504,11 +504,17 @@ async function startServer(): Promise<void> {
         let durableReportsSaved = false;
         let durableReportsError: string | undefined;
         try {
-          await inventoryStore.saveDirectInventoryQaReports!(getDirectInventoryReports());
+          const persistedReports = await inventoryStore.loadDirectInventoryQaReports!();
+          const missingReportIds = result.reports
+            .filter((report) => JSON.stringify(persistedReports[report.gameId]) !== JSON.stringify(report))
+            .map((report) => report.gameId);
+          if (missingReportIds.length) {
+            throw new Error('Firestore read-after-write verification missed ' + missingReportIds.length + ' report(s): ' + missingReportIds.slice(0, 5).join(', '));
+          }
           durableReportsSaved = true;
         } catch (storageError) {
           durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
-          console.error('[DirectInventory] Durable report persistence failed:', durableReportsError);
+          console.error('[DirectInventory] Durable report read-after-write verification failed:', durableReportsError);
         }
         return {
           result,
