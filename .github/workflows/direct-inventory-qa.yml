@@ -163,15 +163,6 @@ jobs:
           echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
-      - name: Research repair guidance with Firecrawl before game testing
-        uses: ./.github/actions/firecrawl-research
-        env:
-          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
-          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
-        with:
-          query: "site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging."
-
       - name: Start app with legacy queue scheduler disabled
         env:
           NODE_ENV: production
@@ -248,6 +239,15 @@ jobs:
             exit 1
           fi
           node -e "const x=require('/tmp/astrocade-mcp-connect.json').state||{}; const names=(x.discoveredTools||[]).map(t=>t.name); const required=['list_my_games','pull_game','save_draft']; console.log('Astrocade MCP status after handshake:',x.mcpStatus,'tools discovered:',names.length); const missing=required.filter(n=>!names.includes(n)); if(x.mcpStatus!=='connected'||missing.length){ console.error('MCP handshake incomplete. Missing required tools:',missing.join(', ')||'none'); process.exit(1); } console.log('MCP handshake and required QA tool discovery verified.');"
+
+      - name: Research repair guidance with Firecrawl before game testing
+        uses: ./.github/actions/firecrawl-research
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
+        with:
+          query: "site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging."
 
       - name: Verify durable worker lease and queue before Direct Inventory
         shell: bash
