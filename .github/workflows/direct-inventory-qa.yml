@@ -489,7 +489,7 @@ jobs:
             process.exit(1);
           }
           if (summary.durableReportsSaved !== true) {
-            console.error('Direct Inventory report snapshot was not confirmed in Neon; this run cannot be marked complete.');
+            console.error('Direct Inventory report snapshot was not confirmed in Firestore; this run cannot be marked complete.');
             if (summary.durableReportsError) console.error('Persistence detail:', summary.durableReportsError);
             process.exit(1);
           }
