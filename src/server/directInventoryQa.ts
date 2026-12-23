@@ -356,9 +356,9 @@ function getRotatingEligibleWindow(
 ): { ordered: GameInventoryItem[]; start: number; count: number } | null {
   if (games.length === 0) return { ordered: [], start: 0, count: 0 };
   const ordered = [...games].sort((a, b) => a.id.localeCompare(b.id));
-  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : ordered.length;
+  const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : DIRECT_INVENTORY_MAX_GAMES;
   const boundedLimit = requestedLimit <= 0
-    ? ordered.length
+    ? Math.min(ordered.length, DIRECT_INVENTORY_MAX_GAMES)
     : Math.max(1, Math.min(ordered.length, DIRECT_INVENTORY_MAX_GAMES, requestedLimit));
   const windowsPerCycle = Math.ceil(ordered.length / boundedLimit);
   const londonParts = LONDON_ROTATION_FORMATTER.formatToParts(
