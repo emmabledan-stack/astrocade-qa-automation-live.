@@ -637,6 +637,56 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     }).catch(() => undefined);
   }
 
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    tablesStatus: 'PRESENT' | 'MISSING' | 'UNCHECKED';
+    expectedTables: string[];
+    presentTables: string[];
+    missingTables: string[];
+    oauthCredentialPresent: boolean;
+    error?: string;
+  }> {
+    const expectedTables = ['automation_state', 'worker_locks', 'oauth_credentials', 'direct_inventory_qa_reports', 'repair_audit_records'];
+    const presentTables: string[] = [];
+    try {
+      const token = await this.getAccessToken();
+      const databaseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.projectId)}/databases/${encodeURIComponent(this.databaseId)}`;
+      const databaseResponse = await fetch(databaseUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!databaseResponse.ok) {
+        return { connected: false, select1Passed: false, tablesStatus: 'UNCHECKED', expectedTables, presentTables, missingTables: expectedTables, oauthCredentialPresent: false, error: `Firestore database metadata check failed (${databaseResponse.status}).` };
+      }
+      const [state, lock, oauth] = await Promise.all([
+        this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state'),
+        this.readJsonDoc<DurableLockRecord>('astrocade_qa_automation/lock'),
+        this.readJsonDoc<EncryptedCredentialEnvelope>('astrocade_qa_automation/oauth_credentials'),
+      ]);
+      if (state) {
+        presentTables.push('automation_state');
+        if (Array.isArray(state.data.auditHistory)) presentTables.push('repair_audit_records');
+        if (state.data.lastRunReport || state.data.activeRun) presentTables.push('direct_inventory_qa_reports');
+      }
+      if (lock) presentTables.push('worker_locks');
+      if (oauth) presentTables.push('oauth_credentials');
+      const missingTables = expectedTables.filter((name) => !presentTables.includes(name));
+      const oauthCredentialPresent = Boolean(oauth?.data && decryptCredentialSnapshot(oauth.data, this.encryptionSecret));
+      return {
+        connected: true,
+        select1Passed: true,
+        tablesStatus: missingTables.length === 0 && oauthCredentialPresent ? 'PRESENT' : 'MISSING',
+        expectedTables,
+        presentTables,
+        missingTables: oauthCredentialPresent ? missingTables : [...new Set([...missingTables, 'valid_encrypted_oauth_credentials'])],
+        oauthCredentialPresent,
+      };
+    } catch (error) {
+      return { connected: false, select1Passed: false, tablesStatus: 'UNCHECKED', expectedTables, presentTables, missingTables: expectedTables, oauthCredentialPresent: false, error: error instanceof Error ? error.message : 'Firestore read-only check failed.' };
+    }
+  }
+
   public async loadState(): Promise<PersistedAutomationState> {
     const doc = await this.readJsonDoc<PersistedAutomationState>('astrocade_qa_automation/state');
     return doc?.data ?? createEmptyPersistedAutomationState();
