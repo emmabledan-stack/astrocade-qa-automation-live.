@@ -8,13 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Force a complete scan and repair of every eligible private unpublished draft"
+        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 30)"
         required: true
-        type: choice
-        options: ["all"]
-        default: "all"
+        type: number
+        default: 30
       allow_smaller_batch:
-        description: "Legacy compatibility input; forced repair always scans the full eligible catalogue"
+        description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
         type: boolean
         default: true
@@ -33,15 +32,9 @@ concurrency:
 
 jobs:
   direct-inventory-test-repair:
-    name: Direct Inventory Test & Repair (batch ${{ matrix.batch_index }})
+    name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        # Twenty sequential 30-game batches cover up to 600 eligible drafts.
-        batch_index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - name: Validate required secrets without displaying values
         shell: bash
@@ -303,14 +296,16 @@ jobs:
         id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          BATCH_INDEX: ${{ matrix.batch_index }}
-          BATCH_SIZE: '30'
-          BATCH_COUNT: '20'
+          MAX_GAMES: ${{ inputs.max_games || 30 }}
+          ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
           set -euo pipefail
-          echo "Processing sequential catalogue batch $((BATCH_INDEX + 1))/$BATCH_COUNT."
-          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.BATCH_SIZE),batchIndex:Number(process.env.BATCH_INDEX),batchSize:Number(process.env.BATCH_SIZE)}))")"
-          # The overall workflow remains in progress until all sequential batches finish.
+          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 30 ]; then
+            echo "::error::max_games must be an integer between 1 and 30."
+            exit 1
+          fi
+          echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
+          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true'}))")"
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
           curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \
@@ -490,15 +485,13 @@ jobs:
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.batchSkippedCount > 0 || summary.inspectedCount < summary.batchEligibleDraftCount ||
-              summary.testedCount < summary.batchEligibleDraftCount) {
-            console.error('::error::Forced-repair batch coverage gate failed: one or more assigned drafts were skipped, not inspected, or not gameplay-tested.');
-            console.error(JSON.stringify({ batchIndex: summary.batchIndex, batchEligibleDraftCount: summary.batchEligibleDraftCount, inspectedCount: summary.inspectedCount, testedCount: summary.testedCount, batchSkippedCount: summary.batchSkippedCount }));
+          if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
+            console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
             process.exit(1);
           }
-          if (Number(process.env.BATCH_INDEX) === Number(process.env.BATCH_COUNT) - 1 &&
-              Number(summary.remainingEligibleDraftCount) > 0) {
-            console.error('::error::Eligible drafts remain beyond the configured final batch; increase the matrix before declaring completion.');
+          if (summary.testedCount < summary.batchEligibleDraftCount) {
+            console.error('::error::Selected candidate window was not fully gameplay-tested.');
+            console.error(JSON.stringify({ batchEligibleDraftCount: summary.batchEligibleDraftCount, inspectedCount: summary.inspectedCount, testedCount: summary.testedCount }));
             process.exit(1);
           }
           if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
