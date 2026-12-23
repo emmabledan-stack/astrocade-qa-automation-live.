@@ -140,7 +140,7 @@ jobs:
           node --input-type=module <<'NODE'
           import pg from 'pg';
           const connectionString = String(process.env.DATABASE_URL || '').trim();
-          if (!/^postgres(?:ql)?:\\/\\//i.test(connectionString)) {
+          if (!connectionString.startsWith('postgres://') && !connectionString.startsWith('postgresql://')) {
             console.error('::error::DATABASE_URL is missing or invalid; no provider or Firecrawl requests will be made.');
             process.exit(1);
           }
@@ -179,8 +179,8 @@ jobs:
               }
             }
           } catch (error) {
-            const message = String(error?.message || error).replace(/postgres(?:ql)?:\\/\\/[^\\s]+/gi, '[redacted database URL]').slice(0, 240);
-            console.error('::error::Neon preflight failed before paid provider or Firecrawl requests: ' + message);
+            const errorCode = String(error?.code || error?.name || 'connection_error').slice(0, 80);
+            console.error('::error::Neon preflight failed before paid provider or Firecrawl requests (error type: ' + errorCode + ').');
             process.exitCode = 1;
           } finally {
             await pool.end().catch(() => undefined);
