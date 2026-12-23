@@ -519,7 +519,7 @@ test('Firestore OAuth credential migration uses an atomic create-only document p
       redirectUri: 'https://example.test/oauth/callback',
       tokens: { access_token: 'do-not-log', token_type: 'Bearer' },
     } as any);
-    const capturedPatchUrl = patchUrl as URL | null;
+    const capturedPatchUrl = captured.patchUrl;
     assert.ok(capturedPatchUrl);
     assert.equal(capturedPatchUrl.searchParams.get('currentDocument.exists'), 'false');
   } finally {
