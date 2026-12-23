@@ -18,6 +18,7 @@ test('Groq named-model quota detection normalizes multiline provider diagnostics
 test('Groq account-wide quota and billing limits do not trigger model rotation', () => {
   assert.equal(isModelSpecificGroqRateLimit(429, 'Organization-wide daily quota exhausted.'), false);
   assert.equal(isModelSpecificGroqRateLimit(429, 'Rate limit exceeded: free-models-per-day.'), false);
+  assert.equal(isModelSpecificGroqRateLimit(429, 'Rate limit reached for model openai/gpt-oss-120b; organization-wide daily quota exhausted.'), false);
   assert.equal(isModelSpecificGroqRateLimit(402, 'Payment required.'), false);
 });
 
