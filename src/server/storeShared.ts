@@ -83,6 +83,30 @@ export interface DurableAutomationStore {
   saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void>;
   loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null>;
   clearEncryptedOAuthCredentials(): Promise<void>;
+  verifyReadOnlyConnectivity?(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    tablesStatus: 'PRESENT' | 'MISSING' | 'UNCHECKED';
+    expectedTables: string[];
+    presentTables: string[];
+    missingTables: string[];
+    oauthCredentialsPresent?: boolean;
+    error?: string;
+  }>;
+  saveRepairAuditRecord?(record: {
+    reportId: string;
+    gameId: string;
+    gameTitle: string;
+    visibility: string;
+    qaStatus: string;
+    status: string;
+    eligibilityPassed: boolean;
+    rejectionReason?: string;
+    updatedAt: string;
+  }): Promise<void>;
+  loadRepairAuditRecords?(): Promise<Array<Record<string, unknown>>>;
+  saveDirectInventoryQaReports?(reports: Record<string, unknown>): Promise<void>;
+  loadDirectInventoryQaReports?(): Promise<Record<string, unknown>>;
   setControlSignal?(signal: WorkerControlSignal): Promise<void>;
   getControlSignal?(): Promise<WorkerControlSignal>;
   upsertReadyToPublishItem?(item: ReadyToPublishItem): Promise<void>;
