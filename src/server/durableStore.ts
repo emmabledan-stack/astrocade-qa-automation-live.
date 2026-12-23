@@ -563,6 +563,26 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     };
   }
 
+  private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
+    const token = await this.getAccessToken();
+    const url = new URL(`${this.getDocumentsEndpoint()}/${collectionPath}`);
+    url.searchParams.set('pageSize', '200');
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error(`Firestore list failed (${response.status}) for ${collectionPath}`);
+    const body = await response.json() as {
+      documents?: Array<{ name: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+    };
+    return (body.documents ?? []).flatMap((doc) => {
+      const raw = doc.fields?.jsonPayload?.stringValue;
+      if (!raw) return [];
+      const id = doc.name.split('/').pop() ?? '';
+      try { return [{ id, data: JSON.parse(raw) as T }]; } catch { return []; }
+    });
+  }
+
   private async writeJsonDoc(
     docPath: string,
     payload: unknown,
@@ -824,11 +844,46 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => undefined);
   }
+
+  public async saveRepairAuditRecord(record: {
+    reportId: string; gameId: string; gameTitle: string; visibility: string;
+    qaStatus: string; status: string; eligibilityPassed: boolean;
+    rejectionReason?: string; updatedAt: string;
+  }): Promise<void> {
+    const id = encodeURIComponent(record.reportId);
+    await this.writeJsonDoc(`repair_audit_records/${id}`, record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<Array<Record<string, unknown>>> {
+    const rows = await this.listJsonDocs<Record<string, unknown>>('repair_audit_records');
+    return rows.map((row) => row.data).sort((a, b) =>
+      String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+    ).slice(0, 200);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    const entries = Object.entries(reports);
+    for (const [gameId, report] of entries) {
+      await this.writeJsonDoc(`direct_inventory_qa_reports/${encodeURIComponent(gameId)}`, report);
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const rows = await this.listJsonDocs<unknown>('direct_inventory_qa_reports');
+    return Object.fromEntries(rows.map((row) => [decodeURIComponent(row.id), row.data]));
+  }
 }
 
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  const firestoreConfigured = Boolean(projectId && isConfiguredEncryptionSecret(encryptionSecret) &&
+    (Boolean(process.env.K_SERVICE) || Boolean(process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT)));
+  if (firestoreConfigured) {
+    return new FirestoreDurableStore({ projectId: projectId!, databaseId, encryptionSecret });
+  }
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -839,16 +894,6 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     console.warn(
       '[Startup] DATABASE_URL is set, but AUTOMATION_TOKEN_KEY (16+ chars) is missing or placeholder. Using local fallback until AUTOMATION_TOKEN_KEY is configured.'
     );
-  }
-
-  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && (Boolean(process.env.K_SERVICE) || Boolean(process.env.FIRESTORE_WIF_PROVIDER && process.env.FIRESTORE_SERVICE_ACCOUNT))) {
-    return new FirestoreDurableStore({
-      projectId,
-      databaseId,
-      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-    });
   }
 
   return new LocalAtomicDurableStore({
