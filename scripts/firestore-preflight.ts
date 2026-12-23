@@ -40,8 +40,9 @@ if (!connectivity.connected) {
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified for the configured project/database.');
 
 const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
-if (!oauthSnapshot) {
-  throw new Error('STAGE 2 FAIL: no decryptable encrypted Astrocade OAuth session exists in Firestore. Existing Neon credentials were not changed or replaced.');
+if (!oauthSnapshot?.tokens ||
+    (!oauthSnapshot.tokens.access_token && !oauthSnapshot.tokens.refresh_token)) {
+  throw new Error('STAGE 2 FAIL: no decryptable encrypted Astrocade OAuth token set exists in Firestore. Existing Neon credentials were not changed or replaced.');
 }
 console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 
