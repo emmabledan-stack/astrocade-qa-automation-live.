@@ -428,16 +428,19 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly configuredAccessToken?: string;
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
   constructor(options: {
     projectId: string;
     databaseId?: string;
     encryptionSecret?: string;
+    accessToken?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    this.configuredAccessToken = options.accessToken?.trim() || undefined;
   }
 
   public getStorageStatus(): AutomationStorageStatus {
@@ -456,6 +459,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
+    if (this.configuredAccessToken) return this.configuredAccessToken;
     if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
       return this.cachedToken.token;
     }
@@ -782,13 +786,16 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
   const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
+  const firestoreAccessToken = process.env.FIRESTORE_ACCESS_TOKEN?.trim();
+  const firestoreRequested = process.env.ASTROCADE_DURABLE_STORE === 'firestore';
+  if (projectId && projectId.length > 0 && (firestoreAccessToken || Boolean(process.env.K_SERVICE) || firestoreRequested)) {
     return new FirestoreDurableStore({
       projectId,
       databaseId,
       encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+      accessToken: firestoreAccessToken,
     });
   }
 
