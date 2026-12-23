@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight } from './openrouter-preflight-utils.mjs';
+import { buildGroqPreflightCandidates, isModelSpecificGroqRateLimit } from './groq-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -267,8 +268,7 @@ async function groq(){
   const d=await l.json().catch(()=>({}));
   if(!l.ok)return record('groq',false,'model_list_http_'+l.status);
   const available=(d.data||[]).filter(x=>x.active!==false&&typeof x.id==='string'&&!/(whisper|embedding|tts|speech|audio)/i.test(x.id)).map(x=>x.id);
-  const preference=['llama-3.3-70b-versatile','openai/gpt-oss-120b','qwen/qwen3-32b','llama-3.1-8b-instant'];
-  const candidates=[...new Set([process.env.GROQ_MODEL?.trim(),...preference.filter(id=>available.includes(id)),...available].filter(Boolean))].slice(0,4);
+  const candidates=buildGroqPreflightCandidates(process.env.GROQ_MODEL,available);
   if(!candidates.length)return record('groq',false,'no_chat_model');
   const attempts=[];
   for(let index=0;index<candidates.length;index++){
@@ -283,8 +283,7 @@ async function groq(){
      return;
     }
     const message=typeof p?.error?.message==='string'?p.error.message:'';
-    const accountWideQuota=/free-models-per-day|insufficient credits|credits exhausted|payment required|billing|spend.?cap|organization-wide.*(?:quota|limit)|account-wide.*(?:quota|limit)|organization daily quota|account daily quota/i.test(message);
-    const modelSpecific=r.status===429&&!accountWideQuota&&/rate limit reached for model\\b/i.test(message)&&/requests per day|\\bRPD\\b|tokens per day|\\bTPD\\b|tokens per minute|\\bTPM\\b|requests per minute|\\bRPM\\b/i.test(message);
+    const modelSpecific=isModelSpecificGroqRateLimit(r.status,message);
     const retryable=r.status===404||r.status>=500||modelSpecific||(r.status===400&&/model|terms acceptance|max_tokens|context_window|failed_generation|response.?format|json/i.test(message));
     const detail=r.status===200
      ? 'HTTP_200_invalid_repair_json; shape='+repairShape(output)
