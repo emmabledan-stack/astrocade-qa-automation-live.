@@ -142,6 +142,9 @@ jobs:
       - name: Test Firestore persistence and GitHub OIDC
         run: npm run test:firestore
 
+      - name: Run existing QA regression tests
+        run: npm run test:direct-inventory
+
       - name: Build app
         run: npm run build
 
