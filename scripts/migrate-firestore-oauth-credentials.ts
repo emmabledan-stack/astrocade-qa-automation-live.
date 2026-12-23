@@ -34,7 +34,12 @@ if (isConfiguredDatabaseUrl(databaseUrl)) {
 
 let result;
 try {
-  result = await migrateOAuthCredentialsIfMissing(firestore, legacyNeon);
+  result = await migrateOAuthCredentialsIfMissing(
+    firestore,
+    legacyNeon
+      ? { loadEncryptedOAuthCredentials: () => legacyNeon!.loadEncryptedOAuthCredentialsReadOnly() }
+      : undefined
+  );
 } catch {
   // Never print the Neon URL, credential material, or raw driver diagnostics.
   throw new Error(
