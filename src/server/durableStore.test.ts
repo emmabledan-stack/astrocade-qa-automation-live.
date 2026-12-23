@@ -253,6 +253,9 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
         .map(([, value]) => value);
       return new Response(JSON.stringify({ documents }), { status: 200 });
     }
+    if (init?.method === 'GET' && stored.has(docPath)) {
+      return new Response(JSON.stringify(stored.get(docPath)), { status: 200 });
+    }
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
   };
 
@@ -262,6 +265,14 @@ test('FirestoreDurableStore persists and reads Direct Inventory reports and repa
       databaseId: 'test-db',
       encryptionSecret: 'test-automation-token-key-32-chars',
     });
+    const oauthSnapshot = {
+      savedAt: new Date().toISOString(),
+      redirectUri: 'https://example.test/oauth/callback',
+      tokens: { access_token: 'test-access-token', token_type: 'Bearer' } as any,
+    };
+    await store.saveEncryptedOAuthCredentials(oauthSnapshot);
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), oauthSnapshot);
+
     const report = { gameId: 'game-123', finalStatus: 'NEEDS_REVIEW', realGameplayExecuted: true };
     await store.saveDirectInventoryQaReports({ 'game-123': report });
     const reports = await store.loadDirectInventoryQaReports();
