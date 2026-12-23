@@ -291,3 +291,49 @@ test('FirestoreDurableStore exchanges GitHub Actions OIDC for short-lived Firest
     else process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = originalEnv.oidcToken;
   }
 });
+
+
+test('FirestoreDurableStore persists and reads Direct Inventory reports and repair audit records', async () => {
+  const originalFetch = global.fetch;
+  const docs = new Map<string, any>();
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    if (url.hostname === 'metadata.google.internal') {
+      return new Response(JSON.stringify({ access_token: 'mock-token', expires_in: 3600 }), { status: 200 });
+    }
+    const marker = '/documents/';
+    const path = url.pathname.split(marker)[1] || '';
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      docs.set(path, { name: `projects/test/databases/(default)/documents/${path}`, fields: body.fields });
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    if (init?.method === 'GET' || !init?.method) {
+      const rows = [...docs.entries()]
+        .filter(([key]) => key.startsWith(path + '/'))
+        .map(([, value]) => value);
+      return new Response(JSON.stringify({ documents: rows }), { status: 200 });
+    }
+    throw new Error('Unexpected Firestore request: ' + url.toString());
+  };
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: '(default)',
+      encryptionSecret: 'test-automation-token-key-32-characters',
+    });
+    const audit = {
+      reportId: 'report-1', gameId: 'game-1', gameTitle: 'Test Game',
+      visibility: 'private_draft', qaStatus: 'needs_fixes', status: 'saved',
+      eligibilityPassed: true, updatedAt: new Date().toISOString(),
+    };
+    await store.saveRepairAuditRecord(audit);
+    assert.deepEqual(await store.loadRepairAuditRecords(), [audit]);
+
+    const reports = { 'game-1': { gameId: 'game-1', finalStatus: 'needs_review' } };
+    await store.saveDirectInventoryQaReports(reports);
+    assert.deepEqual(await store.loadDirectInventoryQaReports(), reports);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
