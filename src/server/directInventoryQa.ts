@@ -1220,7 +1220,9 @@ export async function runDirectInventoryTestAndRepair(params: {
         persistReports(reports);
         if (params.persistReports) {
           try {
-            await params.persistReports(reports);
+            // Persist only the newly completed report. The Firestore adapter writes one document per game,
+            // so passing the full historical map here would cause quadratic writes across a batch.
+            await params.persistReports({ [game.id]: report });
           } catch (storageError) {
             const detail = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
             errors.push('Durable Direct Inventory report persistence failed after ' + game.id + ': ' + detail);
