@@ -151,7 +151,7 @@ export function createEmptyPersistedAutomationState(): PersistedAutomationState 
 }
 
 export function isGoogleServiceAccountEmail(value?: string): boolean {
-  return Boolean(value && /^[^@\\s]+@[^@\\s]+\\.iam\\.gserviceaccount\\.com$/.test(value.trim()));
+  return Boolean(value && /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(value.trim()));
 }
 
 export function isConfiguredEncryptionSecret(rawSecret?: string): boolean {
