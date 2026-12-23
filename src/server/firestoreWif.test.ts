@@ -28,7 +28,7 @@ test('FirestoreDurableStore exchanges GitHub OIDC through Google WIF and perform
     });
     if (url.startsWith('https://token.actions.githubusercontent.com/oidc?')) {
       assert.equal(headers.get('Authorization'), 'Bearer github-request-token');
-      assert.ok(url.includes('audience=projects%2F123456789'));
+      assert.ok(url.includes('audience=%2F%2Fiam.googleapis.com%2Fprojects%2F123456789'));
       return new Response(JSON.stringify({ value: 'short-lived-github-oidc-assertion' }), { status: 200 });
     }
     if (url === 'https://sts.googleapis.com/v1/token') {
