@@ -109,6 +109,26 @@ export interface DurableAutomationStore {
     confirmationId: string,
     status: 'confirmed' | 'cancelled' | 'expired'
   ): Promise<void>;
+  saveDirectInventoryQaReports?(reports: Record<string, unknown>): Promise<void>;
+  loadDirectInventoryQaReports?(): Promise<Record<string, unknown>>;
+  saveRepairAuditRecord?(record: {
+    reportId: string;
+    gameId: string;
+    gameTitle: string;
+    visibility: string;
+    qaStatus: string;
+    status: string;
+    eligibilityPassed: boolean;
+    rejectionReason?: string;
+    updatedAt: string;
+  }): Promise<void>;
+  loadRepairAuditRecords?(): Promise<Array<Record<string, unknown>>>;
+  verifyReadOnlyConnectivity?(): Promise<{
+    connected: boolean;
+    select1Passed: boolean;
+    oauthCredentialsPresent: boolean;
+    error?: string;
+  }>;
   close?(): Promise<void>;
 }
 
