@@ -33,8 +33,9 @@ export async function migrateOAuthCredentialsIfMissing(
   // Firestore unless this source read has fully succeeded.
   const sourceSnapshot: OAuthCredentialSnapshot | null =
     await legacyNeon.loadEncryptedOAuthCredentials();
-  if (!sourceSnapshot) {
-    throw new Error('Legacy Neon did not contain a decryptable Astrocade OAuth credential snapshot; Firestore was not changed.');
+  if (!sourceSnapshot?.tokens ||
+      (!sourceSnapshot.tokens.access_token && !sourceSnapshot.tokens.refresh_token)) {
+    throw new Error('Legacy Neon did not contain a decryptable Astrocade OAuth token set with usable token material; Firestore was not changed.');
   }
 
   await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
