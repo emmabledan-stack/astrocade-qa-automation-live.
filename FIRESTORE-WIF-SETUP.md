@@ -1,6 +1,6 @@
 # Firestore GitHub Actions authentication (no service-account keys)
 
-The Direct Inventory workflow uses GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing.
+The Direct Inventory workflow uses GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing. WIF/IAM setup itself does not require billing. Firestore Enterprise has limited free-tier quotas (including 50,000 read units and 40,000 write units per day, with the free tier applying to only one database per project); usage beyond the applicable free quota may require billing. This project will not have billing enabled by this workflow, so keep usage within the free quota and treat quota-exhaustion errors as a stop condition.
 
 ## Required GitHub Actions variables
 
