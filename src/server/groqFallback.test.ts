@@ -280,6 +280,12 @@ test('Groq rotates models when one named model reaches its daily RPD quota', () 
   assert.equal(error.quotaLimited, false);
 });
 
+test('Groq runtime recognizes multiline named-model RPD diagnostics', () => {
+  const error = new GroqProviderError(429, 'Rate limit reached for model `openai/gpt-oss-120b`\n in organization org-test on requests  per day (RPD).');
+  assert.equal(error.modelSpecificRateLimit, true);
+  assert.equal(error.quotaLimited, false);
+});
+
 test('Groq stops on an explicitly organization-wide daily quota', () => {
   const error = new GroqProviderError(
     429,
