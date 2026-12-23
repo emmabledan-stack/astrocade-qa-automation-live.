@@ -1005,7 +1005,7 @@ async function startServer(): Promise<void> {
 
   const loadMergedAuditData = async () => {
     const store = loadRepairAuditStore();
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
         for (const rec of dbRecords) {
