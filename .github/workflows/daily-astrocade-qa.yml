@@ -121,18 +121,17 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
-      - name: Verify Firestore connectivity and existing encrypted Astrocade OAuth credentials (read-only)
-        if: steps.london-time.outputs.skip == 'false'
+      - name: Verify Firestore connectivity, OAuth and durable persistence before provider calls
         shell: bash
         env:
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
           FIREBASE_PROJECT_ID: gen-lang-client-0360512290
           FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
-          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-          DURABLE_STORE_BACKEND: firestore
-        run: npx tsx scripts/verifyFirestore.ts
+        run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before daily worker startup
         if: steps.london-time.outputs.skip == 'false'
