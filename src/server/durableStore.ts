@@ -824,6 +824,13 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
+  const firestoreAccessToken = process.env.FIRESTORE_ACCESS_TOKEN?.trim();
+  const firestoreRequested = process.env.ASTROCADE_DURABLE_STORE === 'firestore';
+  if (firestoreRequested && projectId && (firestoreAccessToken || Boolean(process.env.K_SERVICE))) {
+    return new FirestoreDurableStore({ projectId, databaseId, encryptionSecret, accessToken: firestoreAccessToken });
+  }
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -836,11 +843,7 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = (process.env.FIRESTORE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID)?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  const firestoreAccessToken = process.env.FIRESTORE_ACCESS_TOKEN?.trim();
-  const firestoreRequested = process.env.ASTROCADE_DURABLE_STORE === 'firestore';
-  if (projectId && projectId.length > 0 && (firestoreAccessToken || Boolean(process.env.K_SERVICE) || firestoreRequested)) {
+  if (projectId && projectId.length > 0 && (firestoreAccessToken || Boolean(process.env.K_SERVICE))) {
     return new FirestoreDurableStore({
       projectId,
       databaseId,
