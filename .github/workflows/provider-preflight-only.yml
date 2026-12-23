@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   provider-preflight:
@@ -37,6 +38,46 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci
+
+      - name: Validate WIF settings for the Firestore migration PR (no game access)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/firestore-github-wif-migration'
+        shell: bash
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: |
+          set -euo pipefail
+          for name in GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required GitHub Actions variable/secret: $name"
+              exit 1
+            fi
+          done
+          echo "Firestore WIF settings are present; values are hidden."
+
+      - name: Authenticate Firestore preflight with GitHub OIDC/WIF
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/firestore-github-wif-migration'
+        id: firestore_auth
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: gen-lang-client-0360512290
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Verify Firestore read-only access, OAuth, worker lock and report/audit persistence (no game access)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/firestore-github-wif-migration'
+        env:
+          FIREBASE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.firestore_auth.outputs.access_token }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          DURABLE_STORE_BACKEND: firestore
+        run: npx tsx scripts/firestore-preflight.ts
 
       - name: Verify Firecrawl GitHub secret names (values hidden)
         shell: bash
