@@ -65,6 +65,10 @@ jobs:
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         run: |
           set -euo pipefail
+          # GitHub repository variables may contain pasted CR/LF whitespace.
+          # Normalize non-secret identifiers before strict validation and auth.
+          FIRESTORE_WIF_PROVIDER="$(printf '%s' "$FIRESTORE_WIF_PROVIDER" | tr -d '\\r\\n')"
+          FIRESTORE_SERVICE_ACCOUNT="$(printf '%s' "$FIRESTORE_SERVICE_ACCOUNT" | tr -d '\\r\\n')"
           GEMINI_CONFIGURED=false
           if [ -n "${GEMINI_API_KEY//[[:space:]]/}" ] && [ "${GEMINI_API_KEY}" != "MY_GEMINI_API_KEY" ]; then
             GEMINI_CONFIGURED=true
@@ -82,7 +86,7 @@ jobs:
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
           [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::FIRESTORE_DATABASE_ID does not match the approved existing database"; exit 1; }
           [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::FIRESTORE_WIF_PROVIDER must be a full WIF provider resource name"; exit 1; }
-          [[ "$FIRESTORE_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email"; exit 1; }
+          [[ "$FIRESTORE_SERVICE_ACCOUNT" =~ ^[^@[:space:]]+@[^@[:space:]]+\.iam\.gserviceaccount\.com$ ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email (whitespace is not allowed)"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY too short"
             exit 1
