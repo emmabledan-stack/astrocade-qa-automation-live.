@@ -959,6 +959,28 @@ export class NeonPostgresDurableStore implements DurableAutomationStore {
     );
   }
 
+  /**
+   * Read-only migration source. Unlike the normal startup path, this deliberately
+   * does not call ensureSchema() or issue any DDL before reading the existing row.
+   */
+  public async loadEncryptedOAuthCredentialsReadOnly(): Promise<OAuthCredentialSnapshot | null> {
+    const res = await this.runWithRetry(() =>
+      this.executor.query<{
+        alg: string;
+        iv: string;
+        tag: string;
+        ciphertext: string;
+      }>(
+        `SELECT alg, iv, tag, ciphertext FROM oauth_credentials WHERE id = 'astrocade_default' LIMIT 1`
+      )
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return decryptCredentialSnapshot(row, this.encryptionSecret, {
+      strictKeyRequired: true,
+    });
+  }
+
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
     await this.ensureSchema();
     const res = await this.runWithRetry(() =>

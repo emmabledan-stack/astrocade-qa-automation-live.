@@ -428,6 +428,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly reportCache = new Map<string, string>();
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
   constructor(options: {
@@ -456,9 +457,91 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   private async getAccessToken(): Promise<string> {
-    if (this.cachedToken && this.cachedToken.expiresAtMs - 30_000 > Date.now()) {
+    const suppliedToken = process.env.FIRESTORE_ACCESS_TOKEN?.trim() ||
+      process.env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
+    if (suppliedToken && !this.cachedToken) {
+      this.cachedToken = { token: suppliedToken, expiresAtMs: Date.now() + 45 * 60 * 1000 };
+    }
+    if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > Date.now()) {
       return this.cachedToken.token;
     }
+
+    // GitHub Actions: exchange a per-run GitHub OIDC assertion through Google STS,
+    // then impersonate the narrowly scoped Firestore service account. No JSON key
+    // or long-lived Google credential is stored in GitHub.
+    const provider = process.env.FIRESTORE_WIF_PROVIDER?.trim() ||
+      process.env.GCP_WORKLOAD_IDENTITY_PROVIDER?.trim();
+    const serviceAccount = process.env.FIRESTORE_SERVICE_ACCOUNT?.trim() ||
+      process.env.GCP_SERVICE_ACCOUNT?.trim();
+    const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL?.trim();
+    const oidcRequestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN?.trim();
+    if (provider && serviceAccount && oidcUrl && oidcRequestToken) {
+      const assertionUrl = new URL(oidcUrl);
+      // GitHub's OIDC aud claim is the provider resource name. Google STS
+      // receives the canonical //iam.googleapis.com/ resource audience below.
+      const stsAudience = `//iam.googleapis.com/${provider}`;
+      // The GitHub JWT's aud claim must exactly match the canonical Google
+      // provider audience that STS validates; the bare provider resource is
+      // not interchangeable with this audience string.
+      assertionUrl.searchParams.set('audience', stsAudience);
+      const assertionResponse = await fetch(assertionUrl, {
+        headers: { Authorization: `Bearer ${oidcRequestToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!assertionResponse.ok) {
+        throw new Error(`GitHub OIDC assertion request failed (${assertionResponse.status}).`);
+      }
+      const assertionBody = await assertionResponse.json() as { value?: string };
+      if (!assertionBody.value) throw new Error('GitHub OIDC response did not contain an assertion.');
+
+      const stsResponse = await fetch('https://sts.googleapis.com/v1/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          audience: stsAudience,
+          scope: 'https://www.googleapis.com/auth/cloud-platform',
+          requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+          subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+          subject_token: assertionBody.value,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!stsResponse.ok) throw new Error(`Google STS token exchange failed (${stsResponse.status}).`);
+      const sts = await stsResponse.json() as { access_token?: string };
+      if (!sts.access_token) throw new Error('Google STS did not return a federated access token.');
+
+      const impersonationResponse = await fetch(
+        `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${sts.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            scope: [
+              'https://www.googleapis.com/auth/datastore',
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+            lifetime: '3600s',
+          }),
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      if (!impersonationResponse.ok) {
+        throw new Error(`Google service-account token impersonation failed (${impersonationResponse.status}).`);
+      }
+      const impersonated = await impersonationResponse.json() as { accessToken?: string; expireTime?: string };
+      if (!impersonated.accessToken) throw new Error('Google IAM Credentials did not return an access token.');
+      this.cachedToken = {
+        token: impersonated.accessToken,
+        expiresAtMs: impersonated.expireTime ? Date.parse(impersonated.expireTime) : Date.now() + 3_300_000,
+      };
+      return this.cachedToken.token;
+    }
+
+    // Cloud Run uses its attached service account via the metadata server.
     const resp = await fetch(
       'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
       {
@@ -467,7 +550,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}).`);
+      throw new Error(`Unable to obtain GCP metadata OAuth token (${resp.status}); GitHub OIDC/WIF is not configured.`);
     }
     const data = (await resp.json()) as { access_token: string; expires_in: number };
     this.cachedToken = {
@@ -507,12 +590,16 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private async writeJsonDoc(
     docPath: string,
     payload: unknown,
-    expectedUpdateTime?: string
+    expectedUpdateTime?: string,
+    mustNotExist = false
   ): Promise<void> {
     const token = await this.getAccessToken();
     const url = new URL(this.getDocUrl(docPath));
     if (expectedUpdateTime) {
       url.searchParams.set('currentDocument.updateTime', expectedUpdateTime);
+    }
+    if (mustNotExist) {
+      url.searchParams.set('currentDocument.exists', 'false');
     }
     const resp = await fetch(url.toString(), {
       method: 'PATCH',
@@ -742,9 +829,236 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return existing.data.holderId;
   }
 
+  public async setControlSignal(signal: WorkerControlSignal): Promise<void> {
+    await this.writeJsonDoc('astrocade_qa_automation/control_signal', { signal });
+  }
+
+  public async getControlSignal(): Promise<WorkerControlSignal> {
+    const doc = await this.readJsonDoc<{ signal?: string }>('astrocade_qa_automation/control_signal');
+    return doc?.data.signal === 'pause' || doc?.data.signal === 'stop'
+      ? doc.data.signal
+      : 'none';
+  }
+
+  public async upsertReadyToPublishItem(item: ReadyToPublishItem): Promise<void> {
+    if (item.verifiedVisibility !== 'private_draft' || item.passedAllQaChecks !== true) {
+      throw new Error(
+        `Safety violation: refusing to mark "${item.gameId}" READY_TO_PUBLISH without verified private_draft visibility and full QA pass.`
+      );
+    }
+    if (item.finalQaStatus !== 'PASS' && item.finalQaStatus !== 'REPAIRED_RETEST_PASSED') {
+      throw new Error(
+        `Safety violation: invalid finalQaStatus "${item.finalQaStatus}" for READY_TO_PUBLISH queue.`
+      );
+    }
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(item.gameId)}`,
+      item
+    );
+  }
+
+  public async holdFromReadyToPublish(gameId: string, _reason: string): Promise<void> {
+    const doc = await this.readJsonDoc<ReadyToPublishItem>(
+      `ready_to_publish_queue/${this.documentId(gameId)}`
+    );
+    if (!doc) return;
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(gameId)}`,
+      { ...doc.data, publishState: 'held_needs_review' }
+    );
+  }
+
+  public async markReadyToPublishPublished(gameId: string, detail?: string): Promise<void> {
+    const doc = await this.readJsonDoc<ReadyToPublishItem>(
+      `ready_to_publish_queue/${this.documentId(gameId)}`
+    );
+    if (!doc) return;
+    await this.writeJsonDoc(
+      `ready_to_publish_queue/${this.documentId(gameId)}`,
+      { ...doc.data, publishState: 'published', repairSummary: detail || doc.data.repairSummary }
+    );
+  }
+
+  public async listReadyToPublishQueue(): Promise<ReadyToPublishItem[]> {
+    const docs = await this.listJsonDocs<ReadyToPublishItem>('ready_to_publish_queue');
+    return docs
+      .map((doc) => doc.data)
+      .filter((item) => item.publishState === 'ready_to_publish')
+      .sort((a, b) =>
+        a.orderIndex - b.orderIndex || Date.parse(b.verifiedAt) - Date.parse(a.verifiedAt)
+      );
+  }
+
+  private async readChatDoc(
+    conversationId: string
+  ): Promise<(AiBrainChatConversationDetail & { ownerSessionId?: string }) | null> {
+    const doc = await this.readJsonDoc<AiBrainChatConversationDetail & { ownerSessionId?: string }>(
+      `ai_brain_chat_conversations/${this.documentId(conversationId)}`
+    );
+    return doc?.data ?? null;
+  }
+
+  private async writeChatDoc(
+    conversation: AiBrainChatConversationDetail & { ownerSessionId?: string }
+  ): Promise<void> {
+    const serialized = JSON.stringify(conversation);
+    if (Buffer.byteLength(serialized, 'utf8') > 900_000) {
+      throw new Error('AI Brain conversation exceeds the safe Firestore document size limit.');
+    }
+    await this.writeJsonDoc(
+      `ai_brain_chat_conversations/${this.documentId(conversation.id)}`,
+      conversation
+    );
+  }
+
+  public async listChatConversations(
+    limit = 50,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversation[]> {
+    const docs = await this.listJsonDocs<AiBrainChatConversationDetail & { ownerSessionId?: string }>(
+      'ai_brain_chat_conversations'
+    );
+    return docs
+      .map((doc) => doc.data)
+      .filter((conversation) => !ownerSessionId || conversation.ownerSessionId === ownerSessionId)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map(({ messages: _messages, ownerSessionId: _ownerSessionId, ...summary }) => summary);
+  }
+
+  public async createChatConversation(params: {
+    id: string;
+    title: string;
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversation> {
+    const existing = await this.readChatDoc(params.id);
+    if (existing) {
+      if (params.ownerSessionId && existing.ownerSessionId !== params.ownerSessionId) {
+        throw new Error('Chat conversation is not available to this session.');
+      }
+      const { messages: _messages, ownerSessionId: _ownerSessionId, ...summary } = existing;
+      return summary;
+    }
+    const now = new Date().toISOString();
+    const conversation: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      id: params.id,
+      title: params.title.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      ownerSessionId: params.ownerSessionId,
+    };
+    await this.writeChatDoc(conversation);
+    const { messages: _messages, ownerSessionId: _ownerSessionId, ...summary } = conversation;
+    return summary;
+  }
+
+  public async getChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const conversation = await this.readChatDoc(conversationId);
+    if (!conversation || (ownerSessionId && conversation.ownerSessionId !== ownerSessionId)) return null;
+    const { ownerSessionId: _ownerSessionId, ...detail } = conversation;
+    return { ...detail, messages: [...detail.messages] };
+  }
+
+  public async appendChatMessages(params: {
+    conversationId: string;
+    title?: string;
+    messages: AiBrainChatMessage[];
+    ownerSessionId?: string;
+  }): Promise<AiBrainChatConversationDetail> {
+    const existing = await this.readChatDoc(params.conversationId);
+    if (existing && params.ownerSessionId && existing.ownerSessionId !== params.ownerSessionId) {
+      throw new Error('Chat conversation is not available to this session.');
+    }
+    const now = new Date().toISOString();
+    const current = existing ?? {
+      id: params.conversationId,
+      title: params.title?.slice(0, 120) || 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      ownerSessionId: params.ownerSessionId,
+    };
+    const nextTitle = current.title === 'New QA Chat' && params.title && params.title !== 'New QA Chat'
+      ? params.title.slice(0, 120)
+      : current.title;
+    const existingIds = new Set(current.messages.map((message) => message.id));
+    const messages = [
+      ...current.messages,
+      ...params.messages.filter((message) => !existingIds.has(message.id)),
+    ].slice(-200);
+    const last = messages[messages.length - 1];
+    const updated: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      ...current,
+      title: nextTitle,
+      messageCount: messages.length,
+      lastMessagePreview: last ? last.content.slice(0, 140) : null,
+      updatedAt: now,
+      messages,
+      ownerSessionId: current.ownerSessionId ?? params.ownerSessionId,
+    };
+    await this.writeChatDoc(updated);
+    const { ownerSessionId: _ownerSessionId, ...detail } = updated;
+    return { ...detail, messages: [...detail.messages] };
+  }
+
+  public async clearChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<AiBrainChatConversationDetail | null> {
+    const existing = await this.readChatDoc(conversationId);
+    if (!existing || (ownerSessionId && existing.ownerSessionId !== ownerSessionId)) return null;
+    const cleared: AiBrainChatConversationDetail & { ownerSessionId?: string } = {
+      ...existing,
+      title: 'New QA Chat',
+      messageCount: 0,
+      lastMessagePreview: null,
+      updatedAt: new Date().toISOString(),
+      messages: [],
+    };
+    await this.writeChatDoc(cleared);
+    const { ownerSessionId: _ownerSessionId, ...detail } = cleared;
+    return { ...detail, messages: [] };
+  }
+
+  public async deleteChatConversation(
+    conversationId: string,
+    ownerSessionId?: string
+  ): Promise<boolean> {
+    const existing = await this.readChatDoc(conversationId);
+    if (!existing || (ownerSessionId && existing.ownerSessionId !== ownerSessionId)) return false;
+    await this.deleteJsonDoc(`ai_brain_chat_conversations/${this.documentId(conversationId)}`);
+    return true;
+  }
+
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
+  }
+
+  public async saveEncryptedOAuthCredentialsIfMissing(snapshot: OAuthCredentialSnapshot): Promise<void> {
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    // Firestore enforces the precondition atomically, closing the race between
+    // checking for an existing credential and migrating the verified source.
+    await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope, undefined, true);
+  }
+
+  public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (resp.ok) return true;
+    if (resp.status === 404) return false;
+    throw new Error(`Firestore OAuth credential document check failed (${resp.status}).`);
   }
 
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
@@ -760,16 +1074,238 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
     const token = await this.getAccessToken();
-    await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => undefined);
+    });
+    if (!resp.ok && resp.status !== 404) {
+      throw new Error(`Firestore OAuth credential deletion failed (${resp.status}).`);
+    }
+  }
+
+  private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
+    const token = await this.getAccessToken();
+    const results: Array<{ id: string; data: T }> = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(`${this.getDocumentsEndpoint()}/${collectionPath}`);
+      url.searchParams.set('pageSize', '100');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (resp.status === 404) return results;
+      if (!resp.ok) throw new Error(`Firestore collection read failed (${resp.status}) for ${collectionPath}.`);
+      const body = await resp.json() as {
+        documents?: Array<{ name?: string; fields?: { jsonPayload?: { stringValue?: string } } }>;
+        nextPageToken?: string;
+      };
+      for (const doc of body.documents ?? []) {
+        const raw = doc.fields?.jsonPayload?.stringValue;
+        const id = doc.name?.split('/').pop();
+        if (!raw || !id) continue;
+        results.push({ id, data: JSON.parse(raw) as T });
+      }
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+    return results;
+  }
+
+  private documentId(value: string): string {
+    return Buffer.from(value, 'utf8').toString('base64url');
+  }
+
+  private async deleteJsonDoc(docPath: string): Promise<void> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(this.getDocUrl(docPath), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok && resp.status !== 404) {
+      throw new Error(`Firestore document delete failed (${resp.status}) for ${docPath}.`);
+    }
+  }
+
+  public async deleteDirectInventoryQaReport(gameId: string): Promise<void> {
+    await this.deleteJsonDoc(`direct_inventory_qa_reports/${this.documentId(gameId)}`);
+    this.reportCache.delete(gameId);
+  }
+
+  public async deleteRepairAuditRecord(reportId: string): Promise<void> {
+    await this.deleteJsonDoc(`repair_audit_records/${this.documentId(reportId)}`);
+  }
+
+  public async saveDirectInventoryQaReports(reports: Record<string, unknown>): Promise<void> {
+    // One Firestore document per game keeps each write below Firestore's 1 MiB limit.
+    for (const [gameId, report] of Object.entries(reports)) {
+      const serialized = JSON.stringify(report);
+      if (this.reportCache.get(gameId) === serialized) continue;
+      if (Buffer.byteLength(serialized, 'utf8') > 900_000) {
+        throw new Error(`Direct Inventory report for ${gameId} exceeds the safe Firestore document size limit.`);
+      }
+      await this.writeJsonDoc(
+        `direct_inventory_qa_reports/${this.documentId(gameId)}`,
+        { gameId, report }
+      );
+      this.reportCache.set(gameId, serialized);
+    }
+  }
+
+  public async loadDirectInventoryQaReports(): Promise<Record<string, unknown>> {
+    const docs = await this.listJsonDocs<{ gameId?: string; report?: unknown }>('direct_inventory_qa_reports');
+    const reports: Record<string, unknown> = {};
+    this.reportCache.clear();
+    for (const doc of docs) {
+      if (typeof doc.data.gameId === 'string' && doc.data.report !== undefined) {
+        reports[doc.data.gameId] = doc.data.report;
+        this.reportCache.set(doc.data.gameId, JSON.stringify(doc.data.report));
+      }
+    }
+    return reports;
+  }
+
+  public async saveRepairAuditRecord(record: unknown): Promise<void> {
+    if (!record || typeof record !== 'object' || typeof (record as { reportId?: unknown }).reportId !== 'string') {
+      throw new Error('Firestore repair audit record requires a reportId.');
+    }
+    const reportId = (record as { reportId: string }).reportId;
+    await this.writeJsonDoc(`repair_audit_records/${this.documentId(reportId)}`, record);
+  }
+
+  public async loadRepairAuditRecords(): Promise<unknown[]> {
+    const docs = await this.listJsonDocs<unknown>('repair_audit_records');
+    const records = docs.map((doc) => doc.data);
+    const updatedAt = (record: unknown): string =>
+      record && typeof record === 'object' &&
+      typeof (record as { updatedAt?: unknown }).updatedAt === 'string'
+        ? (record as { updatedAt: string }).updatedAt
+        : '';
+    // Match the Neon adapter's bounded latest-200 audit history contract.
+    return records
+      .sort((a, b) => updatedAt(b).localeCompare(updatedAt(a)))
+      .slice(0, 200);
+  }
+
+  public async verifyReadOnlyConnectivity(): Promise<{
+    connected: boolean;
+    projectId: string;
+    databaseId: string;
+    locationId?: string;
+    databaseType?: string;
+    databaseEdition?: string;
+    firestoreDataAccessMode?: string;
+    freeTier?: boolean;
+    error?: string;
+  }> {
+    let metadata: {
+      locationId?: string;
+      type?: string;
+      databaseEdition?: string;
+      firestoreDataAccessMode?: string;
+      freeTier?: boolean;
+    } = {};
+    try {
+      const token = await this.getAccessToken();
+      const databaseEndpoint = this.getDocumentsEndpoint().replace(/\/documents$/, '');
+      const metadataResponse = await fetch(databaseEndpoint, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!metadataResponse.ok) {
+        throw new Error(`Firestore database metadata request failed (${metadataResponse.status}).`);
+      }
+      metadata = await metadataResponse.json() as typeof metadata;
+
+      const configurationErrors: string[] = [];
+      if (metadata.locationId !== 'europe-west2') configurationErrors.push('locationId must be europe-west2');
+      if (metadata.type !== 'FIRESTORE_NATIVE') configurationErrors.push('database type must be FIRESTORE_NATIVE');
+      if (metadata.databaseEdition !== 'ENTERPRISE') configurationErrors.push('database edition must be ENTERPRISE');
+      if (metadata.firestoreDataAccessMode !== 'DATA_ACCESS_MODE_ENABLED') configurationErrors.push('Firestore API data access must be enabled');
+      if (metadata.freeTier !== true) configurationErrors.push('database is not marked free-tier eligible; refusing to risk billable usage without a billing account');
+      if (configurationErrors.length) {
+        throw new Error('Firestore database configuration is not safe for this migration: ' + configurationErrors.join('; ') + '.');
+      }
+
+      const resp = await fetch(this.getDocUrl('astrocade_qa_automation/state'), {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok || resp.status === 404) {
+        if (resp.status === 404) {
+          const body = await resp.json().catch(() => ({})) as { error?: { message?: string } };
+          const message = body.error?.message ?? '';
+          if (/database.{0,40}(not found|does not exist)|(?:not found|does not exist).{0,40}database/i.test(message)) {
+            throw new Error('The configured Firestore database does not exist or is not accessible.');
+          }
+        }
+        return {
+          connected: true,
+          projectId: this.projectId,
+          databaseId: this.databaseId,
+          locationId: metadata.locationId,
+          databaseType: metadata.type,
+          databaseEdition: metadata.databaseEdition,
+          firestoreDataAccessMode: metadata.firestoreDataAccessMode,
+          freeTier: metadata.freeTier,
+        };
+      }
+      throw new Error(`Firestore read-only connectivity request failed (${resp.status}).`);
+    } catch (error) {
+      return {
+        connected: false,
+        projectId: this.projectId,
+        databaseId: this.databaseId,
+        locationId: metadata.locationId,
+        databaseType: metadata.type,
+        databaseEdition: metadata.databaseEdition,
+        firestoreDataAccessMode: metadata.firestoreDataAccessMode,
+        freeTier: metadata.freeTier,
+        error: error instanceof Error ? error.message : 'Firestore read-only connectivity check failed.',
+      };
+    }
   }
 }
 
 export function createDefaultDurableStore(): DurableAutomationStore {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+  const explicitFirestoreProject = process.env.FIRESTORE_PROJECT_ID?.trim();
+  const projectId = explicitFirestoreProject || process.env.FIREBASE_PROJECT_ID?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() ||
+    (projectId === 'gen-lang-client-0360512290'
+      ? 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197'
+      : '(default)');
+  const requestedBackend = process.env.DURABLE_STORE_BACKEND?.trim().toLowerCase();
+  const githubWifConfigured = Boolean(
+    process.env.GITHUB_ACTIONS === 'true' &&
+    (process.env.FIRESTORE_WIF_PROVIDER || process.env.GCP_WORKLOAD_IDENTITY_PROVIDER) &&
+    (process.env.FIRESTORE_SERVICE_ACCOUNT || process.env.GCP_SERVICE_ACCOUNT)
+  );
+  const cloudRunWithoutNeon = Boolean(process.env.K_SERVICE && !isConfiguredDatabaseUrl(databaseUrl));
+  if ((requestedBackend === 'firestore' || githubWifConfigured || cloudRunWithoutNeon) && !projectId) {
+    throw new Error('Firestore was explicitly requested or required, but FIRESTORE_PROJECT_ID/FIREBASE_PROJECT_ID is missing. Refusing to fall back to Neon or ephemeral local storage.');
+  }
+  const firestoreRequested = Boolean(
+    projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || githubWifConfigured ||
+      cloudRunWithoutNeon)
+  );
+
+  // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
+  // Never silently fall back to ephemeral local files when a shared Firestore
+  // backend was requested: doing so could lose OAuth state or worker leases.
+  if (firestoreRequested && projectId) {
+    if (!isConfiguredEncryptionSecret(encryptionSecret)) {
+      throw new Error('AUTOMATION_TOKEN_KEY (minimum 16 characters, non-placeholder) is required for Firestore OAuth credential encryption.');
+    }
+    return new FirestoreDurableStore({
+      projectId,
+      databaseId,
+      encryptionSecret,
+    });
+  }
+
   if (isConfiguredDatabaseUrl(databaseUrl)) {
     if (isConfiguredEncryptionSecret(encryptionSecret)) {
       return new NeonPostgresDurableStore({
@@ -782,17 +1318,7 @@ export function createDefaultDurableStore(): DurableAutomationStore {
     );
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
-  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '(default)';
-  if (projectId && projectId.length > 0 && Boolean(process.env.K_SERVICE)) {
-    return new FirestoreDurableStore({
-      projectId,
-      databaseId,
-      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
-    });
-  }
-
   return new LocalAtomicDurableStore({
-    encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+    encryptionSecret,
   });
 }

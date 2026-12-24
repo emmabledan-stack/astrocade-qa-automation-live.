@@ -81,6 +81,8 @@ export interface DurableAutomationStore {
   releaseLock(holderId: string): Promise<void>;
   getLockHolder(): Promise<string | null>;
   saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void>;
+  saveEncryptedOAuthCredentialsIfMissing?(snapshot: OAuthCredentialSnapshot): Promise<void>;
+  hasEncryptedOAuthCredentialDocument?(): Promise<boolean>;
   loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null>;
   clearEncryptedOAuthCredentials(): Promise<void>;
   setControlSignal?(signal: WorkerControlSignal): Promise<void>;
@@ -104,6 +106,17 @@ export interface DurableAutomationStore {
   }): Promise<AiBrainChatConversationDetail>;
   clearChatConversation?(conversationId: string, ownerSessionId?: string): Promise<AiBrainChatConversationDetail | null>;
   deleteChatConversation?(conversationId: string, ownerSessionId?: string): Promise<boolean>;
+  saveDirectInventoryQaReports?(reports: Record<string, unknown>): Promise<void>;
+  loadDirectInventoryQaReports?(): Promise<Record<string, unknown>>;
+  saveRepairAuditRecord?(record: unknown): Promise<void>;
+  loadRepairAuditRecords?(): Promise<unknown[]>;
+  verifyReadOnlyConnectivity?(): Promise<{
+    connected: boolean;
+    projectId?: string;
+    databaseId?: string;
+    oauthCredentialsPresent?: boolean;
+    error?: string;
+  }>;
   updateChatConfirmationStatus?(
     conversationId: string,
     confirmationId: string,
@@ -135,6 +148,10 @@ export function createEmptyPersistedAutomationState(): PersistedAutomationState 
     auditHistory: [],
     updatedAt: new Date().toISOString(),
   };
+}
+
+export function isGoogleServiceAccountEmail(value?: string): boolean {
+  return Boolean(value && /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(value.trim()));
 }
 
 export function isConfiguredEncryptionSecret(rawSecret?: string): boolean {

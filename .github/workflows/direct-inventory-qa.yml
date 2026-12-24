@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: astrocade-direct-inventory-qa
@@ -39,7 +40,10 @@ jobs:
       - name: Validate required secrets without displaying values
         shell: bash
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -65,7 +69,7 @@ jobs:
           if [ -n "${GEMINI_API_KEY//[[:space:]]/}" ] && [ "${GEMINI_API_KEY}" != "MY_GEMINI_API_KEY" ]; then
             GEMINI_CONFIGURED=true
           fi
-          for name in DATABASE_URL AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+          for name in FIRESTORE_PROJECT_ID FIRESTORE_DATABASE_ID FIRESTORE_WIF_PROVIDER FIRESTORE_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
@@ -75,10 +79,10 @@ jobs:
             echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OpenRouter."
             exit 1
           fi
-          [[ "$DATABASE_URL" == postgres://* || "$DATABASE_URL" == postgresql://* ]] || {
-            echo "::error::DATABASE_URL format invalid"
-            exit 1
-          }
+          [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
+          [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::FIRESTORE_DATABASE_ID does not match the approved existing database"; exit 1; }
+          [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::FIRESTORE_WIF_PROVIDER must be a full WIF provider resource name"; exit 1; }
+          [[ "$FIRESTORE_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY too short"
             exit 1
@@ -131,61 +135,26 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Verify Neon availability before paid provider and Firecrawl requests
+      - name: Verify and safely migrate existing OAuth credentials before Firestore preflight
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'NODE'
-          import pg from 'pg';
-          const connectionString = String(process.env.DATABASE_URL || '').trim();
-          if (!connectionString.startsWith('postgres://') && !connectionString.startsWith('postgresql://')) {
-            console.error('::error::DATABASE_URL is missing or invalid; no provider or Firecrawl requests will be made.');
-            process.exit(1);
-          }
-          const disableSsl = /sslmode=disable/i.test(connectionString);
-          const pool = new pg.Pool({
-            connectionString,
-            ssl: disableSsl ? false : { rejectUnauthorized: true },
-            max: 1,
-            connectionTimeoutMillis: 12000,
-            query_timeout: 12000,
-            statement_timeout: 12000,
-          });
-          try {
-            await pool.query('SELECT 1');
-            const expected = [
-              'automation_state', 'automation_runs', 'automation_queue_items',
-              'automation_audit_history', 'ready_to_publish_queue', 'repair_audit_records',
-              'direct_inventory_qa_reports', 'worker_locks', 'oauth_credentials',
-            ];
-            const result = await pool.query(
-              'SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name = ANY($2::text[])',
-              ['public', expected]
-            );
-            const present = new Set(result.rows.map(row => String(row.table_name)));
-            const missing = expected.filter(name => !present.has(name));
-            if (missing.length) {
-              console.error('::error::Neon schema preflight failed; missing required tables: ' + missing.join(', ') + '. No provider or Firecrawl requests will be made.');
-              process.exitCode = 1;
-            } else {
-              const oauth = await pool.query('SELECT EXISTS (SELECT 1 FROM oauth_credentials) AS present');
-              if (oauth.rows[0]?.present !== true) {
-                console.error('::error::No encrypted Astrocade OAuth session is stored in Neon. Reconnect Astrocade before running; no provider or Firecrawl requests will be made.');
-                process.exitCode = 1;
-              } else {
-                console.log('Neon connection, required schema, and encrypted OAuth-session presence verified using read-only queries.');
-              }
-            }
-          } catch (error) {
-            const errorCode = String(error?.code || error?.name || 'connection_error').slice(0, 80);
-            console.error('::error::Neon preflight failed before paid provider or Firecrawl requests (error type: ' + errorCode + ').');
-            process.exitCode = 1;
-          } finally {
-            await pool.end().catch(() => undefined);
-          }
-          NODE
+          FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
+
+      - name: Verify Firestore read-only access, OAuth credentials and durable persistence before provider calls
+        shell: bash
+        env:
+          FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+        run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before game testing
         id: provider_preflight
@@ -229,7 +198,10 @@ jobs:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -271,7 +243,7 @@ jobs:
           tail -n 100 /tmp/astrocade-server.log
           exit 1
 
-      - name: Verify Neon database and saved Astrocade OAuth session
+      - name: Verify Firestore database and existing Astrocade OAuth session
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
@@ -280,14 +252,13 @@ jobs:
             --header "x-scheduler-token: $SCHEDULER_SECRET" \
             http://127.0.0.1:3000/api/automation/db-health)"
           if [ "$CODE" != "200" ]; then
-            echo "::error::Neon database health check returned HTTP $CODE"
-            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); } catch { console.log('Non-JSON database health response'); }"
+            echo "::error::Firestore database/OAuth health check returned HTTP $CODE"
+            node -e "try { const x=require('/tmp/db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); } catch { console.log('Non-JSON database health response'); }"
             exit 1
           fi
-          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='postgres_neon' || x.neonConnection!=='PASS' || x.select1!=='PASS' || x.missingTables?.length) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,neonConnection:x.neonConnection,select1:x.select1,missingTables:x.missingTables},null,2)); process.exit(1); } console.log('Neon connection and schema verified.');"
+          node -e "const x=require('/tmp/db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.oauthCredentialsReadOnlyCheck!=='PASS' || x.projectId!=='gen-lang-client-0360512290' || x.databaseId!=='ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' || x.locationId!=='europe-west2' || x.databaseType!=='FIRESTORE_NATIVE' || x.databaseEdition!=='ENTERPRISE' || x.firestoreDataAccessMode!=='DATA_ACCESS_MODE_ENABLED' || x.freeTier!==true) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); process.exit(1); } console.log('Firestore configuration, free-tier eligibility and existing encrypted OAuth credentials verified.');"
           curl --silent --show-error --fail http://127.0.0.1:3000/api/status -o /tmp/astrocade-status.json
-          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus); if(x.oauthStatus!=='authenticated') { console.error('Reconnect Astrocade in the app and allow the encrypted OAuth credentials to sync to Neon before running this workflow.'); process.exit(1); }"
-          # OAuth restoration alone is not an MCP connection: establish and verify the live session explicitly.
+          node -e "const x=require('/tmp/astrocade-status.json').state||{}; console.log('Astrocade OAuth status:',x.oauthStatus); if(x.oauthStatus!=='authenticated') { console.error('The existing Firestore OAuth session did not restore. No replacement credentials were created.'); process.exit(1); }"
           MCP_CODE="$(curl --silent --show-error --output /tmp/astrocade-mcp-connect.json --write-out '%{http_code}' -X POST http://127.0.0.1:3000/api/mcp/connect)"
           if [ "$MCP_CODE" != "200" ]; then
             echo "::error::Astrocade MCP handshake failed (HTTP $MCP_CODE)."
@@ -529,7 +500,7 @@ jobs:
             process.exit(1);
           }
           if (summary.durableReportsSaved !== true) {
-            console.error('Direct Inventory report snapshot was not confirmed in Neon; this run cannot be marked complete.');
+            console.error('Direct Inventory report snapshot was not confirmed in Firestore; this run cannot be marked complete.');
             if (summary.durableReportsError) console.error('Persistence detail:', summary.durableReportsError);
             process.exit(1);
           }

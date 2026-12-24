@@ -36,6 +36,7 @@ import {
   NeonPostgresDurableStore,
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
+import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
@@ -183,16 +184,21 @@ async function startServer(): Promise<void> {
     },
   });
 
-  try {
-    await automationWorker.recoverOnStartup();
-  } catch (err) {
-    console.warn(
-      '[Startup] Durable automation store recovery deferred:',
-      sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
-    );
-  }
+  const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
+  if (!preflightReadOnly) {
+    try {
+      await automationWorker.recoverOnStartup();
+    } catch (err) {
+      console.warn(
+        '[Startup] Durable automation store recovery deferred:',
+        sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+      );
+    }
 
-  await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+    await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+  } else {
+    console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
+  }
 
   const app = express();
   const port = resolveServerPort();
@@ -470,21 +476,19 @@ async function startServer(): Promise<void> {
       // Fresh read-only inventory, explicitly bypassing qaManager.syncInventory and its queue state.
       const games = await fetchMyGames(session, { syncQueue: false });
       await flushPendingCredentialSaves({ throwOnError: true });
-      const neonStore = defaultDurableStore instanceof NeonPostgresDurableStore
-        ? defaultDurableStore as NeonPostgresDurableStore
-        : null;
-      if (!neonStore) {
+      const durableStore = defaultDurableStore;
+      if (!durableStore.saveDirectInventoryQaReports || !durableStore.loadDirectInventoryQaReports) {
         return res.status(503).json({
-          error: 'Durable Neon worker lease is unavailable; no Direct Inventory batch was started.',
+          error: 'The configured durable store does not support Direct Inventory report persistence; no batch was started.',
           batchStarted: false,
           publishingBlocked: true,
           separatePublishingActive: false,
         });
       }
       const leaseHolderId = `direct-inventory:${process.env.GITHUB_RUN_ID || 'local'}:${randomUUID()}`;
-      const leaseResult = await withDirectInventoryWorkerLease(neonStore, leaseHolderId, async (assertLease) => {
+      const leaseResult = await withDirectInventoryWorkerLease(durableStore, leaseHolderId, async (assertLease) => {
         assertLease();
-        const previousReports = await neonStore.loadDirectInventoryQaReports();
+        const previousReports = await durableStore.loadDirectInventoryQaReports!();
         const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
         const result = await runDirectInventoryTestAndRepair({
           games,
@@ -496,12 +500,12 @@ async function startServer(): Promise<void> {
           batchIndex: Number.isInteger(Number(req.body?.batchIndex)) && Number(req.body.batchIndex) >= 0 ? Number(req.body.batchIndex) : undefined,
           batchSize: Number.isInteger(Number(req.body?.batchSize)) && Number(req.body.batchSize) > 0 ? Number(req.body.batchSize) : undefined,
           priorityGameIds,
-          persistReports: (reports) => neonStore.saveDirectInventoryQaReports(reports),
+          persistReports: (reports) => durableStore.saveDirectInventoryQaReports!(reports),
         });
         let durableReportsSaved = false;
         let durableReportsError: string | undefined;
         try {
-          await neonStore.saveDirectInventoryQaReports(getDirectInventoryReports());
+          await durableStore.saveDirectInventoryQaReports!(getDirectInventoryReports());
           durableReportsSaved = true;
         } catch (storageError) {
           durableReportsError = sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError));
@@ -515,7 +519,7 @@ async function startServer(): Promise<void> {
         };
       });
       if (!leaseResult.acquired) {
-        const lockHolder = await neonStore.getLockHolder().catch(() => null);
+        const lockHolder = await durableStore.getLockHolder().catch(() => null);
         return res.status(409).json({
           error: 'Another worker holds the shared daily_worker lease. Direct Inventory did not start.',
           lockHolder,
@@ -547,7 +551,7 @@ async function startServer(): Promise<void> {
   app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
     let reports: Record<string, unknown> = getDirectInventoryReports();
     let durableReportsAvailable = false;
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadDirectInventoryQaReports) {
       try {
         const durableReports = await defaultDurableStore.loadDirectInventoryQaReports();
         reports = { ...durableReports, ...reports };
@@ -637,15 +641,33 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: result.error });
       return;
     }
-    if (result.record && defaultDurableStore instanceof NeonPostgresDurableStore) {
-      await defaultDurableStore.saveRepairAuditRecord(result.record).catch(() => undefined);
+    if (result.record) {
+      if (!defaultDurableStore.saveRepairAuditRecord) {
+        res.status(503).json({ success: false, error: 'The configured durable store does not support repair-audit persistence.' });
+        return;
+      }
+      try {
+        await defaultDurableStore.saveRepairAuditRecord(result.record);
+      } catch (storageError) {
+        res.status(503).json({
+          success: false,
+          error: 'The repair report was accepted locally, but its durable audit record could not be saved.',
+          persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          reportId: result.reportId,
+        });
+        return;
+      }
     }
     res.json({ success: true, reportId: result.reportId, record: result.record });
   });
 
   app.get('/api/qa/reports/audit', async (_req, res) => {
     const store = loadRepairAuditStore();
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (!defaultDurableStore.loadRepairAuditRecords && defaultDurableStore.getStorageStatus().backend === 'firestore') {
+      res.status(503).json({ error: 'Firestore repair-audit history is unavailable from the configured durable store.' });
+      return;
+    }
+    if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
         for (const rec of dbRecords) {
@@ -655,8 +677,14 @@ async function startServer(): Promise<void> {
           }
         }
         recalculateStats(store);
-      } catch {
-        // Fallback cleanly to local store view
+      } catch (storageError) {
+        if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+          res.status(503).json({
+            error: 'Firestore repair-audit history could not be read; stale local-only results were not presented as complete.',
+            persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          });
+          return;
+        }
       }
     }
     res.json(store);
@@ -672,8 +700,28 @@ async function startServer(): Promise<void> {
         bridge: createQaBridge(session),
         localBaseUrl,
       });
-      if (defaultDurableStore instanceof NeonPostgresDurableStore) {
-        await defaultDurableStore.saveRepairAuditRecord(record).catch(() => undefined);
+      if (!defaultDurableStore.saveRepairAuditRecord) {
+        res.status(503).json({
+          success: false,
+          error: 'The verification result was produced, but the configured durable store does not support repair-audit persistence.',
+          record,
+          state: serializeSessionState(session),
+          sessionId: session.id,
+        });
+        return;
+      }
+      try {
+        await defaultDurableStore.saveRepairAuditRecord(record);
+      } catch (storageError) {
+        res.status(503).json({
+          success: false,
+          error: 'The verification result was produced, but its durable audit record could not be saved.',
+          persistenceError: sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError)),
+          record,
+          state: serializeSessionState(session),
+          sessionId: session.id,
+        });
+        return;
       }
       res.json({ success: true, record, state: serializeSessionState(session), sessionId: session.id });
     } catch (err) {
@@ -1006,7 +1054,7 @@ async function startServer(): Promise<void> {
 
   const loadMergedAuditData = async () => {
     const store = loadRepairAuditStore();
-    if (defaultDurableStore instanceof NeonPostgresDurableStore) {
+    if (defaultDurableStore.loadRepairAuditRecords) {
       try {
         const dbRecords = await defaultDurableStore.loadRepairAuditRecords();
         for (const rec of dbRecords) {
@@ -1016,9 +1064,17 @@ async function startServer(): Promise<void> {
           }
         }
         recalculateStats(store);
-      } catch {
-        // Use local store view if Neon query temporarily unavailable
+      } catch (storageError) {
+        if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+          throw new Error(
+            'Firestore repair-audit history could not be loaded for AI Brain context: ' +
+            sanitizeDiagnosticText(storageError instanceof Error ? storageError.message : String(storageError))
+          );
+        }
+        // Neon may be temporarily unavailable; retain the existing local view only for that legacy backend.
       }
+    } else if (defaultDurableStore.getStorageStatus().backend === 'firestore') {
+      throw new Error('Firestore repair-audit history is unavailable from the configured durable store.');
     }
     return {
       stats: store.stats,
@@ -1408,36 +1464,59 @@ async function startServer(): Promise<void> {
 
     const storageBackend = defaultDurableStore.getStorageStatus().backend;
 
+    if (defaultDurableStore instanceof FirestoreDurableStore) {
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
+      const oauthSnapshot = connectivity.connected && keyConfigured
+        ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
+        : null;
+      const oauthCredentialsPresent = Boolean(
+        oauthSnapshot?.tokens && (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)
+      );
+      const ok = connectivity.connected && keyConfigured && oauthCredentialsPresent;
+      res.status(ok ? 200 : 503).json({
+        ok,
+        authMethod: auth.method,
+        secrets,
+        storageBackend,
+        firestoreConnection: connectivity.connected ? 'PASS' : 'FAIL',
+        projectId: connectivity.projectId,
+        databaseId: connectivity.databaseId,
+        locationId: connectivity.locationId,
+        databaseType: connectivity.databaseType,
+        databaseEdition: connectivity.databaseEdition,
+        firestoreDataAccessMode: connectivity.firestoreDataAccessMode,
+        freeTier: connectivity.freeTier,
+        oauthCredentialsPresent,
+        oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
+        neonConnection: 'NOT_USED',
+        error: !keyConfigured
+          ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
+          : connectivity.error ?? (!oauthCredentialsPresent
+            ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
+            : null),
+      });
+      return;
+    }
+
     if (!(defaultDurableStore instanceof NeonPostgresDurableStore)) {
       const reasons: string[] = [];
-      if (!secrets.DATABASE_URL.present) {
-        reasons.push('DATABASE_URL is not set.');
-      } else if (!secrets.DATABASE_URL.validPostgresUrl) {
-        reasons.push('DATABASE_URL is not a valid postgres:// or postgresql:// connection string.');
+      if (!secrets.AUTOMATION_TOKEN_KEY.present || !secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
+        reasons.push('AUTOMATION_TOKEN_KEY is missing or invalid.');
       }
-      if (!secrets.AUTOMATION_TOKEN_KEY.present) {
-        reasons.push('AUTOMATION_TOKEN_KEY is not set.');
-      } else if (!secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16) {
-        reasons.push(
-          `AUTOMATION_TOKEN_KEY is ${secrets.AUTOMATION_TOKEN_KEY.length} characters (minimum 16 characters required; 64-character hex recommended).`
-        );
-      }
-
       res.status(503).json({
         ok: false,
         authMethod: auth.method,
         secrets,
         storageBackend,
         neonConnection: 'FAIL',
+        firestoreConnection: 'NOT_CONFIGURED',
         select1: 'FAIL',
         existingTables: 'UNCHECKED',
         expectedTables: [...EXPECTED_NEON_TABLES],
         presentTables: [],
         missingTables: [...EXPECTED_NEON_TABLES],
-        error:
-          reasons.length > 0
-            ? reasons.join(' ')
-            : `NeonPostgresDurableStore is not active (current storageBackend: ${storageBackend}).`,
+        error: reasons.join(' ') || `No shared durable database is active (current storageBackend: ${storageBackend}).`,
       });
       return;
     }
