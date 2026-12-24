@@ -13,7 +13,10 @@ concurrency:
 
 jobs:
   verify-firestore:
-    if: github.ref == 'refs/heads/feat/firestore-wif-durable-store-20261223'
+    # This workflow is intentionally dispatched from main after the Firestore
+    # migration is merged. The old feature-branch-only guard skipped every
+    # dispatch made from the default branch.
+    if: github.ref == 'refs/heads/main'
     name: Verify Firestore WIF, OAuth, worker lock and persistence
     runs-on: ubuntu-latest
     timeout-minutes: 10
