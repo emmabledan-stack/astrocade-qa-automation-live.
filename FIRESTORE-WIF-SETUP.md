@@ -43,47 +43,65 @@ gcloud firestore databases update \
 
 Do not run that update without checking the current database details first. If `freeTier` is not `true`, stop: this workflow will refuse to write anything rather than risk billable usage while no billing account is linked. The free tier is available to only one eligible database per project.
 
-## One-time Google Cloud setup
+## Verify and tighten the existing Google Cloud WIF resources
 
-Run these commands from an identity that already has permission to administer IAM in the existing project. They create IAM identity configuration only; they do not create, delete, or recreate the Firestore database and do not enable billing.
+The existing resources are already created. **Do not run create commands and do not create a second pool, provider, or service account.** Use these exact existing IDs:
 
-```bash
-PROJECT_ID="gen-lang-client-0360512290"
-POOL_ID="github-actions"
-PROVIDER_ID="astrocade-qa"
-SERVICE_ACCOUNT_ID="astrocade-qa-wif"
-REPOSITORY="emmabledan-stack/astrocade-qa-automation-live."
+- Pool ID: `github-actions`
+- OIDC provider ID: `github`
+- Service account: `astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com`
+- Project number: `413450145428`
 
-PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
-SERVICE_ACCOUNT="$SERVICE_ACCOUNT_ID@$PROJECT_ID.iam.gserviceaccount.com"
+The provider's existing issuer is `https://token.actions.githubusercontent.com`, and its default audience is selected. The existing attribute mappings are:
 
-gcloud iam workload-identity-pools create "$POOL_ID" \
-  --project="$PROJECT_ID" --location="global" \
-  --display-name="GitHub Actions"
-
-gcloud iam workload-identity-pools providers create-oidc "$PROVIDER_ID" \
-  --project="$PROJECT_ID" --location="global" --workload-identity-pool="$POOL_ID" \
-  --display-name="Astrocade QA GitHub" \
-  --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref,attribute.workflow_ref=assertion.workflow_ref" \
-  --attribute-condition="assertion.repository == '$REPOSITORY' && ((assertion.ref == 'refs/heads/main' && ((assertion.workflow_ref == '$REPOSITORY/.github/workflows/daily-astrocade-qa.yml@refs/heads/main' && (assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')) || (assertion.workflow_ref == '$REPOSITORY/.github/workflows/direct-inventory-qa.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch') || (assertion.workflow_ref == '$REPOSITORY/.github/workflows/firestore-wif-preflight.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch'))) || (assertion.ref == 'refs/heads/feat/firestore-wif-durable-store-20261223' && assertion.event_name == 'workflow_dispatch' && assertion.workflow_ref == '$REPOSITORY/.github/workflows/firestore-wif-preflight.yml@refs/heads/feat/firestore-wif-durable-store-20261223'))"
-
-gcloud iam service-accounts create "$SERVICE_ACCOUNT_ID" \
-  --project="$PROJECT_ID" --display-name="Astrocade QA Firestore access"
-
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:$SERVICE_ACCOUNT" --role="roles/datastore.user" \
-  --condition='expression=resource.name=="projects/'"$PROJECT_ID"'/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197",title=astrocade-firestore-database-only,description=Restrict QA automation access to the existing Firestore database'
-
-gcloud iam service-accounts add-iam-policy-binding "$SERVICE_ACCOUNT" \
-  --project="$PROJECT_ID" --role="roles/iam.workloadIdentityUser" \
-  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL_ID/attribute.repository/$REPOSITORY"
-
-echo "GCP_WORKLOAD_IDENTITY_PROVIDER=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL_ID/providers/$PROVIDER_ID"
-echo "GCP_SERVICE_ACCOUNT=$SERVICE_ACCOUNT"
+```
+google.subject = assertion.sub
+attribute.actor = assertion.actor
+attribute.repository = assertion.repository
+attribute.ref = assertion.ref
+attribute.workflow = assertion.workflow
 ```
 
-If the existing project has not enabled the required APIs, an administrator may enable the Security Token Service, IAM Credentials, and Cloud Firestore APIs with:
+The repository variable values must be:
+
+```
+GCP_WORKLOAD_IDENTITY_PROVIDER=projects/413450145428/locations/global/workloadIdentityPools/github-actions/providers/github
+GCP_SERVICE_ACCOUNT=astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com
+```
+
+To inspect the existing provider and service-account policy without creating resources:
+
+```bash
+gcloud iam workload-identity-pools providers describe github \
+  --project="gen-lang-client-0360512290" \
+  --location="global" \
+  --workload-identity-pool="github-actions" \
+  --format="yaml(name,state,oidc,attributeMapping,attributeCondition)"
+
+gcloud iam service-accounts get-iam-policy \
+  "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" \
+  --project="gen-lang-client-0360512290"
+
+gcloud projects get-iam-policy "gen-lang-client-0360512290" \
+  --flatten="bindings[].members" \
+  --filter="bindings.members:astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" \
+  --format="table(bindings.role,bindings.condition.title,bindings.condition.expression)"
+```
+
+The provider condition previously recorded in the setup was repository-only. Once you have confirmed the existing resources above, tighten that same provider (do not recreate it) so it accepts only this repository's `main` branch:
+
+```bash
+gcloud iam workload-identity-pools providers update-oidc github \
+  --project="gen-lang-client-0360512290" \
+  --location="global" \
+  --workload-identity-pool="github-actions" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository,attribute.ref=assertion.ref,attribute.workflow=assertion.workflow" \
+  --attribute-condition="assertion.repository == 'emmabledan-stack/astrocade-qa-automation-live.' && assertion.ref == 'refs/heads/main'"
+```
+
+This changes the condition on the existing provider; it does not create or delete IAM resources, touch credentials, create a service-account key, or enable billing. The existing service-account impersonation binding should continue to use `attribute.repository` with the exact repository value. The service account must retain `roles/datastore.user` with the existing database-only IAM condition. If the inspection commands show a different service account, pool, provider, role, or condition, stop and reconcile the existing configuration before changing it.
+
+If the required Google APIs are not enabled, an administrator may enable the Security Token Service, IAM Credentials, and Cloud Firestore APIs with:
 
 ```bash
 gcloud services enable sts.googleapis.com iamcredentials.googleapis.com firestore.googleapis.com \
@@ -94,7 +112,7 @@ API enablement is separate from billing and does not create a billing account.
 
 ## First no-game preflight
 
-GitHub only offers `workflow_dispatch` for a workflow file once that file exists on the repository's default branch. The preflight-bootstrap workflow is now on the default branch (PR #274 is merged). Open **Actions → Firestore WIF Preflight (No Game Access) → Run workflow** and select `feat/firestore-wif-durable-store-20261223` in the Branch dropdown. This runs the migration branch's code while using the preflight workflow registered on the default branch. Do not start Direct Inventory until this no-game preflight passes.
+GitHub only offers `workflow_dispatch` for a workflow file once that file exists on the repository's default branch. The preflight workflow is on `main`, and the Firestore migration PR #273 is merged. The preflight job is now deliberately restricted to `main`. Open **Actions → Firestore WIF Preflight (No Game Access) → Run workflow** and select `main` in the Branch dropdown. This runs the merged migration code from the default branch. Do not start Direct Inventory until this no-game preflight passes.
 
 ## Safety and verification
 
