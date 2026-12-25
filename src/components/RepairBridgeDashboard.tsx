@@ -80,7 +80,7 @@ function getWorkerBadgeStyle(status: AutomationDashboardState['workerStatus']): 
   }
 }
 
-export function RepairBridgeDashboard() {
+export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { authenticationOnlyPreview?: boolean }) {
   const [store, setStore] = useState<RepairAuditStore | null>(null);
   const [automation, setAutomation] = useState<AutomationDashboardState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -263,6 +263,7 @@ export function RepairBridgeDashboard() {
 
       <div className="p-4 sm:p-6 space-y-6">
         <FirestoreSyncCard
+          authenticationOnlyPreview={authenticationOnlyPreview}
           automation={automation}
           repairAuditRecords={Object.values(store?.reports ?? {}).map((record): RepairAuditSummaryRecord => ({
             reportId: record.reportId,
