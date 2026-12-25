@@ -5,6 +5,7 @@ import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import {
   buildOAuthProvider,
   createEncryptedOAuthCredentialEnvelope,
+  exportSessionCredentialSnapshot,
   completeOAuthCallback,
   connectAndDiscoverMcp,
   fetchMyGames,
@@ -25,7 +26,7 @@ import {
   setCredentialPersistenceHooks,
   withMcpOperationTimeout,
 } from './astrocadeMcp.ts';
-import { decryptCredentialSnapshot } from './storeShared.ts';
+import { decryptCredentialSnapshot, type OAuthCredentialSnapshot } from './storeShared.ts';
 import {
   NeonPostgresDurableStore,
   type PostgresQueryExecutor,
@@ -807,7 +808,7 @@ test('OAuth initiation refuses read-before-write when durable loading is not con
 
 test('denied OAuth callback preserves existing encrypted tokens when the browser session is tokenless', async () => {
   resetOAuthSessionStateForTesting();
-  let stored: any = {
+  let stored: OAuthCredentialSnapshot | null = {
     savedAt: new Date().toISOString(),
     redirectUri: 'https://example.run.app/auth/callback',
     clientInformation: { client_id: 'existing-astrocade-client' },
