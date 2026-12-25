@@ -67,11 +67,11 @@ jobs:
           const owner = source.match(/owner_approved:[\s\S]*?default:\s*(true|false)/);
           if (!enable || enable[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-controlled scheduler');
           if (!owner || owner[1] !== 'false') throw new Error('owner_approved must default to false; only the fixed owner-only router may set it');
-          if (!source.includes("inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
-            throw new Error('Direct Inventory must require standing owner approval or the bot-only one-run owner approval');
+          if (!source.includes("inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory persistent approval must be owner-actor-only; one-run approval must be bot-only');
           }
-          if (!source.includes("inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
-            throw new Error('Direct Inventory must fail visibly when neither owner approval path is present');
+          if (!source.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory hold must be the exact inverse of the owner-only and bot-only authorization paths');
           }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
@@ -94,11 +94,11 @@ jobs:
           if (!inputBlock.includes('default: false') || inputBlock.includes('default: true')) {
             throw new Error('Daily QA enable_game_qa must default to false; inspected input block: ' + JSON.stringify(inputBlock));
           }
-          if (!source.includes("inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true'")) {
-            throw new Error('Daily QA must require per-run confirmation, queue resumption, and persistent owner approval');
+          if (!source.includes("inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' && github.actor == 'emmabledan-stack'")) {
+            throw new Error('Daily QA must require per-run confirmation, queue resumption, persistent approval, and exact repository-owner actor');
           }
-          if (!source.includes("inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true'")) {
-            throw new Error('Daily QA must record a safe hold when any authorisation gate is missing');
+          if (!source.includes("inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' || github.actor != 'emmabledan-stack'")) {
+            throw new Error('Daily QA must record a safe hold for missing gates or a non-owner actor');
           }
           console.log('Daily QA is fail-closed unless all three explicit authorisation gates are present.');
           NODE

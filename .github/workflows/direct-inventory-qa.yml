@@ -43,9 +43,9 @@ concurrency:
 
 jobs:
   direct-inventory-not-authorized:
-    # Existing scheduled dispatches run as the repository owner; the owner-only
-    # comment router runs as github-actions[bot]. All other actors are blocked.
-    if: ${{ inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]')) }}
+    # The persistent approval path is restricted to the exact repository owner.
+    # The separate one-run path is restricted to the owner-only router bot.
+    if: ${{ inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,13 +57,13 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "Scheduled runs require ASTROCADE_GAME_ACCESS_APPROVED=true; a one-run bypass is accepted only from the owner-only router with github-actions[bot] and owner_approved=true. No inventory, QA or repair started."
+            echo "Persistent approval is accepted only from actor emmabledan-stack; one-run approval is accepted only from github-actions[bot] with owner_approved=true. No inventory, QA or repair started."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   direct-inventory-test-repair:
-    # Require explicit per-run authorization from the repository owner or owner-only router.
-    if: ${{ inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
+    # Require either the exact owner plus standing opt-in, or the bot-only one-run router approval.
+    if: ${{ inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
     name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
