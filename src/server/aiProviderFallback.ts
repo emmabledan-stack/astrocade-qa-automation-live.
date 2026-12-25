@@ -52,6 +52,10 @@ function toOpenRouterMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
+/**
+ * Final OpenRouter fallback: only zero-cost text models are eligible.
+ * Model/endpoint 429s rotate; account-wide quota and billing failures stop.
+ */
 export async function generateWithOpenRouterFallback<T = string>(
   request: GroqFallbackRequest
 ): Promise<GroqFallbackResult<T>> {
