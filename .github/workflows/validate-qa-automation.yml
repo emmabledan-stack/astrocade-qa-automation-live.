@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, "safe-qa-scheduler-staging"]
   push:
-    branches: [main, "fix/worker-lock-shutdown-safety", "safe-qa-scheduler-staging", "feat/**", "test/**"]
+    branches: [main, "fix/worker-lock-shutdown-safety", "safe-qa-scheduler-staging"]
 
 permissions:
   contents: read
