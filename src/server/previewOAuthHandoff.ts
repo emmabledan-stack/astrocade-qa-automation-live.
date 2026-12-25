@@ -3,6 +3,7 @@ import { isConfiguredEncryptionSecret } from './storeShared.ts';
 export interface PreviewOAuthHandoffEnvironment {
   ASTROCADE_PREVIEW_OAUTH_HANDOFF?: string;
   AUTOMATION_TOKEN_KEY?: string;
+  NODE_ENV?: string;
   GITHUB_ACTIONS?: string;
   AUTOMATION_PREFLIGHT_READ_ONLY?: string;
   AUTOMATION_SCHEDULER_ENABLED?: string;
@@ -10,19 +11,40 @@ export interface PreviewOAuthHandoffEnvironment {
 }
 
 /**
- * Enables only the explicit AI Studio preview OAuth bootstrap. It is deliberately
- * unavailable in GitHub Actions, read-only preflight, or while a scheduler is
- * configured. The caller must still keep every game/worker route behind WIF.
+ * Enables only the explicit AI Studio development-preview OAuth bootstrap.
+ * It is unavailable in production, GitHub Actions, read-only preflight or
+ * while any scheduler is configured.
  */
 export function isPreviewOAuthHandoffEnabled(
   env: PreviewOAuthHandoffEnvironment = process.env,
 ): boolean {
   return (
     env.ASTROCADE_PREVIEW_OAUTH_HANDOFF === 'true' &&
+    (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') &&
     env.GITHUB_ACTIONS !== 'true' &&
     env.AUTOMATION_PREFLIGHT_READ_ONLY !== 'true' &&
     env.AUTOMATION_SCHEDULER_ENABLED !== 'true' &&
     env.EXTERNAL_SCHEDULER_CONFIGURED !== 'true' &&
     isConfiguredEncryptionSecret(env.AUTOMATION_TOKEN_KEY)
   );
+}
+
+const SAFE_READ_ONLY_ROUTES = new Set([
+  'GET /api/health',
+  'GET /api/oauth/encrypted-credential-envelope',
+  'POST /api/oauth/start',
+  'GET /api/automation/firestore-readiness',
+  'GET /api/automation/db-health',
+  'GET /auth/callback',
+  'GET /auth/callback/',
+]);
+
+/** Keep the app shell and static assets available while protecting all API/auth/sandbox surfaces. */
+export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
+  return path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/qa-sandbox/');
+}
+
+/** Default-deny every protected route except the minimal OAuth handoff and safe read-only status endpoints. */
+export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string): boolean {
+  return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path}`);
 }
