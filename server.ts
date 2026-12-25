@@ -286,8 +286,8 @@ async function startServer(): Promise<void> {
   app.use(express.json());
   app.use(cookieParser());
 
-  // Preview bootstrap is default-deny: allow only OAuth handoff and explicitly
-  // read-only status/report endpoints. All MCP, compatibility, game, sandbox,
+  // Preview bootstrap is default-deny: allow only OAuth handoff and essential
+  // read-only health/readiness endpoints. All MCP, compatibility, game, sandbox,
   // QA, AI execution, disconnect and worker mutation surfaces remain blocked.
   app.use((req, res, next) => {
     if (!isEphemeralOAuthHandoffEnabled()) return next();
