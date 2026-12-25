@@ -878,7 +878,10 @@ test('ephemeral OAuth handoff keeps PKCE and tokens in memory and never writes o
   session.oauthStatus = 'authorizing';
   session.pendingState = 'ephemeral-denied-state-123456';
   session.codeVerifier = 'ephemeral-pkce-verifier';
-  assert.equal(provider.state?.(), session.pendingState);
+  if (typeof provider.state !== 'function') {
+    throw new Error('OAuth provider state callback is not available.');
+  }
+  assert.equal(provider.state(), session.pendingState);
   await assert.rejects(
     completeOAuthCallback({
       session,
