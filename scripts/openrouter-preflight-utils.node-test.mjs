@@ -100,6 +100,7 @@ test('catalog selection excludes paid routes and retains zero-priced text models
   assert.deepEqual(
     buildOpenRouterPreflightModels('paid/primary', 'paid/fallback', [
       { id: 'paid/text', architecture: { modality: 'text->text' }, pricing: { prompt: '0.00001', completion: '0.00002' } },
+      { id: 'unknown-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: null, completion: null } },
       { id: 'free/model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
       { id: 'zero-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
       { id: 'audio/model', architecture: { modality: 'audio->audio' }, pricing: { prompt: '0', completion: '0' } },
