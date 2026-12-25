@@ -27,12 +27,11 @@ jobs:
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
           ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
-          expected_workflows="$(printf '%s\n' \
-            'workflow="check-oauth-key.yml"' \
-            'workflow="firestore-wif-preflight.yml"' \
-            'workflow="provider-preflight-only.yml"' | sort)"
-          actual_workflows="$(grep -Eo 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml | sort)"
-          test "$actual_workflows" = "$expected_workflows"
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml; do
+            grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
+          done
+          workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
+          test "$workflow_count" -eq 3
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
