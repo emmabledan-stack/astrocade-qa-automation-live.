@@ -29,7 +29,7 @@ export function isPreviewOAuthHandoffEnabled(
   );
 }
 
-const SAFE_READ_ONLY_ROUTES = new Set([
+const SAFE_PREVIEW_ROUTES = new Set([
   'GET /api/health',
   'GET /api/oauth/encrypted-credential-envelope',
   'POST /api/oauth/start',
@@ -54,5 +54,5 @@ export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
 
 /** Default-deny every protected route except the minimal OAuth handoff and safe read-only status endpoints. */
 export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string): boolean {
-  return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
+  return SAFE_PREVIEW_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
 }
