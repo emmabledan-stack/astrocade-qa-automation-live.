@@ -51,6 +51,7 @@ if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
 const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
+const oauthOwnerUidConfigured = Boolean(process.env.FIRESTORE_OAUTH_OWNER_UID?.trim());
 let oauthCredentialStatus: 'present' | 'missing' | 'unreadable' = 'missing';
 let oauthCredentialError = 'no encrypted credential snapshot was found';
 try {
@@ -62,17 +63,20 @@ try {
   oauthCredentialStatus = 'unreadable';
   oauthCredentialError = error instanceof Error ? error.message : 'unknown credential restore error';
 }
+const oauthOwnerUidHint = oauthOwnerUidConfigured
+  ? ''
+  : ' FIRESTORE_OAUTH_OWNER_UID is empty; an owner-scoped browser-encrypted mirror cannot be restored until the exact Firebase Auth UID (not email) is configured as the repository variable.';
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential snapshot is missing, unreadable, or lacks both access and refresh tokens. Restore reason: ' + oauthCredentialError + '. No credential was overwritten and no game access was attempted.');
+  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential snapshot is missing, unreadable, or lacks both access and refresh tokens. Restore reason: ' + oauthCredentialError + '.' + oauthOwnerUidHint + ' No credential was overwritten and no game access was attempted.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; reason=' + oauthCredentialError + '. No legacy database is read and no credential is replaced.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; reason=' + oauthCredentialError + '.' + oauthOwnerUidHint + ' No legacy database is read and no credential is replaced.');
 }
 
 if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
   if (oauthCredentialStatus !== 'present') {
-    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable refreshable OAuth credential was found; both access and refresh tokens are required. No lock or synthetic probe documents were written.');
+    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable refreshable OAuth credential was found; both access and refresh tokens are required.' + oauthOwnerUidHint + ' No lock or synthetic probe documents were written.');
   }
   console.log('READ-ONLY PREFLIGHT PASS: Firestore connectivity and the existing encrypted OAuth credential were verified. No worker locks or synthetic probe documents were created.');
   process.exit(0);

@@ -58,20 +58,29 @@ jobs:
           console.log('OAuth initiation restores the existing encrypted credential snapshot before PKCE persistence.');
           NODE
 
-      - name: Ensure Direct Inventory defaults on per standing owner instruction but retains persistent owner opt-in
+      - name: Ensure Direct Inventory keeps scheduled approval and owner-only one-run authorization
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const source = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
-          const input = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
-          if (!input || input[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true per the owner\'s standing instruction');
-          if (!source.includes("inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true'")) {
-            throw new Error('Direct Inventory must require both the per-run confirmation and ASTROCADE_GAME_ACCESS_APPROVED=true');
+          const enable = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
+          const owner = source.match(/owner_approved:[\s\S]*?default:\s*(true|false)/);
+          if (!enable || enable[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-controlled scheduler');
+          if (!owner || owner[1] !== 'false') throw new Error('owner_approved must default to false; only the fixed owner-only router may set it');
+          if (!source.includes("inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory must require standing owner approval or the bot-only one-run owner approval');
           }
-          if (!source.includes("inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true'")) {
-            throw new Error('Direct Inventory must record a safe hold when either opt-in is missing');
+          if (!source.includes("inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory must fail visibly when neither owner approval path is present');
           }
-          console.log('Direct Inventory defaults on as explicitly requested; persistent ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth/MCP gates remain mandatory.');
+          const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
+          if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
+          if (!implementation.includes('Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount)')) throw new Error('Repair target must shrink only when fewer than five actionable games were found');
+          const preflight = readFileSync('scripts/firestore-preflight.ts', 'utf8');
+          if (!preflight.includes('FIRESTORE_OAUTH_OWNER_UID is empty')) throw new Error('OAuth preflight must identify a missing Firebase Auth owner binding without exposing the UID');
+          const envExample = readFileSync('.env.example', 'utf8');
+          if (!envExample.includes('Configure as repository variable FIRESTORE_OAUTH_OWNER_UID')) throw new Error('.env.example must document the Firebase Auth owner UID variable');
+          console.log('Direct Inventory keeps standing scheduled owner approval and a bot-only owner-approved one-run route.');
           NODE
 
       - name: Ensure daily QA is fail-closed without explicit owner approval
@@ -103,15 +112,31 @@ jobs:
           grep -Fq 'github.token' .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.body == '!rf repair-five'" .github/workflows/github-safe-command-router.yml
           grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
-          ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
-          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml; do
+          ! grep -Eq 'workflow="daily-astrocade-qa\.yml"' .github/workflows/github-safe-command-router.yml
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml; do
             grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
           done
+          grep -Fq '"!rf repair-five")' .github/workflows/github-safe-command-router.yml
+          grep -Fq '"max_games":"40"' .github/workflows/github-safe-command-router.yml
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
-          test "$workflow_count" -eq 3
+          test "$workflow_count" -eq 4
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
+          const encoded = router.match(/dispatch_payload='([^']+)'/)?.[1];
+          if (!encoded) throw new Error('Owner-only repair-five command must have a fixed workflow_dispatch payload');
+          const payload = JSON.parse(encoded);
+          const inputs = payload.inputs || {};
+          if (payload.ref !== 'main' || inputs.max_games !== '40' || inputs.auto_repair !== 'true' ||
+              inputs.allow_smaller_batch !== 'true' || inputs.enable_game_qa !== 'true' || inputs.owner_approved !== 'true' || Object.keys(inputs).length !== 5) {
+            throw new Error('repair-five must dispatch only the fixed main/40-game/repair-enabled owner-authorized input set');
+          }
+          console.log('Owner-only repair-five workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs.');
+          NODE
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
           ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml

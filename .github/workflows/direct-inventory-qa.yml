@@ -23,10 +23,15 @@ on:
         type: boolean
         default: true
       enable_game_qa:
-        description: "Enable Astrocade inventory access and game QA for this run. Also requires repository variable ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth gates."
+        description: "Enable private-draft gameplay QA for this run. Scheduled runs require the persistent owner opt-in; the one-run owner approval is accepted only from the owner-only GitHub Actions router. Infrastructure and encrypted OAuth checks remain mandatory."
         required: true
         type: boolean
         default: true
+      owner_approved:
+        description: "One-run owner approval; accepted only when the dispatch actor is github-actions[bot] from the owner-only router."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,9 +43,9 @@ concurrency:
 
 jobs:
   direct-inventory-not-authorized:
-    # External schedulers and ordinary manual dispatches remain harmless unless
-    # both the per-run confirmation and the repository-wide opt-in are enabled.
-    if: ${{ inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
+    # Existing scheduled dispatches run as the repository owner; the owner-only
+    # comment router runs as github-actions[bot]. All other actors are blocked.
+    if: ${{ inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,13 +57,13 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires enable_game_qa=true and repository variable ASTROCADE_GAME_ACCESS_APPROVED=true. Infrastructure checks, inventory, QA and repairs were not run."
+            echo "Scheduled runs require ASTROCADE_GAME_ACCESS_APPROVED=true; a one-run bypass is accepted only from the owner-only router with github-actions[bot] and owner_approved=true. No inventory, QA or repair started."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   direct-inventory-test-repair:
-    # Require both explicit per-run confirmation and a persistent repository opt-in.
-    if: ${{ inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
+    # Require explicit per-run authorization from the repository owner or owner-only router.
+    if: ${{ inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
     name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
