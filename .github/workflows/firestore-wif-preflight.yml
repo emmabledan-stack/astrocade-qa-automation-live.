@@ -121,6 +121,18 @@ jobs:
             }
           ' "$response"
 
+      - name: Verify Firestore connectivity, worker lock and report/audit persistence (OAuth may still be pending)
+        shell: bash
+        env:
+          FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+          FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          REQUIRE_FIRESTORE_OAUTH: "false"
+        run: npx tsx scripts/firestore-preflight.ts
+
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
         shell: bash
         env:
@@ -133,7 +145,7 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
 
-      - name: Verify Firestore stages 1–4 (no Astrocade game access or provider calls)
+      - name: Verify Firestore OAuth credentials after the guarded migration
         shell: bash
         env:
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
@@ -142,6 +154,7 @@ jobs:
           FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          REQUIRE_FIRESTORE_OAUTH: "true"
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Build app for database health endpoint verification
