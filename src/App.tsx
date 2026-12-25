@@ -118,6 +118,7 @@ export default function App() {
   const [autoRepairPrivateDrafts, setAutoRepairPrivateDrafts] = useState<boolean>(false);
   const [batchSize, setBatchSize] = useState<number>(10);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [oauthBootstrapNotice, setOauthBootstrapNotice] = useState<string | null>(null);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
   const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
   const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
@@ -302,6 +303,26 @@ export default function App() {
         setPendingAuthUrlFallback(null);
         setIsSimulated(false);
         setSimulatedPulledGame(null);
+        if (event.data?.ephemeralOAuthHandoff === true) {
+          setState((prev) => ({
+            ...prev,
+            oauthStatus: 'authenticated',
+            oauthExpired: false,
+            connectionStatus: 'disconnected',
+            mcpStatus: 'disconnected',
+            inventoryLoaded: false,
+            games: [],
+            discoveredTools: [],
+            lastError: null,
+            publishingBlocked: true,
+          }));
+          setLocalError(null);
+          setOauthBootstrapNotice(
+            'Astrocade authorization succeeded in this preview process. Open Repair Bridge and use “Sync encrypted OAuth credentials” before the preview restarts. Inventory, QA and worker actions remain disabled until GitHub WIF verifies the saved credentials.'
+          );
+          return;
+        }
+        setOauthBootstrapNotice(null);
         // OAuth success establishes the authenticated session only. Inventory access
         // remains a separate, explicit user action in the inventory panel.
         void apiFetch('/api/status').catch((err) => {
@@ -322,6 +343,7 @@ export default function App() {
   const handleConnect = async () => {
     setAuthBusy(true);
     setLocalError(null);
+    setOauthBootstrapNotice(null);
     setPendingAuthUrlFallback(null);
     setIsSimulated(false);
     setSimulatedPulledGame(null);
@@ -528,6 +550,12 @@ export default function App() {
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
       />
+
+      {oauthBootstrapNotice && (
+        <div role="status" className="mx-auto mt-4 max-w-7xl rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          {oauthBootstrapNotice}
+        </div>
+      )}
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {/* Page Header + Absolute Publishing Safety Indicator */}
