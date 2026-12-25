@@ -67,10 +67,10 @@ jobs:
           const owner = source.match(/owner_approved:[\s\S]*?default:\s*(true|false)/);
           if (!enable || enable[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-controlled scheduler');
           if (!owner || owner[1] !== 'false') throw new Error('owner_approved must default to false; only the fixed owner-only router may set it');
-          if (!source.includes("inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
+          if (!source.includes("inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
             throw new Error('Direct Inventory must require standing owner approval or the bot-only one-run owner approval');
           }
-          if (!source.includes("inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
+          if (!source.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
             throw new Error('Direct Inventory must fail visibly when neither owner approval path is present');
           }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
