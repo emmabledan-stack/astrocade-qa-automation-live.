@@ -1,6 +1,6 @@
 # Astrocade Connection Tester
 
-**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting state in Neon PostgreSQL.
+**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting durable state in the existing Firestore database through GitHub Actions WIF.
 
 > **PERMANENT SAFETY RESTRICTIONS — PUBLISHING DISABLED**
 >
@@ -17,11 +17,11 @@
 Astrocade Connection Tester connects to Astrocade's Streamable HTTP Model Context Protocol (MCP) endpoint using OAuth 2.0 + PKCE and executes automated end-to-end gameplay verification against real game bundles in isolated headless Chromium sandboxes.
 
 Core capabilities:
-- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in Neon PostgreSQL.
+- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted Firestore token persistence.
 - **Automatic Session & Inventory Restoration:** Sequenced startup and browser-mount initialization restores OAuth, reconnects MCP, and loads the game inventory automatically without manual refresh clicks.
 - **Real Browser Gameplay QA:** Executes games in Playwright headless Chromium (`/qa-sandbox/:sandboxId/*`), discovers controls from source files, tests interactions, and captures screenshots and runtime diagnostics (`console`, `pageerror`, network failures).
 - **Gated Private-Draft Repair & Retest:** Applies minimal validated patches only to verified private drafts with confirmed runtime bugs, saves via `save_draft`, and immediately re-pulls and retests in Chromium.
-- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in Neon PostgreSQL.
+- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in the existing Firestore database.
 
 ---
 
@@ -37,46 +37,54 @@ Core capabilities:
 | `src/server/repairService.ts` | Targeted repair generator (`generateTargetedPrivateDraftRepair`). Uses `@google/genai` (when `GEMINI_API_KEY` is configured) with strict guards against non-private drafts, zero-bug reports, missing files, excessive truncation (`< 50%` original length), and invalid JavaScript syntax. |
 | `src/lib/qaEngine.ts` | Pure QA analysis and state helpers: control discovery (`discoverControlsFromSource`), game categorization, outcome classification (`PASS`, `FAIL`, `NEEDS_REVIEW`, `REPAIRED_RETEST_PASSED`), legacy report reclassification, batch queue progression, and summary metrics. |
 | `src/lib/mcpSafety.ts` | Security and safety enforcement layer. Enforces `ALLOWED_MCP_TOOLS` (`list_my_games`, `pull_game`), `PERMANENTLY_BLOCKED_TOOLS`, `assertQaToolAllowed`, `isPrivateDraftEligible`, `verifyStrictPrivateUnpublishedDraft`, paginated response parsers, and secret/URI redaction (`sanitizeDiagnosticText`). |
-| `src/server/neonStore.ts` | Neon PostgreSQL implementation (`NeonPostgresDurableStore`) backed by `pg.Pool` with SSL and transient cold-start retries. Manages schema creation, atomic distributed worker locks, cross-process control signals, queue/audit persistence, `verifyReadOnlyConnectivity()`, and encrypted OAuth storage (paired with `src/server/storeShared.ts`). |
+| `src/server/durableStore.ts` | Active Firestore REST durable store with GitHub Actions WIF, no-cost quota preflight, worker locks, queue/audit persistence and encrypted OAuth restoration. |\n| `src/server/neonStore.ts` | Dormant legacy Neon adapter retained for compatibility tests only; it is not selected by the active default runtime. |
 | `src/server/automationWorker.ts` | Unattended sequential QA worker (`AutomationWorker`, `concurrency = 1`). Filters strictly to unpublished private drafts, verifies fresh `sync_token` per draft, enforces `WORKER_MAX_MINUTES_PER_RUN` checkpoints, pauses safely on expired OAuth, and stages `PASS` / `REPAIRED_RETEST_PASSED` drafts in `ready_to_publish_queue` while keeping publishing permanently blocked. |
 
 ---
 
 ## 3. Database and Security
 
-### Neon PostgreSQL Persistence
-When `DATABASE_URL` is configured, `createDefaultDurableStore()` activates `NeonPostgresDurableStore` (`storageBackend: "postgres_neon"`) over TLS (`pg` pool, rejecting unauthorized certificates unless `sslmode=disable` is explicitly set). It persists 8 tables:
-- `automation_state`
-- `automation_runs`
-- `automation_queue_items`
-- `automation_audit_history`
-- `ready_to_publish_queue`
-- `repair_audit_records`
-- `worker_locks`
-- `oauth_credentials`
+### Firestore WIF Persistence (Active)
+`createDefaultDurableStore()` selects the existing Firestore database when server-side Firestore is explicitly configured or GitHub Actions WIF is available. The worker authenticates with the existing `github-actions` workload identity provider and service account; no service-account key file is committed.
+
+The active database is:
+- Project: `gen-lang-client-0360512290`
+- Database: `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`
+- Region: `europe-west2`
+
+The no-billing preflight accepts either standard Firestore free tier (`freeTier=true`) or the documented Google AI Studio AI shared quota (`freeTierLimited=true`). The shared quota has daily caps and does not require Cloud Billing. All writes remain behind the eligibility and connectivity checks. Stale `DATABASE_URL` values are ignored; Neon is not selected as an active backend.
 
 ### Encrypted OAuth Credential Storage
-As implemented in `src/server/storeShared.ts` and `src/server/neonStore.ts`:
-- OAuth tokens, client registration metadata, redirect URI, and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side before storage in `oauth_credentials` using **AES-256-GCM** (`crypto.createCipheriv('aes-256-gcm', key, iv)`).
-- Each encrypted record generates a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
-- The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (required minimum 16 non-placeholder characters; 64-character hex recommended).
-- Decrypted tokens remain strictly server-side in `ServerSession` and are never serialized to browser responses or diagnostic logs.
+As implemented in `src/server/storeShared.ts` and `src/server/durableStore.ts`:
+- OAuth tokens, client registration metadata, redirect URI, PKCE state and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side using **AES-256-GCM**.
+- Each encrypted record uses a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
+- The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (minimum 16 non-placeholder characters; 64-character hex recommended).
+- The server-owned `astrocade_qa_automation/oauth_credentials` document is authoritative when present. If absent, the worker can restore one owner-scoped write-only mirror from `astrocade_oauth_credentials/{uid}`.
+- The browser mirror contains only envelope fields and is not readable, listable or deletable by browser clients. Decrypted tokens remain server-side and are never serialized to browser responses or diagnostic logs.
 
 ### Environment Variables (Placeholders Only)
-Configure these in your deployment secrets manager or local `.env` (never commit real values):
+Configure these in the deployment secrets manager or local `.env` (never commit real values):
 
 | Variable | Purpose | Example Placeholder |
 |---|---|---|
-| `DATABASE_URL` | Neon PostgreSQL connection string (`sslmode=require`) shared by the app server and worker. | `postgresql://USER:PASSWORD@HOST/neondb?sslmode=require` |
-| `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting `oauth_credentials` in Neon. Must match identically across app server and worker environments. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
-| `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
+| `FIRESTORE_PROJECT_ID` | Explicit server-side Firestore project selector (not the browser SDK project ID). | `gen-lang-client-0360512290` |
+| `FIRESTORE_DATABASE_ID` | Existing Firestore database ID. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Existing GitHub OIDC/WIF provider resource name (repository variable/secret). | `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions/providers/github` |
+| `GCP_SERVICE_ACCOUNT` | Existing WIF service account email (repository variable/secret). | `astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com` |
+| `AUTOMATION_TOKEN_KEY` | Server-only AES-256-GCM key; must match between the app server and GitHub worker. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
+| `SCHEDULER_SECRET` | Shared secret for scheduler triggers and remote health checks. | `CHANGE_ME_SCHEDULER_SECRET` |
+| `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; do not use it as server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
 
 Additional variables documented in `.env.example`:
-- `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
-- `APP_URL="MY_APP_URL"` — public base URL used to construct `${APP_URL}/auth/callback`.
-- `WORKER_MAX_MINUTES_PER_RUN="55"` — soft per-run time budget before clean checkpoint pause.
-- `EXTERNAL_SCHEDULER_CONFIGURED="false"` — set to `"true"` once an external schedule (`cron-job.org` -> GitHub Actions) is active.
-- `FIREBASE_PROJECT_ID=""` and `FIRESTORE_DATABASE_ID="(default)"` — optional Google Cloud Firestore fallback settings (unused when `DATABASE_URL` is configured).
+- `GEMINI_API_KEY` — Gemini repair fallback.
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` — first repair provider.
+- `GROQ_API_KEY`, `THETA_API_KEY`, and `OPENROUTER_API_KEY` — ordered fallback providers.
+- `FIRECRAWL_API_KEY` — auxiliary public research only.
+- `APP_URL` — public base URL used to construct `${APP_URL}/auth/callback`.
+- `WORKER_MAX_MINUTES_PER_RUN` — soft per-run time budget before clean checkpoint pause.
+- `EXTERNAL_SCHEDULER_CONFIGURED` — indicates whether an external schedule is active.
+
+`FIREBASE_PROJECT_ID` is browser Firebase configuration only; it does not prove that the server has Firestore IAM access. GitHub Actions uses WIF for server-side Firestore access.
 
 ---
 
@@ -84,7 +92,7 @@ Additional variables documented in `.env.example`:
 
 ### OAuth Authentication & Automatic Startup Restoration
 - Interactive sign-in uses OAuth 2.0 + PKCE (`scope: creator`) via `/api/oauth/start` and `/auth/callback` (and `/auth/callback/`).
-- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Neon into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
+- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Firestore (or the local encrypted preview store until the write-only mirror is uploaded) into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
 - On HTTP requests, a shared `resolveOrRestoreSession(req, res)` helper is used consistently across `/api/status`, `/api/compatibility`, `/api/qa/browser-health`, `/api/mcp/connect`, `/api/mcp/games`, and `/api/mcp/games/:gameId/pull`, ensuring stale or missing browser cookies resolve cleanly without masking an active authenticated session or triggering unnecessary re-logins.
 
 ### Sequenced Frontend Bootstrap & Deduplication
@@ -97,7 +105,7 @@ On mount or browser refresh, `src/App.tsx` runs `runSequencedAppBootstrap()` (`s
 
 ### Reconnecting After Genuine OAuth Expiration
 - `connectAndDiscoverMcp()`, `fetchMyGames()`, and `pullSelectedGame()` distinguish **confirmed OAuth expiration/revocation** (`UnauthorizedError`, `InvalidGrantError`, `InvalidClientError`, `UnauthorizedClientError`, HTTP `401`, `invalid_grant`, `invalid_token`) from **temporary network/outage or database failures** (`ETIMEDOUT`, `ECONNRESET`, `502`/`503`/`504`, `429`, Neon errors).
-- Temporary outages preserve persisted Neon credentials and keep `oauthStatus: 'authenticated'`.
+- Temporary outages preserve persisted Firestore credentials and keep `oauthStatus: 'authenticated'`.
 - Only confirmed expiration/revocation clears persisted OAuth tokens, sets `oauthExpired: true`, marks `checks.oauth_auth` as `'failed'`, and surfaces **Session Expired** + **Reconnect to Astrocade** buttons in `StatusCards`, `ErrorPanel`, and `GamesInventoryTable`.
 
 ---
@@ -123,7 +131,7 @@ All automated and interactive QA paths enforce the following non-negotiable rule
    - `NEEDS_REVIEW`: Zero confirmed errors, but gameplay checks were inconclusive (never falsely auto-repaired).
 4. **Private-Draft Repair (`save_draft`):** Only eligible private drafts with `FAIL` + confirmed bugs enter `repairService.ts` -> syntax & non-truncation validation -> MCP `save_draft` with `sync_token`.
 5. **Retesting & Final Status:** Saved drafts are re-pulled (`pull_game`) and re-tested in Chromium. Passing retests become `REPAIRED_RETEST_PASSED`; failing or uncertain retests become `NEEDS_REVIEW`.
-6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Neon (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Neon `worker_locks` lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
+6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Firestore (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Firestore `worker_locks` lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
 
 ---
 
