@@ -1063,10 +1063,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   private async listEncryptedOAuthCredentialMirrors(): Promise<Array<{
     id: string;
+    ownerId: string;
     envelope: EncryptedCredentialEnvelope;
   }>> {
     const token = await this.getAccessToken();
-    const results: Array<{ id: string; envelope: EncryptedCredentialEnvelope }> = [];
+    const results: Array<{ id: string; ownerId: string; envelope: EncryptedCredentialEnvelope }> = [];
     let pageToken: string | undefined;
     do {
       const url = new URL(`${this.getDocumentsEndpoint()}/astrocade_oauth_credentials`);
@@ -1097,13 +1098,15 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       for (const doc of body.documents ?? []) {
         const id = doc.name?.split('/').pop();
         const fields = doc.fields;
+        const ownerId = fields?.ownerId?.stringValue;
         const alg = fields?.alg?.stringValue;
         const iv = fields?.iv?.stringValue;
         const tag = fields?.tag?.stringValue;
         const ciphertext = fields?.ciphertext?.stringValue;
         if (
           !id ||
-          fields?.ownerId?.stringValue !== id ||
+          !ownerId ||
+          ownerId !== id ||
           fields?.provider?.stringValue !== 'astrocade' ||
           alg !== 'aes-256-gcm' ||
           !iv ||
@@ -1115,7 +1118,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         ) {
           throw new Error('Firestore contains an invalid owner-scoped encrypted OAuth mirror; refusing restore.');
         }
-        results.push({ id, envelope: { alg, iv, tag, ciphertext } });
+        results.push({ id, ownerId, envelope: { alg, iv, tag, ciphertext } });
       }
       pageToken = body.nextPageToken;
     } while (pageToken);
