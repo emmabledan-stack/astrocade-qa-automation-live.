@@ -633,9 +633,12 @@ test('FirestoreDurableStore encrypts and restores pending OAuth PKCE state', asy
       const body = JSON.parse(String(init.body)) as {
         fields: { jsonPayload: { stringValue: string } };
       };
-      storedEnvelope = JSON.parse(body.fields.jsonPayload.stringValue);
-      assert.equal(storedEnvelope.alg, 'aes-256-gcm');
-      assert.doesNotMatch(JSON.stringify(storedEnvelope), /firestore-pending-state-123456|firestore-pkce-verifier-never-plaintext/);
+      const envelope = JSON.parse(body.fields.jsonPayload.stringValue) as {
+        alg: string; iv: string; tag: string; ciphertext: string;
+      };
+      storedEnvelope = envelope;
+      assert.equal(envelope.alg, 'aes-256-gcm');
+      assert.doesNotMatch(JSON.stringify(envelope), /firestore-pending-state-123456|firestore-pkce-verifier-never-plaintext/);
       return new Response(JSON.stringify({ name: 'oauth_credentials' }), { status: 200 });
     }
 
