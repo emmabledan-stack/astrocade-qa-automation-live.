@@ -50,7 +50,7 @@ test('credential migration does not write Firestore when the legacy credential r
     loadEncryptedOAuthCredentials: async () => { throw new Error('Neon quota or connection failure'); },
     saveEncryptedOAuthCredentials: async () => undefined,
   };
-  await assert.rejects(() => migrateOAuthCredentialsIfMissing(firestore, neon), /Neon quota/);
+  await assert.rejects(() => migrateOAuthCredentialsIfMissing(firestore, neon), /Legacy Neon read failed \(quota_or_capacity_limit\)/);
   assert.equal(targetWrites, 0);
 });
 
@@ -83,7 +83,7 @@ test('credential migration does not overwrite an unreadable existing Firestore c
     loadEncryptedOAuthCredentials: async () => structuredClone(snapshot),
     saveEncryptedOAuthCredentials: async () => undefined,
   };
-  await assert.rejects(() => migrateOAuthCredentialsIfMissing(firestore, neon), /decryption failed/);
+  await assert.rejects(() => migrateOAuthCredentialsIfMissing(firestore, neon), /Firestore OAuth credential read failed \(storage_operation_failed\)/);
   assert.equal(targetWrites, 0);
 });
 
@@ -148,7 +148,7 @@ test('credential migration fails safely if the atomic Firestore create-only prec
   };
   await assert.rejects(
     () => migrateOAuthCredentialsIfMissing(firestore, neon),
-    /create-only precondition failed/
+    /Firestore create-only OAuth credential write failed \(storage_operation_failed\)/
   );
   assert.equal(ordinaryWrites, 0);
 });
