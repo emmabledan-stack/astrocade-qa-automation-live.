@@ -57,7 +57,7 @@ jobs:
           import { readFileSync } from 'node:fs';
           const source = readFileSync('.github/workflows/daily-astrocade-qa.yml', 'utf8');
           const inputStart = source.indexOf('      enable_game_qa:');
-          const inputEnd = source.indexOf('\\n  # Daily schedule', inputStart);
+          const inputEnd = source.indexOf('# Daily schedule', inputStart);
           const inputBlock = inputStart >= 0 && inputEnd > inputStart ? source.slice(inputStart, inputEnd) : '';
           if (!inputBlock.includes('default: false') || inputBlock.includes('default: true')) {
             throw new Error('Daily QA enable_game_qa must default to false; inspected input block: ' + JSON.stringify(inputBlock));
