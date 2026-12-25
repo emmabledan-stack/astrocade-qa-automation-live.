@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       enable_game_qa:
-        description: "Enable Astrocade inventory access and game QA for this run. Also requires repository variable ASTROCADE_QA_ENABLED=true and all infrastructure/OAuth gates."
+        description: "Enable Astrocade inventory access and game QA for this run. Also requires repository variable ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth gates."
         required: true
         type: boolean
         default: false
@@ -40,7 +40,7 @@ jobs:
   direct-inventory-not-authorized:
     # External schedulers and ordinary manual dispatches remain harmless unless
     # both the per-run confirmation and the repository-wide opt-in are enabled.
-    if: ${{ inputs.enable_game_qa != true || vars.ASTROCADE_QA_ENABLED != 'true' }}
+    if: ${{ inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,12 +52,12 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires both the per-run enable_game_qa confirmation and the repository variable ASTROCADE_QA_ENABLED=true."
+            echo "This workflow requires both the per-run enable_game_qa confirmation and the repository variable ASTROCADE_GAME_ACCESS_APPROVED=true."
           } >> "$GITHUB_STEP_SUMMARY"
 
   direct-inventory-test-repair:
     # Require both explicit per-run confirmation and a persistent repository opt-in.
-    if: ${{ inputs.enable_game_qa == true && vars.ASTROCADE_QA_ENABLED == 'true' }}
+    if: ${{ inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
     name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
