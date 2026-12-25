@@ -126,7 +126,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
           </p>
           {!firebaseConfigured && <p role="status" className="mt-1 text-xs font-medium text-amber-800">Dashboard mirror is not configured: supply the existing Firebase web API key through VITE_FIREBASE_API_KEY. No key is stored in this repository.</p>}
           <p className="mt-1 max-w-3xl text-xs text-slate-600">
-            Dashboard summaries are mirrored separately from credentials. A separate write-only handoff can store
+            Dashboard summaries are written directly through Firebase Auth and owner-scoped rules, independently of preview-server IAM. They are mirrored separately from credentials. A separate write-only handoff can store
             an AES-256-GCM ciphertext envelope; raw OAuth tokens, PKCE verifiers and the encryption key never enter
             the browser. The credential mirror cannot be read by browser clients; the GitHub worker restores it through WIF.
           </p>
