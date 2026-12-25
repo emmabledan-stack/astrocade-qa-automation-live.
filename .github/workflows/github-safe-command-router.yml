@@ -35,7 +35,7 @@ jobs:
             "!rf help")
               message="$(printf '%s\n' \
                 'Available safe GitHub commands:' \
-                '- `!rf firestore-preflight` — run Firestore WIF infrastructure checks (no Astrocade inventory).' \
+                '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
                 '' \
