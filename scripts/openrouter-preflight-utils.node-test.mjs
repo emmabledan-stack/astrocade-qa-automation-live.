@@ -79,6 +79,7 @@ test('generic provider 429 rotates but explicit account-wide quota and payment e
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Model-specific quota exhausted.'), true);
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Provider returned error'), true);
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Free daily quota exhausted.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Free model daily quota exceeded.'), false);
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Insufficient balance for this account.'), false);
   assert.equal(shouldContinueOpenRouterPreflight(402, 'Insufficient credits.'), false);
 });
