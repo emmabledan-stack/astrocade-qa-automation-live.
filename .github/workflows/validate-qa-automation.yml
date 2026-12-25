@@ -35,6 +35,22 @@ jobs:
           console.log('OAuth initiation restores the existing encrypted credential snapshot before PKCE persistence.');
           NODE
 
+      - name: Ensure external Direct Inventory dispatch is disabled without two explicit opt-ins
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
+          const input = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
+          if (!input || input[1] !== 'false') throw new Error('Direct Inventory enable_game_qa must default to false');
+          if (!source.includes("inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true'")) {
+            throw new Error('Direct Inventory must require both the per-run confirmation and ASTROCADE_GAME_ACCESS_APPROVED=true');
+          }
+          if (!source.includes("inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true'")) {
+            throw new Error('Direct Inventory must record a safe hold when either opt-in is missing');
+          }
+          console.log('Direct Inventory is fail-closed unless both explicit opt-ins are present.');
+          NODE
+
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
