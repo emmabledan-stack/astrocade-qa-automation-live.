@@ -71,6 +71,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `DURABLE_STORE_BACKEND` | Selects the active shared durable store; use `firestore` for the existing automation backend. | `firestore` |
 | `FIRESTORE_PROJECT_ID` | Existing Google Cloud project used by the automation worker. | `gen-lang-client-0360512290` |
 | `FIRESTORE_DATABASE_ID` | Existing Firestore Native database; do not create or switch databases. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
+| `FIRESTORE_OAUTH_OWNER_UID` | Firebase Authentication UID allowed to supply the browser-encrypted Astrocade OAuth mirror. Required for mirror restore; set as a GitHub Actions repository variable and keep it consistent with the Firebase account used for the handoff. | `your Firebase Auth UID` |
 | `FIRESTORE_WIF_PROVIDER` | Existing Google Workload Identity Provider resource name (or the documented `GCP_WORKLOAD_IDENTITY_PROVIDER` alias). | `projects/…/locations/global/workloadIdentityPools/…/providers/…` |
 | `FIRESTORE_SERVICE_ACCOUNT` | Existing least-privilege service account (or the documented `GCP_SERVICE_ACCOUNT` alias). | `automation-worker@PROJECT_ID.iam.gserviceaccount.com` |
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
@@ -229,3 +230,6 @@ The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not com
 The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
+
+
+**Owner binding for browser OAuth mirrors:** The WIF worker does not trust an arbitrary first mirror. Set the repository variable `FIRESTORE_OAUTH_OWNER_UID` to the Firebase Authentication UID of the intended owner. Mirror restore fails closed if that variable is absent or the document ID/`ownerId` does not match. The server-side primary credential document remains usable without this variable; the variable is required only when restoring a browser-authenticated mirror.

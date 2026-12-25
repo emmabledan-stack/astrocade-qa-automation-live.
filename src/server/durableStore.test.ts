@@ -829,6 +829,7 @@ test('Firestore OAuth mirror restoration rejects an owner ID mismatch before dec
 test('Firestore credential restore chooses the newest valid snapshot across primary and browser mirror', async () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
   const secret = '0123456789abcdef0123456789abcdef';
   const makeEnvelope = (savedAt: string, accessToken: string) => encryptCredentialSnapshot({
     savedAt,
@@ -841,6 +842,7 @@ test('Firestore credential restore chooses the newest valid snapshot across prim
   const olderMirrorEnvelope = makeEnvelope('2026-12-25T14:55:00.000Z', 'browser-old-access');
   let mirrorEnvelope = newerMirrorEnvelope;
   process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  process.env.FIRESTORE_OAUTH_OWNER_UID = 'firebase-owner-uid';
 
   global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input);
@@ -891,5 +893,71 @@ test('Firestore credential restore chooses the newest valid snapshot across prim
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
     else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
+
+test('Firestore OAuth mirror restoration requires the configured Firebase owner UID', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: '2026-12-25T15:05:00.000Z',
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'owner-bound-access', refresh_token: 'owner-bound-refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  const ownerId = 'firebase-owner-uid';
+  global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response('', { status: 404 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore request: ' + url);
+  };
+  try {
+    delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /FIRESTORE_OAUTH_OWNER_UID is required/i,
+    );
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
+    );
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
+    const restored = await store.loadEncryptedOAuthCredentials();
+    assert.equal(restored?.tokens?.access_token, 'owner-bound-access');
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
   }
 });

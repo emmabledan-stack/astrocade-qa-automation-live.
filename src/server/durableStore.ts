@@ -1148,6 +1148,13 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     }
     let mirrorSnapshot: OAuthCredentialSnapshot | null = null;
     if (mirrors.length === 1) {
+      const expectedOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID?.trim();
+      if (!expectedOwnerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
+        throw new Error('FIRESTORE_OAUTH_OWNER_UID is required and must be a valid Firebase UID before restoring a browser OAuth mirror.');
+      }
+      if (mirrors[0].id !== expectedOwnerUid || mirrors[0].ownerId !== expectedOwnerUid) {
+        throw new Error('Owner-scoped encrypted OAuth mirror does not match configured FIRESTORE_OAUTH_OWNER_UID; refusing credential restoration.');
+      }
       mirrorSnapshot = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
       if (!mirrorSnapshot) {
         throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
