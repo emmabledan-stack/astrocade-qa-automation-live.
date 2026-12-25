@@ -571,6 +571,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <TopBar
+        readOnlyEnforced={state.readOnlyEnforced}
         connectionStatus={state.connectionStatus}
         oauthStatus={state.oauthStatus}
         isBusy={authBusy || inventoryLoading}
@@ -802,7 +803,7 @@ export default function App() {
         <AiBrainDashboard apiFetch={apiFetch} />
 
         {/* Stage 2 Automatic Repair Bridge Dashboard */}
-        <RepairBridgeDashboard />
+        <RepairBridgeDashboard authenticationOnlyPreview={state.readOnlyEnforced} />
 
         {/* Phase 1 Compatibility Probe */}
         <CompatibilityPanel
