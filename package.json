@@ -43,6 +43,7 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
-    "@firebase/eslint-plugin-security-rules": "0.0.2"
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "eslint": "10.17.0"
   }
 }
