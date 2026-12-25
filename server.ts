@@ -1439,16 +1439,18 @@ async function startServer(): Promise<void> {
     try {
       const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
       const freeTier = connectivity.freeTier === true;
-      const writeAllowed = connectivity.connected === true && freeTier;
+      const freeTierLimited = connectivity.freeTierLimited === true;
+      const writeAllowed = connectivity.connected === true && (freeTier || freeTierLimited);
       res.status(writeAllowed ? 200 : 503).json({
         storageBackend: 'firestore',
         connected: connectivity.connected === true,
         freeTier,
+        freeTierLimited,
         databaseId: connectivity.databaseId,
         writeAllowed,
         reason: writeAllowed
           ? null
-          : 'Firestore dashboard writes are disabled until the documented freeTier field is true.',
+          : 'Firestore dashboard writes are disabled until standard free-tier or AI shared-quota eligibility is confirmed.',
       });
     } catch (err) {
       res.status(503).json({
