@@ -112,6 +112,7 @@ jobs:
           grep -Fq 'github.token' .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.body == '!rf repair-five'" .github/workflows/github-safe-command-router.yml
           grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
