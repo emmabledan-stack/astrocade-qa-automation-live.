@@ -45,6 +45,9 @@ try {
   );
 } catch (error) {
   // Never print the Neon URL, credential material, or raw driver diagnostics.
+  if (error instanceof Error && /^(Firestore OAuth credential read failed|Legacy Neon read failed|Firestore create-only OAuth credential write failed|Firestore OAuth credential read-after-write failed)/.test(error.message)) {
+    throw error;
+  }
   if (error instanceof Error && /existing Firestore OAuth credential document.*preserved/i.test(error.message)) {
     throw new Error('An existing Firestore OAuth credential document is unreadable and was preserved. Neon was not queried and no credential was overwritten.');
   }
