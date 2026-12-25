@@ -566,6 +566,7 @@ async function startServer(): Promise<void> {
     res.json({
       reports,
       durableReportsAvailable,
+      storageBackend: defaultDurableStore.getStorageStatus().backend,
       queueIndependent: true,
       publishingBlocked: true,
     });
