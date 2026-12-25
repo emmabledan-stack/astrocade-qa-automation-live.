@@ -229,3 +229,16 @@ The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not com
 The authenticated app server exposes sanitized QA report summaries to the browser. In AI Studio preview, if the server lacks Firestore IAM, it serves its local report snapshot and the browser writes the owner-scoped mirror directly through Firebase Auth. Worker WIF readiness remains separate; a successful browser write alone does not prove worker credential restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
+
+
+### Authentication-only preview bootstrap (opt-in)
+
+The AI Studio preview can lack server-side Firestore IAM, which otherwise prevents OAuth initiation before the browser can perform the encrypted credential handoff. For that environment only, an operator may explicitly set `ASTROCADE_EPHEMERAL_OAUTH_HANDOFF=true`.
+
+- Default is disabled. The normal durable Firestore OAuth flow is unchanged unless the flag is explicitly enabled.
+- OAuth start and callback keep PKCE state and tokens in the same server process only; a process restart or callback routed to another instance fails closed and requires a fresh sign-in.
+- Token persistence and credential clearing are suppressed for these ephemeral sessions. The server returns only an AES-256-GCM envelope from the existing explicit handoff endpoint; the browser's separate Firebase-authenticated action writes that ciphertext to the owner-scoped mirror.
+- The callback does not notify or resume the automation worker.
+- While enabled, MCP inventory, QA, repair, AI execution and worker mutation endpoints are blocked. Publishing remains blocked.
+- This mode is not a production multi-instance OAuth design. Use a stable public HTTPS `APP_URL` callback and complete the explicit encrypted credential sync. GitHub Actions WIF must then independently verify Firestore access, decryptability and OAuth restoration before any game operation is enabled.
+- Firestore rules still require a separately reviewed deployment, and the browser Firebase SDK requires the existing project's `VITE_FIREBASE_API_KEY`. This code change does not deploy rules or change IAM, billing, databases or secrets.
