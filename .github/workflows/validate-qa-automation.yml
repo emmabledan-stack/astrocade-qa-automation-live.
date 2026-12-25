@@ -56,8 +56,12 @@ jobs:
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const source = readFileSync('.github/workflows/daily-astrocade-qa.yml', 'utf8');
-          const input = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
-          if (!input || input[1] !== 'false') throw new Error('Daily QA enable_game_qa must default to false');
+          const inputStart = source.indexOf('      enable_game_qa:');
+          const inputEnd = source.indexOf('\\n  # Daily schedule', inputStart);
+          const inputBlock = inputStart >= 0 && inputEnd > inputStart ? source.slice(inputStart, inputEnd) : '';
+          if (!inputBlock.includes('default: false') || inputBlock.includes('default: true')) {
+            throw new Error('Daily QA enable_game_qa must default to false; inspected input block: ' + JSON.stringify(inputBlock));
+          }
           if (!source.includes("inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true'")) {
             throw new Error('Daily QA must require per-run confirmation, queue resumption, and persistent owner approval');
           }
