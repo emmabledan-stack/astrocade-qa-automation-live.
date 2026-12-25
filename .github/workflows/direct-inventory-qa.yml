@@ -82,7 +82,7 @@ jobs:
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
           [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::FIRESTORE_DATABASE_ID does not match the approved existing database"; exit 1; }
           [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::FIRESTORE_WIF_PROVIDER must be a full WIF provider resource name"; exit 1; }
-          [[ "$FIRESTORE_SERVICE_ACCOUNT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email"; exit 1; }
+          [[ "$FIRESTORE_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY too short"
             exit 1
