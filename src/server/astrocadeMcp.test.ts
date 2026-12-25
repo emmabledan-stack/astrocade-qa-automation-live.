@@ -19,7 +19,6 @@ import {
   resetOAuthSessionStateForTesting,
   resolveBrowserSession,
   restorePendingOAuthSession,
-  restoreStoredOAuthCredentialsIntoSession,
   prepareOAuthInitiation,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
@@ -918,7 +917,7 @@ test('stale denied callback cannot clear a newer pending OAuth flow', async () =
       state: 'older-tab-pending-state',
       error: 'access_denied',
     }),
-    /access_denied/i,
+    /persisted OAuth state no longer matches this callback/i,
   );
 
   assert.equal(stored?.pendingState, 'newer-tab-pending-state');
