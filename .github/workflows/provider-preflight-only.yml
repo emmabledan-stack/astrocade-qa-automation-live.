@@ -1,4 +1,5 @@
 name: Repair Provider Preflight (No Game Access)
+# Live provider health is checked on main workflow changes; no Astrocade inventory is accessed.
 
 on:
   push:
