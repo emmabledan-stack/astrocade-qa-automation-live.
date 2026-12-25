@@ -239,6 +239,7 @@ The AI Studio preview can lack server-side Firestore IAM, which otherwise preven
 - OAuth start and callback keep PKCE state and tokens in the same server process only; a process restart or callback routed to another instance fails closed and requires a fresh sign-in.
 - Token persistence and credential clearing are suppressed for these ephemeral sessions. The server returns only an AES-256-GCM envelope from the existing explicit handoff endpoint; the browser's separate Firebase-authenticated action writes that ciphertext to the owner-scoped mirror.
 - The callback does not notify or resume the automation worker.
+- After the browser writes the encrypted mirror, the dedicated **Verify Encrypted Astrocade OAuth (Read Only)** workflow checks WIF access and decryption without creating worker locks or synthetic reports. It does not call Astrocade or inspect inventory.
 - While enabled, MCP inventory, QA, repair, AI execution and worker mutation endpoints are blocked. Publishing remains blocked.
 - This mode is not a production multi-instance OAuth design. Use a stable public HTTPS `APP_URL` callback and complete the explicit encrypted credential sync. GitHub Actions WIF must then independently verify Firestore access, decryptability and OAuth restoration before any game operation is enabled.
 - Firestore rules still require a separately reviewed deployment, and the browser Firebase SDK requires the existing project's `VITE_FIREBASE_API_KEY`. This code change does not deploy rules or change IAM, billing, databases or secrets.
