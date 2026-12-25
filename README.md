@@ -150,7 +150,7 @@ API:
 - `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 40 }` (hard maximum: 40 private drafts per request; target: up to five distinct actionable games, verified by saved patch and passing independent retest).
 - `GET /api/qa/direct-inventory/reports` returns the independent report store.
 
-The existing standalone Apps Script dispatcher targets this single workflow at **00:00 and 12:00 Europe/London** and sends `max_games=40`, `enable_game_qa=true`, and `auto_repair=true`. The legacy `.github/workflows/daily-astrocade-qa.yml` resumable-queue workflow remains separate and its automatic cron stays disabled. The owner-only GitHub command `!rf repair-five` can start the same full workflow as a one-off run. Scheduled dispatches still require the persistent `ASTROCADE_GAME_ACCESS_APPROVED=true` opt-in; the one-off command instead supplies the owner approval only through the GitHub Actions bot actor. Firestore/WIF and encrypted OAuth checks remain mandatory in either path.
+The existing standalone Apps Script dispatcher targets this single workflow at **00:00 and 12:00 Europe/London** and sends `max_games=40`, `enable_game_qa=true`, and `auto_repair=true`. The legacy `.github/workflows/daily-astrocade-qa.yml` resumable-queue workflow remains separate and its automatic cron stays disabled. The owner-only GitHub command `!rf repair-five` can start the same full workflow as a one-off run. The workflow accepts scheduled dispatches only from the repository owner actor (`emmabledan-stack`) and one-off router dispatches only from `github-actions[bot]`; both require `enable_game_qa=true`. Firestore/WIF and encrypted OAuth checks remain mandatory in either path.
 
 ---
 
