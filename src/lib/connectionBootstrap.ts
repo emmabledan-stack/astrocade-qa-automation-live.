@@ -94,6 +94,8 @@ export interface AppBootstrapDeps {
   runBrowserHealth: () => Promise<void>;
   connectMcp: () => Promise<BootstrapStepResponse>;
   loadInventory: () => Promise<BootstrapStepResponse>;
+  /** Explicit opt-in after infrastructure and OAuth preflight; disabled by default. */
+  allowAutomaticMcpAccess?: boolean;
   isCancelled?: () => boolean;
 }
 
@@ -138,9 +140,11 @@ export async function runSequencedAppBootstrap(
   ]);
 
   let currentState = statusData.state;
+  const allowAutomaticMcpAccess = deps.allowAutomaticMcpAccess === true;
 
-  // D: If OAuth is authenticated, automatically initialize/connect MCP (single attempt, no retry loop)
-  if (currentState && shouldAutoConnectMcp(currentState)) {
+  // D: Startup MCP access is disabled unless the deployment explicitly opts in
+  // after its infrastructure and OAuth preflight checks have passed.
+  if (allowAutomaticMcpAccess && currentState && shouldAutoConnectMcp(currentState)) {
     result.mcpConnectCalled = true;
     try {
       const connectData = await deps.connectMcp();
@@ -162,8 +166,8 @@ export async function runSequencedAppBootstrap(
     return result;
   }
 
-  // E: Once MCP is connected, automatically load inventory if not already fetched
-  if (currentState && shouldAutoLoadInventory(currentState)) {
+  // E: Startup inventory access shares the same explicit opt-in as MCP connection.
+  if (allowAutomaticMcpAccess && currentState && shouldAutoLoadInventory(currentState)) {
     result.inventoryLoadCalled = true;
     try {
       await deps.loadInventory();
