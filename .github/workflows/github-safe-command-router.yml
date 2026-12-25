@@ -1,6 +1,8 @@
 name: GitHub MCP Safe Command Router
 
 on:
+  push:
+    branches: ["feat/**", "test/**"]
   pull_request:
   issue_comment:
     types: [created]
@@ -16,7 +18,7 @@ concurrency:
 
 jobs:
   validate-router:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out source without persisting credentials
