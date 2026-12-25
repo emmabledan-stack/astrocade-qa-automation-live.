@@ -1019,12 +1019,6 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
   };
 
   try {
-    const store = new FirestoreDurableStore({
-      projectId: 'gen-lang-client-0360512290',
-      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
-      encryptionSecret: secret,
-    });
-
     delete process.env.FIRESTORE_OAUTH_OWNER_UID;
     const missingOwnerStore = new FirestoreDurableStore({
       projectId: 'gen-lang-client-0360512290',
