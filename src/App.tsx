@@ -599,6 +599,11 @@ export default function App() {
           <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
             Checking secure connection mode before enabling dashboard controls…
           </p>
+          {localError && (
+            <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              {localError} Dashboard controls remain disabled until server mode can be verified.
+            </p>
+          )}
         </main>
       ) : authenticationOnlyPreview ? (
         <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
