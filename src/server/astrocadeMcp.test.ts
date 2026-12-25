@@ -871,20 +871,22 @@ test('ephemeral OAuth handoff keeps PKCE and tokens in memory and never writes o
   assert.equal(session.tokens?.access_token, 'ephemeral-access-token');
   assert.equal(saveCount, 0);
 
-  if (typeof provider.invalidateCredentials !== 'function') {
+  const invalidateCredentials = provider.invalidateCredentials;
+  if (typeof invalidateCredentials !== 'function') {
     throw new Error('OAuth provider credential invalidation callback is not available.');
   }
-  await provider.invalidateCredentials('tokens');
+  await invalidateCredentials('tokens');
   assert.equal(session.tokens, undefined);
   assert.equal(clearCount, 0);
 
   session.oauthStatus = 'authorizing';
   session.pendingState = 'ephemeral-denied-state-123456';
   session.codeVerifier = 'ephemeral-pkce-verifier';
-  if (typeof provider.state !== 'function') {
+  const getState = provider.state;
+  if (typeof getState !== 'function') {
     throw new Error('OAuth provider state callback is not available.');
   }
-  assert.equal(provider.state(), session.pendingState);
+  assert.equal(getState(), session.pendingState);
   await assert.rejects(
     completeOAuthCallback({
       session,
