@@ -4,6 +4,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import {
   buildOAuthProvider,
+  createEncryptedOAuthCredentialEnvelope,
   connectAndDiscoverMcp,
   fetchMyGames,
   hydrateDownloadedGameFiles,
@@ -21,6 +22,7 @@ import {
   setCredentialPersistenceHooks,
   withMcpOperationTimeout,
 } from './astrocadeMcp.ts';
+import { decryptCredentialSnapshot } from './storeShared.ts';
 import {
   NeonPostgresDurableStore,
   type PostgresQueryExecutor,
@@ -725,4 +727,47 @@ test('replacing or expiring an OAuth flow removes its old state lookup', () => {
 
   removeOAuthStateMapping(session);
   assert.equal(getSessionByOAuthState('old-pending-state'), undefined);
+});
+
+
+test('encrypted OAuth browser handoff contains ciphertext only and decrypts server-side', () => {
+  resetOAuthSessionStateForTesting();
+  const session = getOrCreateSession();
+  session.oauthStatus = 'authenticated';
+  session.tokens = {
+    access_token: 'plain-access-token-never-returned',
+    refresh_token: 'plain-refresh-token-never-returned',
+    token_type: 'Bearer',
+  };
+
+  const envelope = createEncryptedOAuthCredentialEnvelope(session, TEST_HEX_KEY);
+  assert.ok(envelope);
+  assert.equal(envelope.alg, 'aes-256-gcm');
+  assert.doesNotMatch(
+    JSON.stringify(envelope),
+    /plain-access-token-never-returned|plain-refresh-token-never-returned/
+  );
+
+  const restored = decryptCredentialSnapshot(envelope, TEST_HEX_KEY, { strictKeyRequired: true });
+  assert.equal(restored?.tokens?.access_token, 'plain-access-token-never-returned');
+  assert.equal(restored?.tokens?.refresh_token, 'plain-refresh-token-never-returned');
+  resetOAuthSessionStateForTesting();
+});
+
+test('encrypted OAuth browser handoff refuses unauthenticated or pending-PKCE sessions', () => {
+  resetOAuthSessionStateForTesting();
+  const session = getOrCreateSession();
+  session.tokens = {
+    access_token: 'plain-access-token',
+    refresh_token: 'plain-refresh-token',
+    token_type: 'Bearer',
+  };
+  session.oauthStatus = 'authorizing';
+  assert.equal(createEncryptedOAuthCredentialEnvelope(session, TEST_HEX_KEY), null);
+
+  session.oauthStatus = 'authenticated';
+  session.pendingState = 'pending-state';
+  session.codeVerifier = 'pending-verifier';
+  assert.equal(createEncryptedOAuthCredentialEnvelope(session, TEST_HEX_KEY), null);
+  resetOAuthSessionStateForTesting();
 });
