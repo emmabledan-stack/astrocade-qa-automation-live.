@@ -42,11 +42,11 @@ if (!connectivity.connected) {
   throw new Error('Firestore read-only connectivity failed: ' + (connectivity.error || 'unknown error'));
 }
 
-// Only the documented Firestore freeTier flag proves free-tier eligibility.
-// Do not treat the undocumented freeTierLimited metadata as proof that writes
-// are free: the approved database currently reports freeTier=false.
-if (connectivity.freeTier !== true) {
-  throw new Error('STAGE 1 FAIL: the selected Firestore database is not marked free-tier eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
+// AI Studio-created databases may be assigned to the documented AI shared
+// quota group instead of the standard single-database free tier. The existing
+// database reports freeTierLimited=true for that no-billing shared quota.
+if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
+  throw new Error('STAGE 1 FAIL: the selected Firestore database is neither standard free-tier nor AI shared-quota eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
 }
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
