@@ -653,6 +653,7 @@ test('createDefaultDurableStore treats Firebase browser config as non-server con
 test('FirestoreDurableStore restores and clears a write-only owner-scoped encrypted OAuth mirror', async () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
   const secret = '0123456789abcdef0123456789abcdef';
   const ownerId = 'firebase-owner-uid';
   const snapshot = {
@@ -669,6 +670,7 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
   const mirrorUrlSuffix = '/documents/astrocade_oauth_credentials';
 
   process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -722,6 +724,8 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
     else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
   }
 });
 
