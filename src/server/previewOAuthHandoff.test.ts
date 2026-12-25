@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { LocalAtomicDurableStore } from './durableStore.ts';
 import { hasRefreshableOAuthTokens } from './storeShared.ts';
-import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed } from './previewOAuthHandoff.ts';
+import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './previewOAuthHandoff.ts';
 
 const KEY = '0123456789abcdef0123456789abcdef';
 const enabledEnv = {
@@ -30,6 +30,15 @@ test('preview OAuth handoff is unavailable in GitHub Actions and read-only/sched
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, EXTERNAL_SCHEDULER_CONFIGURED: 'true' }), false);
 });
 
+
+
+test('preview OAuth initiation requires an explicit same-origin browser request', () => {
+  assert.equal(isSameOriginOAuthStartRequest('https://app.example.test', 'https://app.example.test/', 'https://proxy.example.test'), true);
+  assert.equal(isSameOriginOAuthStartRequest('https://evil.example', 'https://app.example.test/', 'https://app.example.test'), false);
+  assert.equal(isSameOriginOAuthStartRequest(undefined, 'https://app.example.test/', 'https://app.example.test'), false);
+  assert.equal(isSameOriginOAuthStartRequest('not a url', undefined, 'https://app.example.test'), false);
+  assert.equal(isSameOriginOAuthStartRequest('https://app.example.test', undefined, 'https://app.example.test/api/oauth/start'), true);
+});
 
 test('preview OAuth protects API, auth and sandbox routes while leaving the app shell available', () => {
   assert.equal(isPreviewOAuthHandoffProtectedPath('/api/health'), true);
