@@ -35,16 +35,8 @@ test('ephemeral OAuth allowlist permits only OAuth handoff and safe read-only en
     ['GET', '/auth/callback/'],
     ['GET', '/api/oauth/encrypted-credential-envelope'],
     ['GET', '/api/health'],
-    ['GET', '/api/status'],
-    ['GET', '/api/automation/status'],
     ['GET', '/api/automation/firestore-readiness'],
     ['GET', '/api/automation/db-health'],
-    ['GET', '/api/qa/direct-inventory/reports'],
-    ['GET', '/api/qa/reports'],
-    ['GET', '/api/qa/reports/audit'],
-    ['GET', '/api/ai/brain/status'],
-    ['GET', '/api/ai/brain/health'],
-    ['GET', '/api/ai/brain/models'],
   ]) {
     assert.equal(isEphemeralOAuthRouteAllowed(method, path), true, method + ' ' + path);
   }
@@ -53,6 +45,14 @@ test('ephemeral OAuth allowlist permits only OAuth handoff and safe read-only en
 test('ephemeral OAuth allowlist blocks all game, MCP, compatibility, sandbox and mutation surfaces', () => {
   for (const [method, path] of [
     ['GET', '/api/compatibility'],
+    ['GET', '/api/status'],
+    ['GET', '/api/automation/status'],
+    ['GET', '/api/qa/direct-inventory/reports'],
+    ['GET', '/api/qa/reports'],
+    ['GET', '/api/qa/reports/audit'],
+    ['GET', '/api/ai/brain/status'],
+    ['GET', '/api/ai/brain/health'],
+    ['GET', '/api/ai/brain/models'],
     ['POST', '/api/mcp/connect'],
     ['POST', '/api/mcp/games'],
     ['POST', '/api/mcp/games/game-1/pull'],
