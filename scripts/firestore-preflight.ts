@@ -43,12 +43,24 @@ if (!connectivity.connected) {
 }
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
-const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
-if (!oauthSnapshot?.tokens ||
-    (!oauthSnapshot.tokens.access_token && !oauthSnapshot.tokens.refresh_token)) {
-  throw new Error('STAGE 2 FAIL: no decryptable encrypted Astrocade OAuth token set with usable token material exists in Firestore. The separate guarded migration step did not change or clear the Neon source.');
+const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
+let oauthCredentialStatus: 'present' | 'missing' | 'unreadable' = 'missing';
+try {
+  const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
+  if (oauthSnapshot?.tokens &&
+      (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)) {
+    oauthCredentialStatus = 'present';
+  }
+} catch {
+  oauthCredentialStatus = 'unreadable';
 }
-console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
+if (oauthCredentialStatus === 'present') {
+  console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
+} else if (requireOAuthCredentials) {
+  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
+} else {
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+}
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
 const lockHolder = 'firestore-preflight:' + runTag;
