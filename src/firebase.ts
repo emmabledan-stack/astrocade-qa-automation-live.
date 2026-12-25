@@ -5,7 +5,11 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 // Firebase browser API keys are supplied at build time and are not committed.
 // This client is only for the optional dashboard mirror; server workers use WIF.
-const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? '';
+const configWithOptionalApiKey = firebaseConfig as typeof firebaseConfig & { apiKey?: string };
+const apiKey =
+  import.meta.env.VITE_FIREBASE_API_KEY?.trim() ||
+  configWithOptionalApiKey.apiKey?.trim() ||
+  '';
 export const firebaseConfigured = apiKey.length > 0;
 
 const app: FirebaseApp | null = firebaseConfigured
