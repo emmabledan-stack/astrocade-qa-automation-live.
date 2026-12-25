@@ -696,10 +696,12 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair has no fixed success quota; saved repairs are still counted separately', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 1), true);
+test('auto-repair requires five saved drafts with passing independent retests', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 1), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 4), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 5), true);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
   assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
   assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
@@ -995,10 +997,10 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
   assert.equal(result.batchEligibleDraftCount, 30);
   assert.equal(result.remainingEligibleDraftCount, 2);
   assert.equal(result.repairedCount, 0);
-  assert.equal(result.repairTargetCount, 0);
-  assert.equal(result.repairTargetMet, true);
-  assert.equal(result.status, 'completed');
-  assert.equal(result.errors.length, 0);
+  assert.equal(result.repairTargetCount, 5);
+  assert.equal(result.repairTargetMet, false);
+  assert.equal(result.status, 'partial');
+  assert.ok(result.errors.some((error: string) => /verified repair target not met: 0\/5/i.test(error)));
   assert.equal(result.skippedCount, 2);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
@@ -1063,7 +1065,7 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
-  assert.equal(result.repairTargetCount, 0);
+  assert.equal(result.repairTargetCount, 5);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.skippedCount, 0);
