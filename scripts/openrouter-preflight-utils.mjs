@@ -1,20 +1,27 @@
 export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, availableModels = []) {
   const primary = String(primaryModel || '').trim() || 'openrouter/free';
   const fallback = String(fallbackModel || '').trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Include the live account catalogue: free routes first, then lowest-input-cost
-  // text-capable routes. The API key/account decides which models are usable.
+  // Only zero-priced or explicitly :free routes are eligible. Never silently
+  // fall back to a paid OpenRouter model, even if it appears in the catalogue.
   const catalog = (Array.isArray(availableModels) ? availableModels : [])
     .map(item => typeof item === 'string' ? { id: item } : item)
-    .filter(item => typeof item?.id === 'string' && item.id.trim() &&
-      (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
-      !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(item.id))
-    .sort((a, b) => {
-      const af = /:free$/.test(a.id) ? 0 : 1, bf = /:free$/.test(b.id) ? 0 : 1;
-      if (af !== bf) return af - bf;
-      const ap = Number(a.pricing?.prompt ?? Infinity), bp = Number(b.pricing?.prompt ?? Infinity);
-      return ap - bp;
-    }).map(item => item.id);
-  return [...new Set([primary, fallback, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
+    .filter(item => {
+      if (typeof item?.id !== 'string' || !item.id.trim()) return false;
+      const id = item.id.trim();
+      const freeById = id === 'openrouter/free' || /:free$/.test(id);
+      const freeByPrice = Number(item.pricing?.prompt) === 0 && Number(item.pricing?.completion) === 0;
+      return (freeById || freeByPrice) &&
+        (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
+        !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id);
+    })
+    .sort((a, b) => Number(a.pricing?.prompt ?? 0) - Number(b.pricing?.prompt ?? 0) ||
+      String(a.id).localeCompare(String(b.id)))
+    .map(item => String(item.id).trim());
+  const freeCatalogIds = new Set(catalog);
+  const configuredFree = [primary, fallback].filter(id =>
+    id === 'openrouter/free' || /:free$/.test(id) || freeCatalogIds.has(id)
+  );
+  return [...new Set([...configuredFree, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
 }
 
 export function shouldContinueOpenRouterPreflight(status, message = '', validRepair = false) {
