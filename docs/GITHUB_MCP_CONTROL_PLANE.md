@@ -1,0 +1,161 @@
+# GitHub-Centred MCP Operations Architecture
+
+**Status:** Architecture guide only. This document does not change production behavior.
+
+## Purpose
+
+GitHub is the control plane for repository work and automation coordination. ChatGPT connects to the repository through the installed GitHub MCP integration. GitHub Actions is the execution plane for repeatable CI, scheduled jobs, and controlled automation. The existing Astrocade application remains a specialised service for Astrocade OAuth, callback handling, MCP sessions, and application APIs until each dependency has been independently replaced and verified.
+
+This design deliberately avoids creating a second orchestration application.
+
+## System boundaries
+
+| Layer | Responsibility | Boundary |
+|---|---|---|
+| ChatGPT + GitHub MCP | Repository search/read, file edits, branches, commits, PRs, issues, workflow runs and logs through available connector operations. | Not an Astrocade MCP client or Google Cloud identity. |
+| GitHub Actions | CI, preflights, scheduled jobs, tests and approved automation in ephemeral runners. | Not a persistent web server; YAML dispatch support does not mean the connected MCP exposes dispatch. |
+| Google WIF | Exchange GitHub Actions OIDC identity for short-lived Google credentials. | Not a service-account JSON key or browser Firebase authentication. |
+| Existing Firestore | Durable automation state, locks, reports/audits and encrypted OAuth snapshots. | Raw credentials must never be browser-readable. |
+| Astrocade service layer | OAuth 2.0/PKCE callback, server-side session, official Astrocade MCP requests and protected QA APIs. | Separate from GitHub repository access. |
+| Firecrawl | Auxiliary public research and documentation lookup. | Not a repair provider or substitute for Astrocade authorization. |
+| AI providers | Repair generation in configured fallback order. | Not authority that a repair is correct. |
+
+## Current verified GitHub MCP surface
+
+The connected GitHub MCP integration in this ChatGPT session exposes repository search/read, file creation and updates, branch and commit operations, pull-request creation and metadata updates, issue operations, workflow-run/job inspection, job logs, and rerunning failed workflow jobs.
+
+The current tool inventory does not expose a general GitHub Actions workflow_dispatch operation or repository-secret read/write operations. Therefore:
+- Use an authorised GitHub UI/API route when manual dispatch is required but the connector lacks that operation.
+- Never claim a workflow was dispatched merely because its YAML contains workflow_dispatch.
+- Never attempt to retrieve or display secret values.
+- Re-check the connected tool inventory periodically; capabilities can change.
+
+PR #305 established the owner-only GitHub issue-comment router and PR #334 extended it with the single end-to-end `!rf repair-five` command. The exact commands are `!rf help`, `!rf firestore-preflight`, `!rf oauth-check`, `!rf provider-preflight`, and `!rf repair-five`. The final command dispatches the existing Direct Inventory workflow with fixed 40-game, auto-repair and per-run authorization inputs; it is restricted to the exact repository owner comment and cannot publish. The router is a controlled dispatch bridge, not an Astrocade MCP client.
+PR #309 has been merged. The owner-only router now uses only `actions: write` and writes help/dispatch results to the Actions run summary instead of attempting a reply comment. Live smoke tests passed: `!rf help` completed successfully in [run 51824066304](https://github.com/emmabledan-stack/astrocade-qa-automation-live./actions/runs/51824066304), and `!rf oauth-check` dispatched successfully through the router before its separate read-only credential check stopped at the missing owner-bound OAuth credential gate ([run 51824160747](https://github.com/emmabledan-stack/astrocade-qa-automation-live./actions/runs/51824160747)).
+PR #308 has been merged. The worker now requires `FIRESTORE_OAUTH_OWNER_UID` to match the browser mirror's document ID and `ownerId`, fails closed on missing/mismatched/ambiguous mirrors, and selects the newest valid snapshot by `savedAt` when primary and mirror documents both exist. The repository variable must still be configured to the intended Firebase Auth UID before mirror restoration can succeed. The router itself does not change credential-selection policy.
+PR #311 has been merged. `/api/oauth/start` now resolves or restores the existing session before starting a new PKCE flow, protecting a previously valid encrypted snapshot from being overwritten by a tokenless pending session.
+PR #318 and PR #320 have been merged. OAuth persistence reads the canonical encrypted snapshot before PKCE writes, fails closed on unreadable snapshots, preserves existing tokens when a callback is denied, requires stale callbacks to match the exact persisted pending state even if a newer completed snapshot has no pending fields, refuses to revive tokens after confirmed expiry, and avoids replacing a current in-memory token pair with an older stored snapshot.
+PR #324 merged at `375336d0dbb0a021b49031f3efbb7d8b143ef2ca`, adding persisted PKCE-state/expiry checks. PR #332 merged at `633aa85f8b12a6fc86e0bece6c601ecdbf6f60a1` and adds Firestore update-time compare-and-set for updates to the primary encrypted OAuth document, plus an exists=false precondition for creation. Its four CI checks passed, including the new concurrency regression; offline QA tests passed 394/394 and Direct Inventory tests 309/309. This protects the primary credential document from stale concurrent writes, but it does not make the primary document and separate browser mirror one atomic transaction.
+
+PR #326 merged at `7879aa316dd6e765e265f2d05c9eda1c47cf984f`. Direct Inventory has a hard cap of 40 eligible private unpublished drafts and targets up to five distinct games with confirmed actionable defects; the effective target is reduced when fewer than five actionable defects exist. `enable_game_qa` defaults to true and the workflow restricts dispatch actors to `emmabledan-stack` or `github-actions[bot]`. The redundant persistent owner variable is not required for Direct Inventory; the legacy daily queue remains disabled and separately gated. Publishing remains blocked.
+
+PR #334 has merged. The owner-only router now exposes `!rf repair-five`, which dispatches the full Direct Inventory QA & Repair workflow with fixed inputs. The unchanged Apps Script scheduler also dispatches that same workflow at its configured Europe/London times. Both paths provide `enable_game_qa=true`; the workflow restricts actors to `emmabledan-stack` or `github-actions[bot]`. It retains the 40-game cap and evidence-based target of up to five actionable repairs. The latest OAuth check run `51832552424` still found no encrypted snapshot and an empty owner UID. The full one-run workflow `51832955763` passed setup/build, then failed at OAuth before provider calls or game inventory. Game access remains blocked until the owner-bound credential handoff is restored.
+
+## Current repository execution pattern
+
+The existing workflows already run much of the application ephemerally:
+1. Checkout repository and install dependencies.
+2. Authenticate to Google Cloud using GitHub OIDC/WIF.
+3. Run Firestore preflight and validate the approved project/database identifiers.
+4. Start server.ts locally inside the GitHub Actions runner when an application API is required.
+5. Call loopback API endpoints for health, OAuth/session readiness, or the requested QA operation.
+6. Stop the local process when the job finishes.
+
+This means the app does not necessarily need to be continuously hosted for scheduled QA execution. A public OAuth callback and user-facing dashboard still need a reachable service unless an independently verified replacement is introduced.
+
+## Preview OAuth bootstrap boundary
+
+The AI Studio preview may not have server-side Firestore IAM. PR #302 has been merged into `main` (merge commit `4f3af3561e05e8c79347aba8147f983ccb3399f0`) and adds the optional `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` authentication bridge. It is still not a verified live deployment and does not replace the Astrocade service layer:
+
+- It is opt-in and restricted to development/test; it is disabled in production, GitHub Actions, read-only preflight and configured scheduled execution.
+- PKCE state and OAuth tokens are persisted in a separate local preview store at `.qa-data/preview-oauth`, encrypted with the existing `AUTOMATION_TOKEN_KEY`. On POSIX systems the directory is restricted to `0700` and encrypted files to `0600`; plaintext tokens and PKCE verifiers are never written to disk.
+- A process restart on the same preview workspace can restore the encrypted local snapshot. A different preview instance or loss of that workspace storage may not share the file; if the pending PKCE state cannot be restored and matched, the callback fails closed and OAuth must be restarted. This is not a shared, production durable store.
+- The browser writes only the AES-256-GCM ciphertext envelope to the owner-scoped Firestore mirror. Raw tokens, refresh tokens and PKCE verifiers never enter browser storage. This browser path requires the existing Firebase web API key at runtime and deployed owner-scoped Firestore rules; the repository contains linted rules but does not deploy them.
+- PR #308 has been merged. The worker accepts a browser mirror only when its document ID and `ownerId` both exactly match `FIRESTORE_OAUTH_OWNER_UID`, fails closed on missing/mismatched/ambiguous mirrors, and selects the newest valid snapshot by `savedAt` when both primary and mirror documents exist. The owner UID variable must be configured before mirror restoration can succeed.
+- PR #311, PR #318 and PR #320 have been merged; OAuth initiation restores the existing encrypted snapshot before persisting a new PKCE flow, and denied/stale callbacks preserve previously valid credentials and newer pending state.
+- The preview server skips worker recovery and applies a default-deny allowlist to protected API/auth/sandbox routes. Only OAuth initiation/callback, encrypted credential-envelope retrieval and essential read-only health/readiness endpoints remain available. The frontend waits for the health-mode check before enabling controls; if health cannot be verified, it remains disabled. In authentication-only mode it shows only the Firebase sign-in/encrypted credential handoff card; Astrocade Disconnect, dashboard-summary sync, dashboard polling and game/worker controls are hidden. Static app assets remain available.
+- PR #310 has been merged. Background Gemini discovery/health probes and the recurring model refresh are suppressed while authentication-only preview mode is active; normal dashboard mode retains its discovery behavior.
+- After the browser mirror is saved, the existing `.github/workflows/check-oauth-key.yml` performs the separate read-only WIF/decryption check. It does not create worker locks, synthetic reports, or access Astrocade inventory.
+- A successful browser write or unit test is not evidence of WIF credential restoration. A successful read-only OAuth check is not evidence that game QA has been enabled.
+
+
+
+**Latest live check:** `!rf oauth-check` was dispatched through the merged owner-only router in run [51832552424](https://github.com/emmabledan-stack/astrocade-qa-automation-live./actions/runs/51832552424). WIF and Firestore metadata/connectivity passed (`freeTier=false`, `freeTierLimited=true`), but the workflow found an empty `FIRESTORE_OAUTH_OWNER_UID` and no encrypted OAuth snapshot. It failed closed before starting the app server or contacting Astrocade; no credentials were overwritten and no game inventory was accessed.
+
+This bridge preserves the existing app only for OAuth initiation/callback and the user-facing encrypted handoff. GitHub remains the repository and automation control plane; it does not itself become the Astrocade MCP client.
+
+## What can move to GitHub Actions
+
+Good candidates:
+- CI, type checks, unit/integration tests, dependency audits and security scans.
+- WIF/Firestore infrastructure preflight with temporary synthetic worker-lock/report probes that are removed after verification.
+- Separate read-only encrypted OAuth credential restoration check through WIF (`check-oauth-key.yml`).
+- Scheduled or manually approved automation.
+- Ephemeral execution of the existing server for protected application endpoints.
+- Report/artifact storage using existing approved persistence and retention rules.
+- Workflow run monitoring and failed-job reruns through available connector tools.
+
+Keep in the Astrocade service layer for now:
+- OAuth redirect initiation and callback receiver.
+- PKCE state/verifier lifecycle and encrypted persistence.
+- Authenticated Astrocade MCP session/client management.
+- Protected server APIs that perform Astrocade reads or draft repairs.
+- Browser dashboard endpoints until deliberately retired or replaced.
+
+Never move raw OAuth tokens or AUTOMATION_TOKEN_KEY into browser code or logs.
+
+## Approved infrastructure invariants
+
+- Repository: emmabledan-stack/astrocade-qa-automation-live.
+- Google Cloud project: gen-lang-client-0360512290.
+- Firestore database: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197.
+- Region: europe-west2.
+- Preserve GitHub Actions OIDC/WIF and existing service-account impersonation.
+- Do not create or switch Firestore databases.
+- Do not enable billing or introduce paid services.
+- Do not reactivate Neon or add DATABASE_URL to active workflows.
+- Preserve provider order: Cloudflare Workers AI → Gemini → Groq → Theta → OpenRouter.
+- OpenRouter runtime and preflight candidates are restricted to explicitly free routes or models with both input and output pricing explicitly zero; unknown or paid models are never attempted. A generic model-specific HTTP 429 may rotate across the bounded free-model list, while account-wide quota, balance, billing or spend-cap errors stop immediately.
+- Skip Theta when its balance/quota check says it cannot run; do not repeatedly retry it.
+- Keep Firecrawl research-only.
+- Never expose secrets, OAuth tokens, refresh tokens, PKCE verifiers or encryption keys.
+
+## Safety gates
+
+- Infrastructure work must not access Astrocade game inventory.
+- The Direct Inventory workflow is dispatched both by the existing external Apps Script schedule and by the owner-only `!rf repair-five` GitHub command. PR #334 merged: the one-run bypass requires `owner_approved=true` from `github-actions[bot]`; the persistent approval path must require both `ASTROCADE_GAME_ACCESS_APPROVED=true` and exact owner actor `emmabledan-stack`. PR #336 is open with all CI green and adds that exact actor restriction to Direct Inventory and the legacy Daily QA workflow. Keep the persistent variable false/unset until #336 merges and the owner explicitly resumes. The workflow still fails closed at Firestore/WIF/OAuth/provider/MCP prerequisites.
+
+PR #335 is open and adds transactional compare-and-set across the primary encrypted OAuth document and owner mirror, including conditional cleanup for stale callbacks and expired sessions. Issue #337 tracks a separate runtime guard so the hosted application cannot perform game/MCP/inventory/repair operations outside an owner-authorized GitHub Actions runner. Until #337 is implemented, treat the app as an OAuth gateway only and do not expose game APIs to public callers.
+- PR #319 has merged. The daily queue cron remains commented out, both `enable_game_qa` and `resume_stopped_queue` default to `false`, and the worker additionally requires `ASTROCADE_GAME_ACCESS_APPROVED=true`. A harmless hold job records that no game access began when any gate is absent.
+- The owner has explicitly authorized private-draft QA/repair targeting five actionable games per run; actual worker execution remains blocked until the encrypted OAuth preflight passes.
+- Publishing remains blocked during infrastructure work.
+- Never modify published games.
+- Only verified private drafts may be repaired after real gameplay evidence, a saved change and independent retest.
+- Do not merge pull requests without owner approval.
+- Do not report a workflow, test, OAuth callback or persistence check as successful without execution evidence.
+
+## Pull-request coordination protocol
+
+Before modifying a shared file:
+1. Fetch current main and inspect its latest commit.
+2. List open pull requests and identify overlapping files/branches.
+3. Read the relevant branch diff and latest CI status.
+4. Make the smallest isolated change on a dedicated branch.
+5. Run relevant tests and let GitHub Actions validate the PR.
+6. Record exact commit SHA, changed files, test evidence and unresolved risks.
+7. Leave the PR open for owner review. Never merge autonomously.
+
+If another open PR already owns the intended change, review or coordinate with that branch instead of creating a duplicate patch.
+
+## Deployment boundary and report endpoint caution
+
+The Direct Inventory report-summary route is explicitly blocked by the authentication-only preview route allowlist. Outside that preview mode, it still has application-level session checks, but the deployed Cloud Run ingress/IAM policy and end-to-end caller authorization have not yet been independently verified. Do not expose it to public callers until that boundary is verified. A report endpoint must never become a route for reading raw game data, OAuth material, or another user's records.
+
+## Retirement criteria for the continuously hosted application
+
+Do not retire or disable the application until all of these are independently proven:
+- Astrocade OAuth redirect and callback work after process restarts and across instances.
+- PKCE state/verifier is durably and securely restored.
+- GitHub Actions can obtain Astrocade credentials without relying on a browser session.
+- All required MCP operations are available through the supported Astrocade connection.
+- Dashboard functions are no longer required or have a verified replacement.
+- No scheduled workflow depends on a public application URL or callback route.
+- Recovery, audit and failure behavior are tested.
+
+Until then, treat the application as a specialised service, not as the GitHub control plane.
+
+## Operational truthfulness
+
+Every report must separate code changes committed, CI/tests actually passed or failed, live infrastructure checks actually performed, OAuth/Firestore checks still pending, and actions requiring owner approval.
+
+A workflow file being present is not evidence it ran. A passing unit test is not evidence of a live OAuth callback. A browser-side Firebase write is not evidence that WIF can restore encrypted credentials. A workflow rerun request is not evidence that the rerun passed.

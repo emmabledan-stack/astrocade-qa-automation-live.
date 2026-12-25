@@ -60,8 +60,16 @@ As implemented in `src/server/storeShared.ts` and `src/server/durableStore.ts`:
 - Each encrypted record generates a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
 - The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (required minimum 16 non-placeholder characters; 64-character hex recommended).
 - Decrypted tokens remain strictly server-side in `ServerSession` and are never serialized to browser responses or diagnostic logs.
-- The server-owned `astrocade_qa_automation/oauth_credentials` document is authoritative when present. If absent, an authenticated user can explicitly upload an owner-scoped mirror at `astrocade_oauth_credentials/{uid}`; the browser receives ciphertext only.
-- Firestore rules allow a verified owner to create/update only their own envelope. Browser get/list/delete are denied. GitHub Actions uses WIF to read and decrypt one mirror; multiple mirrors or malformed envelopes fail closed.
+- The server-owned `astrocade_qa_automation/oauth_credentials` document and the single configured-owner mirror are compared by `savedAt`; the newer valid encrypted snapshot is restored. The browser mirror is accepted only when its document ID and `ownerId` match `FIRESTORE_OAUTH_OWNER_UID`.
+- Firestore rules allow a verified owner to create/update only their own envelope. Browser get/list/delete are denied. GitHub Actions uses WIF to read and decrypt the configured owner's mirror; missing/mismatched owners, multiple mirrors, malformed envelopes, or invalid timestamps fail closed.
+OAuth initiation restores the existing encrypted snapshot before writing new PKCE state. Denied/malformed callbacks clear only the matching pending state while preserving valid access/refresh tokens. Current in-memory valid tokens are not replaced with an older stored pair.
+PR #320 has merged: stale denied callbacks must match the exact persisted pending state even when a newer completed snapshot has no pending PKCE fields, and confirmed-expired sessions are not rehydrated from older stored tokens.
+PR #324 merged at `375336d0dbb0a021b49031f3efbb7d8b143ef2ca`, adding persisted PKCE-state and expiry checks before encrypted credential writes. PR #332 then merged at `633aa85f8b12a6fc86e0bece6c601ecdbf6f60a1`, adding Firestore `currentDocument.updateTime` preconditions for updates to the primary encrypted OAuth document and `currentDocument.exists=false` for creation. Its CI passed all four workflows; the new concurrency test passed in QA Code Validation (394/394) and Direct Inventory QA validation (309/309). This prevents a stale primary-document write from overwriting a concurrent primary update. It is not a single transaction across the primary document and the separate browser mirror collection.
+PR #325 has merged at `409018d276ff1e3a6740cfee8f00c05a55f1a429`. The repository now declares Node.js `>=22.18.0`; the Node 22.18.0 CI job passed `npm ci`, lint, and build, and the full repository/QA/Direct Inventory/Theta validation workflows passed.
+
+PR #326 merged at `7879aa316dd6e765e265f2d05c9eda1c47cf984f`. Direct Inventory has a hard cap of 40 eligible private unpublished drafts and targets up to five distinct games with confirmed actionable defects; the effective target is reduced when fewer than five actionable defects exist, so zero-defect batches complete without artificial repairs. `enable_game_qa` defaults to true. PR #334 later added the owner-only `!rf repair-five` command and the bot-only one-run `owner_approved` path. **Security follow-up:** the merged workflow's persistent-approval condition still needs to bind `ASTROCADE_GAME_ACCESS_APPROVED=true` to the exact owner actor; PR #336 is open with all three CI workflows passing and makes that correction in Direct Inventory and the legacy Daily QA workflow. Keep the persistent variable false/unset until that correction is merged and the owner explicitly resumes game work. Publishing remains blocked.
+
+PR #334 has merged and activates the owner-only `!rf repair-five` command on the GitHub command router. It dispatches the existing Direct Inventory workflow with fixed `max_games=40`, `enable_game_qa=true`, and `auto_repair=true` inputs. The one-run bypass is accepted only from `github-actions[bot]` with `owner_approved=true`. The unchanged Apps Script scheduler file in the Library confirms the 00:00 and 12:00 Europe/London triggers and the same 40/true/true payload. **The persistent approval path still needs the exact owner-actor correction in PR #336; until that merges, leave `ASTROCADE_GAME_ACCESS_APPROVED` false/unset.** PR #336 has passed Validate Astrocade QA Automation, QA Code Validation, and Direct Inventory QA validation (309/309 offline tests). PR #335 is open and adds transactional compare-and-set across the primary OAuth document and owner mirror, plus conditional stale-callback/expiry cleanup; CI is running. Issue #337 tracks the remaining server boundary: game/MCP APIs outside GitHub Actions are not yet independently restricted to an owner-authorized runner. The latest read-only OAuth check (run `51832552424`) found an empty `FIRESTORE_OAUTH_OWNER_UID` and no encrypted credential snapshot. The first one-run invocation (run `51832955763`) stopped at the OAuth gate before provider calls or game inventory. Live game access remains paused until the credential handoff is restored and the owner explicitly resumes.
 
 ### Environment Variables (Placeholders Only)
 Configure these in your deployment secrets manager or local `.env` (never commit real values):
@@ -72,6 +80,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `FIRESTORE_PROJECT_ID` | Existing Google Cloud project used by the automation worker. | `gen-lang-client-0360512290` |
 | `FIRESTORE_DATABASE_ID` | Existing Firestore Native database; do not create or switch databases. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
 | `FIRESTORE_OAUTH_OWNER_UID` | Firebase Authentication UID allowed to supply the browser-encrypted Astrocade OAuth mirror. Required for mirror restore; set as a GitHub Actions repository variable and keep it consistent with the Firebase account used for the handoff. | `your Firebase Auth UID` |
+| `ASTROCADE_GAME_ACCESS_APPROVED` | Standing approval for scheduled/ordinary owner-actor Direct Inventory and the legacy daily queue. Keep false/unset until PR #336 is merged and the owner explicitly resumes. The one-run `!rf repair-five` bot path uses `owner_approved=true` and does not require this standing variable. | `false` |
 | `FIRESTORE_WIF_PROVIDER` | Existing Google Workload Identity Provider resource name (or the documented `GCP_WORKLOAD_IDENTITY_PROVIDER` alias). | `projects/…/locations/global/workloadIdentityPools/…/providers/…` |
 | `FIRESTORE_SERVICE_ACCOUNT` | Existing least-privilege service account (or the documented `GCP_SERVICE_ACCOUNT` alias). | `automation-worker@PROJECT_ID.iam.gserviceaccount.com` |
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
@@ -154,10 +163,18 @@ The existing standalone Apps Script dispatcher targets this single workflow at *
 
 ---
 
+
+## 8. Scheduling
+
+- `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
+
+
+---
+
 ## 8. Installation and Configuration
 
 ### Prerequisites
-- Node.js 22+
+- Node.js 22.18.0+
 - Chromium system dependencies for Playwright (`playwright-core`)
 - The existing Firestore Native database and GitHub Actions WIF configuration
 - `AUTOMATION_TOKEN_KEY` for server-side OAuth credential encryption
@@ -230,6 +247,8 @@ The encrypted OAuth handoff is explicit and user-initiated. It does not start ga
 The AI Studio preview may not have permission to access the existing Firestore database directly. In that environment only, set `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` alongside the existing `AUTOMATION_TOKEN_KEY`. This explicit mode stores only the pending PKCE/OAuth snapshot in a local encrypted preview file so the user can complete Astrocade authorization and request the encrypted handoff envelope.
 
 After OAuth succeeds, return to the dashboard and use **Sync encrypted credentials**. The browser uploads only the AES-256-GCM ciphertext envelope to the existing owner-scoped Firestore mirror. GitHub Actions then restores and decrypts it through the existing WIF identity.
+
+Latest read-only OAuth verification on 25 December 2026 (run `51832552424`) again passed Google OIDC/WIF and Firestore connectivity, but found no encrypted OAuth snapshot and an empty `FIRESTORE_OAUTH_OWNER_UID`. The first one-run workflow invocation (run `51832955763`) passed setup/build but stopped at that same gate before provider calls or game inventory. It failed closed before app startup or Astrocade access; no credentials were overwritten and no game inventory was accessed.
 
 The local encrypted file is stored under `.qa-data/preview-oauth` and uses the existing `AUTOMATION_TOKEN_KEY`; on POSIX systems the directory and files are restricted to `0700` and `0600`. A restart on the same preview workspace can restore this encrypted snapshot, but a different preview instance or lost workspace storage may not share it. If PKCE state cannot be restored and matched, the callback fails closed and OAuth must be restarted. The browser never receives plaintext access tokens, refresh tokens, PKCE verifiers or the encryption key.
 
