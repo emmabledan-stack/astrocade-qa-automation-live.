@@ -1292,7 +1292,7 @@ export function createDefaultDurableStore(): DurableAutomationStore {
   }
   const firestoreRequested = Boolean(
     projectId && (requestedBackend === 'firestore' || explicitFirestoreProject || githubWifConfigured ||
-      cloudRunWithoutNeon)
+      cloudRunWithoutNeon || Boolean(process.env.FIREBASE_PROJECT_ID?.trim()))
   );
 
   // Explicit Firestore configuration wins over a stale/exhausted DATABASE_URL.
