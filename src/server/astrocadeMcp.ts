@@ -151,7 +151,8 @@ export function resetOAuthSessionStateForTesting(): void {
 
 async function persistSessionSnapshot(
   session: ServerSession,
-  context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
+  context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh',
+  expectedPendingState?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const snap = exportSessionCredentialSnapshot(session);
   if (!snap) {
@@ -170,6 +171,33 @@ async function persistSessionSnapshot(
   };
   const runPromise = (async (): Promise<{ ok: boolean; error?: string }> => {
     try {
+      if (!credentialHooks.onLoad) {
+        throw new Error('Encrypted OAuth credential read hook is not configured; refusing to overwrite an unknown pending state.');
+      }
+      const currentSnapshot = await credentialHooks.onLoad();
+      const currentPendingState = currentSnapshot?.pendingState ?? undefined;
+      const expectedStoredPendingState = context === 'token_refresh'
+        ? session.pendingState
+        : expectedPendingState;
+      if (currentPendingState !== expectedStoredPendingState) {
+        throw new Error(`Persisted OAuth pending state changed during ${context}; refusing to overwrite a newer authorization flow.`);
+      }
+      if (currentSnapshot) {
+        const savedAt = Date.parse(currentSnapshot.savedAt);
+        if (!Number.isFinite(savedAt) || savedAt > Date.now() + 60_000) {
+          throw new Error('Existing encrypted OAuth snapshot has an invalid savedAt timestamp; refusing to overwrite it.');
+        }
+        if (
+          (context === 'token_refresh' || context === 'oauth_callback') &&
+          expectedStoredPendingState &&
+          Date.now() - savedAt > 15 * 60 * 1000
+        ) {
+          throw new Error('Pending OAuth authorization expired before token persistence; refusing to save stale callback credentials.');
+        }
+      } else if (expectedStoredPendingState) {
+        throw new Error('The expected pending OAuth snapshot is missing; refusing to persist tokens for a stale authorization flow.');
+      }
+
       await credentialHooks.onSave!(snap);
       session.lastCredentialSaveError = null;
       return { ok: true };
@@ -202,6 +230,9 @@ async function persistClearedPendingOAuthState(
   session: ServerSession,
   expectedPendingState?: string,
 ): Promise<void> {
+  // There is nothing to clear when this initiation failed before creating PKCE state.
+  // Do not turn a no-state cleanup into a write over a completed credential snapshot.
+  if (!expectedPendingState) return;
   // Re-read the canonical encrypted snapshot before cleanup. A fresh browser
   // session may be tokenless even though an older valid credential exists.
   const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
@@ -211,7 +242,7 @@ async function persistClearedPendingOAuthState(
     return;
   }
   if (session.tokens?.access_token || session.tokens?.refresh_token) {
-    const result = await persistSessionSnapshot(session, 'oauth_callback');
+    const result = await persistSessionSnapshot(session, 'oauth_callback', expectedPendingState);
     if (!result.ok) {
       throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
     }
@@ -881,7 +912,7 @@ export async function startOAuthFlow(
   try {
     // Read-before-write prevents a fresh/tokenless browser session from
     // replacing an existing refreshable Firestore credential with PKCE-only data.
-    await prepareOAuthInitiation(session);
+    const previousSnapshot = await prepareOAuthInitiation(session);
     session.lastError = null;
     session.oauthExpired = false;
     session.oauthStatus = 'authorizing';
@@ -899,13 +930,21 @@ export async function startOAuthFlow(
     if (result === 'AUTHORIZED' && session.tokens) {
       // No redirect is needed. Remove the temporary state created for this
       // attempt so encrypted credential handoff is not blocked by stale PKCE.
+      const authorizedPendingState = session.pendingState;
+      const latestSnapshot = await credentialHooks.onLoad?.();
+      if (latestSnapshot?.pendingState && latestSnapshot.pendingState !== authorizedPendingState) {
+        throw new Error('Another Astrocade OAuth authorization replaced this session; refusing to overwrite its credentials.');
+      }
+      const expectedStoredPendingState = latestSnapshot?.pendingState === authorizedPendingState
+        ? authorizedPendingState
+        : undefined;
       removeOAuthStateMapping(session);
       session.pendingState = undefined;
       session.pendingAuthUrl = undefined;
       session.codeVerifier = undefined;
       session.oauthStatus = 'authenticated';
       session.oauthExpired = false;
-      const saved = await persistSessionSnapshot(session, 'oauth_callback');
+      const saved = await persistSessionSnapshot(session, 'oauth_callback', expectedStoredPendingState);
       if (!saved.ok) {
         throw new Error(`Existing Astrocade OAuth session is active but its cleared state could not be persisted: ${saved.error ?? 'storage unavailable'}`);
       }
@@ -925,7 +964,7 @@ export async function startOAuthFlow(
     // Persist state and PKCE verifier in the encrypted durable credential
     // envelope before sending the user to Astrocade. This allows a callback
     // handled by a different Cloud Run instance to restore the same flow.
-    const pendingSave = await persistSessionSnapshot(session, 'oauth_initiation');
+    const pendingSave = await persistSessionSnapshot(session, 'oauth_initiation', previousSnapshot?.pendingState);
     if (!pendingSave.ok) {
       throw new Error(
         `Could not persist the pending OAuth state and PKCE verifier: ${pendingSave.error ?? 'durable storage unavailable'}`
@@ -1055,7 +1094,7 @@ export async function completeOAuthCallback(params: {
     await flushPendingCredentialSaves({ throwOnError: true });
     // Always persist once more after clearing state/verifier so a token-refresh
     // save performed during the code exchange cannot leave stale PKCE material.
-    const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
+    const saveRes = await persistSessionSnapshot(session, 'oauth_callback', callbackPendingState);
     if (!saveRes.ok) {
       throw new Error(
         `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
