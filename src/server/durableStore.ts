@@ -75,13 +75,16 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   }
 
   private ensureDir(): void {
-    fs.mkdirSync(this.dir, { recursive: true });
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    // OAuth snapshots and automation state must not be readable by other local users.
+    if (process.platform !== 'win32') fs.chmodSync(this.dir, 0o700);
   }
 
   private writeAtomic(filePath: string, payload: unknown): void {
     this.ensureDir();
     const tmp = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    if (process.platform !== 'win32') fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, filePath);
   }
 
