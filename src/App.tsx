@@ -261,6 +261,8 @@ export default function App() {
           ...prev,
           readOnlyEnforced: true,
           publishingBlocked: true,
+          oauthStatus: health?.oauthStatus === 'authenticated' ? 'authenticated' : 'unauthenticated',
+          oauthExpired: health?.oauthExpired === true,
           connectionStatus: 'disconnected',
           mcpStatus: 'disconnected',
           inventoryLoaded: false,
