@@ -338,13 +338,59 @@ async function theta(){
  }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}
  finally{try{await client?.close();}catch{}}
 }
-// Sequential live probes prove the approved Cloudflare-first fallback order; each provider is checked independently.
-await cloudflare(); await gemini(); await groq(); await theta(); await openrouter();
+async function firecrawlAuxiliary() {
+ const keys = [
+  ['FIRECRAWL_API_KEY', process.env.FIRECRAWL_API_KEY],
+  ['FIRECRAWL_API_KEY1', process.env.FIRECRAWL_API_KEY1],
+  ['FIRECRAWL_API_KEY2', process.env.FIRECRAWL_API_KEY2],
+ ].filter(([, value]) => typeof value === 'string' && value.trim());
+ if (!keys.length) {
+  put('firecrawl_healthy', 'false');
+  return record('firecrawl', false, 'no_auxiliary_credentials_configured');
+ }
+ const attempts = [];
+ for (const [keyName, keyValue] of keys) {
+  try {
+   const response = await fetchT('https://api.firecrawl.dev/v2/search', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + keyValue, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+     query: 'GitHub Actions workflow_dispatch official documentation',
+     limit: 1,
+     sources: [{ type: 'web' }],
+     lane: 'instant',
+     safe: true,
+     highlights: true
+    })
+   }, 20000);
+   const payload = await response.json().catch(() => ({}));
+   const results = Array.isArray(payload?.data?.web) ? payload.data.web : [];
+   if (response.ok && payload.success !== false && results.length > 0) {
+    put('firecrawl_healthy', 'true');
+    put('firecrawl_validated_key_name', keyName);
+    console.log('FIRECRAWL_AUXILIARY_PROBE status=PASS key=' + keyName + ' references=' + results.length);
+    return record('firecrawl', true, 'live_auxiliary_search_passed; references=' + results.length);
+   }
+   const detail = 'HTTP_' + response.status + (results.length ? '' : '_no_results');
+   attempts.push(keyName + ':' + detail);
+   console.log('FIRECRAWL_AUXILIARY_PROBE key=' + keyName + ' status=' + detail);
+  } catch (error) {
+   const detail = error?.name === 'TimeoutError' ? 'TIMEOUT' : (error?.name || 'request_failed');
+   attempts.push(keyName + ':' + detail);
+   console.log('FIRECRAWL_AUXILIARY_PROBE key=' + keyName + ' status=' + detail);
+  }
+ }
+ put('firecrawl_healthy', 'false');
+ return record('firecrawl', false, 'all_auxiliary_search_keys_unavailable; ' + attempts.join(' | '));
+}
+
+// Sequential live probes prove the approved Cloudflare-first fallback order; Firecrawl is tested separately as auxiliary research.
+await cloudflare(); await gemini(); await groq(); await theta(); await openrouter(); await firecrawlAuxiliary();
 for(const p of ['cloudflare','gemini','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
 const order=['cloudflare','gemini','groq','theta','openrouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
 put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
-const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.'];
+const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.warn('::warning::No repair provider passed the actionable repair-schema preflight. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
 console.log('OPENROUTER_FINAL_FALLBACK_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
