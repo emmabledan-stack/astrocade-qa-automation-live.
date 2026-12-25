@@ -75,7 +75,7 @@ jobs:
           OPENROUTER_REPAIR_PRIMARY: 'false'
         run: |
           set -euo pipefail
-          for name in FIREBASE_PROJECT_ID FIRESTORE_DATABASE_ID FIRESTORE_OAUTH_OWNER_UID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
+          for name in FIREBASE_PROJECT_ID FIRESTORE_DATABASE_ID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
