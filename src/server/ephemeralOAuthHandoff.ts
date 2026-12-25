@@ -1,7 +1,7 @@
 import { isConfiguredEncryptionSecret } from './storeShared.ts';
 
 export interface EphemeralOAuthHandoffEnvironment {
-  ASTROCADE_EPHEMERAL_OAUTH_HANDOFF?: string;
+  ASTROCADE_PREVIEW_OAUTH_HANDOFF?: string;
   AUTOMATION_TOKEN_KEY?: string;
   NODE_ENV?: string;
   GITHUB_ACTIONS?: string;
@@ -18,7 +18,7 @@ export function isEphemeralOAuthHandoffEnabled(
   env: EphemeralOAuthHandoffEnvironment = process.env,
 ): boolean {
   return (
-    env.ASTROCADE_EPHEMERAL_OAUTH_HANDOFF === 'true' &&
+    env.ASTROCADE_PREVIEW_OAUTH_HANDOFF === 'true' &&
     (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') &&
     env.GITHUB_ACTIONS !== 'true' &&
     env.AUTOMATION_PREFLIGHT_READ_ONLY !== 'true' &&
