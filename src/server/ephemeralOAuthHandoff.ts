@@ -30,18 +30,10 @@ export function isEphemeralOAuthHandoffEnabled(
 
 const SAFE_READ_ONLY_ROUTES = new Set([
   'GET /api/health',
-  'GET /api/status',
   'GET /api/oauth/encrypted-credential-envelope',
   'POST /api/oauth/start',
-  'GET /api/automation/status',
   'GET /api/automation/firestore-readiness',
   'GET /api/automation/db-health',
-  'GET /api/qa/direct-inventory/reports',
-  'GET /api/qa/reports',
-  'GET /api/qa/reports/audit',
-  'GET /api/ai/brain/status',
-  'GET /api/ai/brain/health',
-  'GET /api/ai/brain/models',
   'GET /auth/callback',
   'GET /auth/callback/',
 ]);
