@@ -41,10 +41,18 @@ const SAFE_READ_ONLY_ROUTES = new Set([
 
 /** Keep the app shell and static assets available while protecting all API/auth/sandbox surfaces. */
 export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
-  return path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/qa-sandbox/');
+  const normalizedPath = path.toLowerCase();
+  return (
+    normalizedPath === '/api' ||
+    normalizedPath.startsWith('/api/') ||
+    normalizedPath === '/auth' ||
+    normalizedPath.startsWith('/auth/') ||
+    normalizedPath === '/qa-sandbox' ||
+    normalizedPath.startsWith('/qa-sandbox/')
+  );
 }
 
 /** Default-deny every protected route except the minimal OAuth handoff and safe read-only status endpoints. */
 export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string): boolean {
-  return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path}`);
+  return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
 }
