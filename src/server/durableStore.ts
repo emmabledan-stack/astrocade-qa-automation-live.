@@ -1128,6 +1128,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+    let primarySnapshot: OAuthCredentialSnapshot | null = null;
     if (await this.hasPrimaryOAuthCredentialDocument()) {
       const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
         'astrocade_qa_automation/oauth_credentials'
@@ -1135,23 +1136,38 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (!doc?.data) {
         throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
       }
-      const restored = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
-      if (!restored) {
-        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY.');
+      primarySnapshot = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+      if (!primarySnapshot) {
+        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY; refusing fallback.');
       }
-      return restored;
     }
 
     const mirrors = await this.listEncryptedOAuthCredentialMirrors();
-    if (mirrors.length === 0) return null;
-    if (mirrors.length !== 1) {
+    if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration.');
     }
-    const restored = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
-    if (!restored) {
-      throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+    let mirrorSnapshot: OAuthCredentialSnapshot | null = null;
+    if (mirrors.length === 1) {
+      mirrorSnapshot = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
+      if (!mirrorSnapshot) {
+        throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+      }
     }
-    return restored;
+
+    // The browser-authenticated mirror may be newer than the server-side
+    // document (for example, after a token refresh on a preview instance that
+    // cannot write with its runtime identity). Compare the authenticated
+    // encrypted snapshots rather than allowing an older primary document to
+    // shadow a newer owner-scoped mirror. Invalid timestamps fail closed.
+    if (primarySnapshot && mirrorSnapshot) {
+      const primarySavedAt = Date.parse(primarySnapshot.savedAt);
+      const mirrorSavedAt = Date.parse(mirrorSnapshot.savedAt);
+      if (!Number.isFinite(primarySavedAt) || !Number.isFinite(mirrorSavedAt)) {
+        throw new Error('Firestore OAuth credential snapshots contain an invalid savedAt timestamp; refusing to choose a credential source.');
+      }
+      return mirrorSavedAt > primarySavedAt ? mirrorSnapshot : primarySnapshot;
+    }
+    return primarySnapshot ?? mirrorSnapshot;
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
