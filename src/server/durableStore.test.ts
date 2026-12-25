@@ -129,6 +129,40 @@ test('LocalAtomicDurableStore uses compare-and-set for OAuth save and cleanup', 
   }
 });
 
+test('LocalAtomicDurableStore unconditional clear uses compare-and-set and preserves a newer snapshot', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-oauth-clear-wrapper-test-'));
+  const store = new LocalAtomicDurableStore({
+    dir: tmpDir,
+    isTestDir: true,
+    encryptionSecret: '0123456789abcdef0123456789abcdef',
+  });
+  const first = {
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'first-access', refresh_token: 'first-refresh', token_type: 'Bearer' },
+  };
+  const newer = {
+    ...first,
+    savedAt: '2026-11-20T17:40:00.000Z',
+    tokens: { access_token: 'new-access', refresh_token: 'new-refresh', token_type: 'Bearer' },
+  };
+  try {
+    await store.saveEncryptedOAuthCredentials(first);
+    const originalClear = store.clearEncryptedOAuthCredentialsIfUnchanged.bind(store);
+    store.clearEncryptedOAuthCredentialsIfUnchanged = async (expected) => {
+      await store.saveEncryptedOAuthCredentials(newer);
+      await originalClear(expected);
+    };
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentials(),
+      /changed before conditional clear; refusing stale credential deletion/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), newer);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('FirestoreDurableStore transactional lock and state save safety (mocked fetch)', async () => {
   let storedDocs = new Map<string, any>();
   let txCounter = 0;
@@ -1320,12 +1354,24 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
     tokens: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer' },
   }, secret, { strictKeyRequired: true });
   const deletedPaths: string[] = [];
+  let transactionCounter = 0;
   process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
-      if (method === 'DELETE') deletedPaths.push('astrocade_qa_automation/oauth_credentials');
+    if (url.endsWith(':beginTransaction') && method === 'POST') {
+      transactionCounter++;
+      return new Response(JSON.stringify({ transaction: `tx-${transactionCounter}` }), { status: 200 });
+    }
+    if (url.endsWith(':rollback') && method === 'POST') return new Response('', { status: 200 });
+    if (url.endsWith(':commit') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { writes?: Array<{ delete?: string }> };
+      for (const write of body.writes ?? []) {
+        if (write.delete) deletedPaths.push(write.delete.split('/documents/')[1]);
+      }
+      return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_qa_automation/oauth_credentials')) {
       return new Response(JSON.stringify({ fields: { jsonPayload: { stringValue: '{}' } } }), { status: 200 });
     }
     if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
@@ -1343,10 +1389,6 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
         }],
       }), { status: 200 });
     }
-    if (url.endsWith(`/documents/astrocade_oauth_credentials/${ownerId}`) && method === 'DELETE') {
-      deletedPaths.push(`astrocade_oauth_credentials/${ownerId}`);
-      return new Response('', { status: 200 });
-    }
     throw new Error(`Unexpected mocked Firestore request: ${method} ${url}`);
   };
 
@@ -1359,7 +1401,7 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
     });
     await assert.rejects(
       missingOwnerStore.clearEncryptedOAuthCredentials(),
-      /FIRESTORE_OAUTH_OWNER_UID is required before clearing/i,
+      /FIRESTORE_OAUTH_OWNER_UID is required/i,
     );
     process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
     const mismatchedOwnerStore = new FirestoreDurableStore({
