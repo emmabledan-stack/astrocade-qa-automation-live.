@@ -331,6 +331,26 @@ export default function App() {
         setPendingAuthUrlFallback(null);
         setIsSimulated(false);
         setSimulatedPulledGame(null);
+        if (event.data?.previewOAuthHandoff === true) {
+          setState((prev) => ({
+            ...prev,
+            oauthStatus: 'authenticated',
+            oauthExpired: false,
+            connectionStatus: 'disconnected',
+            mcpStatus: 'disconnected',
+            inventoryLoaded: false,
+            games: [],
+            discoveredTools: [],
+            lastError: null,
+            publishingBlocked: true,
+          }));
+          setLocalError(null);
+          setOauthBootstrapNotice(
+            'Astrocade authorization succeeded in this preview process. Use “Sync encrypted OAuth credentials” to save the encrypted credential mirror before the preview restarts. Inventory, QA, repair and worker actions remain disabled until GitHub WIF verifies the saved credentials.'
+          );
+          return;
+        }
+        setOauthBootstrapNotice(null);
         // OAuth success establishes the authenticated session only. Inventory access
         // remains a separate, explicit user action in the inventory panel.
         void apiFetch('/api/status').catch((err) => {
@@ -557,6 +577,12 @@ export default function App() {
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
       />
+
+      {oauthBootstrapNotice && (
+        <div role="status" className="mx-auto mt-4 max-w-7xl rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          {oauthBootstrapNotice}
+        </div>
+      )}
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {/* Page Header + Absolute Publishing Safety Indicator */}
