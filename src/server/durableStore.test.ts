@@ -121,7 +121,8 @@ test('LocalAtomicDurableStore uses compare-and-set for OAuth save and cleanup', 
     );
     assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
 
-    await store.clearEncryptedOAuthCredentialsIfUnchanged(second);
+    // The explicit disconnect wrapper must also use the conditional clear path.
+    await store.clearEncryptedOAuthCredentials();
     assert.equal(await store.loadEncryptedOAuthCredentials(), null);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1038,7 +1039,18 @@ test('Firestore OAuth credential CAS rejects stale primary and owner-mirror writ
     );
     assert.deepEqual(await store.loadEncryptedOAuthCredentials(), mirrorNewest);
 
-    await store.clearEncryptedOAuthCredentialsIfUnchanged(mirrorNewest);
+    // Explicit disconnect clears both possible credential sources atomically.
+    await store.clearEncryptedOAuthCredentials();
+    assert.equal(await store.loadEncryptedOAuthCredentials(), null);
+
+    const primaryWithMirror = snapshot('primary-with-mirror');
+    const mirrorWithPrimary = snapshot('mirror-with-primary');
+    documents.set(primaryPath, primaryDocument(primaryWithMirror));
+    documents.set(mirrorPath, mirrorDocument(mirrorWithPrimary));
+    assert.ok(await store.loadEncryptedOAuthCredentials());
+    await store.clearEncryptedOAuthCredentials();
+    assert.equal(documents.has(primaryPath), false);
+    assert.equal(documents.has(mirrorPath), false);
     assert.equal(await store.loadEncryptedOAuthCredentials(), null);
   } finally {
     global.fetch = originalFetch;
