@@ -854,6 +854,7 @@ test('OpenRouter never attempts paid models from configuration or the live catal
     if (url.includes('/models')) {
       return new Response(JSON.stringify({ data: [
         { id: 'paid/catalog-model', architecture: { modality: 'text->text' }, pricing: { prompt: '0.01', completion: '0.02' } },
+        { id: 'unknown-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: null, completion: null } },
         { id: 'free/catalog-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
       ] }), { status: 200 });
     }
