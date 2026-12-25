@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       enable_game_qa:
-        description: "Enable Astrocade inventory access and game QA for this run. Also requires repository variable ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth gates."
+        description: "Authorize the complete private-draft gameplay QA and repair run; Firestore, encrypted OAuth, provider, MCP and worker-lease checks remain mandatory."
         required: true
         type: boolean
         default: true
@@ -38,9 +38,8 @@ concurrency:
 
 jobs:
   direct-inventory-not-authorized:
-    # External schedulers and ordinary manual dispatches remain harmless unless
-    # both the per-run confirmation and the repository-wide opt-in are enabled.
-    if: ${{ inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
+    # The existing owner-controlled scheduler and owner-only router send this explicit per-run authorization.
+    if: ${{ inputs.enable_game_qa != true }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,13 +51,13 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires enable_game_qa=true and repository variable ASTROCADE_GAME_ACCESS_APPROVED=true. Infrastructure checks, inventory, QA and repairs were not run."
+            echo "::error::Game QA was not authorized for this run; no inventory or game changes were made."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   direct-inventory-test-repair:
-    # Require both explicit per-run confirmation and a persistent repository opt-in.
-    if: ${{ inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
+    # Require explicit per-run authorization; Firestore and encrypted OAuth remain hard prerequisites.
+    if: ${{ inputs.enable_game_qa == true }}
     name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
