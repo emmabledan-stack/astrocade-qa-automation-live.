@@ -1,6 +1,10 @@
 name: Firestore WIF Preflight (No Game Access)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/firestore-wif-preflight.yml'
   workflow_dispatch:
 
 permissions:
@@ -79,6 +83,31 @@ jobs:
           service_account: ${{ steps.normalize_wif.outputs.service_account }}
           token_format: access_token
           create_credentials_file: false
+
+      - name: List existing Firestore database metadata (read-only; no document access)
+        shell: bash
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          response="$(curl --silent --show-error --fail \
+            --header "Authorization: Bearer $GOOGLE_OAUTH_ACCESS_TOKEN" \
+            "https://firestore.googleapis.com/v1/projects/gen-lang-client-0360512290/databases")"
+          node -e '
+            const payload = JSON.parse(process.argv[1]);
+            const databases = payload.databases || [];
+            for (const db of databases) {
+              console.log(JSON.stringify({
+                databaseId: String(db.name || "").split("/").pop(),
+                locationId: db.locationId,
+                type: db.type,
+                databaseEdition: db.databaseEdition,
+                firestoreDataAccessMode: db.firestoreDataAccessMode,
+                freeTier: db.freeTier === true
+              }));
+            }
+            if (databases.length === 0) console.log("No Firestore databases were returned.");
+          ' "$response"
 
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
         shell: bash
