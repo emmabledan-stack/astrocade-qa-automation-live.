@@ -66,11 +66,11 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
       backend: 'local_ephemeral_dev_only',
       isCloudRunDurable: false,
       label: onCloudRun
-        ? 'Local Ephemeral Disk (Neon Postgres Not Configured)'
+        ? 'Local Ephemeral Disk (Firestore Not Ready)'
         : 'Local Atomic File Store (Dev Only)',
       detail: this.isTestDir
         ? 'Isolated local atomic storage for verification.'
-        : 'Atomic local persistence in .qa-data/automation/. Not durable across Cloud Run instance restarts/scaling until Neon Postgres (DATABASE_URL) or Firestore is provisioned.',
+        : 'Atomic local persistence in .qa-data/automation/. Not durable across Cloud Run instance restarts or scaling; shared automation state requires the configured Firestore durable store.',
     };
   }
 
