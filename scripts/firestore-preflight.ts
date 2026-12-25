@@ -64,9 +64,17 @@ try {
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
+throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
 } else {
   console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
+}
+
+if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
+  if (oauthCredentialStatus !== 'present') {
+    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable encrypted Astrocade OAuth credential was found. No lock or synthetic probe documents were written.');
+  }
+  console.log('READ-ONLY PREFLIGHT PASS: Firestore connectivity and the existing encrypted OAuth credential were verified. No worker locks or synthetic probe documents were created.');
+  process.exit(0);
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
