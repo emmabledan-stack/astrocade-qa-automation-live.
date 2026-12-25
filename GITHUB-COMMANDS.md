@@ -7,7 +7,7 @@ The GitHub Safe Command Router is an owner-only way to start the existing infras
 Post one exact command as a new comment:
 
 - `!rf help` — show this allowlist.
-- `!rf firestore-preflight` — dispatch `.github/workflows/firestore-wif-preflight.yml`. Checks the existing Google Workload Identity Federation and Firestore infrastructure; it does not access Astrocade game inventory.
+- `!rf firestore-preflight` — dispatch `.github/workflows/firestore-wif-preflight.yml`. Checks existing Google WIF and Firestore connectivity, acquires/renews/releases the worker lock, and writes then removes temporary synthetic report/audit documents. It does not read or modify OAuth credentials or access Astrocade game inventory.
 - `!rf oauth-check` — dispatch `.github/workflows/check-oauth-key.yml`. Performs the existing read-only encrypted OAuth credential check through WIF.
 - `!rf provider-preflight` — dispatch `.github/workflows/provider-preflight-only.yml`. Checks configured provider readiness without connecting to Astrocade. Provider APIs may consume quota.
 
