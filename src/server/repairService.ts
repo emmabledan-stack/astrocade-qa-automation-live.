@@ -149,6 +149,202 @@ export function loadFirecrawlRepairContext(filePath = process.env.FIRECRAWL_RESE
   }
 }
 
+export function findOversizedMalformedJsonFile(filesMap: Record<string, string>): { name: string; size: number } | null {
+  for (const [name, source] of Object.entries(filesMap)) {
+    if (!/\.json$/i.test(name) || source.length <= REPAIR_OVERSIZED_INVALID_JSON_CHARS) continue;
+    try {
+      JSON.parse(source);
+    } catch {
+      return { name, size: source.length };
+    }
+  }
+  return null;
+}
+
+/** A provider is successful for repair only when it returns a safe, non-empty patch set. */
+export function hasActionableRepairPatch(payload: { canSafelyRepair?: boolean; patches?: unknown[] }): boolean {
+  return payload.canSafelyRepair === true && Array.isArray(payload.patches) && payload.patches.length > 0;
+}
+
+export type RepairProviderCircuitState = SecondaryProviderCircuitState;
+export function createRepairProviderCircuitState(): RepairProviderCircuitState { return {}; }
+
+export function combineGeminiAndSecondaryProviderErrors(
+  geminiError: unknown,
+  secondaryError: unknown,
+): AggregateError {
+  const secondaryErrors = secondaryError instanceof AggregateError
+    ? Array.from(secondaryError.errors)
+    : [secondaryError];
+  const geminiMessage = sanitizeDiagnosticText(
+    geminiError instanceof Error ? geminiError.message : String(geminiError)
+  );
+  const secondaryMessage = sanitizeDiagnosticText(
+    secondaryError instanceof Error ? secondaryError.message : String(secondaryError)
+  );
+  return new AggregateError(
+    [geminiError, ...secondaryErrors],
+    `Gemini model fallback failed: ${geminiMessage}; secondary provider fallback failed: ${secondaryMessage}`
+  );
+}
+const repairProviderCircuitState: RepairProviderCircuitState = createRepairProviderCircuitState();
+
+export function selectCompleteRepairSourceFiles(
+  filesMap: Record<string, string>,
+  maxChars = REPAIR_SOURCE_CONTEXT_MAX_CHARS,
+  maxFiles = REPAIR_SOURCE_CONTEXT_MAX_FILES
+): { included: Array<[string, string]>; excluded: string[] } {
+  const entries = Object.entries(filesMap);
+  // Keep every available core entrypoint together. Astrocade bundles often
+  // place the actual game in index.html (including inline scripts), so omitting
+  // it while sending helper modules creates unsafe, incomplete repair context.
+  const basenameOf = (name: string) => name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
+  const gameEntrypoint = entries.find(([name]) => basenameOf(name) === 'game.js');
+  const htmlEntrypoint = entries.find(([name]) => basenameOf(name) === 'index.html' || basenameOf(name) === 'game.html');
+  const requiredEntrypoints = [gameEntrypoint, htmlEntrypoint].filter(
+    (entry): entry is [string, string] => Boolean(entry)
+  );
+  const requiredChars = requiredEntrypoints.reduce((total, [, source]) => total + source.length, 0);
+  if (requiredEntrypoints.some(([, source]) => source.length > maxChars) || requiredChars > maxChars) {
+    return { included: [], excluded: entries.map(([name]) => name) };
+  }
+  const entrypointPriority = (name: string): number => {
+    const basename = basenameOf(name);
+    const entrypoints = ['game.js', 'index.html', 'game.html', 'index.js', 'main.js', 'script.js', 'app.js', 'main.html'];
+    const index = entrypoints.indexOf(basename);
+    return index === -1 ? entrypoints.length : index;
+  };
+  const priority = (name: string): number => {
+    if (/\.(?:html?|js|mjs)$/i.test(name)) return 0;
+    if (/\.(?:json|css)$/i.test(name)) return 1;
+    return 2;
+  };
+  // Prioritise common game entrypoints so helper modules cannot crowd them out
+  // when the complete-file context budget is reached.
+  const ordered = entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => entrypointPriority(a.entry[0]) - entrypointPriority(b.entry[0]) || priority(a.entry[0]) - priority(b.entry[0]) || a.index - b.index);
+  const included: Array<[string, string]> = [];
+  const excluded: string[] = [];
+  let usedChars = 0;
+  for (const { entry: [name, source] } of ordered) {
+    if (included.length >= maxFiles || source.length > maxChars || usedChars + source.length > maxChars) {
+      excluded.push(name);
+      continue;
+    }
+    included.push([name, source]);
+    usedChars += source.length;
+  }
+  return { included, excluded };
+}
+/**
+ * Applies narrowly-scoped, source-proven canvas HUD fixes without asking an AI
+ * model to rewrite a complete game file. This is intentionally limited to exact
+ * source patterns and confirmed canvas text-overlap evidence.
+ */
+export function createDeterministicCanvasHudRepair(
+  filesMap: Record<string, string>,
+  bugs: GameBugReport[]
+): ProposedDraftRepair | null {
+  const evidence = bugs.map((bug) => `${bug.message} ${bug.evidence}`).join('\n');
+  if (!/canvas|hud|text/i.test(evidence) || !/(?:overlap|collid|occluded)/i.test(evidence)) {
+    return null;
+  }
+
+  const updatedFilesMap = { ...filesMap };
+  const patchedFileRecords: PatchedFileRecord[] = [];
+  const causes: string[] = [];
+
+  for (const [fileName, original] of Object.entries(filesMap)) {
+    let updated = original;
+
+    const scoreOverlap = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /score[\s\S]{0,180}level/i.test(itemEvidence) && /score\s+\d+\.\d+/i.test(itemEvidence);
+    });
+    if (scoreOverlap) {
+      updated = updated.replace(
+        "text('SCORE '+score,",
+        "text('SCORE '+Math.round(score),"
+      );
+      updated = updated.replace(
+        "text('FINAL SCORE  '+score,",
+        "text('FINAL SCORE  '+Math.round(score),"
+      );
+      updated = updated.replace(
+        "text('HARVEST '+s.harvest+'/4'",
+        "text('HARVEST '+Math.round(s.harvest)+'/4'"
+      );
+      if (updated !== original) {
+        causes.push('Fractional canvas score/harvest values are rounded for display so long floating-point strings cannot collide with neighbouring HUD labels.');
+      }
+    }
+
+    const terminalOverlayCollision = bugs.some((bug) => {
+      const itemEvidence = `${bug.message} ${bug.evidence}`;
+      return /greenhouse[\s\S]{0,180}save the station/i.test(itemEvidence) && /radio room[\s\S]{0,180}(?:occluded|collid)/i.test(itemEvidence);
+    });
+    const translucentOverlay = "x.fillStyle='#000b';x.fillRect(60,450,600,370);";
+    if (terminalOverlayCollision && updated.includes(translucentOverlay)) {
+      updated = updated.replace(
+        translucentOverlay,
+        "x.fillStyle='#071321';x.fillRect(60,450,600,370);"
+      );
+      if (updated !== original && !causes.some((cause) => cause.startsWith('The terminal overlay'))) {
+        causes.push('The terminal overlay is made opaque so underlying room labels cannot show through and collide with modal text.');
+      }
+    }
+
+    if (updated !== original) {
+      updatedFilesMap[fileName] = updated;
+      patchedFileRecords.push({
+        name: fileName,
+        summary: 'Corrected a confirmed canvas HUD text overlap without changing gameplay state or controls.',
+        originalBytes: Buffer.byteLength(original, 'utf8'),
+        patchedBytes: Buffer.byteLength(updated, 'utf8'),
+      });
+    }
+  }
+
+  if (patchedFileRecords.length === 0) return null;
+
+  return {
+    canSafelyRepair: true,
+    method: 'deterministic',
+    rootCause: causes.join(' '),
+    summary: 'Applied exact source-pattern canvas HUD formatting/contrast fixes; gameplay mechanics and assets were preserved.',
+    patchedFilesMap: updatedFilesMap,
+    patchedFileRecords,
+  };
+}
+
+/** Bound the secondary-provider output budget without consuming Groq's separate TPM allowance. */
+export function getRepairFallbackMaxTokens(prompt: string, completeSourceChars = 0): number {
+  const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
+  const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - estimatedInputTokens;
+  const requiredOutputTokens = completeSourceChars > 0
+    ? Math.max(512, Math.ceil(completeSourceChars / 3.6) + 256)
+    : 512;
+  return availableOutputTokens < 512 || requiredOutputTokens > availableOutputTokens ||
+    requiredOutputTokens > REPAIR_FALLBACK_MAX_OUTPUT_TOKENS
+    ? 0
+    : Math.min(REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, availableOutputTokens);
+}
+
+/** Return zero when the complete prompt and full-file patch exceed the selected model's context or output budget. */
+export function getCloudflareRepairMaxTokens(
+  prompt: string,
+  completeSourceContext: string,
+  contextWindowTokens = getCloudflareRepairContextWindowTokens(),
+  maxOutputTokens = getCloudflareRepairMaxOutputTokens()
+): number {
+  const estimatedInputTokens = Math.ceil(prompt.length / 3.6);
+  const requiredOutputTokens = Math.max(512, Math.ceil(completeSourceContext.length / 3.6) + 1_024);
+  const availableOutputTokens = contextWindowTokens - estimatedInputTokens - 512;
+  if (requiredOutputTokens > maxOutputTokens || requiredOutputTokens > availableOutputTokens) return 0;
+  return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
+}
+
 export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' {
   if (modelUsed.startsWith('firecrawl:')) {
     throw new Error('Firecrawl is an auxiliary research service, not an AI repair provider.');
@@ -158,6 +354,55 @@ export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 
   if (modelUsed.startsWith('theta:')) return 'theta';
   if (modelUsed.startsWith('openrouter:')) return 'openrouter';
   return 'gemini';
+}
+
+function parseJavaScriptSnippet(fileName: string, code: string): string | null {
+  try {
+    transformSync(code, { loader: 'js', sourcefile: fileName, format: 'esm' });
+    return null;
+  } catch (error) {
+    const buildError = error as {
+      errors?: Array<{ text?: string; location?: { line?: number; column?: number } }>;
+    };
+    const first = buildError.errors?.[0];
+    const location = first?.location;
+    const position = location?.line
+      ? ' at line ' + location.line + ', column ' + ((location.column ?? 0) + 1)
+      : '';
+    const message = first?.text || (error instanceof Error ? error.message : 'Unknown JavaScript syntax error');
+    return (message + position).slice(0, 400);
+  }
+}
+
+export function getJavaScriptSyntaxDiagnostic(fileName: string, code: string): string | null {
+  if (/\.(js|mjs)$/i.test(fileName)) {
+    return parseJavaScriptSnippet(fileName, code);
+  }
+  if (!/\.html?$/i.test(fileName)) return null;
+
+  // Validate executable inline scripts in HTML bundles before an AI patch can
+  // be saved. External scripts and non-JavaScript data blocks are not parsed.
+  let scriptIndex = 0;
+  const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  for (const match of code.matchAll(scriptTag)) {
+    scriptIndex++;
+    const attributes = match[1] ?? '';
+    if (/(?:^|\s)src\s*=/i.test(attributes)) continue;
+    const typeMatch = attributes.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const scriptType = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').trim().toLowerCase();
+    if (scriptType && !/^(?:module|text\/(?:java|ecma)script|application\/(?:java|ecma)script|text\/javascript1\.[0-9]+)(?:\s*;.*)?$/.test(scriptType)) {
+      continue;
+    }
+    const diagnostic = parseJavaScriptSnippet(fileName + '#inline-script-' + scriptIndex + '.js', match[2] ?? '');
+    if (diagnostic) {
+      return 'Inline JavaScript syntax error in script ' + scriptIndex + ': ' + diagnostic;
+    }
+  }
+  return null;
+}
+
+export function validateJavaScriptSyntax(fileName: string, code: string): boolean {
+  return getJavaScriptSyntaxDiagnostic(fileName, code) === null;
 }
 
 export async function generateTargetedPrivateDraftRepair(input: {
