@@ -79,6 +79,12 @@ test('only an explicitly model-specific 429 permits trying the next free model',
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Model-specific quota exhausted.'), true);
 });
 
+test('OpenRouter provider-returned model errors rotate within a bounded model list', () => {
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Provider returned error model'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Insufficient credits: provider returned error model'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Account-wide quota exhausted'), false);
+});
+
 test('model-not-found, transient server and unsupported JSON-mode responses can fall through', () => {
   assert.equal(shouldContinueOpenRouterPreflight(404, 'Model not found.'), true);
   assert.equal(shouldContinueOpenRouterPreflight(503, 'Service unavailable.'), true);
