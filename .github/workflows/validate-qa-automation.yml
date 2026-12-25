@@ -20,6 +20,13 @@ jobs:
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
+          grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'GH_TOKEN: ${{ github.token }}' .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
+          grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
+          ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
           expected_workflows="$(printf '%s\n' \
             'workflow="check-oauth-key.yml"' \
             'workflow="firestore-wif-preflight.yml"' \
