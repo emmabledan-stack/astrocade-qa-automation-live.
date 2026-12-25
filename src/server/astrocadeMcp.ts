@@ -76,6 +76,8 @@ export interface ServerSession {
   connectionStatus: ConnectionStatus;
   oauthStatus: OAuthStatus;
   oauthExpired?: boolean;
+  /** Exact encrypted snapshot last loaded or successfully saved by this session; used for compare-and-set clears. */
+  persistedCredentialSnapshot?: OAuthCredentialSnapshot | null;
   mcpStatus: McpStatus;
   // Server-side OAuth secrets & tokens — NEVER exposed to the browser
   clientInformation?: OAuthClientInformationMixed;
@@ -114,8 +116,9 @@ let latestCompatibilityReport: CompatibilityReport | null = null;
 
 type CredentialPersistenceHooks = {
   onLoad?: () => Promise<OAuthCredentialSnapshot | null>;
-  onSave?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
+  onSave?: (snapshot: OAuthCredentialSnapshot, expectedSnapshot: OAuthCredentialSnapshot | null) => Promise<void>;
   onClear?: () => Promise<void>;
+  onClearIfUnchanged?: (expectedSnapshot: OAuthCredentialSnapshot) => Promise<void>;
 };
 
 export interface CredentialFlushResult {
@@ -198,7 +201,8 @@ async function persistSessionSnapshot(
         throw new Error('The expected pending OAuth snapshot is missing; refusing to persist tokens for a stale authorization flow.');
       }
 
-      await credentialHooks.onSave!(snap);
+      await credentialHooks.onSave!(snap, currentSnapshot);
+      session.persistedCredentialSnapshot = snap;
       session.lastCredentialSaveError = null;
       return { ok: true };
     } catch (err) {
@@ -226,6 +230,16 @@ async function persistSessionSnapshot(
   return runPromise;
 }
 
+async function clearStoredOAuthCredentialsForExpiredSession(
+  expectedSnapshot: OAuthCredentialSnapshot | null | undefined,
+): Promise<void> {
+  if (!expectedSnapshot) return;
+  if (!credentialHooks.onClearIfUnchanged) {
+    throw new Error('Conditional OAuth credential clear hook is not configured; refusing to clear a snapshot without its expected version.');
+  }
+  await credentialHooks.onClearIfUnchanged(expectedSnapshot);
+}
+
 async function persistClearedPendingOAuthState(
   session: ServerSession,
   expectedPendingState?: string,
@@ -250,8 +264,12 @@ async function persistClearedPendingOAuthState(
   }
   // Only delete a snapshot that contains no existing OAuth tokens. If there
   // was no stored snapshot, there is nothing to clear.
-  if (existingSnapshot && credentialHooks.onClear) {
-    await credentialHooks.onClear();
+  if (existingSnapshot) {
+    if (!credentialHooks.onClearIfUnchanged) {
+      throw new Error('Conditional OAuth credential clear hook is not configured; refusing stale callback cleanup.');
+    }
+    await credentialHooks.onClearIfUnchanged(existingSnapshot);
+    session.persistedCredentialSnapshot = null;
   }
 }
 
@@ -297,6 +315,7 @@ export async function restoreStoredOAuthCredentialsIntoSession(
   }
 
   const snapshot = await credentialHooks.onLoad();
+  session.persistedCredentialSnapshot = snapshot;
   if (!snapshot) return null;
   const savedAt = Date.parse(snapshot.savedAt);
   if (!Number.isFinite(savedAt) || savedAt > Date.now() + 60_000) {
@@ -374,6 +393,7 @@ export function createRestoredSessionFromSnapshot(
   snapshot: OAuthCredentialSnapshot
 ): ServerSession {
   const session = getOrCreateSession();
+  session.persistedCredentialSnapshot = snapshot;
   session.restoredRedirectUri = snapshot.redirectUri;
   session.clientInformation = snapshot.clientInformation;
   session.tokens = snapshot.tokens;
@@ -591,6 +611,7 @@ export function getOrCreateSession(sessionId?: string): ServerSession {
     lastActiveAt: Date.now(),
     connectionStatus: 'disconnected',
     oauthStatus: 'unauthenticated',
+    persistedCredentialSnapshot: null,
     mcpStatus: 'disconnected',
     discoveredTools: [],
     games: [],
@@ -716,6 +737,7 @@ export function buildOAuthProvider(session: ServerSession): OAuthClientProvider 
     },
     async invalidateCredentials(scope) {
       if (scope === 'all' || scope === 'tokens') {
+        const snapshotBeforeInvalidation = session.persistedCredentialSnapshot ?? null;
         session.tokens = undefined;
         session.oauthStatus = 'unauthenticated';
         session.oauthExpired = true;
@@ -725,15 +747,14 @@ export function buildOAuthProvider(session: ServerSession): OAuthClientProvider 
           'failed',
           'Astrocade OAuth session expired or was revoked. Click "Connect to Astrocade" to reconnect.'
         );
-        if (credentialHooks.onClear) {
-          try {
-            await credentialHooks.onClear();
-          } catch (err) {
-            const safeErr = sanitizeDiagnosticText(
-              err instanceof Error ? err.message : String(err)
-            );
-            console.warn('[OAuthCredentialPersistence] Failed clearing stored credentials:', safeErr);
-          }
+        try {
+          await clearStoredOAuthCredentialsForExpiredSession(snapshotBeforeInvalidation);
+          session.persistedCredentialSnapshot = null;
+        } catch (err) {
+          const safeErr = sanitizeDiagnosticText(
+            err instanceof Error ? err.message : String(err)
+          );
+          console.warn('[OAuthCredentialPersistence] Failed conditionally clearing expired credentials:', safeErr);
         }
       }
       if (scope === 'all' || scope === 'client') {
@@ -1203,6 +1224,7 @@ async function handleConfirmedOAuthExpiration(
   rawError?: unknown
 ): Promise<void> {
   await closeMcpConnection(session);
+  const snapshotBeforeExpiration = session.persistedCredentialSnapshot ?? null;
   session.tokens = undefined;
   session.oauthStatus = 'unauthenticated';
   session.oauthExpired = true;
@@ -1230,13 +1252,12 @@ async function handleConfirmedOAuthExpiration(
     'Astrocade OAuth session expired or was revoked. Click "Connect to Astrocade" to reconnect.'
   );
 
-  if (credentialHooks.onClear) {
-    try {
-      await credentialHooks.onClear();
-    } catch (err) {
-      const safeErr = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
-      console.warn('[OAuthCredentialPersistence] Failed clearing expired credentials:', safeErr);
-    }
+  try {
+    await clearStoredOAuthCredentialsForExpiredSession(snapshotBeforeExpiration);
+    session.persistedCredentialSnapshot = null;
+  } catch (err) {
+    const safeErr = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    console.warn('[OAuthCredentialPersistence] Failed conditionally clearing expired credentials:', safeErr);
   }
 }
 
@@ -2018,6 +2039,7 @@ export async function disconnectSession(session: ServerSession): Promise<void> {
 
   if (credentialHooks.onClear) {
     await credentialHooks.onClear().catch(() => undefined);
+    session.persistedCredentialSnapshot = null;
   }
 }
 

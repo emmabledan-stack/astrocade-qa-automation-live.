@@ -81,6 +81,53 @@ test('LocalAtomicDurableStore enforces lock ownership on saveState', async () =>
   } catch {}
 });
 
+test('LocalAtomicDurableStore uses compare-and-set for OAuth save and cleanup', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-oauth-cas-test-'));
+  const store = new LocalAtomicDurableStore({
+    dir: tmpDir,
+    isTestDir: true,
+    encryptionSecret: '0123456789abcdef0123456789abcdef',
+  });
+  const first = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'first-access', refresh_token: 'first-refresh', token_type: 'Bearer' },
+    pendingState: 'first-pending-state',
+    codeVerifier: 'first-pkce-verifier',
+  };
+  const second = {
+    ...first,
+    savedAt: new Date(Date.now() + 1).toISOString(),
+    tokens: { access_token: 'second-access', refresh_token: 'second-refresh', token_type: 'Bearer' },
+  };
+
+  try {
+    await store.saveEncryptedOAuthCredentials(first);
+    const expected = await store.loadEncryptedOAuthCredentials();
+    assert.deepEqual(expected, first);
+
+    await store.saveEncryptedOAuthCredentialsIfUnchanged(second, expected);
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
+
+    await assert.rejects(
+      store.saveEncryptedOAuthCredentialsIfUnchanged(first, expected),
+      /changed before conditional save; refusing stale credential overwrite/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
+
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentialsIfUnchanged(expected!),
+      /changed before conditional clear; refusing stale credential deletion/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
+
+    await store.clearEncryptedOAuthCredentialsIfUnchanged(second);
+    assert.equal(await store.loadEncryptedOAuthCredentials(), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('FirestoreDurableStore transactional lock and state save safety (mocked fetch)', async () => {
   let storedDocs = new Map<string, any>();
   let txCounter = 0;
@@ -802,6 +849,197 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
       'astrocade_oauth_credentials/firebase-owner-uid',
       'astrocade_qa_automation/oauth_credentials',
     ]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
+
+test('Firestore OAuth credential CAS rejects stale primary and owner-mirror writes and deletes', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const ownerId = 'oauth-cas-owner';
+  const projectId = 'gen-lang-client-0360512290';
+  const databaseId = 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197';
+  const primaryPath = 'astrocade_qa_automation/oauth_credentials';
+  const mirrorPath = `astrocade_oauth_credentials/${ownerId}`;
+  const documents = new Map<string, any>();
+  const transactions = new Map<string, { snapshot: Map<string, any>; readPaths: Set<string> }>();
+  let transactionCounter = 0;
+  let mutateBeforeNextCommit: (() => void) | null = null;
+
+  const snapshot = (name: string) => ({
+    savedAt: new Date(Date.now() + name.length).toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: `${name}-access`, refresh_token: `${name}-refresh`, token_type: 'Bearer' },
+    pendingState: `${name}-pending-state`,
+    codeVerifier: `${name}-pkce-verifier`,
+  });
+  const primaryDocument = (value: ReturnType<typeof snapshot>) => {
+    const envelope = encryptCredentialSnapshot(value, secret, { strictKeyRequired: true });
+    return {
+      fields: { jsonPayload: { stringValue: JSON.stringify(envelope) } },
+      updateTime: new Date().toISOString(),
+    };
+  };
+  const mirrorDocument = (value: ReturnType<typeof snapshot>) => {
+    const envelope = encryptCredentialSnapshot(value, secret, { strictKeyRequired: true });
+    return {
+      fields: {
+        ownerId: { stringValue: ownerId },
+        provider: { stringValue: 'astrocade' },
+        alg: { stringValue: envelope.alg },
+        iv: { stringValue: envelope.iv },
+        tag: { stringValue: envelope.tag },
+        ciphertext: { stringValue: envelope.ciphertext },
+      },
+      updateTime: new Date().toISOString(),
+    };
+  };
+  const fullName = (docPath: string) =>
+    `projects/${projectId}/databases/${databaseId}/documents/${docPath}`;
+  const collectionSnapshot = (source: Map<string, any>) =>
+    JSON.stringify([...source.entries()]
+      .filter(([key]) => key.startsWith('astrocade_oauth_credentials/'))
+      .sort(([a], [b]) => a.localeCompare(b)));
+
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    if (url.pathname.endsWith(':beginTransaction')) {
+      const id = `oauth-cas-tx-${++transactionCounter}`;
+      transactions.set(id, { snapshot: new Map(documents), readPaths: new Set() });
+      return new Response(JSON.stringify({ transaction: id }), { status: 200 });
+    }
+    if (url.pathname.endsWith(':rollback')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { transaction?: string };
+      if (body.transaction) transactions.delete(body.transaction);
+      return new Response('', { status: 200 });
+    }
+    if (url.pathname.endsWith(':commit')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        transaction?: string;
+        writes?: Array<{ update?: { name: string; fields: Record<string, unknown> }; delete?: string }>;
+      };
+      const tx = body.transaction ? transactions.get(body.transaction) : undefined;
+      if (!tx) return new Response('transaction not found', { status: 404 });
+      if (mutateBeforeNextCommit) {
+        const mutate = mutateBeforeNextCommit;
+        mutateBeforeNextCommit = null;
+        mutate();
+      }
+      for (const readPath of tx.readPaths) {
+        if (readPath.startsWith('__collection:')) {
+          if (collectionSnapshot(tx.snapshot) !== collectionSnapshot(documents)) {
+            return new Response('transaction conflict', { status: 409 });
+          }
+        } else if (JSON.stringify(tx.snapshot.get(readPath)) !== JSON.stringify(documents.get(readPath))) {
+          return new Response('transaction conflict', { status: 409 });
+        }
+      }
+      for (const write of body.writes ?? []) {
+        if (write.update) {
+          const path = write.update.name.split('/documents/')[1];
+          documents.set(path, { fields: write.update.fields, updateTime: new Date().toISOString() });
+        } else if (write.delete) {
+          documents.delete(write.delete.split('/documents/')[1]);
+        }
+      }
+      transactions.delete(body.transaction!);
+      return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+    }
+
+    const documentsMarker = '/documents/';
+    const markerIndex = url.pathname.indexOf(documentsMarker);
+    const docPath = markerIndex >= 0 ? url.pathname.slice(markerIndex + documentsMarker.length) : '';
+    const transactionId = url.searchParams.get('transaction');
+    const tx = transactionId ? transactions.get(transactionId) : undefined;
+    const source = tx?.snapshot ?? documents;
+
+    if (method === 'GET' && docPath === 'astrocade_oauth_credentials') {
+      if (tx) tx.readPaths.add('__collection:astrocade_oauth_credentials');
+      const docs = [...source.entries()]
+        .filter(([key]) => key.startsWith('astrocade_oauth_credentials/'))
+        .map(([key, value]) => ({ name: fullName(key), ...value }));
+      return new Response(JSON.stringify({ documents: docs }), { status: 200 });
+    }
+    if (method === 'GET' && docPath) {
+      if (tx) tx.readPaths.add(docPath);
+      const doc = source.get(docPath);
+      if (!doc) return new Response('', { status: 404 });
+      return new Response(JSON.stringify({ name: fullName(docPath), ...doc }), { status: 200 });
+    }
+    throw new Error(`Unexpected mocked Firestore request: ${method} ${url}`);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId,
+      databaseId,
+      encryptionSecret: secret,
+    });
+
+    const first = snapshot('first');
+    await store.saveEncryptedOAuthCredentialsIfUnchanged(first, null);
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), first);
+
+    const concurrentPrimary = snapshot('concurrent-primary');
+    mutateBeforeNextCommit = () => documents.set(primaryPath, primaryDocument(concurrentPrimary));
+    await assert.rejects(
+      store.saveEncryptedOAuthCredentialsIfUnchanged(snapshot('stale-primary-write'), first),
+      /transactional OAuth credential save failed \(409\)/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), concurrentPrimary);
+
+    const second = snapshot('second');
+    await store.saveEncryptedOAuthCredentialsIfUnchanged(second, concurrentPrimary);
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentialsIfUnchanged(concurrentPrimary),
+      /changed before transactional clear; refusing stale credential deletion/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), second);
+
+    const concurrentClear = snapshot('concurrent-clear');
+    mutateBeforeNextCommit = () => documents.set(primaryPath, primaryDocument(concurrentClear));
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentialsIfUnchanged(second),
+      /transactional OAuth credential clear failed \(409\)/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), concurrentClear);
+
+    // A browser mirror is also part of the transaction read set; a newer mirror
+    // written after the transaction's collection read must block a stale save.
+    documents.delete(primaryPath);
+    const mirrorFirst = snapshot('mirror-first');
+    documents.set(mirrorPath, mirrorDocument(mirrorFirst));
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), mirrorFirst);
+
+    const mirrorConcurrent = snapshot('mirror-concurrent');
+    mutateBeforeNextCommit = () => documents.set(mirrorPath, mirrorDocument(mirrorConcurrent));
+    await assert.rejects(
+      store.saveEncryptedOAuthCredentialsIfUnchanged(snapshot('stale-mirror-write'), mirrorFirst),
+      /transactional OAuth credential save failed \(409\)/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), mirrorConcurrent);
+
+    const mirrorNewest = snapshot('mirror-newest');
+    mutateBeforeNextCommit = () => documents.set(mirrorPath, mirrorDocument(mirrorNewest));
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentialsIfUnchanged(mirrorConcurrent),
+      /transactional OAuth credential clear failed \(409\)/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), mirrorNewest);
+
+    await store.clearEncryptedOAuthCredentialsIfUnchanged(mirrorNewest);
+    assert.equal(await store.loadEncryptedOAuthCredentials(), null);
   } finally {
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;

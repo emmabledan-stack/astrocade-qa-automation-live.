@@ -23,6 +23,13 @@ import {
   type WorkerControlSignal,
 } from './storeShared.ts';
 
+function sameOAuthCredentialSnapshot(
+  left: OAuthCredentialSnapshot | null,
+  right: OAuthCredentialSnapshot | null,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export {
   createEmptyPersistedAutomationState,
   decryptCredentialSnapshot,
@@ -264,9 +271,46 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
     return existing.holderId;
   }
 
+  private readOAuthCredentialSnapshotForCompare(): OAuthCredentialSnapshot | null {
+    if (!fs.existsSync(this.oauthPath)) return null;
+    try {
+      const raw = fs.readFileSync(this.oauthPath, 'utf8');
+      const envelope = JSON.parse(raw) as EncryptedCredentialEnvelope;
+      const snapshot = decryptCredentialSnapshot(envelope, this.encryptionSecret);
+      if (!snapshot) throw new Error('Encrypted payload could not be decrypted.');
+      return snapshot;
+    } catch {
+      throw new Error('Existing local encrypted OAuth snapshot is unreadable; refusing conditional credential mutation.');
+    }
+  }
+
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
     this.writeAtomic(this.oauthPath, envelope);
+  }
+
+  public async saveEncryptedOAuthCredentialsIfUnchanged(
+    snapshot: OAuthCredentialSnapshot,
+    expectedSnapshot: OAuthCredentialSnapshot | null,
+  ): Promise<void> {
+    // This read/compare/write is synchronous within the single preview process;
+    // no event-loop yield can occur between validation and atomic rename.
+    const currentSnapshot = this.readOAuthCredentialSnapshotForCompare();
+    if (!sameOAuthCredentialSnapshot(currentSnapshot, expectedSnapshot)) {
+      throw new Error('Local encrypted OAuth snapshot changed before conditional save; refusing stale credential overwrite.');
+    }
+    const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+    this.writeAtomic(this.oauthPath, envelope);
+  }
+
+  public async clearEncryptedOAuthCredentialsIfUnchanged(
+    expectedSnapshot: OAuthCredentialSnapshot,
+  ): Promise<void> {
+    const currentSnapshot = this.readOAuthCredentialSnapshotForCompare();
+    if (!sameOAuthCredentialSnapshot(currentSnapshot, expectedSnapshot)) {
+      throw new Error('Local encrypted OAuth snapshot changed before conditional clear; refusing stale credential deletion.');
+    }
+    if (fs.existsSync(this.oauthPath)) fs.unlinkSync(this.oauthPath);
   }
 
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
@@ -1070,9 +1114,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope, undefined, true);
   }
 
-  private async hasPrimaryOAuthCredentialDocument(): Promise<boolean> {
+  private async hasPrimaryOAuthCredentialDocument(transaction?: string): Promise<boolean> {
     const token = await this.getAccessToken();
-    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
+    const url = new URL(this.getDocUrl('astrocade_qa_automation/oauth_credentials'));
+    if (transaction) url.searchParams.set('transaction', transaction);
+    const resp = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
     });
@@ -1081,7 +1127,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     throw new Error(`Firestore OAuth credential document check failed (${resp.status}).`);
   }
 
-  private async listEncryptedOAuthCredentialMirrors(): Promise<Array<{
+  private async listEncryptedOAuthCredentialMirrors(transaction?: string): Promise<Array<{
     id: string;
     ownerId: string;
     envelope: EncryptedCredentialEnvelope;
@@ -1093,6 +1139,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       const url = new URL(`${this.getDocumentsEndpoint()}/astrocade_oauth_credentials`);
       url.searchParams.set('pageSize', '100');
       if (pageToken) url.searchParams.set('pageToken', pageToken);
+      if (transaction) url.searchParams.set('transaction', transaction);
       const resp = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(12000),
@@ -1150,11 +1197,17 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     return (await this.listEncryptedOAuthCredentialMirrors()).length > 0;
   }
 
-  public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+  private async readOAuthCredentialState(transaction?: string): Promise<{
+    snapshot: OAuthCredentialSnapshot | null;
+    primaryExists: boolean;
+    mirrorIds: string[];
+  }> {
     let primarySnapshot: OAuthCredentialSnapshot | null = null;
-    if (await this.hasPrimaryOAuthCredentialDocument()) {
+    const primaryExists = await this.hasPrimaryOAuthCredentialDocument(transaction);
+    if (primaryExists) {
       const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
-        'astrocade_qa_automation/oauth_credentials'
+        'astrocade_qa_automation/oauth_credentials',
+        transaction,
       );
       if (!doc?.data) {
         throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
@@ -1165,7 +1218,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     }
 
-    const mirrors = await this.listEncryptedOAuthCredentialMirrors();
+    const mirrors = await this.listEncryptedOAuthCredentialMirrors(transaction);
     if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration.');
     }
@@ -1184,24 +1237,106 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
     }
 
-    // The browser-authenticated mirror may be newer than the server-side
-    // document (for example, after a token refresh on a preview instance that
-    // cannot write with its runtime identity). Compare the authenticated
-    // encrypted snapshots rather than allowing an older primary document to
-    // shadow a newer owner-scoped mirror. Invalid timestamps fail closed.
     if (primarySnapshot && mirrorSnapshot) {
       const primarySavedAt = Date.parse(primarySnapshot.savedAt);
       const mirrorSavedAt = Date.parse(mirrorSnapshot.savedAt);
       if (!Number.isFinite(primarySavedAt) || !Number.isFinite(mirrorSavedAt)) {
         throw new Error('Firestore OAuth credential snapshots contain an invalid savedAt timestamp; refusing to choose a credential source.');
       }
-      return mirrorSavedAt > primarySavedAt ? mirrorSnapshot : primarySnapshot;
+      const snapshot = mirrorSavedAt > primarySavedAt ? mirrorSnapshot : primarySnapshot;
+      if (!Number.isFinite(Date.parse(snapshot.savedAt))) {
+        throw new Error('Firestore OAuth credential snapshot contains an invalid savedAt timestamp; refusing credential restoration.');
+      }
+      return { snapshot, primaryExists, mirrorIds: mirrors.map((mirror) => mirror.id) };
     }
-    const onlySnapshot = primarySnapshot ?? mirrorSnapshot;
-    if (onlySnapshot && !Number.isFinite(Date.parse(onlySnapshot.savedAt))) {
+
+    const snapshot = primarySnapshot ?? mirrorSnapshot;
+    if (snapshot && !Number.isFinite(Date.parse(snapshot.savedAt))) {
       throw new Error('Firestore OAuth credential snapshot contains an invalid savedAt timestamp; refusing credential restoration.');
     }
-    return onlySnapshot;
+    return { snapshot, primaryExists, mirrorIds: mirrors.map((mirror) => mirror.id) };
+  }
+
+  public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+    return (await this.readOAuthCredentialState()).snapshot;
+  }
+
+  private async commitOAuthCredentialWrites(
+    transaction: string,
+    writes: Array<Record<string, unknown>>,
+    operation: 'save' | 'clear',
+  ): Promise<void> {
+    const token = await this.getAccessToken();
+    const resp = await fetch(`${this.getDocumentsEndpoint()}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction, writes }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Firestore transactional OAuth credential ${operation} failed (${resp.status}).`);
+    }
+  }
+
+  public async saveEncryptedOAuthCredentialsIfUnchanged(
+    snapshot: OAuthCredentialSnapshot,
+    expectedSnapshot: OAuthCredentialSnapshot | null,
+  ): Promise<void> {
+    const transaction = await this.beginTransaction();
+    try {
+      const current = await this.readOAuthCredentialState(transaction);
+      if (!sameOAuthCredentialSnapshot(current.snapshot, expectedSnapshot)) {
+        throw new Error('Firestore OAuth credential snapshot changed before transactional save; refusing stale credential overwrite.');
+      }
+      const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
+      const name = `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/oauth_credentials`;
+      await this.commitOAuthCredentialWrites(transaction, [{
+        update: {
+          name,
+          fields: {
+            jsonPayload: { stringValue: JSON.stringify(envelope) },
+            updatedAt: { timestampValue: new Date().toISOString() },
+          },
+        },
+      }], 'save');
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
+    }
+  }
+
+  public async clearEncryptedOAuthCredentialsIfUnchanged(
+    expectedSnapshot: OAuthCredentialSnapshot,
+  ): Promise<void> {
+    const transaction = await this.beginTransaction();
+    try {
+      const current = await this.readOAuthCredentialState(transaction);
+      if (!sameOAuthCredentialSnapshot(current.snapshot, expectedSnapshot)) {
+        throw new Error('Firestore OAuth credential snapshot changed before transactional clear; refusing stale credential deletion.');
+      }
+      const writes: Array<Record<string, unknown>> = [];
+      if (current.primaryExists) {
+        writes.push({
+          delete: `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/oauth_credentials`,
+        });
+      }
+      for (const mirrorId of current.mirrorIds) {
+        writes.push({
+          delete: `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_oauth_credentials/${mirrorId}`,
+        });
+      }
+      if (writes.length > 0) {
+        await this.commitOAuthCredentialWrites(transaction, writes, 'clear');
+      } else {
+        await this.rollbackTransaction(transaction);
+      }
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
+    }
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
