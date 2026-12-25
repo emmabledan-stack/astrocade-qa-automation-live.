@@ -192,6 +192,19 @@ async function persistSessionSnapshot(
   return runPromise;
 }
 
+async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  if (session.tokens?.access_token) {
+    const result = await persistSessionSnapshot(session, 'oauth_callback');
+    if (!result.ok) {
+      throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
+    }
+    return;
+  }
+  if (credentialHooks.onClear) {
+    await credentialHooks.onClear();
+  }
+}
+
 export async function flushPendingCredentialSaves(options?: {
   throwOnError?: boolean;
 }): Promise<CredentialFlushResult> {
@@ -879,6 +892,7 @@ export async function completeOAuthCallback(params: {
       'Click "Connect to Astrocade" and approve creator access when prompted.'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw new Error(diag.message);
   }
 
@@ -894,6 +908,7 @@ export async function completeOAuthCallback(params: {
       'Restart the OAuth sign-in flow using "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw new Error(diag.message);
   }
 
@@ -934,6 +949,9 @@ export async function completeOAuthCallback(params: {
       'Authenticated with Astrocade; access & refresh tokens encrypted and stored server-side only.'
     );
   } catch (err) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -942,6 +960,7 @@ export async function completeOAuthCallback(params: {
       'Ensure the authorization code has not expired and retry "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw err;
   }
 }
