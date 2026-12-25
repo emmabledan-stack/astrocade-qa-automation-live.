@@ -103,10 +103,16 @@ jobs:
                 type: db.type,
                 databaseEdition: db.databaseEdition,
                 firestoreDataAccessMode: db.firestoreDataAccessMode,
-                freeTier: db.freeTier === true
+                freeTier: db.freeTier === true,
+                freeTierLimited: db.freeTierLimited ?? db.free_tier_limited ?? null,
+                freeTierRelatedFields: Object.keys(db).filter((key) => /free|tier|quota/i.test(key)).sort(),
+                sourceInfo: db.sourceInfo ?? null
               }));
             }
             if (databases.length === 0) console.log("No Firestore databases were returned.");
+            if (Array.isArray(payload.unreachable) && payload.unreachable.length > 0) {
+              console.log(JSON.stringify({ unreachableLocations: payload.unreachable }));
+            }
           ' "$response"
 
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
