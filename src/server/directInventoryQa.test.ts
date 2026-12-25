@@ -696,7 +696,7 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair has no fixed success quota; saved repairs are still counted separately', () => {
+test('auto-repair has no numeric quota; only evidence-backed saved repairs are counted', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 0), true);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 1), true);
@@ -1052,7 +1052,7 @@ test('auto-repair continues through the full candidate window after ten verified
         gameId: game.id,
         title: game.title,
         realGameplayExecuted: true,
-        bugsDiscovered: [],
+        bugsDiscovered: [{ id: 'confirmed-bug', severity: 'major', category: 'runtime_error', message: 'Confirmed gameplay defect', evidence: 'Failed gameplay assertion.' }],
         finalStatus: 'REPAIRED_RETEST_PASSED',
         repairRecord: { attempted: true, applied: true, savedToAstrocade: true },
         retestReport: { ran: true, passed: true, summary: 'Persisted draft retest passed.' },
@@ -1273,7 +1273,9 @@ test('direct inventory metrics retain every repair and retest attempt for a game
   const report = {
     gameId: 'history-game', title: 'History Game', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
-    controlsTested: [], featuresTested: [], screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [],
+    controlsTested: [], featuresTested: [], screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [
+      { id: 'history-bug', severity: 'major', category: 'runtime_error', message: 'Confirmed input bug', evidence: 'Input action failed during gameplay.' },
+    ],
     repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'theta', summary: 'Final repair.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
     repairAttempts: [
       { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'First saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
@@ -1283,13 +1285,13 @@ test('direct inventory metrics retain every repair and retest attempt for a game
     retestReport: { ran: true, passed: true, summary: 'Passed.', testedAt: new Date().toISOString() }, finalStatus: 'REPAIRED_RETEST_PASSED', testedAt: new Date().toISOString(), durationMs: 1,
   } as unknown as import('../types/astrocade.ts').GameQaReport;
   assert.deepEqual(summarizeDirectInventoryReports([report]), {
-    retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 0,
+    retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 1,
     repairAttemptedCount: 3, patchAppliedCount: 3, savedVerifiedCount: 3, retestedCount: 3, successfulRetestCount: 1,
   });
 });
 
 
-test('a successful follow-up gameplay verification is counted as a retest, not as another repair', () => {
+test('a successful follow-up gameplay verification is not counted as a new repair', () => {
   const report = {
     gameId: 'follow-up-pass', title: 'Follow-up Pass', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
@@ -1303,7 +1305,7 @@ test('a successful follow-up gameplay verification is counted as a retest, not a
   } as unknown as import('../types/astrocade.ts').GameQaReport;
   assert.deepEqual(summarizeDirectInventoryReports([report]), {
     retrievedCount: 1, inspectedCount: 1, testedCount: 1, confirmedBugCount: 0,
-    repairAttemptedCount: 1, patchAppliedCount: 1, savedVerifiedCount: 1, retestedCount: 2, successfulRetestCount: 1,
+    repairAttemptedCount: 1, patchAppliedCount: 1, savedVerifiedCount: 1, retestedCount: 2, successfulRetestCount: 0,
   });
 });
 

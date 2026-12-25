@@ -123,12 +123,24 @@ export function summarizeDirectInventoryReports(reports: GameQaReport[]): Direct
     patchAppliedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.applied).length : Number(x.repairRecord?.attempted === true && x.repairRecord.applied)), 0),
     savedVerifiedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.attempted && a.savedToAstrocade).length : Number(x.repairRecord?.attempted === true && x.repairRecord.savedToAstrocade)), 0),
     retestedCount: reports.reduce((n, x) => n + (x.repairAttempts ? x.repairAttempts.filter(a => a.retestRan).length : Number(x.retestReport?.ran === true)), 0),
-    successfulRetestCount: reports.filter((report) =>
-      report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
-      report.repairRecord?.savedToAstrocade === true &&
-      (report.retestReport?.ran === true && report.retestReport.passed === true ||
-        report.repairAttempts?.some((attempt) => attempt.retestRan && attempt.retestPassed) === true)
-    ).length,
+    successfulRetestCount: reports.filter((report) => {
+      const latestRepairAttempt = report.repairAttempts?.[report.repairAttempts.length - 1];
+      const currentRepairWasSaved = latestRepairAttempt
+        ? latestRepairAttempt.attempted === true &&
+          latestRepairAttempt.applied === true &&
+          latestRepairAttempt.savedToAstrocade === true
+        : report.repairRecord?.attempted === true &&
+          report.repairRecord.applied === true &&
+          report.repairRecord.savedToAstrocade === true;
+      const confirmedIssue = (report.bugsDiscovered?.length ?? 0) > 0 ||
+        (report.featuresTested ?? []).some((step) => step.status === 'failed');
+      const passedIndependentRetest = report.retestReport?.ran === true && report.retestReport.passed === true;
+      return report.finalStatus === 'REPAIRED_RETEST_PASSED' &&
+        report.realGameplayExecuted === true &&
+        confirmedIssue &&
+        currentRepairWasSaved &&
+        passedIndependentRetest;
+    }).length,
   };
 }
 
@@ -526,10 +538,10 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-/** Compatibility metric: Direct Inventory has no forced repair quota. */
+/** No fixed repair quota: only genuinely verified repairs are counted. */
 export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
 
-/** A batch is not blocked by a fixed repair count; each counted repair still needs save verification and retest. */
+/** Preserve compatibility while keeping repair completion evidence-based rather than quota-based. */
 export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
   return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
 }
