@@ -73,6 +73,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         storageBackend?: string;
         connected?: boolean;
         freeTier?: boolean;
+        freeTierLimited?: boolean;
         writeAllowed?: boolean;
         reason?: string | null;
       };
@@ -80,10 +81,10 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         !readinessResponse.ok ||
         readiness.storageBackend !== 'firestore' ||
         readiness.connected !== true ||
-        readiness.freeTier !== true ||
+        (readiness.freeTier !== true && readiness.freeTierLimited !== true) ||
         readiness.writeAllowed !== true
       ) {
-        throw new Error(readiness.reason || 'Firestore dashboard writes are disabled until the documented freeTier field is true. No browser mirror was written.');
+        throw new Error(readiness.reason || 'Firestore dashboard writes are disabled until standard free-tier or AI shared-quota eligibility is confirmed. No browser mirror was written.');
       }
 
       const response = await fetch('/api/qa/direct-inventory/reports', { credentials: 'same-origin' });
