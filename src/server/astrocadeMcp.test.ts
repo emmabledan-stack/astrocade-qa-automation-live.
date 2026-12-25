@@ -13,6 +13,7 @@ import {
   getOrCreateSession,
   getSessionByOAuthState,
   isOAuthCallbackStateValid,
+  isPreviewOAuthHandoffEnabled,
   removeOAuthStateMapping,
   getSafeOAuthRevocationEndpoint,
   hydrateDownloadedPullGameFiles,
@@ -75,6 +76,41 @@ function createOAuthTableMockExecutor(): PostgresQueryExecutor {
 }
 
 const TEST_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+
+test('preview OAuth handoff is explicit, development-only, and keeps token persistence in memory', async () => {
+  const originalFlag = process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF;
+  const originalNodeEnv = process.env.NODE_ENV;
+  resetOAuthSessionStateForTesting();
+  try {
+    process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF = 'true';
+    process.env.NODE_ENV = 'development';
+    assert.equal(isPreviewOAuthHandoffEnabled(), true);
+    const session = getOrCreateSession();
+    const provider = buildOAuthProvider(session);
+    await provider.saveTokens({
+      access_token: 'preview-access-token',
+      refresh_token: 'preview-refresh-token',
+      token_type: 'Bearer',
+    });
+    assert.equal(session.oauthStatus, 'authenticated');
+    assert.equal(session.lastCredentialSaveError, null);
+    assert.deepEqual(await flushPendingCredentialSaves({ throwOnError: true }), {
+      attemptedCount: 0, savedCount: 0, failedCount: 0, errors: [],
+    });
+    process.env.NODE_ENV = 'production';
+    assert.equal(isPreviewOAuthHandoffEnabled(), false);
+    process.env.NODE_ENV = 'development';
+    process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF = 'false';
+    assert.equal(isPreviewOAuthHandoffEnabled(), false);
+  } finally {
+    if (originalFlag === undefined) delete process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF;
+    else process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF = originalFlag;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    resetOAuthSessionStateForTesting();
+  }
+});
 
 test('hydrateDownloadedPullGameFiles restores the real large index.html into the QA bundle', async () => {
   const details = {
