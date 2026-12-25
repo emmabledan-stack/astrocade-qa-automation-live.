@@ -12,7 +12,7 @@ export class OpenRouterProviderError extends Error {
     super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'OpenRouterProviderError';
     this.status = status;
-    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required|insufficient balance/i.test(message);
+    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required|insufficient balance|no resource package/i.test(message);
     const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*exhausted|daily (?:quota|limit).*exhausted|rate limit exceeded/i.test(message);
     // A generic provider 429 can be model/endpoint-specific. Rotate to another
     // free model unless the response clearly identifies an account-wide limit.
@@ -61,9 +61,8 @@ export async function generateWithOpenRouterFallback<T = string>(
   const timeoutMs = request.timeoutMs ?? 30_000;
   const primaryModel = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Discover this account key's current model catalogue. Prefer free routes,
-  // then lower prompt-cost text models; paid routes are attempted only when this
-  // account key permits them. Account-wide quota/payment errors stop rotation.
+  // Discover this account key's current catalogue, but use free routes only.
+  // Never attempt a paid model. Account-wide quota/payment errors stop rotation.
   const discoveredModels: Array<{ id: string; architecture?: { modality?: string }; pricing?: { prompt?: string | number; completion?: string | number } }> = [];
   try {
     const catalog = await fetchImpl('https://openrouter.ai/api/v1/models', {
@@ -80,7 +79,9 @@ export async function generateWithOpenRouterFallback<T = string>(
         const promptPrice = model.pricing?.prompt as string | number | undefined;
         const completionPrice = model.pricing?.completion as string | number | undefined;
         const isFree = id === 'openrouter/free' || /:free$/.test(id) ||
-          (Number(promptPrice) === 0 && Number(completionPrice) === 0);
+          (promptPrice !== undefined && promptPrice !== null && completionPrice !== undefined && completionPrice !== null &&
+            Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
+            Number(promptPrice) === 0 && Number(completionPrice) === 0);
         if (id && isFree && (!modality || modality.includes('->text')) &&
             !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
           discoveredModels.push({
