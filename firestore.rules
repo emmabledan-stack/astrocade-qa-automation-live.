@@ -1,0 +1,181 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny. Server-owned automation documents are not exposed to browser clients.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isVerifiedOwner(userId) {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == userId;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isNonNegInt(value) {
+      return value is int && value >= 0 && value <= 1000000;
+    }
+    function validState(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'workerStatus', 'oauthReconnectRequired', 'publishingBlocked',
+        'totalPrivateDraftsDiscovered', 'gamesTested', 'gamesPassed', 'confirmedFailures',
+        'repairsAttempted', 'repairsSaved', 'successfulRetests', 'needsReviewCount',
+        'remainingQueueCount', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'workerStatus', 'oauthReconnectRequired', 'publishingBlocked',
+        'totalPrivateDraftsDiscovered', 'gamesTested', 'gamesPassed', 'confirmedFailures',
+        'repairsAttempted', 'repairsSaved', 'successfulRetests', 'needsReviewCount',
+        'remainingQueueCount', 'lastRunSummary', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId && data.ownerId == request.auth.uid &&
+      data.workerStatus in ['idle', 'running', 'paused', 'stopped', 'completed', 'error'] &&
+      data.oauthReconnectRequired is bool && data.publishingBlocked == true &&
+      isNonNegInt(data.totalPrivateDraftsDiscovered) && isNonNegInt(data.gamesTested) &&
+      isNonNegInt(data.gamesPassed) && isNonNegInt(data.confirmedFailures) &&
+      isNonNegInt(data.repairsAttempted) && isNonNegInt(data.repairsSaved) &&
+      isNonNegInt(data.successfulRetests) && isNonNegInt(data.needsReviewCount) &&
+      isNonNegInt(data.remainingQueueCount) &&
+      (!('lastRunSummary' in data) || (data.lastRunSummary is string && data.lastRunSummary.size() <= 1000)) &&
+      data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+    function validNeedsReview(data, userId, gameId) {
+      return data.keys().hasAll([
+        'ownerId', 'gameId', 'title', 'reason', 'repairAttempted', 'draftSaved',
+        'retestResult', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'gameId', 'title', 'reason', 'repairAttempted', 'draftSaved',
+        'retestResult', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId && data.ownerId == request.auth.uid &&
+      data.gameId == gameId && isValidId(data.gameId) &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+      data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000 &&
+      data.repairAttempted is bool && data.draftSaved is bool &&
+      data.retestResult in ['PASS', 'FAIL', 'NEEDS_REVIEW'] &&
+      data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+    function validDirectReport(data, userId, gameId) {
+      return data.keys().hasAll([
+        'ownerId', 'gameId', 'title', 'classification', 'summary', 'repairAttempted',
+        'draftSaved', 'persistenceVerified', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'gameId', 'title', 'classification', 'summary', 'repairAttempted',
+        'draftSaved', 'persistenceVerified', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId && data.ownerId == request.auth.uid &&
+      data.gameId == gameId && isValidId(data.gameId) &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+      data.classification in ['PASS', 'FAIL', 'NEEDS_REVIEW', 'REPAIRED_RETEST_PASSED', 'SKIPPED'] &&
+      data.summary is string && data.summary.size() <= 1000 &&
+      data.repairAttempted is bool && data.draftSaved is bool &&
+      data.persistenceVerified is bool &&
+      data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+    function validRepairAudit(data, userId, reportId) {
+      return data.keys().hasAll([
+        'ownerId', 'reportId', 'gameId', 'gameTitle', 'visibility', 'qaStatus',
+        'status', 'eligibilityPassed', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'reportId', 'gameId', 'gameTitle', 'visibility', 'qaStatus',
+        'status', 'eligibilityPassed', 'rejectionReason', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId && data.ownerId == request.auth.uid &&
+      data.reportId == reportId && isValidId(data.reportId) &&
+      isValidId(data.gameId) &&
+      data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 200 &&
+      data.visibility is string && data.visibility.size() <= 64 &&
+      data.qaStatus is string && data.qaStatus.size() <= 64 &&
+      data.status is string && data.status.size() <= 64 &&
+      data.eligibilityPassed is bool &&
+      (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500)) &&
+      data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/qa_automation/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(userId) && docId == 'state' && isVerifiedOwner(userId) &&
+        validState(incoming(), userId) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && docId == 'state' && isVerifiedOwner(userId) &&
+        validState(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'workerStatus', 'oauthReconnectRequired', 'publishingBlocked',
+          'totalPrivateDraftsDiscovered', 'gamesTested', 'gamesPassed', 'confirmedFailures',
+          'repairsAttempted', 'repairsSaved', 'successfulRetests', 'needsReviewCount',
+          'remainingQueueCount', 'lastRunSummary', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/needs_review/{gameId} {
+      allow get: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId) &&
+        validNeedsReview(incoming(), userId, gameId) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId) &&
+        validNeedsReview(incoming(), userId, gameId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().gameId == existing().gameId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'reason', 'repairAttempted', 'draftSaved', 'retestResult', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/direct_inventory_reports/{gameId} {
+      allow get: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId) &&
+        validDirectReport(incoming(), userId, gameId) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId) &&
+        validDirectReport(incoming(), userId, gameId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().gameId == existing().gameId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'classification', 'summary', 'repairAttempted', 'draftSaved',
+          'persistenceVerified', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidId(gameId) && isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/repair_audit/{reportId} {
+      allow get: if isValidId(userId) && isValidId(reportId) && isVerifiedOwner(userId);
+      allow list: if isValidId(userId) && isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(reportId) && isVerifiedOwner(userId) &&
+        validRepairAudit(incoming(), userId, reportId) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(reportId) && isVerifiedOwner(userId) &&
+        validRepairAudit(incoming(), userId, reportId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().reportId == existing().reportId &&
+        incoming().gameId == existing().gameId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'gameTitle', 'visibility', 'qaStatus', 'status', 'eligibilityPassed',
+          'rejectionReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
