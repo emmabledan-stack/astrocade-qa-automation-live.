@@ -23,15 +23,10 @@ on:
         type: boolean
         default: true
       enable_game_qa:
-        description: "Enable Astrocade inventory access for this run. Requires persistent repository approval or the exact owner-only repair-five router dispatch, plus all infrastructure/OAuth gates."
+        description: "Enable private-draft gameplay QA for this run. Only the repository owner or the owner-only GitHub Actions router may dispatch it; infrastructure and encrypted OAuth checks remain mandatory."
         required: true
         type: boolean
         default: true
-      owner_approved:
-        description: "One-run authorisation supplied only by the exact owner-only !rf repair-five command through GitHub Actions."
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -43,9 +38,9 @@ concurrency:
 
 jobs:
   direct-inventory-not-authorized:
-    # The external scheduler uses the standing owner opt-in; a single manual run
-    # may instead be explicitly authorized by the owner-only GitHub-token router.
-    if: ${{ inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]')) }}
+    # Existing scheduled dispatches run as the repository owner; the owner-only
+    # comment router runs as github-actions[bot]. All other actors are blocked.
+    if: ${{ inputs.enable_game_qa != true || (github.actor != 'emmabledan-stack' && github.actor != 'github-actions[bot]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,13 +52,13 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires enable_game_qa=true and either ASTROCADE_GAME_ACCESS_APPROVED=true or the exact owner-only !rf repair-five router dispatch. No inventory, QA or repair started."
+            echo "This workflow requires enable_game_qa=true and a dispatch actor of emmabledan-stack or github-actions[bot]. No inventory, QA or repair started."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   direct-inventory-test-repair:
-    # Require the standing owner opt-in or the exact owner-only one-run router dispatch.
-    if: ${{ inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
+    # Require explicit per-run authorization from the repository owner or owner-only router.
+    if: ${{ inputs.enable_game_qa == true && (github.actor == 'emmabledan-stack' || github.actor == 'github-actions[bot]') }}
     name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
