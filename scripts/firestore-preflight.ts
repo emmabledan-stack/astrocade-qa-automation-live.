@@ -42,11 +42,11 @@ if (!connectivity.connected) {
   throw new Error('Firestore read-only connectivity failed: ' + (connectivity.error || 'unknown error'));
 }
 
-// Match the repository's existing Firestore health gate: accept either
-// the documented freeTier flag or the freeTierLimited metadata already
-// returned for the approved database. Fail closed if neither is true.
-if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
-  throw new Error('STAGE 1 FAIL: the selected Firestore database is not marked free-tier or free-tier-limited eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
+// Only the documented Firestore freeTier flag proves free-tier eligibility.
+// Do not treat the undocumented freeTierLimited metadata as proof that writes
+// are free: the approved database currently reports freeTier=false.
+if (connectivity.freeTier !== true) {
+  throw new Error('STAGE 1 FAIL: the selected Firestore database is not marked free-tier eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
 }
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
