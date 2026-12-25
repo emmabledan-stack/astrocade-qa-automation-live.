@@ -35,7 +35,7 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   if (status === 429) {
     const text = String(message || '').replace(/\s+/g, ' ').trim().toLowerCase();
     const modelSpecific = /per[\s-]?model|model[\s-]?specific|provider returned error model/.test(text);
-    const accountWideLimit = /insufficient credits|credits exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free daily (?:quota|limit).*exhausted|daily (?:quota|limit).*exhausted|rate limit exceeded/.test(text);
+    const accountWideLimit = /insufficient credits|credits exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/.test(text);
     if (accountWideLimit) return false;
     return modelSpecific;
   }
