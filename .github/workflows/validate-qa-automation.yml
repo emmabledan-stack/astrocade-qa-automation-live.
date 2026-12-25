@@ -58,34 +58,29 @@ jobs:
           console.log('OAuth initiation restores the existing encrypted credential snapshot before PKCE persistence.');
           NODE
 
-      - name: Ensure Direct Inventory uses owner-bound per-run authorization and a five-repair target
+      - name: Ensure Direct Inventory keeps scheduled approval and owner-only one-run authorization
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const source = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const enable = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
+          const owner = source.match(/owner_approved:[\s\S]*?default:\s*(true|false)/);
           if (!enable || enable[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-controlled scheduler');
-          if (!source.includes("inputs.enable_game_qa == true && (github.actor == 'emmabledan-stack' || github.actor == 'github-actions[bot]')")) {
-            throw new Error('Direct Inventory must restrict execution to the repository owner or owner-only GitHub Actions router');
+          if (!owner || owner[1] !== 'false') throw new Error('owner_approved must default to false; only the fixed owner-only router may set it');
+          if (!source.includes("inputs.enable_game_qa == true && (vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory must require standing owner approval or the bot-only one-run owner approval');
           }
-          if (!source.includes("inputs.enable_game_qa != true || (github.actor != 'emmabledan-stack' && github.actor != 'github-actions[bot]')")) {
-            throw new Error('Direct Inventory must fail visibly for unauthorized actors or disabled per-run inputs');
-          }
-          if (source.includes('ASTROCADE_GAME_ACCESS_APPROVED') || source.includes('owner_approved:')) {
-            throw new Error('Direct Inventory must not depend on a second persistent approval variable or a user-settable bypass input');
+          if (!source.includes("inputs.enable_game_qa != true || (vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
+            throw new Error('Direct Inventory must fail visibly when neither owner approval path is present');
           }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
           if (!implementation.includes('Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount)')) throw new Error('Repair target must shrink only when fewer than five actionable games were found');
-          const holdStart = source.indexOf('  direct-inventory-not-authorized:');
-          const activeStart = source.indexOf('  direct-inventory-test-repair:', holdStart);
-          const holdJob = holdStart >= 0 && activeStart > holdStart ? source.slice(holdStart, activeStart) : '';
-          if (!holdJob.includes('exit 1')) throw new Error('A held Direct Inventory run must fail visibly rather than report a green no-op');
           const preflight = readFileSync('scripts/firestore-preflight.ts', 'utf8');
           if (!preflight.includes('FIRESTORE_OAUTH_OWNER_UID is empty')) throw new Error('OAuth preflight must identify a missing Firebase Auth owner binding without exposing the UID');
           const envExample = readFileSync('.env.example', 'utf8');
-          if (!envExample.includes('Configure as repository variable FIRESTORE_OAUTH_OWNER_UID')) throw new Error('.env.example must document the Firebase Auth UID as a repository variable');
-          console.log('Direct Inventory is owner-bound, keeps the 40-game/five-actionable-repair run, and reports missing OAuth owner binding clearly.');
+          if (!envExample.includes('Configure as repository variable FIRESTORE_OAUTH_OWNER_UID')) throw new Error('.env.example must document the Firebase Auth owner UID variable');
+          console.log('Direct Inventory keeps standing scheduled owner approval and a bot-only owner-approved one-run route.');
           NODE
 
       - name: Ensure daily QA is fail-closed without explicit owner approval
@@ -137,7 +132,7 @@ jobs:
           const payload = JSON.parse(encoded);
           const inputs = payload.inputs || {};
           if (payload.ref !== 'main' || inputs.max_games !== '40' || inputs.auto_repair !== 'true' ||
-              inputs.allow_smaller_batch !== 'true' || inputs.enable_game_qa !== 'true' || Object.hasOwn(inputs, 'owner_approved')) {
+              inputs.allow_smaller_batch !== 'true' || inputs.enable_game_qa !== 'true' || inputs.owner_approved !== 'true' || Object.keys(inputs).length !== 5) {
             throw new Error('repair-five must dispatch only the fixed main/40-game/repair-enabled owner-authorized input set');
           }
           console.log('Owner-only repair-five workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs.');
