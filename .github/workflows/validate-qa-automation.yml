@@ -22,7 +22,8 @@ jobs:
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
           grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
-          grep -Fq 'GH_TOKEN: ${{ github.token }}' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'GH_TOKEN:' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'github.token' .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
