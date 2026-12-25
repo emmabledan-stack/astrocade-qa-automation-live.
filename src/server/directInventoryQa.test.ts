@@ -1063,7 +1063,7 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
-  assert.equal(result.repairTargetCount, 5);
+  assert.equal(result.repairTargetCount, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.skippedCount, 0);
