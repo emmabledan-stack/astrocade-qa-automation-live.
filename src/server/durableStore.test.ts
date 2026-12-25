@@ -831,6 +831,7 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
   };
   const envelope = encryptCredentialSnapshot(snapshot, secret, { strictKeyRequired: true });
   const deletedPaths: string[] = [];
+  let transactionCounter = 0;
   const mirrorUrlSuffix = '/documents/astrocade_oauth_credentials';
 
   process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
@@ -838,11 +839,19 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
-      if (method === 'DELETE') {
-        deletedPaths.push('astrocade_qa_automation/oauth_credentials');
-        return new Response('', { status: 404 });
+    if (url.endsWith(':beginTransaction') && method === 'POST') {
+      transactionCounter++;
+      return new Response(JSON.stringify({ transaction: `tx-${transactionCounter}` }), { status: 200 });
+    }
+    if (url.endsWith(':rollback') && method === 'POST') return new Response('', { status: 200 });
+    if (url.endsWith(':commit') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { writes?: Array<{ delete?: string }> };
+      for (const write of body.writes ?? []) {
+        if (write.delete) deletedPaths.push(write.delete.split('/documents/')[1]);
       }
+      return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_qa_automation/oauth_credentials')) {
       return new Response('', { status: 404 });
     }
     if (url.includes(mirrorUrlSuffix) && url.includes('pageSize=100')) {
@@ -882,7 +891,6 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
     await store.clearEncryptedOAuthCredentials();
     assert.deepEqual(deletedPaths.sort(), [
       'astrocade_oauth_credentials/firebase-owner-uid',
-      'astrocade_qa_automation/oauth_credentials',
     ]);
   } finally {
     global.fetch = originalFetch;
@@ -1372,7 +1380,7 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
       return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
     }
     if (url.includes('/documents/astrocade_qa_automation/oauth_credentials')) {
-      return new Response(JSON.stringify({ fields: { jsonPayload: { stringValue: '{}' } } }), { status: 200 });
+      return new Response(JSON.stringify({ fields: { jsonPayload: { stringValue: JSON.stringify(envelope) } } }), { status: 200 });
     }
     if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
       return new Response(JSON.stringify({
