@@ -129,23 +129,35 @@ test('LocalAtomicDurableStore uses compare-and-set for OAuth save and cleanup', 
   }
 });
 
-test('LocalAtomicDurableStore explicit disconnect atomically removes its single encrypted file', async () => {
+test('LocalAtomicDurableStore unconditional clear uses compare-and-set and preserves a newer snapshot', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-oauth-clear-wrapper-test-'));
   const store = new LocalAtomicDurableStore({
     dir: tmpDir,
     isTestDir: true,
     encryptionSecret: '0123456789abcdef0123456789abcdef',
   });
-  const snapshot = {
+  const first = {
     savedAt: '2026-11-20T17:33:35.328Z',
     redirectUri: 'https://example.test/auth/callback',
-    tokens: { access_token: 'disconnect-access', refresh_token: 'disconnect-refresh', token_type: 'Bearer' },
+    tokens: { access_token: 'first-access', refresh_token: 'first-refresh', token_type: 'Bearer' },
+  };
+  const newer = {
+    ...first,
+    savedAt: '2026-11-20T17:40:00.000Z',
+    tokens: { access_token: 'new-access', refresh_token: 'new-refresh', token_type: 'Bearer' },
   };
   try {
-    await store.saveEncryptedOAuthCredentials(snapshot);
-    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), snapshot);
-    await store.clearEncryptedOAuthCredentials();
-    assert.equal(await store.loadEncryptedOAuthCredentials(), null);
+    await store.saveEncryptedOAuthCredentials(first);
+    const originalClear = store.clearEncryptedOAuthCredentialsIfUnchanged.bind(store);
+    store.clearEncryptedOAuthCredentialsIfUnchanged = async (expected) => {
+      await store.saveEncryptedOAuthCredentials(newer);
+      await originalClear(expected);
+    };
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentials(),
+      /changed before conditional clear; refusing stale credential deletion/i,
+    );
+    assert.deepEqual(await store.loadEncryptedOAuthCredentials(), newer);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
