@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/previewOAuthHandoff.ts';
+import { isBackgroundAiDiscoveryAllowed, isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/previewOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -1908,18 +1908,21 @@ async function startServer(): Promise<void> {
 
   httpServer.listen(port, host, () => {
     console.log(`Astrocade Connection Tester listening on http://${host}:${port}`);
-    // Non-blocking initial Gemini model discovery + health probe without touching any games
-    void aiBrainService
-      .verifyGeminiConnection({ checkFallbackAvailability: true, forceDiscovery: true })
-      .catch(() => undefined);
-
-    // Periodic cached model list refresh every 15 minutes (unref so CLI/process exits cleanly)
-    const refreshInterval = setInterval(() => {
+    if (isBackgroundAiDiscoveryAllowed(previewOAuthHandoffEnabled)) {
+      // Normal dashboard mode may discover providers in the background. The
+      // authentication-only OAuth preview must not make provider API calls.
       void aiBrainService
-        .ensureDiscoveredCandidateModels({ forceRefresh: false })
+        .verifyGeminiConnection({ checkFallbackAvailability: true, forceDiscovery: true })
         .catch(() => undefined);
-    }, 15 * 60 * 1000);
-    refreshInterval.unref();
+
+      // Periodic cached model list refresh every 15 minutes (unref so CLI/process exits cleanly)
+      const refreshInterval = setInterval(() => {
+        void aiBrainService
+          .ensureDiscoveredCandidateModels({ forceRefresh: false })
+          .catch(() => undefined);
+      }, 15 * 60 * 1000);
+      refreshInterval.unref();
+    }
   });
 }
 
