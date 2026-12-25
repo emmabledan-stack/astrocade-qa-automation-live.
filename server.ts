@@ -296,6 +296,7 @@ function resolveServerHost(): string {
 async function startServer(): Promise<void> {
   const oauthCredentialStore = getOAuthCredentialStore();
   setCredentialPersistenceHooks({
+    onLoad: async () => oauthCredentialStore.loadEncryptedOAuthCredentials(),
     onSave: async (snapshot) => {
       await oauthCredentialStore.saveEncryptedOAuthCredentials(snapshot);
     },
@@ -455,7 +456,7 @@ async function startServer(): Promise<void> {
       return;
     }
     if (!(await guardOAuthAuthorization(res))) return;
-    const session = resolveSession(req, res);
+    const session = await resolveOrRestoreSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
       res.json({
