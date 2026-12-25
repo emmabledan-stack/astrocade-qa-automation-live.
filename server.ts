@@ -356,11 +356,14 @@ async function startServer(): Promise<void> {
 
   app.get('/api/health', (_req, res) => {
     const aiBrain = aiBrainService.getState();
+    const authenticatedSession = findLatestAuthenticatedSession();
     res.json({
       ok: true,
       readOnlyEnforced: previewOAuthHandoffEnabled,
       publishingBlocked: true,
       oauthBootstrapMode: previewOAuthHandoffEnabled ? 'authentication_only_encrypted_preview' : 'durable',
+      oauthStatus: authenticatedSession?.oauthStatus ?? 'unauthenticated',
+      oauthExpired: authenticatedSession?.oauthExpired === true,
       storageBackend: defaultDurableStore.getStorageStatus().backend,
       geminiConfigured: aiBrain.geminiHealth.configured,
       aiBrainStatus: aiBrain.status,
