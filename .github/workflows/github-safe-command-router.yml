@@ -56,7 +56,7 @@ jobs:
               workflow="provider-preflight-only.yml"
               label="Repair provider preflight"
               ;;
-            "!rf repair-five")
+            "!rf run")
               workflow="direct-inventory-qa.yml"
               label="Full Astrocade QA and five-repair run"
               dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true"}}'
