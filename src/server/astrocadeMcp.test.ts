@@ -747,7 +747,7 @@ test('encrypted pending OAuth state restores the PKCE verifier after a server re
   assert.equal(restored.pendingState, pendingState);
   assert.equal(getSessionByOAuthState(pendingState)?.id, restored.id);
   const provider = buildOAuthProvider(restored);
-  assert.equal(provider.state(), pendingState);
+  assert.equal(provider.state?.(), pendingState);
   assert.equal(provider.codeVerifier?.(), codeVerifier);
   assert.equal(JSON.stringify(serializeSessionState(restored)).includes(codeVerifier), false);
 
