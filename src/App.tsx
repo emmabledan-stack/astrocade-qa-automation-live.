@@ -621,6 +621,7 @@ export default function App() {
           <RepairBridgeDashboard authenticationOnlyPreview />
         </main>
       ) : (
+        <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {/* Page Header + Absolute Publishing Safety Indicator */}
         <section id="overview" className="space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
