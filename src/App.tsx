@@ -208,6 +208,8 @@ export default function App() {
     const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
 
     void runSequencedAppBootstrap({
+      // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
+      allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
       isCancelled,
       fetchStatus: () => apiFetch('/api/status'),
       runCompatibility: () => runCompatibilityCheck(),
