@@ -1223,7 +1223,38 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (metadata.type !== 'FIRESTORE_NATIVE') configurationErrors.push('database type must be FIRESTORE_NATIVE');
       if (metadata.databaseEdition !== 'ENTERPRISE') configurationErrors.push('database edition must be ENTERPRISE');
       if (metadata.firestoreDataAccessMode !== 'DATA_ACCESS_MODE_ENABLED') configurationErrors.push('Firestore API data access must be enabled');
-      if (metadata.freeTier !== true) configurationErrors.push('database is not marked free-tier eligible; refusing to risk billable usage without a billing account');
+      if (metadata.freeTier !== true) {
+        // Database free-tier eligibility is assigned to only one database per project.
+        // Read the project database catalogue so a blocked existing database can be
+        // diagnosed without touching documents, changing resources, or enabling billing.
+        let eligibleDatabaseIds: string[] = [];
+        try {
+          const databasesResponse = await fetch(
+            `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.projectId)}/databases`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(8000),
+            },
+          );
+          if (databasesResponse.ok) {
+            const databaseList = await databasesResponse.json() as {
+              databases?: Array<{ name?: string; freeTier?: boolean }>;
+            };
+            eligibleDatabaseIds = (databaseList.databases ?? [])
+              .filter((database) => database.freeTier === true && typeof database.name === 'string')
+              .map((database) => database.name!.split('/').pop()!)
+              .filter(Boolean);
+          }
+        } catch {
+          // Preserve the primary safety failure if this optional read-only diagnostic is unavailable.
+        }
+        const eligibleDetail = eligibleDatabaseIds.length
+          ? ` Free-tier-eligible database ID(s) in this project: ${eligibleDatabaseIds.join(', ')}.`
+          : ' The project database list did not identify another free-tier-eligible database.';
+        configurationErrors.push(
+          'database is not marked free-tier eligible; refusing to risk billable usage without a billing account.' + eligibleDetail,
+        );
+      }
       if (configurationErrors.length) {
         throw new Error('Firestore database configuration is not safe for this migration: ' + configurationErrors.join('; ') + '.');
       }
