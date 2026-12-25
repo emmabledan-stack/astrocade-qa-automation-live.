@@ -59,13 +59,13 @@ jobs:
           case "$command" in
             "!rf help")
               message="$(cat <<'HELP'
-Available safe GitHub commands:
-- `!rf firestore-preflight` — run Firestore WIF infrastructure checks (no Astrocade inventory).
-- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).
-- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).
+          Available safe GitHub commands:
+          - `!rf firestore-preflight` — run Firestore WIF infrastructure checks (no Astrocade inventory).
+          - `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).
+          - `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).
 
-Game QA, inventory, repair and publishing workflows are deliberately not exposed by this command router.
-HELP
+          Game QA, inventory, repair and publishing workflows are deliberately not exposed by this command router.
+          HELP
 )"
               ;;
             "!rf firestore-preflight")
