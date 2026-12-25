@@ -18,7 +18,7 @@ Astrocade Connection Tester connects to Astrocade's Streamable HTTP Model Contex
 
 Core capabilities:
 - **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in the existing Cloud Firestore database.
-- **Automatic Session & Inventory Restoration:** Sequenced startup and browser-mount initialization restores OAuth, reconnects MCP, and loads the game inventory automatically without manual refresh clicks.
+- **Gated Session Restoration:** Startup restores the existing encrypted OAuth snapshot and reports connection status without automatically accessing Astrocade. MCP connection and game-inventory loading remain disabled unless the deployment explicitly opts in with `VITE_ENABLE_STARTUP_ASTROCADE_ACCESS=true` after infrastructure and OAuth preflight checks.
 - **Real Browser Gameplay QA:** Executes games in Playwright headless Chromium (`/qa-sandbox/:sandboxId/*`), discovers controls from source files, tests interactions, and captures screenshots and runtime diagnostics (`console`, `pageerror`, network failures).
 - **Gated Private-Draft Repair & Retest:** Applies minimal validated patches only to verified private drafts with confirmed runtime bugs, saves via `save_draft`, and immediately re-pulls and retests in Chromium.
 - **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in the existing Cloud Firestore database.
