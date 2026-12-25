@@ -45,6 +45,7 @@ jobs:
   direct-inventory-not-authorized:
     # Existing scheduled dispatches run as the repository owner; the owner-only
     # comment router runs as github-actions[bot]. All other actors are blocked.
+    # The actor allowlist applies even when the persistent schedule approval is enabled.
     if: ${{ inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]')) }}
     runs-on: ubuntu-latest
     permissions:
