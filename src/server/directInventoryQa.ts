@@ -548,8 +548,9 @@ export function hasMetDirectInventoryRepairTarget(
   repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET
 ): boolean {
   if (!Number.isFinite(repairTargetCount) || repairTargetCount < 0) return false;
+  if (!Number.isFinite(repairedCount) || repairedCount < 0) return false;
   if (repairTargetCount === 0) return true;
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= repairTargetCount;
+  return autoRepair && repairedCount >= repairTargetCount;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
