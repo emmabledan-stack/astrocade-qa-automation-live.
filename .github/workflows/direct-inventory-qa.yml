@@ -33,11 +33,12 @@ concurrency:
 
 jobs:
   direct-inventory-test-repair:
-    name: Direct Inventory Test & Repair (maximum 40 candidates)
+    name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
       - name: Validate required secrets without displaying values
+        id: validate-wif
         shell: bash
         env:
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
@@ -65,6 +66,9 @@ jobs:
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         run: |
           set -euo pipefail
+          # Strip pasted CR/LF from non-secret WIF identifiers once and reuse the normalized outputs in every later step.
+          FIRESTORE_WIF_PROVIDER="$(printf '%s' "$FIRESTORE_WIF_PROVIDER" | tr -d '\r\n')"
+          FIRESTORE_SERVICE_ACCOUNT="$(printf '%s' "$FIRESTORE_SERVICE_ACCOUNT" | tr -d '\r\n')"
           GEMINI_CONFIGURED=false
           if [ -n "${GEMINI_API_KEY//[[:space:]]/}" ] && [ "${GEMINI_API_KEY}" != "MY_GEMINI_API_KEY" ]; then
             GEMINI_CONFIGURED=true
@@ -91,6 +95,8 @@ jobs:
             echo "::error::SCHEDULER_SECRET too short"
             exit 1
           }
+          printf 'firestore_wif_provider=%s\n' "$FIRESTORE_WIF_PROVIDER" >> "$GITHUB_OUTPUT"
+          printf 'firestore_service_account=%s\n' "$FIRESTORE_SERVICE_ACCOUNT" >> "$GITHUB_OUTPUT"
           echo "AI_PROVIDER_READINESS (credential values are never printed):"
           if [ "$GEMINI_CONFIGURED" = "true" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
@@ -141,8 +147,8 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
-          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
 
@@ -151,8 +157,8 @@ jobs:
         env:
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
-          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/firestore-preflight.ts
 
@@ -200,8 +206,8 @@ jobs:
           FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
-          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
