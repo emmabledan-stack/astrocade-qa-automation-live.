@@ -424,6 +424,15 @@ async function startServer(): Promise<void> {
         );
       }
     }
+    if (
+      isEphemeralOAuthHandoffEnabled() &&
+      (!state || !matchedByState || matchedByState.ephemeralOAuthHandoff !== true)
+    ) {
+      // Never create a fallback session in preview mode: a callback routed to a
+      // different process must not clear or overwrite an existing durable OAuth record.
+      res.status(400).send('This preview OAuth attempt is no longer held by this server process. Restart Connect to Astrocade and authorize again.');
+      return;
+    }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
     attachSessionCookie(req, res, session.id);
 
