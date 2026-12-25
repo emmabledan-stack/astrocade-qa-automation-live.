@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { LocalAtomicDurableStore, FirestoreDurableStore, createDefaultDurableStore } from './durableStore';
-import { createEmptyPersistedAutomationState, isGoogleServiceAccountEmail } from './storeShared';
+import { createEmptyPersistedAutomationState, encryptCredentialSnapshot, isGoogleServiceAccountEmail } from './storeShared';
 
 
 test('Firestore WIF service-account email validation rejects malformed identities', () => {
@@ -647,5 +647,181 @@ test('createDefaultDurableStore treats Firebase browser config as non-server con
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+  }
+});
+
+test('FirestoreDurableStore restores and clears a write-only owner-scoped encrypted OAuth mirror', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const ownerId = 'firebase-owner-uid';
+  const snapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: {
+      access_token: 'mirror-access-token',
+      refresh_token: 'mirror-refresh-token',
+      token_type: 'Bearer',
+    },
+  };
+  const envelope = encryptCredentialSnapshot(snapshot, secret, { strictKeyRequired: true });
+  const deletedPaths: string[] = [];
+  const mirrorUrlSuffix = '/documents/astrocade_oauth_credentials';
+
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      if (method === 'DELETE') {
+        deletedPaths.push('astrocade_qa_automation/oauth_credentials');
+        return new Response('', { status: 404 });
+      }
+      return new Response('', { status: 404 });
+    }
+    if (url.includes(mirrorUrlSuffix) && url.includes('pageSize=100')) {
+      if (method === 'DELETE') throw new Error('Unexpected collection delete request.');
+      return new Response(JSON.stringify({
+        documents: [{
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    if (url.endsWith(`/documents/astrocade_oauth_credentials/${ownerId}`) && method === 'DELETE') {
+      deletedPaths.push(`astrocade_oauth_credentials/${ownerId}`);
+      return new Response('', { status: 200 });
+    }
+    throw new Error(`Unexpected mocked Firestore request: ${method} ${url}`);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    assert.equal(await store.hasEncryptedOAuthCredentialDocument(), true);
+    const restored = await store.loadEncryptedOAuthCredentials();
+    assert.equal(restored?.tokens?.access_token, 'mirror-access-token');
+    assert.equal(restored?.tokens?.refresh_token, 'mirror-refresh-token');
+
+    await store.clearEncryptedOAuthCredentials();
+    assert.deepEqual(deletedPaths.sort(), [
+      'astrocade_oauth_credentials/firebase-owner-uid',
+      'astrocade_qa_automation/oauth_credentials',
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+  }
+});
+
+test('Firestore OAuth mirror restoration fails closed when more than one owner mirror exists', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  const mirrorIds = ['owner-one', 'owner-two'];
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response('', { status: 404 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: mirrorIds.map((ownerId) => ({
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        })),
+      }), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore request: ' + url);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration/,
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+  }
+});
+
+test('Firestore OAuth mirror restoration rejects an owner ID mismatch before decrypting', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response('', { status: 404 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: 'projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/owner-one',
+          fields: {
+            ownerId: { stringValue: 'different-owner' },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: 'aes-256-gcm' },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore request: ' + url);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /invalid owner-scoped encrypted OAuth mirror; refusing restore/,
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
   }
 });

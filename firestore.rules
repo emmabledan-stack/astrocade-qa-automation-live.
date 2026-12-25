@@ -2,9 +2,9 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny: in particular, the server-side OAuth credential document,
-    // encrypted token envelope, worker locks and automation state are never
-    // accessible to browser Firebase clients.
+    // Default deny: the server-side OAuth credential document, worker locks and
+    // automation state are never accessible to browser Firebase clients. The
+    // separate owner-scoped OAuth mirror below is write-only and stores ciphertext only.
     match /{document=**} {
       allow read, write: if false;
     }
@@ -131,6 +131,39 @@ service cloud.firestore {
       && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
+    }
+
+    match /astrocade_oauth_credentials/{userId} {
+      function validEncryptedCredentialMirror(data) {
+        return data.keys().hasAll([
+          'ownerId', 'provider', 'alg', 'iv', 'tag', 'ciphertext', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'provider', 'alg', 'iv', 'tag', 'ciphertext', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.provider == 'astrocade'
+        && data.alg == 'aes-256-gcm'
+        && data.iv is string && data.iv.size() == 16
+        && data.tag is string && data.tag.size() == 24
+        && data.ciphertext is string && data.ciphertext.size() >= 1
+        && data.ciphertext.size() <= 150000
+        && data.updatedAt is timestamp;
+      }
+
+      // Browser clients may submit only their own opaque encrypted envelope.
+      // They can never read, list or delete credential mirrors.
+      allow get, list, delete: if false;
+      allow create: if validId(userId)
+        && isVerifiedOwner(userId)
+        && validEncryptedCredentialMirror(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if validId(userId)
+        && isVerifiedOwner(userId)
+        && resource.data.ownerId == userId
+        && validEncryptedCredentialMirror(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.updatedAt == request.time;
     }
 
     match /users/{userId}/qa_automation/{docId} {
