@@ -34,13 +34,13 @@ jobs:
 
           case "$command" in
             "!rf help")
-              message="$(printf '%s\\n' \\
-                'Available owner-only GitHub commands:' \\
-                '- `!rf firestore-preflight` — check Firestore WIF, worker-lock and synthetic report/audit persistence; no Astrocade inventory.' \\
-                '- `!rf oauth-check` — check existing encrypted OAuth credentials through WIF (read-only).' \\
-                '- `!rf provider-preflight` — check configured repair-provider readiness without game inventory; provider APIs may consume quota.' \\
-                '- `!rf run` — start the complete Astrocade One-Run QA & Repair workflow: up to 40 eligible private drafts, Firecrawl research, gameplay QA, evidence-led repairs, private-draft saves, independent retests and durable reports. Target five distinct verified repairs when five actionable defects exist. Publishing remains blocked.' \\
-                '' \\
+              message="$(printf '%s\n' \
+                'Available owner-only GitHub commands:' \
+                '- `!rf firestore-preflight` — check Firestore WIF, worker-lock and synthetic report/audit persistence; no Astrocade inventory.' \
+                '- `!rf oauth-check` — check existing encrypted OAuth credentials through WIF (read-only).' \
+                '- `!rf provider-preflight` — check configured repair-provider readiness without game inventory; provider APIs may consume quota.' \
+                '- `!rf run` — start the complete Astrocade One-Run QA & Repair workflow: up to 40 eligible private drafts, Firecrawl research, gameplay QA, evidence-led repairs, private-draft saves, independent retests and durable reports. Target five distinct verified repairs when five actionable defects exist. Publishing remains blocked.' \
+                '' \
                 'Only the repository owner can issue commands. The run command uses fixed inputs and cannot publish games.')"
               ;;
             "!rf firestore-preflight")
