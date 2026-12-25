@@ -59,7 +59,12 @@ if (oauthCredentialStatus === 'present') {
 } else if (requireOAuthCredentials) {
   throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  const storageOnlyMode = process.env.STORAGE_ONLY_MODE === 'true';
+  if (storageOnlyMode) {
+    console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; storage-only preflight is continuing without the legacy Neon migration. Connect Astrocade before enabling game QA.');
+  } else {
+    console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  }
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
