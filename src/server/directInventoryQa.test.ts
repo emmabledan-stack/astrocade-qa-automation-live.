@@ -372,7 +372,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
   assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, games.length, 'non-finite limits default to the full eligible catalogue');
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
-  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
+  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 40-game cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
   assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 40, 'a single dispatch never selects more than 40 eligible drafts');
 });
@@ -699,6 +699,7 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
 test('auto-repair targets five distinct actionable games and counts only verified repairs', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5);
   assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'no actionable defects means no artificial repair quota');
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'a no-defect test-only batch does not require repairs');
   assert.equal(hasMetDirectInventoryRepairTarget(true, 2, 2), true, 'the target shrinks when only two actionable games exist');
   assert.equal(hasMetDirectInventoryRepairTarget(true, 4, 5), false, 'four verified repairs cannot satisfy a five-game target');
   assert.equal(hasMetDirectInventoryRepairTarget(true, 5, 5), true);
