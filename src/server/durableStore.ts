@@ -330,9 +330,8 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    // Local preview storage is single-process and file-backed; unlink is atomic.
-    // Explicit disconnect intentionally clears even an unreadable encrypted file.
-    if (fs.existsSync(this.oauthPath)) fs.unlinkSync(this.oauthPath);
+    const current = await this.loadEncryptedOAuthCredentials();
+    if (current) await this.clearEncryptedOAuthCredentialsIfUnchanged(current);
   }
 
   private readChatMap(): Record<string, AiBrainChatConversationDetail> {
