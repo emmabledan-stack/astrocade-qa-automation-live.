@@ -40,6 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
+import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthRouteAllowed } from './src/server/ephemeralOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -96,10 +97,6 @@ function attachSessionCookie(req: Request, res: Response, sessionId: string): vo
     path: '/',
     maxAge: 1000 * 60 * 60 * 6,
   });
-}
-
-function isEphemeralOAuthHandoffEnabled(): boolean {
-  return process.env.ASTROCADE_EPHEMERAL_OAUTH_HANDOFF === 'true';
 }
 
 async function checkFirestoreFreeTierReadiness(): Promise<{ ready: boolean; reason?: string }> {
@@ -286,6 +283,22 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', 1);
   app.use(express.json());
   app.use(cookieParser());
+
+  // Preview bootstrap is default-deny: allow only OAuth handoff and explicitly
+  // read-only status/report endpoints. All MCP, compatibility, game, sandbox,
+  // QA, AI execution, disconnect and worker mutation surfaces remain blocked.
+  app.use((req, res, next) => {
+    if (!isEphemeralOAuthHandoffEnabled()) return next();
+    if (!isEphemeralOAuthRouteAllowed(req.method, req.path)) {
+      res.status(423).json({
+        error: 'This server is in authentication-only OAuth handoff mode. Only OAuth authorization, encrypted credential handoff and safe read-only status endpoints are available; game and worker operations remain disabled until GitHub WIF verifies credential restoration.',
+        gameAccessStarted: false,
+        publishingBlocked: true,
+      });
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     const aiBrain = aiBrainService.getState();
@@ -497,34 +510,6 @@ async function startServer(): Promise<void> {
   </body>
 </html>`);
     }
-  });
-
-  // This explicitly enabled bootstrap mode is authentication-only. It must not
-  // expose inventory, QA, AI repair, or worker controls while credentials are
-  // waiting for the separate encrypted browser handoff and WIF verification.
-  app.use((req, res, next) => {
-    if (!isEphemeralOAuthHandoffEnabled()) return next();
-    const path = req.path;
-    const isMcpOperation = path.startsWith('/api/mcp/');
-    const isQaOperation = path.startsWith('/api/qa/') &&
-      !(req.method === 'GET' && (
-        path === '/api/qa/direct-inventory/reports' ||
-        path === '/api/qa/reports' ||
-        path === '/api/qa/reports/audit'
-      ));
-    const isWorkerMutation = path.startsWith('/api/automation/') &&
-      !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
-    const isAiMutation = path.startsWith('/api/ai/brain/') &&
-      !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
-    if (isMcpOperation || isQaOperation || isWorkerMutation || isAiMutation) {
-      res.status(423).json({
-        error: 'This server is in authentication-only OAuth handoff mode. Inventory, MCP, QA, repair and worker operations are disabled until encrypted credentials are verified through GitHub Actions WIF.',
-        gameAccessStarted: false,
-        publishingBlocked: true,
-      });
-      return;
-    }
-    next();
   });
 
   app.post('/api/mcp/connect', async (req, res) => {
