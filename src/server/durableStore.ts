@@ -1155,11 +1155,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    await this.deleteJsonDoc('astrocade_qa_automation/oauth_credentials');
     const mirrors = await this.listEncryptedOAuthCredentialMirrors();
     if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing bulk credential deletion.');
     }
+    await this.deleteJsonDoc('astrocade_qa_automation/oauth_credentials');
     for (const mirror of mirrors) {
       await this.deleteJsonDoc(`astrocade_oauth_credentials/${mirror.id}`);
     }
