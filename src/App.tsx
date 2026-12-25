@@ -276,8 +276,12 @@ export default function App() {
         return;
       }
       runNormalBootstrap();
-    }, () => {
-      if (!isCancelled()) runNormalBootstrap();
+    }, (error) => {
+      if (isCancelled()) return;
+      // If the server mode cannot be verified, do not fall back to normal
+      // dashboard bootstrap. Keep all controls disabled until a refresh can
+      // establish whether this is an authentication-only preview.
+      setLocalError(error instanceof Error ? error.message : 'Could not verify server mode. Refresh before using dashboard controls.');
     });
 
     return () => {
