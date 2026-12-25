@@ -38,7 +38,12 @@ const SAFE_READ_ONLY_ROUTES = new Set([
   'GET /auth/callback/',
 ]);
 
-/** Default-deny every other API, compatibility, sandbox, inventory and mutation route. */
+/** Only API/auth/sandbox surfaces are protected; static app assets must still load. */
+export function isEphemeralOAuthProtectedPath(path: string): boolean {
+  return path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/qa-sandbox/');
+}
+
+/** Default-deny every protected API, compatibility, sandbox, inventory and mutation route. */
 export function isEphemeralOAuthRouteAllowed(method: string, path: string): boolean {
   return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path}`);
 }
