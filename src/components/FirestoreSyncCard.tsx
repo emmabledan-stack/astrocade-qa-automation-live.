@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cloud, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import type { AutomationDashboardState, GameQaReport } from '../types/astrocade';
 import { auth, firebaseConfigured, firebaseProjectId, firestoreDatabaseId, googleProvider } from '../firebase';
 import {
-  loadFirestoreSyncCounts,
   syncDashboardToFirestore,
   type FirestoreSyncSummary,
   type RepairAuditSummaryRecord,
@@ -34,23 +33,6 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
       setAuthReady(true);
     });
   }, []);
-
-  const refreshCounts = useCallback(async (uid: string) => {
-    try {
-      setSummary(await loadFirestoreSyncCounts(uid));
-      setSyncError(null);
-    } catch (error) {
-      setSyncError(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!authReady || !user) {
-      setSummary(null);
-      return;
-    }
-    void refreshCounts(user.uid);
-  }, [authReady, user, refreshCounts]);
 
   const handleSignIn = async () => {
     setAuthBusy(true);
