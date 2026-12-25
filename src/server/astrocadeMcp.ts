@@ -932,19 +932,26 @@ export async function startOAuthFlow(
       // attempt so encrypted credential handoff is not blocked by stale PKCE.
       const authorizedPendingState = session.pendingState;
       const latestSnapshot = await credentialHooks.onLoad?.();
-      if (latestSnapshot?.pendingState && latestSnapshot.pendingState !== authorizedPendingState) {
+      const latestPendingState = latestSnapshot?.pendingState ?? undefined;
+      const previousPendingState = previousSnapshot?.pendingState ?? undefined;
+      let expectedStoredPendingState: string | undefined;
+      if (latestPendingState === authorizedPendingState) {
+        expectedStoredPendingState = authorizedPendingState;
+      } else if (latestPendingState === previousPendingState) {
+        // The SDK reused the already-authorized in-memory token pair without
+        // persisting the temporary state generated for this attempt. It is
+        // safe to replace only the exact snapshot observed before initiation.
+        expectedStoredPendingState = previousPendingState;
+      } else {
         throw new Error('Another Astrocade OAuth authorization replaced this session; refusing to overwrite its credentials.');
       }
-      const expectedStoredPendingState = latestSnapshot?.pendingState === authorizedPendingState
-        ? authorizedPendingState
-        : undefined;
       removeOAuthStateMapping(session);
       session.pendingState = undefined;
       session.pendingAuthUrl = undefined;
       session.codeVerifier = undefined;
       session.oauthStatus = 'authenticated';
       session.oauthExpired = false;
-      const saved = await persistSessionSnapshot(session, 'oauth_callback', expectedStoredPendingState);
+      const saved = await persistSessionSnapshot(session, 'oauth_initiation', expectedStoredPendingState);
       if (!saved.ok) {
         throw new Error(`Existing Astrocade OAuth session is active but its cleared state could not be persisted: ${saved.error ?? 'storage unavailable'}`);
       }
