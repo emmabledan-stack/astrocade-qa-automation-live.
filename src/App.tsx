@@ -118,6 +118,7 @@ export default function App() {
   const [autoRepairPrivateDrafts, setAutoRepairPrivateDrafts] = useState<boolean>(false);
   const [batchSize, setBatchSize] = useState<number>(10);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [oauthBootstrapNotice, setOauthBootstrapNotice] = useState<string | null>(null);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
   const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
   const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
@@ -207,43 +208,71 @@ export default function App() {
     const seq = ++bootstrapSeqRef.current;
     const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
 
-    void runSequencedAppBootstrap({
-      // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
-      allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
-      isCancelled,
-      fetchStatus: () => apiFetch('/api/status'),
-      runCompatibility: () => runCompatibilityCheck(),
-      runBrowserHealth: () => checkBrowserHealth(),
-      connectMcp: async () => {
+    const runNormalBootstrap = () => {
+      void runSequencedAppBootstrap({
+        // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
+        allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
+        isCancelled,
+        fetchStatus: () => apiFetch('/api/status'),
+        runCompatibility: () => runCompatibilityCheck(),
+        runBrowserHealth: () => checkBrowserHealth(),
+        connectMcp: async () => {
+          setState((prev) => ({
+            ...prev,
+            mcpStatus: 'connecting',
+            connectionStatus: 'connecting',
+          }));
+          try {
+            return await apiFetch('/api/mcp/connect', { method: 'POST' });
+          } catch (err) {
+            setLocalError(err instanceof Error ? err.message : String(err));
+            throw err;
+          }
+        },
+        loadInventory: async () => {
+          setInventoryLoading(true);
+          try {
+            const data = await apiFetch('/api/mcp/games', { method: 'POST' });
+            selectDefaultCandidate(data?.state?.games ?? []);
+            return data;
+          } catch (err) {
+            setLocalError(err instanceof Error ? err.message : String(err));
+            throw err;
+          } finally {
+            setInventoryLoading(false);
+          }
+        },
+      }).catch((err) => {
+        if (!isCancelled()) {
+          setLocalError(err instanceof Error ? err.message : String(err));
+        }
+      });
+    };
+
+    // Detect authentication-only preview mode before attempting compatibility,
+    // browser-runner, MCP or inventory checks.
+    void apiFetch('/api/health').then((health) => {
+      if (isCancelled()) return;
+      if (health?.oauthBootstrapMode === 'authentication_only_encrypted_preview') {
+        setCompatibility(null);
+        setCompatibilityLoading(false);
+        setBrowserCheckLoading(false);
         setState((prev) => ({
           ...prev,
-          mcpStatus: 'connecting',
-          connectionStatus: 'connecting',
+          readOnlyEnforced: true,
+          publishingBlocked: true,
+          connectionStatus: 'disconnected',
+          mcpStatus: 'disconnected',
+          inventoryLoaded: false,
+          games: [],
+          discoveredTools: [],
+          lastError: null,
         }));
-        try {
-          return await apiFetch('/api/mcp/connect', { method: 'POST' });
-        } catch (err) {
-          setLocalError(err instanceof Error ? err.message : String(err));
-          throw err;
-        }
-      },
-      loadInventory: async () => {
-        setInventoryLoading(true);
-        try {
-          const data = await apiFetch('/api/mcp/games', { method: 'POST' });
-          selectDefaultCandidate(data?.state?.games ?? []);
-          return data;
-        } catch (err) {
-          setLocalError(err instanceof Error ? err.message : String(err));
-          throw err;
-        } finally {
-          setInventoryLoading(false);
-        }
-      },
-    }).catch((err) => {
-      if (!isCancelled()) {
-        setLocalError(err instanceof Error ? err.message : String(err));
+        return;
       }
+      runNormalBootstrap();
+    }, () => {
+      if (!isCancelled()) runNormalBootstrap();
     });
 
     return () => {
