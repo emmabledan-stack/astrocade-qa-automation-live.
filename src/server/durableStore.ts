@@ -1484,6 +1484,19 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       .slice(0, 200);
   }
 
+  public async verifyOAuthCredentialTransactionReadiness(): Promise<void> {
+    // Exercise the exact transactional document-read and collection-query path
+    // used by credential CAS. This is read-only: always roll back and never
+    // inspect/decrypt or log credential contents.
+    const transaction = await this.beginTransaction();
+    try {
+      await this.hasPrimaryOAuthCredentialDocument(transaction);
+      await this.listEncryptedOAuthCredentialMirrors(transaction);
+    } finally {
+      await this.rollbackTransaction(transaction);
+    }
+  }
+
   public async verifyReadOnlyConnectivity(): Promise<{
     connected: boolean;
     projectId: string;
