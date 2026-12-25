@@ -65,7 +65,7 @@ jobs:
           const source = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const input = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
           if (!input || input[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-approved automated run');
-          if (!source.includes("if: ${{ inputs.enable_game_qa == true }}")) {
+          if (!/if:\s*\$\{\{\s*inputs\.enable_game_qa\s*==\s*true\s*\}\}/.test(source)) {
             throw new Error('Direct Inventory must require the explicit per-run enable_game_qa input');
           }
           if (source.includes('ASTROCADE_GAME_ACCESS_APPROVED')) {
