@@ -150,7 +150,7 @@ API:
 - `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 40 }` (hard maximum: 40 private drafts per request; target: up to five distinct actionable games, verified by saved patch and passing independent retest).
 - `GET /api/qa/direct-inventory/reports` returns the independent report store.
 
-The existing external Europe/London dispatcher continues to target this single workflow. The legacy `.github/workflows/daily-astrocade-qa.yml` resumable-queue workflow remains separate and its automatic cron stays disabled. The owner-only GitHub command `!rf repair-five` can start the same full workflow as a one-off run. The workflow still requires the persistent `ASTROCADE_GAME_ACCESS_APPROVED=true` opt-in for scheduled dispatches, or the exact owner-only router dispatch for a one-off run. Firestore/WIF and encrypted OAuth checks remain mandatory in either path.
+The existing external Europe/London dispatcher continues to target this single workflow. The legacy `.github/workflows/daily-astrocade-qa.yml` resumable-queue workflow remains separate and its automatic cron stays disabled. The owner-only GitHub command `!rf run` can start the same full workflow as a one-off run. The workflow still requires the persistent `ASTROCADE_GAME_ACCESS_APPROVED=true` opt-in for scheduled dispatches, or the exact owner-only router dispatch for a one-off run. Firestore/WIF and encrypted OAuth checks remain mandatory in either path.
 
 ---
 
