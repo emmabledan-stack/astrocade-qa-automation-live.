@@ -80,6 +80,38 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
+      - name: List existing Firestore databases and free-tier eligibility (read-only)
+        shell: bash
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          if ! curl --silent --show-error --fail \
+            --header "Authorization: Bearer $GOOGLE_OAUTH_ACCESS_TOKEN" \
+            "https://firestore.googleapis.com/v1/projects/gen-lang-client-0360512290/databases" \
+            --output "$response_file"; then
+            echo "::warning::Could not list Firestore databases with the current read-only identity; the target database preflight will still enforce its safety checks."
+            exit 0
+          fi
+          node - "$response_file" <<'NODE'
+          const fs = require('node:fs');
+          const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const databases = Array.isArray(payload.databases) ? payload.databases : [];
+          if (databases.length === 0) console.log('Firestore database list returned no database records.');
+          for (const db of databases) {
+            console.log(JSON.stringify({
+              name: db.name,
+              locationId: db.locationId,
+              type: db.type,
+              databaseEdition: db.databaseEdition,
+              firestoreDataAccessMode: db.firestoreDataAccessMode,
+              freeTier: db.freeTier
+            }));
+          }
+          NODE
+
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
         shell: bash
         env:
