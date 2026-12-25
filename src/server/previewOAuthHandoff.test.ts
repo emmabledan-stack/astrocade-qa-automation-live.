@@ -35,6 +35,9 @@ test('preview OAuth protects API, auth and sandbox routes while leaving the app 
   assert.equal(isPreviewOAuthHandoffProtectedPath('/api/health'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/auth/callback'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/qa-sandbox/game-1/index.html'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/API/mcp/connect'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/api'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/auth'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/'), false);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/index.html'), false);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/assets/app.js'), false);
@@ -64,6 +67,7 @@ test('preview OAuth route allowlist blocks MCP, compatibility, inventory, QA, sa
     ['GET', '/api/qa/reports/audit'],
     ['GET', '/api/ai/brain/status'],
     ['POST', '/api/mcp/connect'],
+    ['POST', '/API/MCP/CONNECT'],
     ['POST', '/api/mcp/games'],
     ['POST', '/api/disconnect'],
     ['GET', '/qa-sandbox/game-1/index.html'],
