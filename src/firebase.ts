@@ -3,7 +3,8 @@ import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '';
+const embeddedApiKey = (firebaseConfig as typeof firebaseConfig & { apiKey?: string }).apiKey?.trim() || '';
+const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() || embeddedApiKey;
 export const firebaseConfigured = Boolean(apiKey);
 
 const app = firebaseConfigured
