@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   completeOAuthCallback,
   createEncryptedOAuthCredentialEnvelope,
+  isPreviewOAuthHandoffEnabled,
   connectAndDiscoverMcp,
   createQaBridge,
   disconnectSession,
@@ -359,7 +360,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!isPreviewOAuthHandoffEnabled() && !(await guardFirestoreGameAccess(res, false))) return;
     const session = resolveSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
@@ -379,7 +380,7 @@ async function startServer(): Promise<void> {
 
   // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!isPreviewOAuthHandoffEnabled() && !(await guardFirestoreGameAccess(res, false))) return;
     const code = typeof req.query.code === 'string' ? req.query.code : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     const error = typeof req.query.error === 'string' ? req.query.error : undefined;
@@ -391,7 +392,7 @@ async function startServer(): Promise<void> {
         ? req.cookies[SESSION_COOKIE_NAME]
         : undefined;
     let matchedByState = state ? getSessionByOAuthState(state) : undefined;
-    if (!matchedByState && state) {
+    if (!matchedByState && state && !isPreviewOAuthHandoffEnabled()) {
       try {
         matchedByState =
           (await restorePendingOAuthSession(state, () =>
@@ -404,6 +405,10 @@ async function startServer(): Promise<void> {
         );
       }
     }
+    if (isPreviewOAuthHandoffEnabled() && (!state || !matchedByState)) {
+      res.status(400).send('This preview OAuth attempt expired with its server process. Restart Connect to Astrocade and approve again.');
+      return;
+    }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
     attachSessionCookie(req, res, session.id);
 
@@ -415,7 +420,9 @@ async function startServer(): Promise<void> {
         error,
         errorDescription,
       });
-      await automationWorker.notifyOAuthReconnected();
+      if (!isPreviewOAuthHandoffEnabled()) {
+        await automationWorker.notifyOAuthReconnected();
+      }
 
       res.status(200).send(`<!doctype html>
 <html lang="en">
@@ -434,7 +441,9 @@ async function startServer(): Promise<void> {
   <body>
     <div class="card">
       <h1>Astrocade Authentication Successful</h1>
-      <p>Tokens are stored securely on the server. Returning to Astrocade Connection Tester…</p>
+      <p>${isPreviewOAuthHandoffEnabled()
+        ? 'Authorization is active in this preview process only. Return to the app and explicitly sync the encrypted credential envelope before closing or restarting the preview.'
+        : 'Tokens are stored securely on the server. Returning to Astrocade Connection Tester…'}</p>
       <button type="button" onclick="window.close()">Close Window</button>
     </div>
     <script>
@@ -490,6 +499,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/connect', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await connectAndDiscoverMcp(session);
@@ -506,6 +516,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await fetchMyGames(session);
@@ -522,6 +533,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games/:gameId/pull', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     const gameId = req.params.gameId;
     try {
