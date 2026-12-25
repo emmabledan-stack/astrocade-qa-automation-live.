@@ -113,6 +113,7 @@ const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>
 let latestCompatibilityReport: CompatibilityReport | null = null;
 
 type CredentialPersistenceHooks = {
+  onLoad?: () => Promise<OAuthCredentialSnapshot | null>;
   onSave?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
   onClear?: () => Promise<void>;
 };
@@ -197,16 +198,67 @@ async function persistSessionSnapshot(
   return runPromise;
 }
 
-async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
-  if (session.tokens?.access_token) {
-    const result = await persistSessionSnapshot(session, 'oauth_callback');
-    if (!result.ok) {
-      throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
-    }
-    return;
+export function restoreSessionCredentialsFromSnapshot(
+  session: ServerSession,
+  snapshot: OAuthCredentialSnapshot | null,
+): boolean {
+  if (!snapshot) return false;
+  session.restoredRedirectUri = snapshot.redirectUri || session.restoredRedirectUri;
+  session.clientInformation = session.clientInformation ?? snapshot.clientInformation;
+  session.discoveryState = session.discoveryState ?? snapshot.discoveryState;
+  if (session.oauthExpired || hasRefreshableOAuthTokens(session.tokens) || !hasRefreshableOAuthTokens(snapshot.tokens)) {
+    return false;
   }
-  if (credentialHooks.onClear) {
-    await credentialHooks.onClear();
+  session.tokens = snapshot.tokens;
+  session.oauthStatus = 'authenticated';
+  session.oauthExpired = false;
+  session.lastCredentialSaveError = null;
+  setCheck(
+    session,
+    'oauth_auth',
+    'passed',
+    'Restored the previously saved Astrocade access and refresh tokens; a cancelled new authorization does not invalidate them.',
+  );
+  return true;
+}
+
+async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  if (session.oauthExpired) session.tokens = undefined;
+  // Never delete the complete credential document for a denied/malformed OAuth
+  // callback. First recover any previously valid token pair, then save a snapshot
+  // with only the pending PKCE fields removed.
+  const storedSnapshot = !hasRefreshableOAuthTokens(session.tokens) && credentialHooks.onLoad
+    ? await credentialHooks.onLoad()
+    : null;
+  restoreSessionCredentialsFromSnapshot(session, storedSnapshot);
+  if (hasRefreshableOAuthTokens(session.tokens)) {
+    session.oauthStatus = 'authenticated';
+    session.oauthExpired = false;
+    setCheck(
+      session,
+      'oauth_auth',
+      'passed',
+      'Previous valid Astrocade credentials were preserved; the new authorization attempt was not completed.',
+    );
+  }
+
+  const snapshot = exportSessionCredentialSnapshot(session) ?? {
+    savedAt: new Date().toISOString(),
+    redirectUri: session.restoredRedirectUri || storedSnapshot?.redirectUri || getRedirectUri(),
+    clientInformation: session.clientInformation ?? storedSnapshot?.clientInformation,
+    tokens: session.oauthExpired ? undefined : (session.tokens ?? storedSnapshot?.tokens),
+    discoveryState: session.discoveryState ?? storedSnapshot?.discoveryState,
+  };
+  if (!credentialHooks.onSave) {
+    throw new Error('Encrypted credential save is unavailable; existing credentials were not cleared.');
+  }
+  try {
+    await credentialHooks.onSave(snapshot);
+    session.lastCredentialSaveError = null;
+  } catch (err) {
+    const safeError = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
+    session.lastCredentialSaveError = safeError;
+    throw new Error(`Could not clear pending OAuth state from encrypted storage: ${safeError}`);
   }
 }
 
@@ -813,6 +865,12 @@ export async function runCompatibilityProbe(session?: ServerSession): Promise<Co
 export async function startOAuthFlow(
   session: ServerSession
 ): Promise<{ authorizationUrl: string; state: string }> {
+  // Restore a valid stored token pair before saving a new pending-PKCE snapshot.
+  // This protects credentials when the browser cookie points at a fresh session.
+  if (!session.oauthExpired && !hasRefreshableOAuthTokens(session.tokens) && credentialHooks.onLoad) {
+    const existingSnapshot = await credentialHooks.onLoad();
+    restoreSessionCredentialsFromSnapshot(session, existingSnapshot);
+  }
   session.lastError = null;
   session.oauthExpired = false;
   session.oauthStatus = 'authorizing';

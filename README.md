@@ -245,3 +245,6 @@ Before enabling any dashboard controls, the frontend checks `/api/health`. If th
 This mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false in GitHub Actions and production. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
 
 **Owner binding for browser OAuth mirrors:** The WIF worker does not trust an arbitrary first mirror. Set the repository variable `FIRESTORE_OAUTH_OWNER_UID` to the Firebase Authentication UID of the intended owner. Mirror restore fails closed if that variable is absent or the document ID/`ownerId` does not match. The server-side primary credential document remains usable without this variable; the variable is required only when restoring a browser-authenticated mirror.
+
+
+**OAuth retry safety:** Before starting a new authorization attempt, the server restores any previously saved refreshable token pair. A denied or malformed callback removes only the pending PKCE state and persists the remaining credential snapshot; it does not delete the primary credential or browser mirror. Credential deletion remains reserved for explicit disconnect or confirmed token revocation.

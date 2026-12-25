@@ -20,11 +20,13 @@ import {
   resolveBrowserSession,
   restorePendingOAuthSession,
   restoreSessionOnStartup,
+  restoreSessionCredentialsFromSnapshot,
   serializeSessionState,
   setCredentialPersistenceHooks,
   withMcpOperationTimeout,
 } from './astrocadeMcp.ts';
 import { decryptCredentialSnapshot } from './storeShared.ts';
+import type { OAuthCredentialSnapshot } from './durableStore.ts';
 import {
   NeonPostgresDurableStore,
   type PostgresQueryExecutor,
@@ -760,7 +762,7 @@ test('encrypted pending OAuth state restores the PKCE verifier after a server re
   assert.equal(wrongState, null);
 });
 
-test('denied OAuth callback clears encrypted pending PKCE state', async () => {
+test('denied OAuth callback clears only pending PKCE state and preserves prior valid tokens', async () => {
   resetOAuthSessionStateForTesting();
   const store = new NeonPostgresDurableStore({
     encryptionSecret: TEST_HEX_KEY,
@@ -771,12 +773,15 @@ test('denied OAuth callback clears encrypted pending PKCE state', async () => {
   await store.saveEncryptedOAuthCredentials({
     savedAt: new Date().toISOString(),
     redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'previous-valid-access', refresh_token: 'previous-valid-refresh', token_type: 'Bearer' },
     pendingState,
     codeVerifier: 'denied-callback-pkce-verifier',
   });
+  let clearCount = 0;
   setCredentialPersistenceHooks({
+    onLoad: () => store.loadEncryptedOAuthCredentials(),
     onSave: (snapshot) => store.saveEncryptedOAuthCredentials(snapshot),
-    onClear: () => store.clearEncryptedOAuthCredentials(),
+    onClear: async () => { clearCount++; await store.clearEncryptedOAuthCredentials(); },
   });
 
   const restored = await restorePendingOAuthSession(
@@ -793,7 +798,72 @@ test('denied OAuth callback clears encrypted pending PKCE state', async () => {
     }),
     /access_denied/i,
   );
-  assert.equal(await store.loadEncryptedOAuthCredentials(), null);
+  const saved = await store.loadEncryptedOAuthCredentials();
+  assert.equal(saved?.tokens?.access_token, 'previous-valid-access');
+  assert.equal(saved?.tokens?.refresh_token, 'previous-valid-refresh');
+  assert.equal(saved?.pendingState, undefined);
+  assert.equal(saved?.codeVerifier, undefined);
+  assert.equal(clearCount, 0);
+  assert.equal(restored.oauthStatus, 'authenticated');
+  resetOAuthSessionStateForTesting();
+});
+
+test('denied OAuth callback reloads previously saved tokens when the callback session has none', async () => {
+  resetOAuthSessionStateForTesting();
+  const session = getOrCreateSession();
+  session.pendingState = 'denied-without-cookie-token-state';
+  session.codeVerifier = 'pending-pkce-verifier';
+  session.oauthStatus = 'authorizing';
+  const storedSnapshot: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'stored-access-token', refresh_token: 'stored-refresh-token', token_type: 'Bearer' },
+  };
+  const persistedSnapshots: OAuthCredentialSnapshot[] = [];
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => storedSnapshot,
+    onSave: async (snapshot) => { persistedSnapshots.push(snapshot); },
+    onClear: async () => { clearCount++; },
+  });
+
+  await assert.rejects(
+    completeOAuthCallback({
+      session,
+      state: 'denied-without-cookie-token-state',
+      error: 'access_denied',
+      errorDescription: 'User cancelled authorization',
+    }),
+    /access_denied/i,
+  );
+  const persisted = persistedSnapshots[0];
+  assert.equal(persisted?.tokens?.access_token, 'stored-access-token');
+  assert.equal(persisted?.tokens?.refresh_token, 'stored-refresh-token');
+  assert.equal(persisted?.pendingState, undefined);
+  assert.equal(persisted?.codeVerifier, undefined);
+  assert.equal(clearCount, 0);
+  assert.equal(session.oauthStatus, 'authenticated');
+  resetOAuthSessionStateForTesting();
+});
+
+test('restoreSessionCredentialsFromSnapshot hydrates a fresh session but never revives an expired one', () => {
+  resetOAuthSessionStateForTesting();
+  const snapshot: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'stored-access-token', refresh_token: 'stored-refresh-token', token_type: 'Bearer' },
+  };
+  const session = getOrCreateSession();
+  assert.equal(restoreSessionCredentialsFromSnapshot(session, snapshot), true);
+  assert.equal(session.tokens?.access_token, 'stored-access-token');
+  assert.equal(session.tokens?.refresh_token, 'stored-refresh-token');
+  assert.equal(session.oauthStatus, 'authenticated');
+
+  const expired = getOrCreateSession();
+  expired.oauthExpired = true;
+  assert.equal(restoreSessionCredentialsFromSnapshot(expired, snapshot), false);
+  assert.equal(expired.tokens, undefined);
+  resetOAuthSessionStateForTesting();
 });
 
 test('replacing or expiring an OAuth flow removes its old state lookup', () => {
