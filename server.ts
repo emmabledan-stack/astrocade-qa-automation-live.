@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isPreviewOAuthHandoffEnabled } from './src/server/previewOAuthHandoff.ts';
+import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed } from './src/server/previewOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -334,12 +334,33 @@ async function startServer(): Promise<void> {
   app.use(express.json());
   app.use(cookieParser());
 
+  // Authentication-only preview is default-deny for every API/auth/sandbox path.
+  // The app shell and static assets remain available so the owner can complete
+  // OAuth and explicitly sync the encrypted credential envelope.
+  app.use((req, res, next) => {
+    if (
+      previewOAuthHandoffEnabled &&
+      isPreviewOAuthHandoffProtectedPath(req.path) &&
+      !isPreviewOAuthHandoffRouteAllowed(req.method, req.path)
+    ) {
+      res.status(423).json({
+        error: 'This preview server is in authentication-only OAuth handoff mode. Only OAuth authorization, encrypted credential handoff and safe read-only status endpoints are available; game and worker operations remain disabled until GitHub WIF verifies credential restoration.',
+        gameAccessStarted: false,
+        publishingBlocked: true,
+        oauthBootstrapMode: 'authentication_only_encrypted_preview',
+      });
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     const aiBrain = aiBrainService.getState();
     res.json({
       ok: true,
-      readOnlyEnforced: false,
+      readOnlyEnforced: previewOAuthHandoffEnabled,
       publishingBlocked: true,
+      oauthBootstrapMode: previewOAuthHandoffEnabled ? 'authentication_only_encrypted_preview' : 'durable',
       storageBackend: defaultDurableStore.getStorageStatus().backend,
       geminiConfigured: aiBrain.geminiHealth.configured,
       aiBrainStatus: aiBrain.status,
