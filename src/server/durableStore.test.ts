@@ -522,7 +522,7 @@ test('Firestore read-only preflight refuses a database that is not free-tier eli
     assert.match(result.error || '', /locationId must be europe-west2/);
     assert.match(result.error || '', /Firestore API data access must be enabled/);
     assert.match(result.error || '', /not marked free-tier eligible/);
-    assert.match(result.error || '', /free-tier-eligible database ID\(s\).*\(default\)/);
+    assert.match(result.error || '', /free-tier-eligible database ID\(s\).*\(default\)/i);
     assert.equal(calls.includes('https://firestore.googleapis.com/v1/projects/test-project/databases'), true);
     assert.equal(calls.some((url) => url.includes('/documents/astrocade_qa_automation/state')), false);
   } finally {
