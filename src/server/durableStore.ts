@@ -1249,10 +1249,10 @@ export class FirestoreDurableStore implements DurableAutomationStore {
           // Preserve the primary safety failure if this optional read-only diagnostic is unavailable.
         }
         const eligibleDetail = eligibleDatabaseIds.length
-          ? ` Free-tier-eligible database ID(s) in this project: ${eligibleDatabaseIds.join(', ')}.`
-          : ' The project database list did not identify another free-tier-eligible database.';
+          ? ` Free-tier-eligible database ID(s) in this project: ${eligibleDatabaseIds.join(', ')}`
+          : ' The project database list did not identify another free-tier-eligible database';
         configurationErrors.push(
-          'database is not marked free-tier eligible; refusing to risk billable usage without a billing account.' + eligibleDetail,
+          'database is not marked free-tier eligible; refusing to risk billable usage without a billing account' + eligibleDetail,
         );
       }
       if (configurationErrors.length) {
