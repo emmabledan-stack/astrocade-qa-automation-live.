@@ -154,8 +154,8 @@ API:
 
 ## 8. Scheduling
 
-- `.github/workflows/direct-inventory-qa.yml` is the single unified QA & repair workflow. It supports manual dispatch and is the target for the existing external Europe/London Apps Script dispatcher.
-- Game access requires the per-run `enable_game_qa=true` confirmation plus repository variable `ASTROCADE_GAME_ACCESS_APPROVED=true`, followed by successful Firestore/WIF and encrypted OAuth checks. Missing gates produce a safe hold before inventory access.
+- `.github/workflows/direct-inventory-qa.yml` is the single unified QA & repair workflow. The existing standalone Apps Script dispatcher is configured for **00:00 and 12:00 Europe/London** and already sends `max_games=40`, `enable_game_qa=true`, and `auto_repair=true`; it also prevents duplicate dispatches per London date/slot. Manual workflow dispatch remains available.
+- Game access also requires repository variable `ASTROCADE_GAME_ACCESS_APPROVED=true`, followed by successful Firestore/WIF and encrypted OAuth checks. Missing gates produce a safe hold before inventory access. The Apps Script schedule and its dispatch inputs are preserved; they are not the cause of the current OAuth preflight failure.
 - `.github/workflows/daily-astrocade-qa.yml` is the legacy resumable-queue workflow. Its automatic schedule is disabled; it is not the active unified repair path.
 
 
