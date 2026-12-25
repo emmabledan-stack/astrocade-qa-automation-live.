@@ -76,6 +76,8 @@ export interface ServerSession {
   connectionStatus: ConnectionStatus;
   oauthStatus: OAuthStatus;
   oauthExpired?: boolean;
+  /** Authentication-only bootstrap; PKCE and tokens remain in this process until encrypted browser handoff. */
+  ephemeralOAuthHandoff?: boolean;
   mcpStatus: McpStatus;
   // Server-side OAuth secrets & tokens — NEVER exposed to the browser
   clientInformation?: OAuthClientInformationMixed;
@@ -152,6 +154,10 @@ async function persistSessionSnapshot(
   session: ServerSession,
   context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
+  // Explicit preview bootstrap mode keeps PKCE and tokens in process memory only.
+  // The browser receives ciphertext later through the separate authenticated handoff.
+  if (session.ephemeralOAuthHandoff) return { ok: true };
+
   const snap = exportSessionCredentialSnapshot(session);
   if (!snap) {
     return context === 'oauth_initiation'
@@ -198,6 +204,7 @@ async function persistSessionSnapshot(
 }
 
 async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  if (session.ephemeralOAuthHandoff) return;
   if (session.tokens?.access_token) {
     const result = await persistSessionSnapshot(session, 'oauth_callback');
     if (!result.ok) {
@@ -630,7 +637,7 @@ export function buildOAuthProvider(session: ServerSession): OAuthClientProvider 
           'failed',
           'Astrocade OAuth session expired or was revoked. Click "Connect to Astrocade" to reconnect.'
         );
-        if (credentialHooks.onClear) {
+        if (credentialHooks.onClear && !session.ephemeralOAuthHandoff) {
           try {
             await credentialHooks.onClear();
           } catch (err) {
@@ -812,8 +819,10 @@ export async function runCompatibilityProbe(session?: ServerSession): Promise<Co
 }
 
 export async function startOAuthFlow(
-  session: ServerSession
+  session: ServerSession,
+  options: { ephemeralHandoff?: boolean } = {},
 ): Promise<{ authorizationUrl: string; state: string }> {
+  session.ephemeralOAuthHandoff = options.ephemeralHandoff === true;
   session.lastError = null;
   session.oauthExpired = false;
   session.oauthStatus = 'authorizing';
@@ -974,7 +983,9 @@ export async function completeOAuthCallback(params: {
       session,
       'oauth_auth',
       'passed',
-      'Authenticated with Astrocade; access & refresh tokens encrypted and stored server-side only.'
+      session.ephemeralOAuthHandoff
+        ? 'Authenticated in temporary server memory; use the explicit encrypted credential sync before this process restarts.'
+        : 'Authenticated with Astrocade; access & refresh tokens encrypted and stored server-side only.'
     );
   } catch (err) {
     session.pendingState = undefined;
