@@ -1007,7 +1007,8 @@ test('failed OAuth initiation cannot erase another tab pending flow before gener
   });
   const session = getOrCreateSession();
   await assert.rejects(startOAuthFlow(session), /another Astrocade OAuth authorization is already pending/i);
-  assert.equal(loadCount, 2);
+  // Initiation reads the canonical snapshot once and refuses before generating or saving new PKCE state.
+  assert.equal(loadCount, 1);
   assert.equal(saveCount, 0);
   assert.equal(clearCount, 0);
   assert.equal(stored.pendingState, 'other-tab-pending-state');
