@@ -131,6 +131,41 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
   return session;
 }
 
+async function guardFirestoreGameAccess(
+  res: Response,
+  requireOAuthCredentials = true,
+): Promise<boolean> {
+  try {
+    if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
+      throw new Error('Game access is blocked until the existing Firestore backend is active.');
+    }
+    const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+    if (!connectivity.connected) {
+      throw new Error('Game access is blocked because the existing Firestore database is not reachable.');
+    }
+    if (connectivity.freeTier !== true) {
+      throw new Error('Game access is blocked because the existing Firestore database is not documented as free-tier eligible. No paid database writes are permitted.');
+    }
+    if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
+      throw new Error('Game access is blocked because AUTOMATION_TOKEN_KEY is missing or invalid.');
+    }
+    if (requireOAuthCredentials) {
+      const snapshot = await defaultDurableStore.loadEncryptedOAuthCredentials();
+      if (!snapshot?.tokens?.access_token && !snapshot?.tokens?.refresh_token) {
+        throw new Error('Game access is blocked because no encrypted Astrocade OAuth credentials can be restored from Firestore.');
+      }
+    }
+    return true;
+  } catch (error) {
+    res.status(503).json({
+      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+      gameAccessStarted: false,
+      publishingBlocked: true,
+    });
+    return false;
+  }
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -239,6 +274,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, false))) return;
     const session = resolveSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
@@ -258,6 +294,7 @@ async function startServer(): Promise<void> {
 
   // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, false))) return;
     const code = typeof req.query.code === 'string' ? req.query.code : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     const error = typeof req.query.error === 'string' ? req.query.error : undefined;
@@ -482,6 +519,7 @@ async function startServer(): Promise<void> {
 
   // Direct inventory QA is deliberately separate from qaManager's resumable batch queue.
   app.post('/api/qa/direct-inventory/run', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       if (session.mcpStatus !== 'connected') {
@@ -586,6 +624,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/games/:gameId/test', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const gameId = req.params.gameId;
     const autoRepairPrivateDrafts = Boolean(req.body?.autoRepairPrivateDrafts);
@@ -619,6 +658,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/games/:gameId/repair', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const gameId = req.params.gameId;
     const game = session.games.find((g) => g.id === gameId);
@@ -705,6 +745,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/reports/:reportId/verify-and-repair', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const reportId = req.params.reportId;
     try {
@@ -747,7 +788,8 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/qa/batch/start', (req, res) => {
+  app.post('/api/qa/batch/start', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     if (session.games.length === 0) {
       res.status(400).json({
@@ -1362,6 +1404,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
       const result = await automationWorker.triggerScheduledRun({
@@ -1393,6 +1436,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/automation/resume', async (_req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const result = await automationWorker.resumeWorker({ waitForCompletion: false });
       res.status(result.resumed ? 202 : 409).json({
