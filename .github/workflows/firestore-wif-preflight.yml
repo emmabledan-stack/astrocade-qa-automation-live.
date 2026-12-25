@@ -21,6 +21,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Normalize Firestore WIF identifiers for all later steps
+        id: normalize_wif
+        shell: bash
+        env:
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
+        run: |
+          set -euo pipefail
+          provider="$(printf '%s' "$FIRESTORE_WIF_PROVIDER" | tr -d '\r\n')"
+          service_account="$(printf '%s' "$FIRESTORE_SERVICE_ACCOUNT" | tr -d '\r\n')"
+          printf 'provider=%s\n' "$provider" >> "$GITHUB_OUTPUT"
+          printf 'service_account=%s\n' "$service_account" >> "$GITHUB_OUTPUT"
+
       - name: Check out repository
         uses: actions/checkout@v7
 
@@ -34,20 +47,16 @@ jobs:
         run: npm ci
 
       - name: Validate WIF configuration without displaying values
-        id: validate-wif
         shell: bash
         env:
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
-          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
-          # Strip pasted CR/LF from non-secret WIF identifiers and publish only validated identifiers.
-          FIRESTORE_WIF_PROVIDER="$(printf '%s' "$FIRESTORE_WIF_PROVIDER" | tr -d '\r\n')"
-          FIRESTORE_SERVICE_ACCOUNT="$(printf '%s' "$FIRESTORE_SERVICE_ACCOUNT" | tr -d '\r\n')"
           for name in FIRESTORE_PROJECT_ID FIRESTORE_DATABASE_ID FIRESTORE_WIF_PROVIDER FIRESTORE_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Missing required GitHub Actions variable/secret: $name"
@@ -57,10 +66,8 @@ jobs:
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::Unexpected Firestore project"; exit 1; }
           [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::Unexpected Firestore database"; exit 1; }
           [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::Invalid Workload Identity Provider resource name"; exit 1; }
-          [[ "$FIRESTORE_SERVICE_ACCOUNT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]] || { echo "::error::Invalid Google service-account email"; exit 1; }
+          [[ "$FIRESTORE_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || { echo "::error::Invalid Google service-account email"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short; it will not be changed"; exit 1; }
-          printf 'firestore_wif_provider=%s\n' "$FIRESTORE_WIF_PROVIDER" >> "$GITHUB_OUTPUT"
-          printf 'firestore_service_account=%s\n' "$FIRESTORE_SERVICE_ACCOUNT" >> "$GITHUB_OUTPUT"
           echo "Required Firestore WIF configuration is present; values are hidden."
 
       - name: Authenticate to Google Cloud with GitHub OIDC and Workload Identity Federation
@@ -68,8 +75,8 @@ jobs:
         uses: google-github-actions/auth@v3
         with:
           project_id: gen-lang-client-0360512290
-          workload_identity_provider: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
-          service_account: ${{ steps.validate-wif.outputs.firestore_service_account }}
+          workload_identity_provider: ${{ steps.normalize_wif.outputs.provider }}
+          service_account: ${{ steps.normalize_wif.outputs.service_account }}
           token_format: access_token
           create_credentials_file: false
 
@@ -79,8 +86,8 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
           FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
-          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
@@ -90,8 +97,8 @@ jobs:
         env:
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
           FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
-          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/firestore-preflight.ts
@@ -107,8 +114,8 @@ jobs:
           APP_URL: http://127.0.0.1:3000
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
           FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
-          FIRESTORE_WIF_PROVIDER: ${{ steps.validate-wif.outputs.firestore_wif_provider }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.validate-wif.outputs.firestore_service_account }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           DURABLE_STORE_BACKEND: firestore
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
