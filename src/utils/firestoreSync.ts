@@ -194,3 +194,57 @@ export async function syncDashboardToFirestore(params: {
     throw new Error(describeFirestoreError(error));
   }
 }
+
+
+export async function syncEncryptedOAuthCredentialEnvelope(
+  firebaseUid: string
+): Promise<{ savedAt: string }> {
+  const firestore = requireFirestore();
+  if (!SAFE_ID.test(firebaseUid)) {
+    throw new Error('Firebase account ID is not valid for the owner-scoped credential mirror.');
+  }
+
+  const response = await fetch('/api/oauth/encrypted-credential-envelope', {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  const payload = await response.json().catch(() => ({})) as {
+    envelope?: { alg?: string; iv?: string; tag?: string; ciphertext?: string };
+    savedAt?: string;
+    encrypted?: boolean;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error || `Encrypted OAuth handoff failed (${response.status}).`);
+  }
+
+  const envelope = payload.envelope;
+  if (
+    payload.encrypted !== true ||
+    envelope?.alg !== 'aes-256-gcm' ||
+    typeof envelope.iv !== 'string' ||
+    envelope.iv.length !== 16 ||
+    typeof envelope.tag !== 'string' ||
+    envelope.tag.length !== 24 ||
+    typeof envelope.ciphertext !== 'string' ||
+    envelope.ciphertext.length < 1 ||
+    envelope.ciphertext.length > 150000
+  ) {
+    throw new Error('Server returned an invalid encrypted OAuth envelope; no Firestore write was attempted.');
+  }
+
+  // Write-only: the browser never reads this document and never receives OAuth tokens.
+  await setDoc(doc(firestore, 'astrocade_oauth_credentials', firebaseUid), {
+    ownerId: firebaseUid,
+    provider: 'astrocade',
+    alg: envelope.alg,
+    iv: envelope.iv,
+    tag: envelope.tag,
+    ciphertext: envelope.ciphertext,
+    updatedAt: serverTimestamp(),
+  });
+
+  return { savedAt: safeText(payload.savedAt, 64, new Date().toISOString()) };
+}
