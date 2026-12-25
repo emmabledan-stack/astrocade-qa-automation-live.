@@ -75,7 +75,9 @@ jobs:
           }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
-          if (!implementation.includes('Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount)')) throw new Error('Repair target must shrink only when fewer than five actionable games were found');
+          if (!implementation.includes('export function calculateDirectInventoryRepairTarget')) throw new Error('Direct Inventory must expose the requested/effective/shortfall target calculation');
+          if (!implementation.includes('Math.min(repairTargetRequested, actionable)')) throw new Error('Repair target must shrink only when fewer than five actionable games were found');
+          if (!implementation.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - repairTargetCount)')) throw new Error('Direct Inventory must report the explicit shortfall caused by fewer actionable games');
           const preflight = readFileSync('scripts/firestore-preflight.ts', 'utf8');
           if (!preflight.includes('FIRESTORE_OAUTH_OWNER_UID is empty')) throw new Error('OAuth preflight must identify a missing Firebase Auth owner binding without exposing the UID');
           const envExample = readFileSync('.env.example', 'utf8');
