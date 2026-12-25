@@ -193,7 +193,7 @@ npm run dev
 
 ```bash
 npm run build
-bun run start
+npm run start
 ```
 
 ### Available Package Scripts (`package.json`)
@@ -201,7 +201,7 @@ bun run start
 | Command | Script | Description |
 |---|---|---|
 
-## Cloudflare Workers AI fallback
+## Repair Provider Order and Firecrawl
 
 The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
 
