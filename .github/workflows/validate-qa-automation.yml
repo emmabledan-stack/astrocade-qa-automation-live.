@@ -26,6 +26,9 @@ jobs:
       - name: Type-check
         run: bun run lint
 
+      - name: Lint Firestore security rules
+        run: bun run lint:firestore-rules
+
       - name: Build
         run: bun run build
 
