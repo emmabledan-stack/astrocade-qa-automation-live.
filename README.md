@@ -1,6 +1,6 @@
 # Astrocade Connection Tester
 
-**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting durable state in the existing Firestore database through GitHub Actions WIF.
+**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting durable worker state, reports, locks, and encrypted Astrocade OAuth credentials in the existing Cloud Firestore database through GitHub Actions Workload Identity Federation (WIF).
 
 > **PERMANENT SAFETY RESTRICTIONS — PUBLISHING DISABLED**
 >
@@ -17,11 +17,11 @@
 Astrocade Connection Tester connects to Astrocade's Streamable HTTP Model Context Protocol (MCP) endpoint using OAuth 2.0 + PKCE and executes automated end-to-end gameplay verification against real game bundles in isolated headless Chromium sandboxes.
 
 Core capabilities:
-- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted Firestore token persistence.
-- **Automatic Session & Inventory Restoration:** Sequenced startup and browser-mount initialization restores OAuth, reconnects MCP, and loads the game inventory automatically without manual refresh clicks.
+- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in the existing Cloud Firestore database.
+- **Gated Session Restoration:** Startup restores the existing encrypted OAuth snapshot and reports connection status without automatically accessing Astrocade. MCP connection and game-inventory loading remain disabled unless the deployment explicitly opts in with `VITE_ENABLE_STARTUP_ASTROCADE_ACCESS=true` after infrastructure and OAuth preflight checks.
 - **Real Browser Gameplay QA:** Executes games in Playwright headless Chromium (`/qa-sandbox/:sandboxId/*`), discovers controls from source files, tests interactions, and captures screenshots and runtime diagnostics (`console`, `pageerror`, network failures).
 - **Gated Private-Draft Repair & Retest:** Applies minimal validated patches only to verified private drafts with confirmed runtime bugs, saves via `save_draft`, and immediately re-pulls and retests in Chromium.
-- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in the existing Firestore database.
+- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in the existing Cloud Firestore database.
 
 ---
 
@@ -37,55 +37,52 @@ Core capabilities:
 | `src/server/repairService.ts` | Targeted repair generator (`generateTargetedPrivateDraftRepair`). Uses `@google/genai` (when `GEMINI_API_KEY` is configured) with strict guards against non-private drafts, zero-bug reports, missing files, excessive truncation (`< 50%` original length), and invalid JavaScript syntax. |
 | `src/lib/qaEngine.ts` | Pure QA analysis and state helpers: control discovery (`discoverControlsFromSource`), game categorization, outcome classification (`PASS`, `FAIL`, `NEEDS_REVIEW`, `REPAIRED_RETEST_PASSED`), legacy report reclassification, batch queue progression, and summary metrics. |
 | `src/lib/mcpSafety.ts` | Security and safety enforcement layer. Enforces `ALLOWED_MCP_TOOLS` (`list_my_games`, `pull_game`), `PERMANENTLY_BLOCKED_TOOLS`, `assertQaToolAllowed`, `isPrivateDraftEligible`, `verifyStrictPrivateUnpublishedDraft`, paginated response parsers, and secret/URI redaction (`sanitizeDiagnosticText`). |
-| `src/server/durableStore.ts` | Active Firestore REST durable store with GitHub Actions WIF, no-cost quota preflight, worker locks, queue/audit persistence and encrypted OAuth restoration. |
-| `src/server/neonStore.ts` | Dormant legacy Neon adapter retained for compatibility tests only; it is not selected by the active default runtime. |
+| `src/server/durableStore.ts` | Active durable-store selection and Firestore REST adapter. Uses GitHub OIDC → Google STS → service-account impersonation for short-lived WIF access, persists worker state/locks/reports/audits, and encrypts OAuth credentials server-side. |
+| `src/server/neonStore.ts` | Legacy Neon/PostgreSQL adapter retained for compatibility and regression tests. It is not the active backend in the Firestore-configured GitHub Actions workflows. |
 | `src/server/automationWorker.ts` | Unattended sequential QA worker (`AutomationWorker`, `concurrency = 1`). Filters strictly to unpublished private drafts, verifies fresh `sync_token` per draft, enforces `WORKER_MAX_MINUTES_PER_RUN` checkpoints, pauses safely on expired OAuth, and stages `PASS` / `REPAIRED_RETEST_PASSED` drafts in `ready_to_publish_queue` while keeping publishing permanently blocked. |
 
 ---
 
 ## 3. Database and Security
 
-### Firestore WIF Persistence (Active)
-`createDefaultDurableStore()` selects the existing Firestore database when server-side Firestore is explicitly configured or GitHub Actions WIF is available. The worker authenticates with the existing `github-actions` workload identity provider and service account; no service-account key file is committed.
+### Active Durable Storage: Existing Cloud Firestore Database
+The GitHub Actions infrastructure and QA workflows use the already-provisioned Firestore Native database in project `gen-lang-client-0360512290`, database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`, region `europe-west2`. The workflows select Firestore explicitly and authenticate through GitHub OIDC → Google Security Token Service → narrowly scoped service-account impersonation (WIF). No service-account JSON key is required, and the workflow does not create, delete, or recreate a database.
 
-The active database is:
-- Project: `gen-lang-client-0360512290`
-- Database: `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`
-- Region: `europe-west2`
+The Firestore durable store persists automation state, worker leases/locks, control signals, queue metadata, Direct Inventory reports, repair-audit records, AI Brain conversations, and the encrypted Astrocade OAuth credential envelope. The principal credential document is `astrocade_qa_automation/oauth_credentials`; related state and lock documents are stored under `astrocade_qa_automation`.
 
-The no-billing preflight accepts either standard Firestore free tier (`freeTier=true`) or the documented Google AI Studio AI shared quota (`freeTierLimited=true`). The shared quota has daily caps and does not require Cloud Billing. All writes remain behind the eligibility and connectivity checks. Stale `DATABASE_URL` values are ignored; Neon is not selected as an active backend.
+The legacy `src/server/neonStore.ts` adapter and `pg` dependency remain in the repository for compatibility and regression coverage. They are not the active storage path in the Firestore-configured GitHub Actions workflows. Do not add `DATABASE_URL` to those workflows or reactivate a Neon migration as part of the current integration.
+
+The selected database reports `freeTier=false` and `freeTierLimited=true`. The latter identifies the documented Google AI Studio AI shared quota, which does not require Cloud Billing but has shared daily limits. The WIF preflight verifies this eligibility before writes; it does not switch databases or enable billing.
 
 ### Encrypted OAuth Credential Storage
 As implemented in `src/server/storeShared.ts` and `src/server/durableStore.ts`:
-- OAuth tokens, client registration metadata, redirect URI, PKCE state and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side using **AES-256-GCM**.
-- Each encrypted record uses a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
-- The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (minimum 16 non-placeholder characters; 64-character hex recommended).
-- The server-owned `astrocade_qa_automation/oauth_credentials` document is authoritative when present. If absent, the worker can restore one owner-scoped write-only mirror from `astrocade_oauth_credentials/{uid}`.
-- The browser mirror contains only envelope fields and is not readable, listable or deletable by browser clients. Decrypted tokens remain server-side and are never serialized to browser responses or diagnostic logs.
+- OAuth tokens, client registration metadata, redirect URI, and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side before storage in `oauth_credentials` using **AES-256-GCM** (`crypto.createCipheriv('aes-256-gcm', key, iv)`).
+- Each encrypted record generates a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
+- The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (required minimum 16 non-placeholder characters; 64-character hex recommended).
+- Decrypted tokens remain strictly server-side in `ServerSession` and are never serialized to browser responses or diagnostic logs.
+- The server-owned `astrocade_qa_automation/oauth_credentials` document is authoritative when present. If absent, an authenticated user can explicitly upload an owner-scoped mirror at `astrocade_oauth_credentials/{uid}`; the browser receives ciphertext only.
+- Firestore rules allow a verified owner to create/update only their own envelope. Browser get/list/delete are denied. GitHub Actions uses WIF to read and decrypt one mirror; multiple mirrors or malformed envelopes fail closed.
 
 ### Environment Variables (Placeholders Only)
-Configure these in the deployment secrets manager or local `.env` (never commit real values):
+Configure these in your deployment secrets manager or local `.env` (never commit real values):
 
 | Variable | Purpose | Example Placeholder |
 |---|---|---|
-| `FIRESTORE_PROJECT_ID` | Explicit server-side Firestore project selector (not the browser SDK project ID). | `gen-lang-client-0360512290` |
-| `FIRESTORE_DATABASE_ID` | Existing Firestore database ID. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
-| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Existing GitHub OIDC/WIF provider resource name (repository variable/secret). | `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions/providers/github` |
-| `GCP_SERVICE_ACCOUNT` | Existing WIF service account email (repository variable/secret). | `astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com` |
-| `AUTOMATION_TOKEN_KEY` | Server-only AES-256-GCM key; must match between the app server and GitHub worker. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
-| `SCHEDULER_SECRET` | Shared secret for scheduler triggers and remote health checks. | `CHANGE_ME_SCHEDULER_SECRET` |
-| `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; do not use it as server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
+| `DURABLE_STORE_BACKEND` | Selects the active shared durable store; use `firestore` for the existing automation backend. | `firestore` |
+| `FIRESTORE_PROJECT_ID` | Existing Google Cloud project used by the automation worker. | `gen-lang-client-0360512290` |
+| `FIRESTORE_DATABASE_ID` | Existing Firestore Native database; do not create or switch databases. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
+| `FIRESTORE_WIF_PROVIDER` | Existing Google Workload Identity Provider resource name (or the documented `GCP_WORKLOAD_IDENTITY_PROVIDER` alias). | `projects/…/locations/global/workloadIdentityPools/…/providers/…` |
+| `FIRESTORE_SERVICE_ACCOUNT` | Existing least-privilege service account (or the documented `GCP_SERVICE_ACCOUNT` alias). | `automation-worker@PROJECT_ID.iam.gserviceaccount.com` |
+| `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
+| `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
+| `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; it is not server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
 
 Additional variables documented in `.env.example`:
-- `GEMINI_API_KEY` — Gemini repair fallback.
-- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` — first repair provider.
-- `GROQ_API_KEY`, `THETA_API_KEY`, and `OPENROUTER_API_KEY` — ordered fallback providers.
-- `FIRECRAWL_API_KEY` — auxiliary public research only.
-- `APP_URL` — public base URL used to construct `${APP_URL}/auth/callback`.
-- `WORKER_MAX_MINUTES_PER_RUN` — soft per-run time budget before clean checkpoint pause.
-- `EXTERNAL_SCHEDULER_CONFIGURED` — indicates whether an external schedule is active.
-
-`FIREBASE_PROJECT_ID` is browser Firebase configuration only; it does not prove that the server has Firestore IAM access. GitHub Actions uses WIF for server-side Firestore access.
+- `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
+- `APP_URL="MY_APP_URL"` — public base URL used to construct `${APP_URL}/auth/callback`.
+- `WORKER_MAX_MINUTES_PER_RUN="55"` — soft per-run time budget before clean checkpoint pause.
+- `EXTERNAL_SCHEDULER_CONFIGURED="false"` — set to `"true"` once an external schedule (`cron-job.org` -> GitHub Actions) is active.
+- `FIREBASE_PROJECT_ID` is browser Firebase configuration only; it does not prove server-side Firestore IAM access. GitHub Actions uses WIF and the explicit `FIRESTORE_PROJECT_ID` / `FIRESTORE_DATABASE_ID` settings.
 
 ---
 
@@ -93,15 +90,15 @@ Additional variables documented in `.env.example`:
 
 ### OAuth Authentication & Automatic Startup Restoration
 - Interactive sign-in uses OAuth 2.0 + PKCE (`scope: creator`) via `/api/oauth/start` and `/auth/callback` (and `/auth/callback/`).
-- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Firestore (or the local encrypted preview store until the write-only mirror is uploaded) into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
+- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest available credential snapshot into an in-memory `ServerSession`. In AI Studio preview, if server IAM is unavailable, the authenticated browser can explicitly hand off only an AES-256-GCM ciphertext envelope to the existing Firestore database; the GitHub worker restores it through WIF.
 - On HTTP requests, a shared `resolveOrRestoreSession(req, res)` helper is used consistently across `/api/status`, `/api/compatibility`, `/api/qa/browser-health`, `/api/mcp/connect`, `/api/mcp/games`, and `/api/mcp/games/:gameId/pull`, ensuring stale or missing browser cookies resolve cleanly without masking an active authenticated session or triggering unnecessary re-logins.
 
 ### Sequenced Frontend Bootstrap & Deduplication
 On mount or browser refresh, `src/App.tsx` runs `runSequencedAppBootstrap()` (`src/lib/connectionBootstrap.ts`) rather than firing racing requests:
 1. **Session & Auth First:** Calls `GET /api/status` first to establish `sessionId` and current auth state.
 2. **Diagnostics Second:** Runs `GET /api/compatibility` and `GET /api/qa/browser-health` using `mergeDiagnosticState()`, preventing slower probe responses from regressing newer connection or inventory state.
-3. **Auto-Connect MCP:** If `oauthStatus === 'authenticated'` and `!oauthExpired`, automatically calls `POST /api/mcp/connect` (`StatusCards` displays `"OAuth verified · Initializing MCP connection"` while connecting).
-4. **Auto-Load Inventory:** Once `mcpStatus === 'connected'`, automatically calls `POST /api/mcp/games` if `!inventoryLoaded`. A legitimately empty 0-game account (`inventoryLoaded: true, games: []`) is treated as loaded and does not trigger retry loops.
+3. **Explicitly Gated MCP Connection:** MCP connection is disabled by default. It runs only when `VITE_ENABLE_STARTUP_ASTROCADE_ACCESS=true` is explicitly enabled after Firestore infrastructure and encrypted OAuth restoration have passed preflight.
+4. **Explicitly Gated Inventory Access:** Game inventory is not loaded during infrastructure repair. It can be requested only after the explicit startup-access opt-in and successful OAuth/MCP checks. A legitimately empty 0-game account (`inventoryLoaded: true, games: []`) is treated as loaded and does not trigger retry loops.
 5. **Server-Side Deduplication:** `connectAndDiscoverMcp()` in `src/server/astrocadeMcp.ts` deduplicates concurrent per-session handshakes via `connectInFlightBySessionId` and reuses an already active `mcpClient` instead of tearing down working connections on repeated calls.
 
 ### Reconnecting After Genuine OAuth Expiration
@@ -132,7 +129,7 @@ All automated and interactive QA paths enforce the following non-negotiable rule
    - `NEEDS_REVIEW`: Zero confirmed errors, but gameplay checks were inconclusive (never falsely auto-repaired).
 4. **Private-Draft Repair (`save_draft`):** Only eligible private drafts with `FAIL` + confirmed bugs enter `repairService.ts` -> syntax & non-truncation validation -> MCP `save_draft` with `sync_token`.
 5. **Retesting & Final Status:** Saved drafts are re-pulled (`pull_game`) and re-tested in Chromium. Passing retests become `REPAIRED_RETEST_PASSED`; failing or uncertain retests become `NEEDS_REVIEW`.
-6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Firestore (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Firestore `worker_locks` lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
+6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Firestore (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Firestore worker-lock lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
 
 ---
 
@@ -168,21 +165,21 @@ The feature does not start automatically and does not alter the existing schedul
 ### Prerequisites
 - Node.js 22+
 - Chromium system dependencies for Playwright (`playwright-core`)
-- Existing Firestore database in `gen-lang-client-0360512290` and GitHub Actions Workload Identity Federation (WIF).
-- AES-256-GCM secret (`AUTOMATION_TOKEN_KEY`) configured in the server and GitHub Actions secrets.
-- No Neon database is required; Neon remains dormant legacy compatibility/test code only.
+- The existing Firestore Native database and GitHub Actions WIF configuration
+- `AUTOMATION_TOKEN_KEY` for server-side OAuth credential encryption
+- `SCHEDULER_SECRET` for authenticated worker and health endpoints
 
 ### Setup Steps
 1. **Install dependencies:**
 
 ```bash
-bun install --frozen-lockfile
+npm ci
 ```
 
 2. **Install Playwright Chromium browser binaries** (if not already present in the environment; optionally set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to point to an existing Chromium binary):
 
 ```bash
-bunx playwright-core install --with-deps chromium
+npx playwright-core install --with-deps chromium
 ```
 
 3. **Create a local environment file** from `.env.example` and replace placeholder values in your secrets manager (never commit `.env`):
@@ -194,14 +191,14 @@ cp .env.example .env
 4. **Start the development server** (runs Express + Vite middleware on port `3000`):
 
 ```bash
-bun run dev
+npm run dev
 ```
 
 5. **Build and run in production** (optional):
 
 ```bash
-bun run build
-bun run start
+npm run build
+npm run start
 ```
 
 ### Available Package Scripts (`package.json`)
@@ -209,13 +206,11 @@ bun run start
 | Command | Script | Description |
 |---|---|---|
 
-## Repair provider fallback and Firecrawl research
+## Repair Provider Order and Firecrawl
 
-The repair provider order is **Cloudflare Workers AI → Gemini → Groq → Theta → OpenRouter**. Providers that fail quota/authentication preflight are skipped for the batch; the worker does not repeatedly retry a provider that has exhausted its balance.
+The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
 
-Firecrawl remains an auxiliary research service for gathering public context. It is not a repair-generation provider and does not replace the configured AI fallback chain.
-
-Run the existing **Repair Provider Preflight (No Game Access)** workflow to test provider readiness without accessing Astrocade or changing games.
+Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
 
 
 ## Firebase dashboard and encrypted OAuth mirror
@@ -226,13 +221,11 @@ OAuth credential handoff is separate and write-only:
 - The authenticated app server creates an AES-256-GCM envelope using the server-only `AUTOMATION_TOKEN_KEY`.
 - The browser receives ciphertext only, then writes the envelope to `/astrocade_oauth_credentials/{uid}`.
 - Firestore rules allow a verified owner to create/update only their own envelope. Browser reads, lists and deletes are denied.
-- The GitHub Actions worker uses WIF to read the mirror and decrypt it server-side. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains authoritative when present. Ambiguous multiple mirrors fail closed.
+- The GitHub Actions worker uses WIF to read and decrypt the mirror. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains authoritative when present. Ambiguous multiple mirrors fail closed.
 - Raw access tokens, refresh tokens, PKCE verifiers and the encryption key are never sent to or stored in browser-readable Firestore documents.
 
-The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. After reviewing the currently deployed rules and obtaining approval, deploy with `npx firebase-tools deploy --only firestore:rules --project gen-lang-client-0360512290`. This replaces the rules for the configured existing database; it does not create a database or enable billing. Do not run this command until the live rules have been reviewed.
+The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the currently deployed rules before deploying `firestore.rules`.
 
-GitHub Actions continues to use Workload Identity Federation (WIF) for server-side Firestore access. The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration.
+The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
-The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`). AI shared quota has daily caps and does not require a Cloud Billing account. The dashboard summary mirror remains disabled when server-side readiness fails; the encrypted OAuth handoff is an explicit, user-initiated write-only action.
-
-Neither mirror starts game QA or publishes games.
+The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
