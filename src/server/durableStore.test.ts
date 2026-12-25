@@ -965,3 +965,79 @@ test('Firestore OAuth mirror restoration requires the configured Firebase owner 
     else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
   }
 });
+
+test('Firestore OAuth mirror deletion requires the configured owner and never deletes another owner', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const ownerId = 'firebase-owner-uid';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  const deletedPaths: string[] = [];
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      if (method === 'DELETE') deletedPaths.push('astrocade_qa_automation/oauth_credentials');
+      return new Response(JSON.stringify({ fields: { jsonPayload: { stringValue: '{}' } } }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    if (url.endsWith(`/documents/astrocade_oauth_credentials/${ownerId}`) && method === 'DELETE') {
+      deletedPaths.push(`astrocade_oauth_credentials/${ownerId}`);
+      return new Response('', { status: 200 });
+    }
+    throw new Error(`Unexpected mocked Firestore request: ${method} ${url}`);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+
+    delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentials(),
+      /FIRESTORE_OAUTH_OWNER_UID is required before clearing/i,
+    );
+    process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    await assert.rejects(
+      store.clearEncryptedOAuthCredentials(),
+      /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
+    );
+    assert.deepEqual(deletedPaths, []);
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
+    await store.clearEncryptedOAuthCredentials();
+    assert.deepEqual(deletedPaths.sort(), [
+      'astrocade_oauth_credentials/firebase-owner-uid',
+      'astrocade_qa_automation/oauth_credentials',
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
