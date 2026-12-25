@@ -208,7 +208,7 @@ export default function App() {
     const seq = ++bootstrapSeqRef.current;
     const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
 
-    void runSequencedAppBootstrap({
+    const runNormalBootstrap = () => runSequencedAppBootstrap({
       // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
       allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
       isCancelled,
@@ -245,6 +245,33 @@ export default function App() {
       if (!isCancelled()) {
         setLocalError(err instanceof Error ? err.message : String(err));
       }
+    });
+
+    // Detect the authentication-only preview before attempting compatibility,
+    // browser-runner, MCP or inventory checks. The server intentionally rejects
+    // those routes until the encrypted handoff is verified by GitHub WIF.
+    void apiFetch('/api/health').then((health) => {
+      if (isCancelled()) return;
+      if (health?.oauthBootstrapMode === 'authentication_only_ephemeral') {
+        setCompatibility(null);
+        setCompatibilityLoading(false);
+        setBrowserCheckLoading(false);
+        setState((prev) => ({
+          ...prev,
+          readOnlyEnforced: true,
+          publishingBlocked: true,
+          connectionStatus: 'disconnected',
+          mcpStatus: 'disconnected',
+          inventoryLoaded: false,
+          games: [],
+          discoveredTools: [],
+          lastError: null,
+        }));
+        return;
+      }
+      return runNormalBootstrap();
+    }).catch(() => {
+      if (!isCancelled()) return runNormalBootstrap();
     });
 
     return () => {
