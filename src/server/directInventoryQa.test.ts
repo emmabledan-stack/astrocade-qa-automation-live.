@@ -1008,6 +1008,49 @@ test('forced auto-repair respects the hard 40-game maximum and verifies five rep
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
+test('auto-repair remains incomplete when fewer than five fixes pass independent retesting', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = Array.from({ length: 5 }, (_, index) => ({
+    id: `below-target-${index}`,
+    title: `Below Target ${index}`,
+    publishedStatus: 'Unpublished',
+    draftStatus: 'Has Draft',
+    playCount: 0,
+    isPrivateDraft: true,
+  }));
+  let calls = 0;
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should not save games.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: true,
+    maxGames: 5,
+    runTestOne: async ({ game }) => {
+      calls++;
+      const verifiedRepair = calls <= 4;
+      return {
+        gameId: game.id,
+        title: game.title,
+        realGameplayExecuted: true,
+        bugsDiscovered: verifiedRepair ? [{ id: `confirmed-${game.id}`, severity: 'major', category: 'runtime_error', message: 'Confirmed gameplay defect', evidence: 'Independent gameplay assertion failed before repair.' }] : [],
+        repairRecord: verifiedRepair ? { attempted: true, applied: true, savedToAstrocade: true } : null,
+        retestReport: verifiedRepair ? { ran: true, passed: true, summary: 'Persisted draft passed independent gameplay retest.' } : null,
+        finalStatus: verifiedRepair ? 'REPAIRED_RETEST_PASSED' : 'PASS',
+        featuresTested: [],
+      } as any;
+    },
+  });
+  assert.equal(calls, 5);
+  assert.equal(result.repairedCount, 4);
+  assert.equal(result.repairTargetCount, 5);
+  assert.equal(result.repairTargetMet, false);
+  assert.equal(result.status, 'partial');
+  assert.ok(result.errors.some((error) => /Verified repair target not met: 4 of 5/i.test(error)));
+});
+
 test('forced auto-repair processes sequential full-catalogue batches without gaps or overlaps', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 75 }, (_, index) => ({ id: `draft-${String(index).padStart(3, '0')}`, title: `Draft ${index}`, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true }));
