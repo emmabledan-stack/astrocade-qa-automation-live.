@@ -202,7 +202,7 @@ async function persistClearedPendingOAuthState(session: ServerSession): Promise<
   // Re-read the canonical encrypted snapshot before cleanup. A fresh browser
   // session may be tokenless even though an older valid credential exists.
   const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
-  if (session.tokens?.access_token) {
+  if (session.tokens?.access_token || session.tokens?.refresh_token) {
     const result = await persistSessionSnapshot(session, 'oauth_callback');
     if (!result.ok) {
       throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
@@ -283,7 +283,7 @@ export async function restoreStoredOAuthCredentialsIntoSession(
 export function exportSessionCredentialSnapshot(
   session: ServerSession
 ): OAuthCredentialSnapshot | null {
-  const hasTokens = Boolean(session.tokens?.access_token);
+  const hasTokens = Boolean(session.tokens?.access_token || session.tokens?.refresh_token);
   const hasPendingPkce = Boolean(session.pendingState && session.codeVerifier);
   if (!hasTokens && !hasPendingPkce) return null;
   return {
