@@ -9,6 +9,7 @@ import {
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
+  calculateDirectInventoryRepairTarget,
   shouldRetrySavedRepair,
   mergeRetestDiagnostics,
   selectUnresolvedBugPriorityGameIds,
@@ -696,8 +697,13 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair targets five distinct actionable games and counts only verified repairs', () => {
+test('auto-repair targets five distinct actionable games and reports the honest shortfall', () => {
   assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5);
+  assert.deepEqual(calculateDirectInventoryRepairTarget(0), { repairTargetRequested: 5, actionableRepairGameCount: 0, repairTargetCount: 0, repairTargetShortfall: 5 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(2), { repairTargetRequested: 5, actionableRepairGameCount: 2, repairTargetCount: 2, repairTargetShortfall: 3 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(5), { repairTargetRequested: 5, actionableRepairGameCount: 5, repairTargetCount: 5, repairTargetShortfall: 0 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(7), { repairTargetRequested: 5, actionableRepairGameCount: 7, repairTargetCount: 5, repairTargetShortfall: 0 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(Number.NaN), { repairTargetRequested: 5, actionableRepairGameCount: 0, repairTargetCount: 0, repairTargetShortfall: 5 });
   assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'no actionable defects means no artificial repair quota');
   assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'a no-defect test-only batch does not require repairs');
   assert.equal(hasMetDirectInventoryRepairTarget(true, 2, 2), true, 'the target shrinks when only two actionable games exist');
@@ -997,7 +1003,10 @@ test('forced auto-repair respects the hard 40-game maximum', async () => {
   assert.equal(result.batchEligibleDraftCount, 40);
   assert.equal(result.remainingEligibleDraftCount, 2);
   assert.equal(result.repairedCount, 0);
+  assert.equal(result.repairTargetRequested, 5);
+  assert.equal(result.actionableRepairGameCount, 0);
   assert.equal(result.repairTargetCount, 0);
+  assert.equal(result.repairTargetShortfall, 5);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
@@ -1065,7 +1074,10 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
+  assert.equal(result.repairTargetRequested, 5);
+  assert.equal(result.actionableRepairGameCount, 12);
   assert.equal(result.repairTargetCount, 5);
+  assert.equal(result.repairTargetShortfall, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.skippedCount, 0);

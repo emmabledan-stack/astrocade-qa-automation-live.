@@ -57,7 +57,10 @@ export interface DirectInventoryRun {
   passedCount: number;
   failedCount: number;
   repairedCount: number;
+  repairTargetRequested: number;
+  actionableRepairGameCount: number;
   repairTargetCount: number;
+  repairTargetShortfall: number;
   repairTargetMet: boolean;
   needsReviewCount: number;
   skippedCount: number;
@@ -542,6 +545,25 @@ export async function withDirectInventoryWorkerLease<T>(
 export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
 /** The effective target is capped by the number of games with confirmed actionable defects. */
+export function calculateDirectInventoryRepairTarget(actionableRepairGameCount: number): {
+  repairTargetRequested: number;
+  actionableRepairGameCount: number;
+  repairTargetCount: number;
+  repairTargetShortfall: number;
+} {
+  const actionable = Number.isFinite(actionableRepairGameCount)
+    ? Math.max(0, Math.floor(actionableRepairGameCount))
+    : 0;
+  const repairTargetRequested = DIRECT_INVENTORY_REPAIR_TARGET;
+  const repairTargetCount = Math.min(repairTargetRequested, actionable);
+  return {
+    repairTargetRequested,
+    actionableRepairGameCount: actionable,
+    repairTargetCount,
+    repairTargetShortfall: Math.max(0, repairTargetRequested - repairTargetCount),
+  };
+}
+
 export function hasMetDirectInventoryRepairTarget(
   autoRepair: boolean,
   repairedCount: number,
@@ -1287,7 +1309,8 @@ export async function runDirectInventoryTestAndRepair(params: {
       (report.bugsDiscovered?.length ?? 0) > 0 ||
       (report.featuresTested ?? []).some((step) => step.status === 'failed')
     ).length;
-    const repairTargetCount = Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount);
+    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount);
+    const repairTargetCount = repairTarget.repairTargetCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount, repairTargetCount);
     if (!repairTargetMet) {
       errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} distinct games were saved and passed independent retesting. No unverified or merely attempted repair is counted.`);
@@ -1327,7 +1350,13 @@ export async function runDirectInventoryTestAndRepair(params: {
       savedVerifiedCount: reportMetrics.savedVerifiedCount,
       retestedCount: reportMetrics.retestedCount,
       successfulRetestCount: reportMetrics.successfulRetestCount,
-      passedCount, failedCount, repairedCount, repairTargetCount, repairTargetMet, needsReviewCount, skippedCount, skippedGames, deferredCount,
+      passedCount, failedCount, repairedCount,
+      repairTargetRequested: repairTarget.repairTargetRequested,
+      actionableRepairGameCount: repairTarget.actionableRepairGameCount,
+      repairTargetCount,
+      repairTargetShortfall: repairTarget.repairTargetShortfall,
+      repairTargetMet,
+      needsReviewCount, skippedCount, skippedGames, deferredCount,
       queueIndependent: true, publishingBlocked: true,
       reports: runReports, errors,
     };

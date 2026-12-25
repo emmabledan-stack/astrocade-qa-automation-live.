@@ -429,7 +429,10 @@ jobs:
             passedCount: r.passedCount,
             failedCount: r.failedCount,
             repairedCount: r.repairedCount,
+            repairTargetRequested: r.repairTargetRequested,
+            actionableRepairGameCount: r.actionableRepairGameCount,
             repairTargetCount: r.repairTargetCount,
+            repairTargetShortfall: r.repairTargetShortfall,
             repairTargetMet: r.repairTargetMet,
             needsReviewCount: r.needsReviewCount,
             skippedCount: r.skippedCount,
@@ -554,8 +557,11 @@ jobs:
             console.error('::error::Direct Inventory exceeded the hard 40-candidate maximum.');
             process.exit(1);
           }
+          if (summary.repairTargetShortfall > 0) {
+            console.log(`::notice::Repair target shortfall: ${summary.repairTargetShortfall}. Only ${summary.actionableRepairGameCount} distinct actionable defective games were found; no healthy games were changed to manufacture repairs.`);
+          }
           if (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true) {
-            console.error('::error::The five-game evidence-based repair target was not met. Only saved repairs with a passing independent retest count; the target is reduced only when fewer than five actionable defective games were found.');
+            console.error(`::error::Verified repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} effective target (${summary.repairTargetRequested} requested; ${summary.actionableRepairGameCount} actionable games; ${summary.repairTargetShortfall} shortfall because fewer actionable defects existed). Only saved repairs with a passing independent retest count.`);
             process.exit(1);
           }
           if (summary.testedCount < summary.batchEligibleDraftCount) {
