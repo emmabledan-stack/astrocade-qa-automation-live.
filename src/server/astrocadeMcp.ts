@@ -877,9 +877,20 @@ export async function startOAuthFlow(
     });
 
     if (result === 'AUTHORIZED' && session.tokens) {
+      // No redirect is needed. Remove the temporary state created for this
+      // attempt so encrypted credential handoff is not blocked by stale PKCE.
+      removeOAuthStateMapping(session);
+      session.pendingState = undefined;
+      session.pendingAuthUrl = undefined;
+      session.codeVerifier = undefined;
       session.oauthStatus = 'authenticated';
+      session.oauthExpired = false;
+      const saved = await persistSessionSnapshot(session, 'oauth_callback');
+      if (!saved.ok) {
+        throw new Error(`Existing Astrocade OAuth session is active but its cleared state could not be persisted: ${saved.error ?? 'storage unavailable'}`);
+      }
       setCheck(session, 'oauth_auth', 'passed', 'Server-side OAuth access token active.');
-      return { authorizationUrl: '', state: session.pendingState };
+      return { authorizationUrl: '', state: '' };
     }
 
     if (!session.pendingAuthUrl) {
