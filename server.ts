@@ -685,15 +685,30 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
-    const readiness = await checkFirestoreFreeTierReadiness();
-    if (!readiness.ready) {
-      res.status(503).json({ error: readiness.reason, reports: {}, durableReportsAvailable: false, storageBackend: defaultDurableStore.getStorageStatus().backend, publishingBlocked: true });
+  app.get('/api/qa/direct-inventory/reports', async (req, res) => {
+    const session = resolveSession(req, res);
+    if (
+      session.oauthStatus !== 'authenticated' ||
+      session.oauthExpired ||
+      !session.tokens?.access_token
+    ) {
+      res.status(401).json({
+        error: 'Connect Astrocade before syncing private QA report summaries.',
+        reports: {},
+        durableReportsAvailable: false,
+        publishingBlocked: true,
+      });
       return;
     }
+
+    // This endpoint serves a sanitized report snapshot to the authenticated
+    // browser. It must remain usable in the AI Studio preview, where the app
+    // server may not have Firestore IAM. The browser writes the owner-scoped
+    // mirror using Firebase Auth; WIF readiness is reported separately.
+    const readiness = await checkFirestoreFreeTierReadiness();
     let reports: Record<string, unknown> = getDirectInventoryReports();
     let durableReportsAvailable = false;
-    if (defaultDurableStore.loadDirectInventoryQaReports) {
+    if (readiness.ready && defaultDurableStore.loadDirectInventoryQaReports) {
       try {
         const durableReports = await defaultDurableStore.loadDirectInventoryQaReports();
         reports = { ...durableReports, ...reports };
@@ -709,6 +724,8 @@ async function startServer(): Promise<void> {
       reports,
       durableReportsAvailable,
       storageBackend: defaultDurableStore.getStorageStatus().backend,
+      workerBackendReady: readiness.ready,
+      workerBackendReason: readiness.reason,
       queueIndependent: true,
       publishingBlocked: true,
     });
