@@ -9,7 +9,6 @@ on:
       - 'src/server/durableStore.test.ts'
       - 'src/server/firestoreCredentialMigration.ts'
       - 'scripts/firestore-preflight.ts'
-      - 'scripts/migrate-firestore-oauth-credentials.ts'
       - 'server.ts'
   workflow_dispatch:
 
