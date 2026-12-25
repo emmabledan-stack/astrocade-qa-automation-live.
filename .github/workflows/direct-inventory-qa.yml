@@ -38,8 +38,8 @@ concurrency:
 
 jobs:
   direct-inventory-not-authorized:
-    # The existing owner-controlled scheduler and owner-only router send this explicit per-run authorization.
-    if: ${{ inputs.enable_game_qa != true }}
+    # Only the owner-controlled Apps Script scheduler or the owner-only router can authorize this run.
+    if: ${{ inputs.enable_game_qa != true || (github.actor != 'emmabledan-stack' && github.actor != 'github-actions[bot]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,13 +51,13 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "::error::Game QA was not authorized for this run; no inventory or game changes were made."
+            echo "::error::Game QA requires enable_game_qa=true and a dispatch actor of emmabledan-stack or github-actions[bot]; no inventory or game changes were made."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   direct-inventory-test-repair:
-    # Require explicit per-run authorization; Firestore and encrypted OAuth remain hard prerequisites.
-    if: ${{ inputs.enable_game_qa == true }}
+    # Require explicit per-run authorization from the owner-controlled scheduler/router; Firestore and encrypted OAuth remain hard prerequisites.
+    if: ${{ inputs.enable_game_qa == true && (github.actor == 'emmabledan-stack' || github.actor == 'github-actions[bot]') }}
     name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
