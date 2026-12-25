@@ -23,4 +23,4 @@ Post one exact command as a new comment:
 
 ## Operational boundary
 
-The router does not change schedules, alter Firestore/IAM settings, or publish games. The `!rf repair-five` command is the only route that sends fixed one-run approval inputs, and only the exact owner account can invoke it. The scheduled workflow continues to require the persistent owner opt-in.
+The router does not change schedules, alter Firestore/IAM settings, or publish games. The `!rf repair-five` command is the only route that sends fixed one-run approval inputs, and only the exact owner account can invoke it. Scheduled dispatches are restricted to the repository owner actor; the owner-only router dispatches as `github-actions[bot]`. Both paths require `enable_game_qa=true`.
