@@ -159,7 +159,9 @@ The feature does not start automatically and does not alter the existing schedul
 ### Prerequisites
 - Node.js 22+
 - Chromium system dependencies for Playwright (`playwright-core`)
-- Neon PostgreSQL database (`DATABASE_URL`) and AES-256-GCM secret (`AUTOMATION_TOKEN_KEY`)
+- Existing Firestore database in `gen-lang-client-0360512290` and GitHub Actions Workload Identity Federation (WIF).
+- AES-256-GCM secret (`AUTOMATION_TOKEN_KEY`) configured in the server and GitHub Actions secrets.
+- No Neon database is required; Neon remains dormant legacy compatibility/test code only.
 
 ### Setup Steps
 1. **Install dependencies:**
@@ -198,21 +200,30 @@ bun run start
 | Command | Script | Description |
 |---|---|---|
 
-## Cloudflare Workers AI fallback
+## Repair provider fallback and Firecrawl research
 
-The repair provider order remains OpenRouter (primary), Cloudflare Workers AI (`@cf/zai-org/glm-4.7-flash`) as the first fallback, Gemini second, Groq, then enabled Theta. Configure `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as GitHub Actions secrets; the token needs Workers AI Read permission. The model can be overridden with the `CLOUDFLARE_MODEL` repository variable or secret.
+The repair provider order is **Cloudflare Workers AI → Gemini → Groq → Theta → OpenRouter**. Providers that fail quota/authentication preflight are skipped for the batch; the worker does not repeatedly retry a provider that has exhausted its balance.
 
-Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
+Firecrawl remains an auxiliary research service for gathering public context. It is not a repair-generation provider and does not replace the configured AI fallback chain.
+
+Run the existing **Repair Provider Preflight (No Game Access)** workflow to test provider readiness without accessing Astrocade or changing games.
 
 
-## Firebase dashboard mirror (separate from worker storage)
+## Firebase dashboard and encrypted OAuth mirror
 
-The optional dashboard mirror uses the Firebase browser SDK and Google Sign-In. It writes only owner-scoped dashboard summaries under `/users/{uid}/...`; it never stores Astrocade OAuth tokens, PKCE verifiers, encryption keys, worker locks, or the server-side automation credential document.
+The optional dashboard mirror uses the Firebase browser SDK and Google Sign-In. Dashboard summaries are written under owner-scoped `/users/{uid}/...` documents.
 
-The Firebase web API key is read from `VITE_FIREBASE_API_KEY`, or from the existing AI Studio `firebase-applet-config.json` when that file supplies it. Do not commit private API keys or OAuth secrets.
+OAuth credential handoff is separate and write-only:
+- The authenticated app server creates an AES-256-GCM envelope using the server-only `AUTOMATION_TOKEN_KEY`.
+- The browser receives ciphertext only, then writes the envelope to `/astrocade_oauth_credentials/{uid}`.
+- Firestore rules allow a verified owner to create/update only their own envelope. Browser reads, lists and deletes are denied.
+- The GitHub Actions worker uses WIF to read the mirror and decrypt it server-side. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains authoritative when present. Ambiguous multiple mirrors fail closed.
+- Raw access tokens, refresh tokens, PKCE verifiers and the encryption key are never sent to or stored in browser-readable Firestore documents.
 
-The dashboard mirror is distinct from the GitHub Actions backend. GitHub Actions continues to use Workload Identity Federation (WIF) and the server-side encrypted Firestore document. A successful browser mirror does not prove WIF or OAuth credential restoration.
+The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the live rules before deploying `firestore.rules`.
 
-Before enabling browser writes, deploy and review `firestore.rules` against the existing Firestore database. The app's readiness endpoint also requires the server to confirm that the database is reachable and belongs to either the standard free tier or the Google AI Studio AI shared quota. AI shared quota has daily caps and does not require a Cloud Billing account. The mirror remains disabled when the no-billing readiness check fails.
+GitHub Actions continues to use Workload Identity Federation (WIF) for server-side Firestore access. The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration.
 
-The browser mirror is opt-in and manual; it does not run game QA or publish games.
+The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`). AI shared quota has daily caps and does not require a Cloud Billing account. The dashboard summary mirror remains disabled when server-side readiness fails; the encrypted OAuth handoff is an explicit, user-initiated write-only action.
+
+Neither mirror starts game QA or publishes games.
