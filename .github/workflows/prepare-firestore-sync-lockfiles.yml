@@ -41,6 +41,9 @@ jobs:
       - name: Validate clean npm installation
         run: npm ci
 
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Type-check
         run: npm run lint
 
@@ -77,4 +80,6 @@ jobs:
             exit 1
           fi
           git commit -m "Generate compatible npm and Bun lockfiles for Firebase dashboard sync"
+          git fetch origin fix/firestore-browser-sync-selective-integration-20261225
+          git rebase origin/fix/firestore-browser-sync-selective-integration-20261225
           git push origin HEAD:fix/firestore-browser-sync-selective-integration-20261225
