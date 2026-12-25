@@ -12,6 +12,12 @@ on:
       - 'scripts/migrate-firestore-oauth-credentials.ts'
       - 'server.ts'
   workflow_dispatch:
+    inputs:
+      storage_only_mode:
+        description: "Verify Firestore storage only; skip the legacy Neon migration and OAuth health check. Game QA remains blocked until Astrocade is connected."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -146,9 +152,11 @@ jobs:
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           REQUIRE_FIRESTORE_OAUTH: "false"
+          STORAGE_ONLY_MODE: ${{ github.event_name == 'push' || inputs.storage_only_mode }}
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
+        if: github.event_name != 'push' && inputs.storage_only_mode != true
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -160,7 +168,20 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
 
+      - name: Record storage-only preflight mode (legacy Neon migration skipped)
+        if: github.event_name == 'push' || inputs.storage_only_mode == true
+        shell: bash
+        run: |
+          {
+            echo "### Firestore storage-only preflight"
+            echo "- Firestore AI shared-quota connectivity, worker lock, QA report persistence and repair-audit persistence are verified."
+            echo "- Legacy Neon credential migration and OAuth health verification were intentionally skipped."
+            echo "- Connect Astrocade and complete the full OAuth preflight before enabling any game QA."
+            echo "- No game inventory was accessed."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Verify Firestore OAuth credentials after the guarded migration
+        if: github.event_name != 'push' && inputs.storage_only_mode != true
         shell: bash
         env:
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
@@ -173,9 +194,11 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Build app for database health endpoint verification
+        if: github.event_name != 'push' && inputs.storage_only_mode != true
         run: npm run build
 
       - name: Start app with all automation schedulers disabled
+        if: github.event_name != 'push' && inputs.storage_only_mode != true
         env:
           NODE_ENV: production
           HOST: 127.0.0.1
@@ -209,6 +232,7 @@ jobs:
           exit 1
 
       - name: Verify Firestore database health endpoint (no game inventory access)
+        if: github.event_name != 'push' && inputs.storage_only_mode != true
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
@@ -224,7 +248,7 @@ jobs:
           node -e "const x=require('/tmp/firestore-db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.oauthCredentialsReadOnlyCheck!=='PASS' || x.projectId!=='gen-lang-client-0360512290' || x.databaseId!=='ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' || x.locationId!=='europe-west2' || x.databaseType!=='FIRESTORE_NATIVE' || x.databaseEdition!=='ENTERPRISE' || x.firestoreDataAccessMode!=='DATA_ACCESS_MODE_ENABLED' || x.freeTier!==true && x.freeTierLimited!==true) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,freeTierLimited:x.freeTierLimited,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); process.exit(1); } console.log('Firestore database health endpoint passed for the exact Enterprise Native database and its free-tier or AI shared-quota eligibility.');"
 
       - name: Stop preflight app
-        if: always()
+        if: always() && github.event_name != 'push' && inputs.storage_only_mode != true
         run: |
           if [ -f /tmp/firestore-preflight-server.pid ]; then
             kill "$(cat /tmp/firestore-preflight-server.pid)" 2>/dev/null || true
