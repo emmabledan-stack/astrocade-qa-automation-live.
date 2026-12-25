@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed } from './src/server/previewOAuthHandoff.ts';
+import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/previewOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -443,6 +443,17 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
+    if (
+      previewOAuthHandoffEnabled &&
+      !isSameOriginOAuthStartRequest(
+        req.get('origin'),
+        process.env.APP_URL,
+        `${req.protocol}://${req.get('host')}`,
+      )
+    ) {
+      res.status(403).json({ error: 'Preview OAuth initiation must originate from this application origin.' });
+      return;
+    }
     if (!(await guardOAuthAuthorization(res))) return;
     const session = resolveSession(req, res);
     try {
@@ -487,6 +498,10 @@ async function startServer(): Promise<void> {
           sanitizeDiagnosticText(restoreError instanceof Error ? restoreError.message : String(restoreError))
         );
       }
+    }
+    if (previewOAuthHandoffEnabled && (!state || !matchedByState)) {
+      res.status(400).send('This preview OAuth attempt could not be matched to its encrypted local PKCE state. Start a new connection from this preview.');
+      return;
     }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
     attachSessionCookie(req, res, session.id);
