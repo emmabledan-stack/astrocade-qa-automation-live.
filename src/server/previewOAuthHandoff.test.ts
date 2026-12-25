@@ -5,12 +5,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { LocalAtomicDurableStore } from './durableStore.ts';
 import { hasRefreshableOAuthTokens } from './storeShared.ts';
-import { isPreviewOAuthHandoffEnabled } from './previewOAuthHandoff.ts';
+import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed } from './previewOAuthHandoff.ts';
 
 const KEY = '0123456789abcdef0123456789abcdef';
 const enabledEnv = {
   ASTROCADE_PREVIEW_OAUTH_HANDOFF: 'true',
   AUTOMATION_TOKEN_KEY: KEY,
+  NODE_ENV: 'development',
 };
 
 test('preview OAuth handoff is disabled unless explicitly enabled with a valid encryption key', () => {
@@ -18,6 +19,8 @@ test('preview OAuth handoff is disabled unless explicitly enabled with a valid e
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, ASTROCADE_PREVIEW_OAUTH_HANDOFF: 'false' }), false);
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, AUTOMATION_TOKEN_KEY: '' }), false);
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, AUTOMATION_TOKEN_KEY: 'CHANGE_ME_AUTOMATION_TOKEN_KEY' }), false);
+  assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, NODE_ENV: 'production' }), false);
+  assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, NODE_ENV: undefined }), false);
 });
 
 test('preview OAuth handoff is unavailable in GitHub Actions and read-only/scheduled modes', () => {
@@ -25,6 +28,54 @@ test('preview OAuth handoff is unavailable in GitHub Actions and read-only/sched
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, AUTOMATION_PREFLIGHT_READ_ONLY: 'true' }), false);
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, AUTOMATION_SCHEDULER_ENABLED: 'true' }), false);
   assert.equal(isPreviewOAuthHandoffEnabled({ ...enabledEnv, EXTERNAL_SCHEDULER_CONFIGURED: 'true' }), false);
+});
+
+
+test('preview OAuth protects API, auth and sandbox routes while leaving the app shell available', () => {
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/api/health'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/auth/callback'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/qa-sandbox/game-1/index.html'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/'), false);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/index.html'), false);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/assets/app.js'), false);
+});
+
+test('preview OAuth route allowlist permits only authorization, encrypted handoff and safe readiness endpoints', () => {
+  for (const [method, route] of [
+    ['POST', '/api/oauth/start'],
+    ['GET', '/auth/callback'],
+    ['GET', '/auth/callback/'],
+    ['GET', '/api/oauth/encrypted-credential-envelope'],
+    ['GET', '/api/health'],
+    ['GET', '/api/automation/firestore-readiness'],
+    ['GET', '/api/automation/db-health'],
+  ]) {
+    assert.equal(isPreviewOAuthHandoffRouteAllowed(method, route), true, `${method} ${route}`);
+  }
+});
+
+test('preview OAuth route allowlist blocks MCP, compatibility, inventory, QA, sandbox and worker operations', () => {
+  for (const [method, route] of [
+    ['GET', '/api/compatibility'],
+    ['GET', '/api/status'],
+    ['GET', '/api/automation/status'],
+    ['GET', '/api/qa/direct-inventory/reports'],
+    ['GET', '/api/qa/reports'],
+    ['GET', '/api/qa/reports/audit'],
+    ['GET', '/api/ai/brain/status'],
+    ['POST', '/api/mcp/connect'],
+    ['POST', '/api/mcp/games'],
+    ['POST', '/api/disconnect'],
+    ['GET', '/qa-sandbox/game-1/index.html'],
+    ['POST', '/api/qa/direct-inventory/run'],
+    ['POST', '/api/qa/games/game-1/test'],
+    ['POST', '/api/qa/games/game-1/repair'],
+    ['POST', '/api/automation/resume'],
+    ['POST', '/api/automation/scheduler/trigger'],
+    ['POST', '/api/ai/brain/run-autonomous'],
+  ]) {
+    assert.equal(isPreviewOAuthHandoffRouteAllowed(method, route), false, `${method} ${route}`);
+  }
 });
 
 test('preview local OAuth store persists only an encrypted credential envelope', async () => {
