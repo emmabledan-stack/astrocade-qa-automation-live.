@@ -132,7 +132,7 @@ jobs:
       # Neon migration has been removed: Firestore is the configured durable store.
       # OAuth credentials must be created through the app's supported Astrocade authorization flow, not copied from Neon.
 
-      - name: Verify Firestore connectivity, OAuth and durable persistence before provider calls
+      - name: Require Firestore connectivity and saved Astrocade OAuth before any game access
         if: steps.london-time.outputs.skip == 'false'
         shell: bash
         env:
@@ -143,6 +143,7 @@ jobs:
           FIRESTORE_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          REQUIRE_FIRESTORE_OAUTH: "true"
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before daily worker startup
