@@ -1060,3 +1060,36 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
     else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
   }
 });
+
+
+test('LocalAtomicDurableStore encrypts preview OAuth snapshots and restricts local file permissions', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-preview-oauth-'));
+  const secret = '0123456789abcdef0123456789abcdef';
+  const accessToken = 'preview-access-token-must-not-appear-in-plaintext';
+  const refreshToken = 'preview-refresh-token-must-not-appear-in-plaintext';
+  const store = new LocalAtomicDurableStore({ dir: tmpDir, encryptionSecret: secret });
+  const snapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://preview.example.test/auth/callback',
+    tokens: { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer' },
+  } as Parameters<LocalAtomicDurableStore['saveEncryptedOAuthCredentials']>[0];
+  try {
+    await store.saveEncryptedOAuthCredentials(snapshot);
+    const encryptedPath = path.join(tmpDir, 'oauth-credentials.enc.json');
+    const raw = fs.readFileSync(encryptedPath, 'utf8');
+    const parsed = JSON.parse(raw) as { alg?: string; ciphertext?: string };
+    assert.equal(parsed.alg, 'aes-256-gcm');
+    assert.equal(typeof parsed.ciphertext, 'string');
+    assert.doesNotMatch(raw, new RegExp(accessToken));
+    assert.doesNotMatch(raw, new RegExp(refreshToken));
+    const restored = await store.loadEncryptedOAuthCredentials();
+    assert.equal(restored?.tokens?.access_token, accessToken);
+    assert.equal(restored?.tokens?.refresh_token, refreshToken);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(tmpDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(encryptedPath).mode & 0o777, 0o600);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

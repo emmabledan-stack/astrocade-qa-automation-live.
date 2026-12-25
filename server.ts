@@ -296,6 +296,7 @@ function resolveServerHost(): string {
 async function startServer(): Promise<void> {
   const oauthCredentialStore = getOAuthCredentialStore();
   setCredentialPersistenceHooks({
+    onLoad: async () => oauthCredentialStore.loadEncryptedOAuthCredentials(),
     onSave: async (snapshot) => {
       await oauthCredentialStore.saveEncryptedOAuthCredentials(snapshot);
     },

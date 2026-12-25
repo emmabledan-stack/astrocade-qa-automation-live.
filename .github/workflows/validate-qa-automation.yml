@@ -39,6 +39,16 @@ jobs:
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
           ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
 
+      - name: Assert OAuth initiation restores credentials and denied callbacks preserve them
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'onLoad: async () => oauthCredentialStore.loadEncryptedOAuthCredentials()' server.ts
+          grep -Fq 'const session = await resolveOrRestoreSession(req, res);' server.ts
+          grep -Fq 'const existingSnapshot = await credentialHooks.onLoad();' src/server/astrocadeMcp.ts
+          grep -Fq 'Never delete the complete credential document for a denied/malformed OAuth' src/server/astrocadeMcp.ts
+          grep -Fq 'Previous valid Astrocade credentials were preserved' src/server/astrocadeMcp.ts
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
