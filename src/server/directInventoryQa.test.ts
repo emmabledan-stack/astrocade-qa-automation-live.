@@ -374,7 +374,7 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
   assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
-  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 30, 'a single dispatch never selects more than 30 eligible drafts');
+  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 40, 'a single dispatch never selects more than 40 eligible drafts');
 });
 
 test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
@@ -921,7 +921,7 @@ test('test-only Direct Inventory run honors an explicit focused batch limit', as
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: false,
-    maxGames: 30,
+    maxGames: 40,
     runTestOne: async ({ game }) => {
       testedCount++;
       return {
@@ -1064,7 +1064,7 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
-  assert.equal(result.repairTargetCount, 0);
+  assert.equal(result.repairTargetCount, 5);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.skippedCount, 0);
