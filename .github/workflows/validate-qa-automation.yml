@@ -17,6 +17,24 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Ensure OAuth initiation restores existing credentials before creating PKCE state
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('server.ts', 'utf8');
+          const start = source.indexOf("app.post('/api/oauth/start'");
+          const end = source.indexOf("app.get(['/auth/callback'", start);
+          if (start < 0 || end < 0) throw new Error('OAuth start/callback route boundaries were not found');
+          const route = source.slice(start, end);
+          if (!route.includes('await resolveOrRestoreSession(req, res)')) {
+            throw new Error('OAuth initiation must restore the existing encrypted credential snapshot before starting a new PKCE flow');
+          }
+          if (route.includes('const session = resolveSession(req, res)')) {
+            throw new Error('OAuth initiation must not persist a pending-only snapshot from an un-restored session');
+          }
+          console.log('OAuth initiation restores the existing encrypted credential snapshot before PKCE persistence.');
+          NODE
+
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'

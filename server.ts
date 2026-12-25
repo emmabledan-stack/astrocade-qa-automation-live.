@@ -455,7 +455,9 @@ async function startServer(): Promise<void> {
       return;
     }
     if (!(await guardOAuthAuthorization(res))) return;
-    const session = resolveSession(req, res);
+    // Restore an existing encrypted snapshot before persisting a new PKCE flow;
+    // a tokenless session must not replace previously valid credentials.
+    const session = await resolveOrRestoreSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
       res.json({
