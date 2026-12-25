@@ -71,7 +71,11 @@ jobs:
           if (!source.includes("inputs.enable_game_qa != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true'")) {
             throw new Error('Direct Inventory must record a safe hold when either opt-in is missing');
           }
-          console.log('Direct Inventory defaults on as explicitly requested; persistent ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth/MCP gates remain mandatory.');
+          const holdStart = source.indexOf('  direct-inventory-not-authorized:');
+          const activeStart = source.indexOf('  direct-inventory-test-repair:', holdStart);
+          const holdJob = holdStart >= 0 && activeStart > holdStart ? source.slice(holdStart, activeStart) : '';
+          if (!holdJob.includes('exit 1')) throw new Error('A Direct Inventory authorization hold must fail visibly, not return a green no-op');
+          console.log('Direct Inventory defaults on, retains persistent owner approval, and fails visibly when held.');
           NODE
 
       - name: Ensure daily QA is fail-closed without explicit owner approval
@@ -106,12 +110,12 @@ jobs:
           grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
-          ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
-          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml; do
+          ! grep -Fq 'workflow="daily-astrocade-qa.yml"' .github/workflows/github-safe-command-router.yml
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml; do
             grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
           done
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
-          test "$workflow_count" -eq 3
+          test "$workflow_count" -eq 4
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
           ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
