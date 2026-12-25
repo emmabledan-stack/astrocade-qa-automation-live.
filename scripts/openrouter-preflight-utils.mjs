@@ -1,20 +1,32 @@
 export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, availableModels = []) {
   const primary = String(primaryModel || '').trim() || 'openrouter/free';
   const fallback = String(fallbackModel || '').trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Include the live account catalogue: free routes first, then lowest-input-cost
-  // text-capable routes. The API key/account decides which models are usable.
+  // Only zero-priced or explicitly :free routes are eligible. Never silently
+  // fall back to a paid OpenRouter model, even if it appears in the catalogue.
   const catalog = (Array.isArray(availableModels) ? availableModels : [])
     .map(item => typeof item === 'string' ? { id: item } : item)
-    .filter(item => typeof item?.id === 'string' && item.id.trim() &&
-      (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
-      !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(item.id))
-    .sort((a, b) => {
-      const af = /:free$/.test(a.id) ? 0 : 1, bf = /:free$/.test(b.id) ? 0 : 1;
-      if (af !== bf) return af - bf;
-      const ap = Number(a.pricing?.prompt ?? Infinity), bp = Number(b.pricing?.prompt ?? Infinity);
-      return ap - bp;
-    }).map(item => item.id);
-  return [...new Set([primary, fallback, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
+    .filter(item => {
+      if (typeof item?.id !== 'string' || !item.id.trim()) return false;
+      const id = item.id.trim();
+      const freeById = id === 'openrouter/free' || /:free$/.test(id);
+      const promptPrice = item.pricing?.prompt;
+      const completionPrice = item.pricing?.completion;
+      const freeByPrice = promptPrice !== undefined && promptPrice !== null &&
+        completionPrice !== undefined && completionPrice !== null &&
+        Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
+        Number(promptPrice) === 0 && Number(completionPrice) === 0;
+      return (freeById || freeByPrice) &&
+        (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
+        !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id);
+    })
+    .sort((a, b) => Number(a.pricing?.prompt ?? 0) - Number(b.pricing?.prompt ?? 0) ||
+      String(a.id).localeCompare(String(b.id)))
+    .map(item => String(item.id).trim());
+  const freeCatalogIds = new Set(catalog);
+  const configuredFree = [primary, fallback].filter(id =>
+    id === 'openrouter/free' || /:free$/.test(id) || freeCatalogIds.has(id)
+  );
+  return [...new Set([...configuredFree, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
 }
 
 export function shouldContinueOpenRouterPreflight(status, message = '', validRepair = false) {
@@ -22,10 +34,8 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   if (status === 402) return false;
   if (status === 429) {
     const text = String(message || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const modelSpecific = /per[\s-]?model|model[\s-]?specific|provider returned error model/.test(text);
-    const accountWideLimit = /insufficient credits|credits exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free daily (?:quota|limit).*exhausted|daily (?:quota|limit).*exhausted|rate limit exceeded/.test(text);
-    if (accountWideLimit) return false;
-    return modelSpecific;
+    const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|free daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/.test(text);
+    return !accountWideLimit;
   }
   if (status === 404 || status >= 500) return true;
   if (status === 400) {
