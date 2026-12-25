@@ -154,6 +154,8 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Verify and safely migrate existing OAuth credentials (read-first, source never modified)
+        id: oauth_migration
+        continue-on-error: true
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -166,6 +168,8 @@ jobs:
         run: npx tsx scripts/migrate-firestore-oauth-credentials.ts
 
       - name: Verify Firestore OAuth credentials after the guarded migration
+        id: post_migration_oauth_check
+        continue-on-error: true
         shell: bash
         env:
           FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
@@ -214,6 +218,7 @@ jobs:
           exit 1
 
       - name: Verify Firestore database health endpoint (no game inventory access)
+        id: firestore_health
         env:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
@@ -221,12 +226,30 @@ jobs:
           CODE="$(curl --silent --show-error --output /tmp/firestore-db-health.json --write-out '%{http_code}' \
             --header "x-scheduler-token: $SCHEDULER_SECRET" \
             http://127.0.0.1:3000/api/automation/db-health)"
-          if [ "$CODE" != "200" ]; then
-            echo "::error::Firestore database health endpoint returned HTTP $CODE."
+          if [ "$CODE" != "200" ] && [ "$CODE" != "503" ]; then
+            echo "::error::Firestore database health endpoint returned unexpected HTTP $CODE."
             node -e "try { const x=require('/tmp/firestore-db-health.json'); console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,freeTierLimited:x.freeTierLimited,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); } catch { console.log('Non-JSON database health response'); }"
             exit 1
           fi
-          node -e "const x=require('/tmp/firestore-db-health.json'); if(!x.ok || x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.oauthCredentialsReadOnlyCheck!=='PASS' || x.projectId!=='gen-lang-client-0360512290' || x.databaseId!=='ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' || x.locationId!=='europe-west2' || x.databaseType!=='FIRESTORE_NATIVE' || x.databaseEdition!=='ENTERPRISE' || x.firestoreDataAccessMode!=='DATA_ACCESS_MODE_ENABLED' || x.freeTier!==true && x.freeTierLimited!==true) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,freeTierLimited:x.freeTierLimited,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); process.exit(1); } console.log('Firestore database health endpoint passed for the exact Enterprise Native database and its free-tier or AI shared-quota eligibility.');"
+          node -e "const x=require('/tmp/firestore-db-health.json'); if(x.storageBackend!=='firestore' || x.firestoreConnection!=='PASS' || x.projectId!=='gen-lang-client-0360512290' || x.databaseId!=='ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' || x.locationId!=='europe-west2' || x.databaseType!=='FIRESTORE_NATIVE' || x.databaseEdition!=='ENTERPRISE' || x.firestoreDataAccessMode!=='DATA_ACCESS_MODE_ENABLED' || (x.freeTier!==true && x.freeTierLimited!==true)) { console.log(JSON.stringify({ok:x.ok,error:x.error,storageBackend:x.storageBackend,firestoreConnection:x.firestoreConnection,projectId:x.projectId,databaseId:x.databaseId,locationId:x.locationId,databaseType:x.databaseType,databaseEdition:x.databaseEdition,firestoreDataAccessMode:x.firestoreDataAccessMode,freeTier:x.freeTier,freeTierLimited:x.freeTierLimited,oauthCredentialsReadOnlyCheck:x.oauthCredentialsReadOnlyCheck},null,2)); process.exit(1); } if(x.oauthCredentialsReadOnlyCheck!=='PASS') { console.log('Firestore health endpoint and no-cost quota passed; OAuth credential retrieval remains pending.'); } else { console.log('Firestore health endpoint and encrypted OAuth credential check passed.'); }"
+
+      - name: Enforce final infrastructure completion gate
+        if: always()
+        env:
+          MIGRATION_OUTCOME: ${{ steps.oauth_migration.outcome }}
+          OAUTH_PREFLIGHT_OUTCOME: ${{ steps.post_migration_oauth_check.outcome }}
+          FIRESTORE_HEALTH_OUTCOME: ${{ steps.firestore_health.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$MIGRATION_OUTCOME" != "success" ] || [ "$OAUTH_PREFLIGHT_OUTCOME" != "success" ]; then
+            echo "::error::Infrastructure remains incomplete: encrypted Astrocade OAuth credentials are not yet present and verified in Firestore. Firestore connectivity, worker-lock and report/audit persistence were tested; no game inventory was accessed."
+            exit 1
+          fi
+          if [ "$FIRESTORE_HEALTH_OUTCOME" != "success" ]; then
+            echo "::error::Firestore health endpoint did not pass."
+            exit 1
+          fi
+          echo "All no-game-access Firestore and OAuth infrastructure checks passed."
 
       - name: Stop preflight app
         if: always()
