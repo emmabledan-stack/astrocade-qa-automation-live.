@@ -505,6 +505,14 @@ test('Firestore read-only preflight refuses a database that is not free-tier eli
         freeTier: false,
       }), { status: 200 });
     }
+    if (url === 'https://firestore.googleapis.com/v1/projects/test-project/databases') {
+      return new Response(JSON.stringify({
+        databases: [
+          { name: 'projects/test-project/databases/(default)', freeTier: true },
+          { name: 'projects/test-project/databases/test-db', freeTier: false },
+        ],
+      }), { status: 200 });
+    }
     return new Response(JSON.stringify({ error: 'Unexpected request' }), { status: 500 });
   }) as typeof fetch;
   try {
@@ -514,6 +522,8 @@ test('Firestore read-only preflight refuses a database that is not free-tier eli
     assert.match(result.error || '', /locationId must be europe-west2/);
     assert.match(result.error || '', /Firestore API data access must be enabled/);
     assert.match(result.error || '', /not marked free-tier eligible/);
+    assert.match(result.error || '', /free-tier-eligible database ID\(s\).*\(default\)/);
+    assert.equal(calls.includes('https://firestore.googleapis.com/v1/projects/test-project/databases'), true);
     assert.equal(calls.some((url) => url.includes('/documents/astrocade_qa_automation/state')), false);
   } finally {
     global.fetch = originalFetch;
