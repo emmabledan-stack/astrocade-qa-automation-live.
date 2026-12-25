@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   direct-inventory-test-repair:
-    name: Direct Inventory Test & Repair (maximum 40 candidates)
+    name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
