@@ -6,7 +6,7 @@ import {
 } from './ephemeralOAuthHandoff.ts';
 
 const validEnv = {
-  ASTROCADE_EPHEMERAL_OAUTH_HANDOFF: 'true',
+  ASTROCADE_PREVIEW_OAUTH_HANDOFF: 'true',
   AUTOMATION_TOKEN_KEY: '0123456789abcdef0123456789abcdef',
   NODE_ENV: 'development',
 };
@@ -14,7 +14,7 @@ const validEnv = {
 test('ephemeral OAuth handoff requires explicit development-only configuration', () => {
   assert.equal(isEphemeralOAuthHandoffEnabled({}), false);
   assert.equal(isEphemeralOAuthHandoffEnabled(validEnv), true);
-  assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, ASTROCADE_EPHEMERAL_OAUTH_HANDOFF: 'false' }), false);
+  assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, ASTROCADE_PREVIEW_OAUTH_HANDOFF: 'false' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, NODE_ENV: 'production' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, NODE_ENV: undefined }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_TOKEN_KEY: '' }), false);
