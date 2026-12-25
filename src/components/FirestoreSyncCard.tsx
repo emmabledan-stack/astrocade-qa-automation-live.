@@ -86,6 +86,24 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
     setSyncError(null);
     setSyncNotice(null);
     try {
+      const readinessResponse = await fetch('/api/automation/firestore-readiness', { credentials: 'same-origin' });
+      const readiness = await readinessResponse.json() as {
+        storageBackend?: string;
+        connected?: boolean;
+        freeTier?: boolean;
+        writeAllowed?: boolean;
+        reason?: string | null;
+      };
+      if (
+        !readinessResponse.ok ||
+        readiness.storageBackend !== 'firestore' ||
+        readiness.connected !== true ||
+        readiness.freeTier !== true ||
+        readiness.writeAllowed !== true
+      ) {
+        throw new Error(readiness.reason || 'Firestore dashboard writes are disabled until the documented freeTier field is true. No browser mirror was written.');
+      }
+
       const response = await fetch('/api/qa/direct-inventory/reports', { credentials: 'same-origin' });
       if (!response.ok) {
         throw new Error(`The server could not load Direct Inventory reports (HTTP ${response.status}).`);
