@@ -98,6 +98,10 @@ function attachSessionCookie(req: Request, res: Response, sessionId: string): vo
   });
 }
 
+function isEphemeralOAuthHandoffEnabled(): boolean {
+  return process.env.ASTROCADE_EPHEMERAL_OAUTH_HANDOFF === 'true';
+}
+
 async function checkFirestoreFreeTierReadiness(): Promise<{ ready: boolean; reason?: string }> {
   if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
     return { ready: false, reason: 'The existing Firestore backend is not active.' };
@@ -359,10 +363,12 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!isEphemeralOAuthHandoffEnabled() && !(await guardFirestoreGameAccess(res, false))) return;
     const session = resolveSession(req, res);
     try {
-      const { authorizationUrl } = await startOAuthFlow(session);
+      const { authorizationUrl } = await startOAuthFlow(session, {
+        ephemeralHandoff: isEphemeralOAuthHandoffEnabled(),
+      });
       res.json({
         authorizationUrl,
         state: serializeSessionState(session),
@@ -379,7 +385,7 @@ async function startServer(): Promise<void> {
 
   // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!isEphemeralOAuthHandoffEnabled() && !(await guardFirestoreGameAccess(res, false))) return;
     const code = typeof req.query.code === 'string' ? req.query.code : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     const error = typeof req.query.error === 'string' ? req.query.error : undefined;
@@ -391,7 +397,7 @@ async function startServer(): Promise<void> {
         ? req.cookies[SESSION_COOKIE_NAME]
         : undefined;
     let matchedByState = state ? getSessionByOAuthState(state) : undefined;
-    if (!matchedByState && state) {
+    if (!matchedByState && state && !isEphemeralOAuthHandoffEnabled()) {
       try {
         matchedByState =
           (await restorePendingOAuthSession(state, () =>
@@ -415,7 +421,9 @@ async function startServer(): Promise<void> {
         error,
         errorDescription,
       });
-      await automationWorker.notifyOAuthReconnected();
+      if (!session.ephemeralOAuthHandoff) {
+        await automationWorker.notifyOAuthReconnected();
+      }
 
       res.status(200).send(`<!doctype html>
 <html lang="en">
@@ -434,7 +442,9 @@ async function startServer(): Promise<void> {
   <body>
     <div class="card">
       <h1>Astrocade Authentication Successful</h1>
-      <p>Tokens are stored securely on the server. Returning to Astrocade Connection Tester…</p>
+      <p>${session.ephemeralOAuthHandoff
+        ? 'Authentication is held temporarily in this server process. Return to the app and use the explicit encrypted OAuth credential sync before the process restarts.'
+        : 'Tokens are stored securely on the server. Returning to Astrocade Connection Tester…'}</p>
       <button type="button" onclick="window.close()">Close Window</button>
     </div>
     <script>
@@ -487,6 +497,34 @@ async function startServer(): Promise<void> {
   </body>
 </html>`);
     }
+  });
+
+  // This explicitly enabled bootstrap mode is authentication-only. It must not
+  // expose inventory, QA, AI repair, or worker controls while credentials are
+  // waiting for the separate encrypted browser handoff and WIF verification.
+  app.use((req, res, next) => {
+    if (!isEphemeralOAuthHandoffEnabled()) return next();
+    const path = req.path;
+    const isMcpOperation = path.startsWith('/api/mcp/');
+    const isQaOperation = path.startsWith('/api/qa/') &&
+      !(req.method === 'GET' && (
+        path === '/api/qa/direct-inventory/reports' ||
+        path === '/api/qa/reports' ||
+        path === '/api/qa/reports/audit'
+      ));
+    const isWorkerMutation = path.startsWith('/api/automation/') &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    const isAiMutation = path.startsWith('/api/ai/brain/') &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    if (isMcpOperation || isQaOperation || isWorkerMutation || isAiMutation) {
+      res.status(423).json({
+        error: 'This server is in authentication-only OAuth handoff mode. Inventory, MCP, QA, repair and worker operations are disabled until encrypted credentials are verified through GitHub Actions WIF.',
+        gameAccessStarted: false,
+        publishingBlocked: true,
+      });
+      return;
+    }
+    next();
   });
 
   app.post('/api/mcp/connect', async (req, res) => {
