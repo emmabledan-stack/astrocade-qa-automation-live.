@@ -255,6 +255,88 @@ test('FirestoreDurableStore transactional lock and state save safety (mocked fet
   }
 });
 
+test('Firestore OAuth credential saves use atomic update-time preconditions and fail closed on conflicts', async () => {
+  const originalFetch = global.fetch;
+  const previousAccessToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  const docPath = '/documents/astrocade_qa_automation/oauth_credentials';
+  const initialUpdateTime = '2026-12-25T18:00:00.000000Z';
+  const concurrentUpdateTime = '2026-12-25T18:00:03.000000Z';
+  let currentDocument: { fields: Record<string, unknown>; updateTime: string } = {
+    fields: {
+      jsonPayload: {
+        stringValue: JSON.stringify({
+          alg: 'aes-256-gcm',
+          iv: 'AAAAAAAAAAAAAAAA',
+          tag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+          ciphertext: 'existing-encrypted-snapshot',
+        }),
+      },
+    },
+    updateTime: initialUpdateTime,
+  };
+  let conflictNextWrite = false;
+  let observedPreconditions: Array<string | null> = [];
+
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    if (!url.pathname.endsWith(docPath)) {
+      throw new Error('Unexpected mocked Firestore request: ' + url.pathname);
+    }
+    if (init?.method === 'PATCH') {
+      const expectedUpdateTime = url.searchParams.get('currentDocument.updateTime');
+      observedPreconditions.push(expectedUpdateTime);
+      if (conflictNextWrite) {
+        conflictNextWrite = false;
+        currentDocument.updateTime = concurrentUpdateTime;
+        return new Response(JSON.stringify({ error: { message: 'Document changed concurrently' } }), { status: 409 });
+      }
+      assert.equal(expectedUpdateTime, currentDocument.updateTime);
+      const body = JSON.parse(String(init.body)) as { fields: Record<string, unknown> };
+      currentDocument = { fields: body.fields, updateTime: '2026-12-25T18:00:02.000000Z' };
+      return new Response(JSON.stringify({ name: docPath }), { status: 200 });
+    }
+    if (init?.method === 'GET' || init?.method === undefined) {
+      return new Response(JSON.stringify(currentDocument), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore method: ' + String(init?.method));
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'test-project',
+      databaseId: 'test-db',
+      encryptionSecret: 'test-automation-token-key-32-chars',
+    });
+    const snapshot = {
+      savedAt: new Date().toISOString(),
+      redirectUri: 'https://example.test/oauth/callback',
+      tokens: { access_token: 'new-access-token', refresh_token: 'new-refresh-token', token_type: 'Bearer' } as any,
+    };
+
+    await store.saveEncryptedOAuthCredentials(snapshot);
+    assert.deepEqual(observedPreconditions, [initialUpdateTime]);
+    const savedFieldsBeforeConflict = JSON.stringify(currentDocument.fields);
+
+    conflictNextWrite = true;
+    await assert.rejects(
+      () => store.saveEncryptedOAuthCredentials({ ...snapshot, savedAt: new Date(Date.now() + 1000).toISOString() }),
+      /Firestore write failed \(409\)/,
+    );
+    assert.deepEqual(observedPreconditions, [initialUpdateTime, '2026-12-25T18:00:02.000000Z']);
+    assert.equal(currentDocument.updateTime, concurrentUpdateTime);
+    assert.equal(
+      JSON.stringify(currentDocument.fields),
+      savedFieldsBeforeConflict,
+      'the failed compare-and-set must leave the concurrent writer\'s persisted envelope untouched',
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (previousAccessToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = previousAccessToken;
+  }
+});
+
 test('FirestoreDurableStore persists and reads Direct Inventory reports and repair audit records', async () => {
   const originalFetch = global.fetch;
   const originalAuthEnv = {
