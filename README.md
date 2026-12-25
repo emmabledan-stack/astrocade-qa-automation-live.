@@ -229,7 +229,7 @@ OAuth credential handoff is separate and write-only:
 - The GitHub Actions worker uses WIF to read the mirror and decrypt it server-side. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains authoritative when present. Ambiguous multiple mirrors fail closed.
 - Raw access tokens, refresh tokens, PKCE verifiers and the encryption key are never sent to or stored in browser-readable Firestore documents.
 
-The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the live rules before deploying `firestore.rules`.
+The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. After reviewing the currently deployed rules and obtaining approval, deploy with `npx firebase-tools deploy --only firestore:rules --project gen-lang-client-0360512290`. This replaces the rules for the configured existing database; it does not create a database or enable billing. Do not run this command until the live rules have been reviewed.
 
 GitHub Actions continues to use Workload Identity Federation (WIF) for server-side Firestore access. The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration.
 
