@@ -4,8 +4,8 @@ on:
   issue_comment:
     types: [created]
 
-# Only dispatch preflight workflows. The result is shown in the Actions run
-# summary; no issue-comment write permission is needed.
+# Exact owner-only commands dispatch bounded infrastructure checks or one full
+# private-draft QA/repair run. Results are written to the Actions run summary.
 permissions:
   actions: write
 
@@ -18,7 +18,7 @@ jobs:
     if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Dispatch allowlisted infrastructure preflights
+      - name: Dispatch allowlisted preflights or the full QA run
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT_BODY: ${{ github.event.comment.body }}
@@ -30,6 +30,7 @@ jobs:
           workflow=""
           label=""
           message=""
+          dispatch_payload=""
           dispatch_failed=0
 
           case "$command" in
@@ -39,8 +40,9 @@ jobs:
                 '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
+                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
                 '' \
-                'Game QA, inventory, repair and publishing workflows are deliberately not exposed by this command router.')"
+                'No create, remix, delete, publish, thumbnail, or published-game mutation operation is available.')"
               ;;
             "!rf firestore-preflight")
               workflow="firestore-wif-preflight.yml"
@@ -54,6 +56,11 @@ jobs:
               workflow="provider-preflight-only.yml"
               label="Repair provider preflight"
               ;;
+            "!rf repair-five")
+              workflow="direct-inventory-qa.yml"
+              label="Full Astrocade QA and five-repair run"
+              dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true","owner_approved":"true"}}'
+              ;;
             "!rf"*)
               message="Unknown safe command. Comment `!rf help` for the allowlisted commands."
               ;;
@@ -63,8 +70,15 @@ jobs:
           esac
 
           if [[ -n "$workflow" ]]; then
-            if gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref=main >/dev/null; then
-              message="Queued: ${label}. This command only starts the allowlisted preflight; it does not access Astrocade inventory, repair games or publish."
+            if [[ -n "$dispatch_payload" ]]; then
+              if printf '%s' "$dispatch_payload" | gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" --input - >/dev/null; then
+                message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 40 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
+              else
+                message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
+                dispatch_failed=1
+              fi
+            elif gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref=main >/dev/null; then
+              message="Queued: ${label}. This command performs only the requested infrastructure preflight and does not access Astrocade inventory."
             else
               message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
               dispatch_failed=1
