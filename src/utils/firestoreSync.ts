@@ -10,13 +10,12 @@ import {
 } from 'firebase/firestore';
 import type { AutomationDashboardState, GameQaReport } from '../types/astrocade';
 import { db } from '../firebase';
+import { describeFirestoreError } from './firestoreErrors';
 
 function requireFirestore() {
   if (!db) throw new Error('Firebase dashboard sync is not configured. Set VITE_FIREBASE_API_KEY in the app environment.');
   return db;
 }
-import { describeFirestoreError } from './firestoreErrors';
-
 export interface RepairAuditSummaryRecord {
   reportId: string;
   gameId: string;
@@ -70,12 +69,13 @@ async function upsertOwnerRecord(
   id: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
+  const database = requireFirestore();
   const ref = doc(database, 'users', uid, collectionName, id);
   const existing = await getDoc(ref);
   await setDoc(ref, {
     ownerId: uid,
     ...payload,
-    createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+    createdAt: existing.exists() ? (existing.data().createdAt ?? serverTimestamp()) : serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 }
