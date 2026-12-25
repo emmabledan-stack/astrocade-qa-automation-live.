@@ -17,6 +17,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Validate GitHub safe command router YAML and fixed workflow allowlist
+        run: |
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
+          expected_workflows="$(printf '%s\\n' \\
+            'workflow="check-oauth-key.yml"' \\
+            'workflow="firestore-wif-preflight.yml"' \\
+            'workflow="provider-preflight-only.yml"' | sort)"
+          actual_workflows="$(grep -Eo 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml | sort)"
+          test "$actual_workflows" = "$expected_workflows"
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
