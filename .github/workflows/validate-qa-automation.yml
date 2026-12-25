@@ -51,6 +51,22 @@ jobs:
           console.log('Direct Inventory is fail-closed unless both explicit opt-ins are present.');
           NODE
 
+      - name: Ensure daily QA is fail-closed without explicit owner approval
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('.github/workflows/daily-astrocade-qa.yml', 'utf8');
+          const input = source.match(/enable_game_qa:[\\s\\S]*?default:\\s*(true|false)/);
+          if (!input || input[1] !== 'false') throw new Error('Daily QA enable_game_qa must default to false');
+          if (!source.includes("inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true'")) {
+            throw new Error('Daily QA must require per-run confirmation, queue resumption, and persistent owner approval');
+          }
+          if (!source.includes("inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true'")) {
+            throw new Error('Daily QA must record a safe hold when any authorisation gate is missing');
+          }
+          console.log('Daily QA is fail-closed unless all three explicit authorisation gates are present.');
+          NODE
+
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
