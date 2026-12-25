@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { LocalAtomicDurableStore } from './durableStore.ts';
 import { hasRefreshableOAuthTokens } from './storeShared.ts';
-import { isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './previewOAuthHandoff.ts';
+import { isBackgroundAiDiscoveryAllowed, isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './previewOAuthHandoff.ts';
 
 const KEY = '0123456789abcdef0123456789abcdef';
 const enabledEnv = {
@@ -136,4 +136,10 @@ test('worker OAuth readiness requires both non-empty access and refresh tokens',
   assert.equal(hasRefreshableOAuthTokens({ access_token: ' ', refresh_token: 'refresh' }), false);
   assert.equal(hasRefreshableOAuthTokens({ access_token: 'access', refresh_token: ' ' }), false);
   assert.equal(hasRefreshableOAuthTokens({ access_token: 'access', refresh_token: 'refresh' }), true);
+});
+
+
+test('background AI provider discovery is disabled in authentication-only preview mode', () => {
+  assert.equal(isBackgroundAiDiscoveryAllowed(true), false);
+  assert.equal(isBackgroundAiDiscoveryAllowed(false), true);
 });
