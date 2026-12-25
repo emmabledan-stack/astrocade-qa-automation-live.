@@ -6,10 +6,14 @@ on:
     branches: [main]
     paths:
       - 'scripts/provider-preflight.mjs'
+      - 'scripts/openrouter-preflight-utils.mjs'
+      - 'scripts/openrouter-preflight-utils.node-test.mjs'
       - '.github/workflows/provider-preflight-only.yml'
   pull_request:
     paths:
       - 'scripts/provider-preflight.mjs'
+      - 'scripts/openrouter-preflight-utils.mjs'
+      - 'scripts/openrouter-preflight-utils.node-test.mjs'
       - '.github/workflows/provider-preflight-only.yml'
       - 'src/server/cloudflareFallback.ts'
       - 'src/server/thetaFallback.ts'
