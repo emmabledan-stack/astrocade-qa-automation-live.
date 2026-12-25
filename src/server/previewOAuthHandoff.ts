@@ -56,3 +56,18 @@ export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
 export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string): boolean {
   return SAFE_PREVIEW_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
 }
+
+/** Require an explicit same-origin browser POST before starting preview OAuth. */
+export function isSameOriginOAuthStartRequest(
+  origin: string | undefined,
+  appUrl: string | undefined,
+  requestOrigin: string,
+): boolean {
+  if (!origin) return false;
+  try {
+    const expectedOrigin = appUrl ? new URL(appUrl).origin : new URL(requestOrigin).origin;
+    return new URL(origin).origin === expectedOrigin;
+  } catch {
+    return false;
+  }
+}
