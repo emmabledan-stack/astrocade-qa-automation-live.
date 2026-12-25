@@ -16,9 +16,9 @@ Post one exact command as a new comment:
 - The router accepts commands only from the exact repository owner login `emmabledan-stack` when GitHub reports the comment author's association as `OWNER`.
 - Commands must match exactly after trimming surrounding whitespace.
 - The workflow names and target ref are hard-coded. Comment text is never interpolated into a workflow name, ref, input, or shell command.
-- The router uses the repository's short-lived `GITHUB_TOKEN` with only `actions: write` and `issues: write`. It does not require repository-content access, a personal access token or an additional secret.
+- The router uses the repository's short-lived `GITHUB_TOKEN` with only `actions: write`. It does not require issue-comment write access, repository-content access, a personal access token or an additional secret.
 - Only the three infrastructure/preflight workflows above are allowlisted. Game inventory, direct QA, repair, AI execution, scheduling and publishing workflows are intentionally unavailable through this router.
-- A command is dispatched as a separate `workflow_dispatch` run. The router posts a comment with the dispatch result.
+- A command is dispatched as a separate `workflow_dispatch` run. The dispatch result or help text is written to the router run's Actions summary; the router does not try to post a reply comment.
 
 ## Operational boundary
 
