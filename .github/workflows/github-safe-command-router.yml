@@ -1,6 +1,7 @@
 name: GitHub MCP Safe Command Router
 
 on:
+  pull_request:
   issue_comment:
     types: [created]
 
@@ -14,8 +15,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-router:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the fixed safe-command allowlist
+        run: |
+          grep -Fq '!rf firestore-preflight' .github/workflows/github-safe-command-router.yml
+          grep -Fq '!rf oauth-check' .github/workflows/github-safe-command-router.yml
+          grep -Fq '!rf provider-preflight' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
+          ! grep -Eiq 'direct-inventory-qa|daily-astrocade-qa|publish_game|save_draft' .github/workflows/github-safe-command-router.yml
+
   route:
-    if: ${{ github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' }}
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch allowlisted infrastructure preflights
