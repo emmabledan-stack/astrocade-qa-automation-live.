@@ -10,6 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  validate-npm-lockfile-node22:
+    name: Verify npm lockfile on minimum supported Node 22
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up minimum supported Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Install exact npm lockfile
+        run: npm ci
+
+      - name: Type-check with npm-installed dependencies
+        run: npm run lint
+
+      - name: Build with npm-installed dependencies
+        run: npm run build
+
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
