@@ -1053,11 +1053,13 @@ test('OAuth token persistence refuses to overwrite a different tab pending PKCE 
   session.codeVerifier = 'older-session-verifier';
   const provider = buildOAuthProvider(session);
   await assert.rejects(
-    provider.saveTokens({
-      access_token: 'stale-callback-access',
-      refresh_token: 'stale-callback-refresh',
-      token_type: 'bearer',
-    }),
+    async () => {
+      await provider.saveTokens({
+        access_token: 'stale-callback-access',
+        refresh_token: 'stale-callback-refresh',
+        token_type: 'bearer',
+      });
+    },
     /pending state changed.*refusing to overwrite/i,
   );
   assert.equal(saveCalls, 0);
@@ -1082,11 +1084,13 @@ test('OAuth token persistence refuses to save after the pending authorization ex
   session.codeVerifier = 'expired-pkce-verifier';
   const provider = buildOAuthProvider(session);
   await assert.rejects(
-    provider.saveTokens({
-      access_token: 'late-access-token',
-      refresh_token: 'late-refresh-token',
-      token_type: 'bearer',
-    }),
+    async () => {
+      await provider.saveTokens({
+        access_token: 'late-access-token',
+        refresh_token: 'late-refresh-token',
+        token_type: 'bearer',
+      });
+    },
     /authorization expired before token persistence/i,
   );
   assert.equal(saveCalls, 0);
@@ -1109,11 +1113,13 @@ test('normal token refresh cannot erase another tab pending OAuth flow', async (
   const session = getOrCreateSession();
   const provider = buildOAuthProvider(session);
   await assert.rejects(
-    provider.saveTokens({
-      access_token: 'normal-refresh-access',
-      refresh_token: 'normal-refresh-token',
-      token_type: 'bearer',
-    }),
+    async () => {
+      await provider.saveTokens({
+        access_token: 'normal-refresh-access',
+        refresh_token: 'normal-refresh-token',
+        token_type: 'bearer',
+      });
+    },
     /pending state changed.*refusing to overwrite/i,
   );
   assert.equal(saveCalls, 0);
