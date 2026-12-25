@@ -64,3 +64,11 @@ export function isSameOriginOAuthStartRequest(
     return false;
   }
 }
+/** A preview callback may complete only in the process that still owns its PKCE state. */
+export function isEphemeralOAuthCallbackSessionValid(
+  enabled: boolean,
+  state: string | undefined,
+  sessionIsEphemeral: boolean | undefined,
+): boolean {
+  return !enabled || Boolean(state && sessionIsEphemeral === true);
+}
