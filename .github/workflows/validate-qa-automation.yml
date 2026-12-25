@@ -128,14 +128,14 @@ jobs:
           import { readFileSync } from 'node:fs';
           const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
           const encoded = router.match(/dispatch_payload='([^']+)'/)?.[1];
-          if (!encoded) throw new Error('Owner-only repair-five command must have a fixed workflow_dispatch payload');
+          if (!encoded) throw new Error('Owner-only run command must have a fixed workflow_dispatch payload');
           const payload = JSON.parse(encoded);
           const inputs = payload.inputs || {};
           if (payload.ref !== 'main' || inputs.max_games !== '40' || inputs.auto_repair !== 'true' ||
               inputs.allow_smaller_batch !== 'true' || inputs.enable_game_qa !== 'true' || Object.hasOwn(inputs, 'owner_approved')) {
-            throw new Error('repair-five must dispatch only the fixed main/40-game/repair-enabled owner-approved input set');
+            throw new Error('run must dispatch only the fixed main/40-game/repair-enabled owner-approved input set');
           }
-          console.log('Owner-only repair-five workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs without a bypass field.');
+          console.log('Owner-only run workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs without a bypass field.');
           NODE
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
