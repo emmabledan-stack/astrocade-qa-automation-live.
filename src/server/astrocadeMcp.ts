@@ -941,14 +941,14 @@ export async function completeOAuthCallback(params: {
     session.lastError = null;
     session.lastCredentialSaveError = null;
 
-    const flushRes = await flushPendingCredentialSaves({ throwOnError: true });
-    if (flushRes.attemptedCount === 0) {
-      const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
-      if (!saveRes.ok) {
-        throw new Error(
-          `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
-        );
-      }
+    await flushPendingCredentialSaves({ throwOnError: true });
+    // Always persist once more after clearing state/verifier so a token-refresh
+    // save performed during the code exchange cannot leave stale PKCE material.
+    const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
+    if (!saveRes.ok) {
+      throw new Error(
+        `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
+      );
     }
 
     setCheck(
