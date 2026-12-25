@@ -1584,13 +1584,14 @@ async function startServer(): Promise<void> {
     if (defaultDurableStore instanceof FirestoreDurableStore) {
       const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
       const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
-      const oauthSnapshot = connectivity.connected && keyConfigured
+      const freeTierEligible = connectivity.freeTier === true;
+      const oauthSnapshot = connectivity.connected && freeTierEligible && keyConfigured
         ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
         : null;
       const oauthCredentialsPresent = Boolean(
         oauthSnapshot?.tokens && (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)
       );
-      const ok = connectivity.connected && keyConfigured && oauthCredentialsPresent;
+      const ok = connectivity.connected && freeTierEligible && keyConfigured && oauthCredentialsPresent;
       res.status(ok ? 200 : 503).json({
         ok,
         authMethod: auth.method,
@@ -1608,11 +1609,13 @@ async function startServer(): Promise<void> {
         oauthCredentialsPresent,
         oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
         neonConnection: 'NOT_USED',
-        error: !keyConfigured
-          ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
-          : connectivity.error ?? (!oauthCredentialsPresent
-            ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
-            : null),
+        error: !freeTierEligible
+          ? 'The selected Firestore database is not documented as free-tier eligible; encrypted OAuth credentials were not read and no writes were attempted.'
+          : !keyConfigured
+            ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
+            : connectivity.error ?? (!oauthCredentialsPresent
+              ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
+              : null),
       });
       return;
     }
