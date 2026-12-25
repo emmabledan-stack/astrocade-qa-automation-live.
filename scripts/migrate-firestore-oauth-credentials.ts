@@ -27,7 +27,7 @@ if (!connectivity.connected) {
 console.log('STAGE 1 PASS: verified existing Firestore database metadata and read-only connectivity; location=' +
   connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' +
   connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode +
-  ', freeTier=' + String(connectivity.freeTier) + '.');
+  ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
 const legacyNeon = isConfiguredDatabaseUrl(databaseUrl)
   ? new NeonPostgresDurableStore({
