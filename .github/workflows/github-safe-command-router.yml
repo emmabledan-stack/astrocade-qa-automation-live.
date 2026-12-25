@@ -19,6 +19,10 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Check out source without persisting credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check the fixed safe-command allowlist
         run: |
           grep -Fq '!rf firestore-preflight' .github/workflows/github-safe-command-router.yml
