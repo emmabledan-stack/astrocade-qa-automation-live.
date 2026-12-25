@@ -330,8 +330,9 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    const current = await this.loadEncryptedOAuthCredentials();
-    if (current) await this.clearEncryptedOAuthCredentialsIfUnchanged(current);
+    // Local preview storage is single-process and file-backed; unlink is atomic.
+    // Explicit disconnect intentionally clears even an unreadable encrypted file.
+    if (fs.existsSync(this.oauthPath)) fs.unlinkSync(this.oauthPath);
   }
 
   private readChatMap(): Record<string, AiBrainChatConversationDetail> {
@@ -1198,21 +1199,6 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     mirrorIds: string[];
   }> {
     let primarySnapshot: OAuthCredentialSnapshot | null = null;
-    const primaryExists = await this.hasPrimaryOAuthCredentialDocument(transaction);
-    if (primaryExists) {
-      const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
-        'astrocade_qa_automation/oauth_credentials',
-        transaction,
-      );
-      if (!doc?.data) {
-        throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
-      }
-      primarySnapshot = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
-      if (!primarySnapshot) {
-        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY; refusing fallback.');
-      }
-    }
-
     const mirrors = await this.listEncryptedOAuthCredentialMirrors(transaction);
     if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration.');
@@ -1229,6 +1215,23 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       mirrorSnapshot = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
       if (!mirrorSnapshot) {
         throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+      }
+    }
+
+    // Validate the owner-scoped browser mirror before decrypting the primary
+    // document so a missing/mismatched owner binding fails with the right gate.
+    const primaryExists = await this.hasPrimaryOAuthCredentialDocument(transaction);
+    if (primaryExists) {
+      const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
+        'astrocade_qa_automation/oauth_credentials',
+        transaction,
+      );
+      if (!doc?.data) {
+        throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
+      }
+      primarySnapshot = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+      if (!primarySnapshot) {
+        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY; refusing fallback.');
       }
     }
 
@@ -1335,8 +1338,46 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    const current = await this.loadEncryptedOAuthCredentials();
-    if (current) await this.clearEncryptedOAuthCredentialsIfUnchanged(current);
+    // Explicit disconnect/reset is unconditional, but primary and browser mirror
+    // deletion must still be atomic and owner-scoped. This path intentionally
+    // does not decrypt a possibly corrupt envelope before deleting it.
+    const transaction = await this.beginTransaction();
+    try {
+      const primaryExists = await this.hasPrimaryOAuthCredentialDocument(transaction);
+      const mirrors = await this.listEncryptedOAuthCredentialMirrors(transaction);
+      if (mirrors.length > 1) {
+        throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential deletion.');
+      }
+      if (mirrors.length === 1) {
+        const expectedOwnerUid = this.oauthMirrorOwnerUid;
+        if (!expectedOwnerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
+          throw new Error('FIRESTORE_OAUTH_OWNER_UID is required before clearing owner-scoped OAuth credentials.');
+        }
+        if (mirrors[0].id !== expectedOwnerUid || mirrors[0].ownerId !== expectedOwnerUid) {
+          throw new Error('Owner-scoped OAuth mirror does not match configured FIRESTORE_OAUTH_OWNER_UID; refusing to clear credentials.');
+        }
+      }
+
+      const writes: Array<Record<string, unknown>> = [];
+      if (primaryExists) {
+        writes.push({
+          delete: `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_qa_automation/oauth_credentials`,
+        });
+      }
+      for (const mirror of mirrors) {
+        writes.push({
+          delete: `projects/${this.projectId}/databases/${this.databaseId}/documents/astrocade_oauth_credentials/${mirror.id}`,
+        });
+      }
+      if (writes.length > 0) {
+        await this.commitOAuthCredentialWrites(transaction, writes, 'clear');
+      } else {
+        await this.rollbackTransaction(transaction);
+      }
+    } catch (error) {
+      await this.rollbackTransaction(transaction);
+      throw error;
+    }
   }
 
   private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
