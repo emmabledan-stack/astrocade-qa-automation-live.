@@ -253,7 +253,7 @@ async function startServer(): Promise<void> {
   });
 
   const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
-  if (!preflightReadOnly) {
+  if (!preflightReadOnly && !isEphemeralOAuthHandoffEnabled()) {
     const readiness = await checkFirestoreFreeTierReadiness();
     if (readiness.ready) {
       try {
@@ -272,8 +272,10 @@ async function startServer(): Promise<void> {
         readiness.reason
       );
     }
-  } else {
+  } else if (preflightReadOnly) {
     console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
+  } else {
+    console.log('[Startup] Authentication-only preview OAuth mode: worker recovery, durable session restoration and all game operations are disabled.');
   }
 
   const app = express();
