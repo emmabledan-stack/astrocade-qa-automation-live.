@@ -22,6 +22,11 @@ on:
         required: true
         type: boolean
         default: true
+      enable_game_qa:
+        description: "Explicitly authorize Astrocade inventory access and game QA for this run. Leave false while infrastructure setup is in progress."
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +38,9 @@ concurrency:
 
 jobs:
   direct-inventory-test-repair:
+    # Game inventory and repair remain disabled by default until the owner
+    # explicitly authorizes this run after infrastructure verification.
+    if: ${{ inputs.enable_game_qa == true }}
     name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
