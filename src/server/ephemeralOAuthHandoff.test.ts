@@ -33,6 +33,8 @@ test('ephemeral OAuth protects API/auth/sandbox paths without blocking the app s
   assert.equal(isEphemeralOAuthProtectedPath('/api/health'), true);
   assert.equal(isEphemeralOAuthProtectedPath('/auth/callback'), true);
   assert.equal(isEphemeralOAuthProtectedPath('/qa-sandbox/game-1/index.html'), true);
+  assert.equal(isEphemeralOAuthProtectedPath('/API/mcp/connect'), true);
+  assert.equal(isEphemeralOAuthProtectedPath('/AUTH/callback'), true);
   assert.equal(isEphemeralOAuthProtectedPath('/'), false);
   assert.equal(isEphemeralOAuthProtectedPath('/index.html'), false);
   assert.equal(isEphemeralOAuthProtectedPath('/assets/app.js'), false);
