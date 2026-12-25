@@ -40,7 +40,7 @@ jobs:
                 '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
-                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
+                '- `!rf run` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
                 '' \
                 'No create, remix, delete, publish, thumbnail, or published-game mutation operation is available.')"
               ;;
@@ -59,7 +59,7 @@ jobs:
             "!rf repair-five")
               workflow="direct-inventory-qa.yml"
               label="Full Astrocade QA and five-repair run"
-              dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true","owner_approved":"true"}}'
+              dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true"}}'
               ;;
             "!rf"*)
               message="Unknown safe command. Comment `!rf help` for the allowlisted commands."
