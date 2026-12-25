@@ -12,6 +12,21 @@ type CredentialWriter = Pick<
 };
 type CredentialReader = Pick<DurableAutomationStore, 'loadEncryptedOAuthCredentials'>;
 
+type SafeStorageError = Error & { code?: unknown; status?: unknown };
+
+function safeStorageFailureCategory(error: unknown): string {
+  const value = error as SafeStorageError;
+  const code = typeof value?.code === 'string' ? value.code : '';
+  const status = typeof value?.status === 'number' ? value.status : undefined;
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  if (code === '53000' || /quota|capacity|insufficient storage|resource exhausted/.test(message)) return 'quota_or_capacity_limit';
+  if (status === 403 || code === '42501' || /permission denied|forbidden/.test(message)) return 'permission_denied';
+  if (status === 409 || code === '23505' || /already exists|conflict/.test(message)) return 'create_only_conflict';
+  if (status === 429 || /rate limit/.test(message)) return 'rate_limited';
+  if (status === 503 || /timeout|temporarily unavailable|connection reset|service unavailable/.test(message)) return 'service_unavailable';
+  return code ? 'storage_error_code_' + code : 'storage_operation_failed';
+}
+
 export type FirestoreCredentialMigrationResult =
   | { status: 'already_present' }
   | { status: 'migrated_and_verified' };
@@ -40,7 +55,12 @@ export async function migrateOAuthCredentialsIfMissing(
     return { status: 'already_present' };
   }
 
-  const existing = await firestore.loadEncryptedOAuthCredentials();
+  let existing: OAuthCredentialSnapshot | null;
+  try {
+    existing = await firestore.loadEncryptedOAuthCredentials();
+  } catch (error) {
+    throw new Error('Firestore OAuth credential read failed (' + safeStorageFailureCategory(error) + '); no credential was overwritten.');
+  }
   if (existing) return { status: 'already_present' };
   if (!legacyNeon) {
     throw new Error('Firestore has no decryptable OAuth credential snapshot and no legacy Neon source is available.');
@@ -48,22 +68,35 @@ export async function migrateOAuthCredentialsIfMissing(
 
   // The Neon store decrypts the existing envelope in memory. Do not write to
   // Firestore unless this source read has fully succeeded.
-  const sourceSnapshot: OAuthCredentialSnapshot | null =
-    await legacyNeon.loadEncryptedOAuthCredentials();
+  let sourceSnapshot: OAuthCredentialSnapshot | null;
+  try {
+    sourceSnapshot = await legacyNeon.loadEncryptedOAuthCredentials();
+  } catch (error) {
+    throw new Error('Legacy Neon read failed (' + safeStorageFailureCategory(error) + '); Firestore was not changed and Neon was not modified.');
+  }
   if (!sourceSnapshot?.tokens ||
       (!sourceSnapshot.tokens.access_token && !sourceSnapshot.tokens.refresh_token)) {
     throw new Error('Legacy Neon did not contain a decryptable Astrocade OAuth token set with usable token material; Firestore was not changed.');
   }
 
-  if (firestore.saveEncryptedOAuthCredentialsIfMissing) {
-    await firestore.saveEncryptedOAuthCredentialsIfMissing(sourceSnapshot);
-  } else {
-    // Test doubles and legacy adapters without conditional writes still receive
-    // the preceding explicit document-existence check. Production Firestore
-    // always supplies the atomic create-only operation.
-    await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
+  try {
+    if (firestore.saveEncryptedOAuthCredentialsIfMissing) {
+      await firestore.saveEncryptedOAuthCredentialsIfMissing(sourceSnapshot);
+    } else {
+      // Test doubles and legacy adapters without conditional writes still receive
+      // the preceding explicit document-existence check. Production Firestore
+      // always supplies the atomic create-only operation.
+      await firestore.saveEncryptedOAuthCredentials(sourceSnapshot);
+    }
+  } catch (error) {
+    throw new Error('Firestore create-only OAuth credential write failed (' + safeStorageFailureCategory(error) + '); Neon was not modified.');
   }
-  const restored = await firestore.loadEncryptedOAuthCredentials();
+  let restored: OAuthCredentialSnapshot | null;
+  try {
+    restored = await firestore.loadEncryptedOAuthCredentials();
+  } catch (error) {
+    throw new Error('Firestore OAuth credential read-after-write failed (' + safeStorageFailureCategory(error) + '); Neon was not modified.');
+  }
   if (!restored?.tokens ||
       (!restored.tokens.access_token && !restored.tokens.refresh_token) ||
       JSON.stringify(restored) !== JSON.stringify(sourceSnapshot)) {
