@@ -109,7 +109,7 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24.12.0
           cache: npm
 
       - name: Install dependencies and headless Chromium
