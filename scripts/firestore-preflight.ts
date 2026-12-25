@@ -52,20 +52,22 @@ console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location='
 
 const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
 let oauthCredentialStatus: 'present' | 'missing' | 'unreadable' = 'missing';
+let oauthCredentialError = 'no encrypted credential snapshot was found';
 try {
   const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
   if (hasRefreshableOAuthTokens(oauthSnapshot?.tokens)) {
     oauthCredentialStatus = 'present';
   }
-} catch {
+} catch (error) {
   oauthCredentialStatus = 'unreadable';
+  oauthCredentialError = error instanceof Error ? error.message : 'unknown credential restore error';
 }
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing, unreadable, or lacks both access and refresh tokens. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
+throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential snapshot is missing, unreadable, or lacks both access and refresh tokens. Restore reason: ' + oauthCredentialError + '. No credential was overwritten and no game access was attempted.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; reason=' + oauthCredentialError + '. No legacy database is read and no credential is replaced.');
 }
 
 if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
