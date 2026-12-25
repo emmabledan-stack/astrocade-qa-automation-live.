@@ -941,6 +941,7 @@ test('denied OAuth callback clears encrypted pending PKCE state', async () => {
     codeVerifier: 'denied-callback-pkce-verifier',
   });
   setCredentialPersistenceHooks({
+    onLoad: () => store.loadEncryptedOAuthCredentials(),
     onSave: (snapshot) => store.saveEncryptedOAuthCredentials(snapshot),
     onClear: () => store.clearEncryptedOAuthCredentials(),
   });
