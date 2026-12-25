@@ -159,11 +159,20 @@ function resolveSession(req: Request, res: Response) {
 async function resolveOrRestoreSession(req: Request, res: Response) {
   let session = resolveSession(req, res);
   if (
-    session.oauthStatus === 'unauthenticated' &&
+    session.oauthStatus !== 'authenticated' &&
     !session.pendingState &&
-    !session.oauthExpired &&
-    !findLatestAuthenticatedSession()
+    !session.oauthExpired
   ) {
+    // Startup restoration may already have created an authenticated session
+    // under a new server-side ID while the browser still holds its old cookie.
+    // Reattach that session instead of creating a fresh unauthenticated one.
+    const latestAuthenticated = findLatestAuthenticatedSession();
+    if (latestAuthenticated) {
+      session = latestAuthenticated;
+      attachSessionCookie(req, res, session.id);
+      return session;
+    }
+
     if (!previewOAuthHandoffEnabled) {
       const readiness = await checkFirestoreFreeTierReadiness();
       if (!readiness.ready) return session;
