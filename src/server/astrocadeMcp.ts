@@ -30,6 +30,7 @@ import {
   verifyStrictPrivateUnpublishedDraft,
 } from '../lib/mcpSafety.ts';
 import type { OAuthCredentialSnapshot } from './durableStore.ts';
+import { encryptCredentialSnapshot, type EncryptedCredentialEnvelope } from './storeShared.ts';
 import type {
   CompatibilityProbeItem,
   CompatibilityReport,
@@ -225,6 +226,24 @@ export function exportSessionCredentialSnapshot(
     tokens: session.tokens,
     discoveryState: session.discoveryState,
   };
+}
+
+export function createEncryptedOAuthCredentialEnvelope(
+  session: Parameters<typeof exportSessionCredentialSnapshot>[0],
+  rawSecret: string | undefined = process.env.AUTOMATION_TOKEN_KEY
+): EncryptedCredentialEnvelope | null {
+  if (
+    session.oauthStatus !== 'authenticated' ||
+    !session.tokens?.access_token ||
+    !session.tokens.refresh_token ||
+    session.pendingState ||
+    session.codeVerifier
+  ) {
+    return null;
+  }
+  const snapshot = exportSessionCredentialSnapshot(session);
+  if (!snapshot?.tokens?.access_token || !snapshot.tokens.refresh_token) return null;
+  return encryptCredentialSnapshot(snapshot, rawSecret, { strictKeyRequired: true });
 }
 
 export function createRestoredSessionFromSnapshot(
