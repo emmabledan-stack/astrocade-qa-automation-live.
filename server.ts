@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/ephemeralOAuthHandoff.ts';
+import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed, isSameOriginOAuthStartRequest, isEphemeralOAuthCallbackSessionValid } from './src/server/ephemeralOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -447,10 +447,11 @@ async function startServer(): Promise<void> {
         );
       }
     }
-    if (
-      isEphemeralOAuthHandoffEnabled() &&
-      (!state || !matchedByState || matchedByState.ephemeralOAuthHandoff !== true)
-    ) {
+    if (!isEphemeralOAuthCallbackSessionValid(
+      isEphemeralOAuthHandoffEnabled(),
+      state,
+      matchedByState?.ephemeralOAuthHandoff,
+    )) {
       // Never create a fallback session in preview mode: a callback routed to a
       // different process must not clear or overwrite an existing durable OAuth record.
       res.status(400).send('This preview OAuth attempt is no longer held by this server process. Restart Connect to Astrocade and authorize again.');
