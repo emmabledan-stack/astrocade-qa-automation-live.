@@ -41,7 +41,19 @@ const SAFE_PREVIEW_ROUTES = new Set([
 
 /** Keep the app shell and static assets available while protecting all API/auth/sandbox surfaces. */
 export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
-  const normalizedPath = path.toLowerCase();
+  let normalizedPath = path;
+  try {
+    // Decode repeatedly so encoded separators/prefixes cannot evade the
+    // default-deny API/auth/sandbox boundary. Malformed paths fail closed.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const decoded = decodeURIComponent(normalizedPath);
+      if (decoded === normalizedPath) break;
+      normalizedPath = decoded;
+    }
+  } catch {
+    return true;
+  }
+  normalizedPath = normalizedPath.split(String.fromCharCode(92)).join('/').toLowerCase();
   return (
     normalizedPath === '/api' ||
     normalizedPath.startsWith('/api/') ||
