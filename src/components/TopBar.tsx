@@ -2,6 +2,7 @@ import { LogOut, PlugZap } from 'lucide-react';
 import type { ConnectionStatus, OAuthStatus } from '../types/astrocade';
 
 interface TopBarProps {
+  readOnlyEnforced?: boolean;
   connectionStatus: ConnectionStatus;
   oauthStatus: OAuthStatus;
   isBusy: boolean;
@@ -10,6 +11,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  readOnlyEnforced = false,
   connectionStatus,
   oauthStatus,
   isBusy,
@@ -66,6 +68,9 @@ export function TopBar({
 
         <div className="flex items-center shrink-0">
           {isAuthenticated ? (
+            readOnlyEnforced ? (
+              <span role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">OAuth handoff only</span>
+            ) : (
             <button
               type="button"
               onClick={onDisconnect}
@@ -75,6 +80,7 @@ export function TopBar({
               <LogOut className="h-3.5 w-3.5 text-slate-600 sm:h-4 sm:w-4" aria-hidden="true" />
               <span>Disconnect</span>
             </button>
+            )
           ) : (
             <button
               type="button"
