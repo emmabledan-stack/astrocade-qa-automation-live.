@@ -1045,8 +1045,22 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async saveEncryptedOAuthCredentials(snapshot: OAuthCredentialSnapshot): Promise<void> {
+    const docPath = 'astrocade_qa_automation/oauth_credentials';
+    const existing = await this.readJsonDoc<unknown>(docPath);
     const envelope = encryptCredentialSnapshot(snapshot, this.encryptionSecret);
-    await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope);
+
+    if (existing) {
+      if (!existing.updateTime) {
+        throw new Error('Firestore OAuth credential document has no updateTime; refusing an unconditional overwrite.');
+      }
+      // Firestore enforces this update-time precondition atomically. If another
+      // callback/worker saved after our read, the stale write fails with 409.
+      await this.writeJsonDoc(docPath, envelope, existing.updateTime);
+      return;
+    }
+
+    // The primary document may be created only if it is still absent.
+    await this.writeJsonDoc(docPath, envelope, undefined, true);
   }
 
   public async saveEncryptedOAuthCredentialsIfMissing(snapshot: OAuthCredentialSnapshot): Promise<void> {
