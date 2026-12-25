@@ -171,7 +171,7 @@ async function persistSessionSnapshot(
         stage: 'OAuth Credential Persistence',
         message: `Failed to persist encrypted OAuth credentials (${context}): ${safeError}`,
         nextRequirement:
-          'Verify Neon Postgres connectivity and AUTOMATION_TOKEN_KEY so updated OAuth tokens are saved across restarts.',
+          'Verify the configured durable-store connectivity and AUTOMATION_TOKEN_KEY so updated OAuth tokens are saved across restarts.',
         timestamp: new Date().toISOString(),
       };
       console.error(
@@ -244,7 +244,7 @@ export function createRestoredSessionFromSnapshot(
       session,
       'oauth_auth',
       'passed',
-      'Restored Astrocade OAuth session from encrypted Neon storage; tokens remain server-side only.'
+      'Restored Astrocade OAuth session from encrypted durable storage; tokens remain server-side only.'
     );
   }
   if (snapshot.clientInformation) {
