@@ -316,6 +316,7 @@ test('Firestore OAuth credential saves use atomic update-time preconditions and 
 
     await store.saveEncryptedOAuthCredentials(snapshot);
     assert.deepEqual(observedPreconditions, [initialUpdateTime]);
+    const savedFieldsBeforeConflict = JSON.stringify(currentDocument.fields);
 
     conflictNextWrite = true;
     await assert.rejects(
@@ -324,9 +325,11 @@ test('Firestore OAuth credential saves use atomic update-time preconditions and 
     );
     assert.deepEqual(observedPreconditions, [initialUpdateTime, '2026-12-25T18:00:02.000000Z']);
     assert.equal(currentDocument.updateTime, concurrentUpdateTime);
-    const persisted = JSON.parse(String((currentDocument.fields.jsonPayload as { stringValue: string }).stringValue));
-    assert.equal(persisted.alg, 'aes-256-gcm');
-    assert.equal(persisted.ciphertext, 'existing-encrypted-snapshot');
+    assert.equal(
+      JSON.stringify(currentDocument.fields),
+      savedFieldsBeforeConflict,
+      'the failed compare-and-set must leave the concurrent writer\'s persisted envelope untouched',
+    );
   } finally {
     global.fetch = originalFetch;
     if (previousAccessToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
