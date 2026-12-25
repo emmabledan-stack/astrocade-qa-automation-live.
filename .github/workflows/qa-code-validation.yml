@@ -2,7 +2,7 @@ name: QA Code Validation
 
 on:
   push:
-    branches: [main, "safe-qa-scheduler-staging"]
+    branches: [main, "safe-qa-scheduler-staging", "feat/**", "test/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
