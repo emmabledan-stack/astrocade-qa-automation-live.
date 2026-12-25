@@ -1,0 +1,75 @@
+name: Prepare Firebase Browser Sync Lockfiles
+
+on:
+  push:
+    branches:
+      - feat/firebase-browser-dashboard-sync-20261225
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firebase-browser-sync-lockfiles
+  cancel-in-progress: false
+
+jobs:
+  prepare-and-validate:
+    if: github.ref == 'refs/heads/feat/firebase-browser-dashboard-sync-20261225'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out this feature branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Set up Node.js 24.12.0
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.12.0
+          cache: npm
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Regenerate npm lockfile for the merged manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Regenerate Bun lockfile for the merged manifest
+        run: bun install
+
+      - name: Commit only regenerated lockfiles to this feature branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" != "feat/firebase-browser-dashboard-sync-20261225" ]]; then
+            echo "Refusing to write outside the dedicated feature branch."
+            exit 1
+          fi
+          if git diff --quiet -- package-lock.json bun.lock; then
+            echo "Both lockfiles already match package.json."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json bun.lock
+            git commit -m "chore(deps): regenerate npm and Bun lockfiles for Firebase"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Verify npm lockfile installation
+        run: npm ci
+
+      - name: TypeScript validation
+        run: npm run lint
+
+      - name: Firestore rules lint
+        run: npm run lint:rules
+
+      - name: Production build
+        run: npm run build
+
+      - name: Offline unit and regression tests
+        run: npx tsx --test src/lib/*.test.ts src/server/*.test.ts
+
+      - name: Verify Bun frozen install
+        run: bun install --frozen-lockfile
