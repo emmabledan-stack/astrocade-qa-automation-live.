@@ -121,11 +121,12 @@ export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { a
   }, []);
 
   useEffect(() => {
+    if (authenticationOnlyPreview) return;
     void fetchDashboardData();
-  }, [fetchDashboardData]);
+  }, [authenticationOnlyPreview, fetchDashboardData]);
 
   useEffect(() => {
-    if (automation?.workerStatus !== 'running') return;
+    if (authenticationOnlyPreview || automation?.workerStatus !== 'running') return;
     const timer = setInterval(() => {
       void fetchDashboardData();
     }, 2000);
@@ -217,6 +218,28 @@ export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { a
   const permanentBanner =
     automation?.permanentNotice ??
     'PUBLISHING PERMANENTLY BLOCKED — PRIVATE-DRAFT QA AND VERIFIED save_draft REPAIRS ONLY.';
+
+  if (authenticationOnlyPreview) {
+    return (
+      <section
+        id="repair-bridge"
+        aria-labelledby="repair-bridge-heading"
+        className="rounded-lg border border-amber-200 bg-white p-4 sm:p-6"
+      >
+        <h2 id="repair-bridge-heading" className="text-base font-semibold text-slate-900">
+          Authentication-only preview
+        </h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Game inventory, QA, repairs, worker controls and dashboard-summary syncing are disabled here.
+          Complete Firebase sign-in, then use the encrypted OAuth credential handoff below.
+          GitHub WIF must verify credential restoration before game access can resume.
+        </p>
+        <div className="mt-4">
+          <FirestoreSyncCard authenticationOnlyPreview automation={null} repairAuditRecords={[]} />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
