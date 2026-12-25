@@ -21,11 +21,13 @@ jobs:
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
-          grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
+          ! grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
           grep -Fq 'GH_TOKEN:' .github/workflows/github-safe-command-router.yml
           grep -Fq 'github.token' .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
+          grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
+          ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
           ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
           for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml; do
