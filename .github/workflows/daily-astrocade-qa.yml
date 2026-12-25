@@ -13,10 +13,10 @@ on:
         type: boolean
         default: false
       enable_game_qa:
-        description: "Enable game inventory access and QA for this run. Infrastructure and OAuth preflight gates must still pass."
+        description: "Enable game inventory access for this run. Also requires ASTROCADE_GAME_ACCESS_APPROVED=true and queue-resumption confirmation."
         required: true
         type: boolean
-        default: true
+        default: false
   # Daily schedule disabled by operator hold to prevent automatic QA queue restarts:
   # schedule:
   #   - cron: '0 4 * * *'
@@ -31,10 +31,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  daily-qa-not-authorized:
+    # External dispatches are harmless unless all three independent authorisation gates are explicit.
+    if: ${{ inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Record fail-closed game-access hold
+        shell: bash
+        run: |
+          {
+            echo "## Daily QA held"
+            echo
+            echo "No Astrocade inventory, game QA, repair, or publishing was started."
+            echo "This workflow requires enable_game_qa=true, resume_stopped_queue=true, and repository variable ASTROCADE_GAME_ACCESS_APPROVED=true."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   daily-private-draft-qa:
-    # Game QA is enabled by default for dispatched runs, but both this authorization
-    # and the separate queue-resumption confirmation are required to start the worker.
-    if: ${{ inputs.enable_game_qa == true && inputs.resume_stopped_queue == true }}
+    # Require per-run QA confirmation, separate queue-resumption confirmation and persistent owner opt-in.
+    if: ${{ inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
