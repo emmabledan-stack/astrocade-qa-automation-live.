@@ -149,7 +149,7 @@ export function resetOAuthSessionStateForTesting(): void {
 
 async function persistSessionSnapshot(
   session: ServerSession,
-  context: 'oauth_callback' | 'token_refresh'
+  context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
   const snap = exportSessionCredentialSnapshot(session);
   if (!snap || !credentialHooks.onSave) {
@@ -217,13 +217,22 @@ export async function flushPendingCredentialSaves(options?: {
 export function exportSessionCredentialSnapshot(
   session: ServerSession
 ): OAuthCredentialSnapshot | null {
-  if (!session.tokens?.access_token) return null;
+  const hasTokens = Boolean(session.tokens?.access_token);
+  const hasPendingPkce = Boolean(session.pendingState && session.codeVerifier);
+  if (!hasTokens && !hasPendingPkce) return null;
   return {
     savedAt: new Date().toISOString(),
     redirectUri: session.restoredRedirectUri || getRedirectUri(),
     clientInformation: session.clientInformation,
     tokens: session.tokens,
     discoveryState: session.discoveryState,
+    ...(hasPendingPkce
+      ? {
+          pendingState: session.pendingState,
+          codeVerifier: session.codeVerifier,
+          ...(session.pendingAuthUrl ? { pendingAuthUrl: session.pendingAuthUrl } : {}),
+        }
+      : {}),
   };
 }
 
@@ -235,7 +244,15 @@ export function createRestoredSessionFromSnapshot(
   session.clientInformation = snapshot.clientInformation;
   session.tokens = snapshot.tokens;
   session.discoveryState = snapshot.discoveryState;
-  if (snapshot.tokens?.access_token) {
+  if (snapshot.pendingState && snapshot.codeVerifier) {
+    session.pendingState = snapshot.pendingState;
+    session.codeVerifier = snapshot.codeVerifier;
+    session.pendingAuthUrl = snapshot.pendingAuthUrl;
+    session.oauthStatus = 'authorizing';
+    session.connectionStatus = 'connecting';
+    stateToSessionId.set(snapshot.pendingState, session.id);
+  }
+  if (snapshot.tokens?.access_token && !snapshot.pendingState) {
     session.oauthStatus = 'authenticated';
     session.oauthExpired = false;
     session.lastError = null;
@@ -251,6 +268,29 @@ export function createRestoredSessionFromSnapshot(
     cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
   }
   return session;
+}
+
+export async function restorePendingOAuthSession(
+  receivedState: string,
+  loadSnapshot: () => Promise<OAuthCredentialSnapshot | null>,
+): Promise<ServerSession | null> {
+  const existing = getSessionByOAuthState(receivedState);
+  if (existing) return existing;
+  if (!receivedState) return null;
+
+  const snapshot = await loadSnapshot();
+  if (
+    !snapshot ||
+    snapshot.pendingState !== receivedState ||
+    !snapshot.codeVerifier ||
+    !Number.isFinite(Date.parse(snapshot.savedAt)) ||
+    Date.now() - Date.parse(snapshot.savedAt) > 15 * 60 * 1000 ||
+    Date.parse(snapshot.savedAt) > Date.now() + 60 * 1000
+  ) {
+    return null;
+  }
+
+  return createRestoredSessionFromSnapshot(snapshot);
 }
 
 export function findLatestAuthenticatedSession(): ServerSession | null {
@@ -760,6 +800,16 @@ export async function startOAuthFlow(
       throw new Error('OAuth SDK did not yield an Astrocade authorization URL.');
     }
 
+    // Persist state and PKCE verifier in the encrypted durable credential
+    // envelope before sending the user to Astrocade. This allows a callback
+    // handled by a different Cloud Run instance to restore the same flow.
+    const pendingSave = await persistSessionSnapshot(session, 'oauth_initiation');
+    if (!pendingSave.ok) {
+      throw new Error(
+        `Could not persist the pending OAuth state and PKCE verifier: ${pendingSave.error ?? 'durable storage unavailable'}`
+      );
+    }
+
     setCheck(
       session,
       'oauth_auth',
@@ -772,6 +822,10 @@ export async function startOAuthFlow(
       state: session.pendingState,
     };
   } catch (err) {
+    removeOAuthStateMapping(session);
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -850,6 +904,7 @@ export async function completeOAuthCallback(params: {
 
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'authenticated';
     session.oauthExpired = false;
     session.lastError = null;
