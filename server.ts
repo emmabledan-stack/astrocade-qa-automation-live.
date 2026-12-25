@@ -1423,6 +1423,44 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Read-only gate for the optional browser dashboard mirror. Do not permit
+  // client writes unless the selected database is explicitly marked free-tier
+  // eligible by the documented Firestore metadata field.
+  app.get('/api/automation/firestore-readiness', async (_req, res) => {
+    if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
+      res.status(503).json({
+        storageBackend: defaultDurableStore.getStorageStatus().backend,
+        connected: false,
+        freeTier: false,
+        writeAllowed: false,
+      });
+      return;
+    }
+    try {
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const freeTier = connectivity.freeTier === true;
+      const writeAllowed = connectivity.connected === true && freeTier;
+      res.status(writeAllowed ? 200 : 503).json({
+        storageBackend: 'firestore',
+        connected: connectivity.connected === true,
+        freeTier,
+        databaseId: connectivity.databaseId,
+        writeAllowed,
+        reason: writeAllowed
+          ? null
+          : 'Firestore dashboard writes are disabled until the documented freeTier field is true.',
+      });
+    } catch (err) {
+      res.status(503).json({
+        storageBackend: 'firestore',
+        connected: false,
+        freeTier: false,
+        writeAllowed: false,
+        reason: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
   app.get('/api/automation/db-health', async (req, res) => {
     const auth = authorizeDbHealthRequest({
       headers: req.headers,
