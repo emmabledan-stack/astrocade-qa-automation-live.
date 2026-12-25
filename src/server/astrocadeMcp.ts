@@ -50,6 +50,17 @@ const MCP_CONNECT_TIMEOUT_MS = 30_000;
 const MCP_TOOL_TIMEOUT_MS = 30_000;
 const MCP_INVENTORY_TOTAL_TIMEOUT_MS = 90_000;
 
+/**
+ * Explicit, development-only OAuth bootstrap for AI Studio preview instances
+ * that cannot reach Firestore directly. State and PKCE material remain in this
+ * process only; a restart invalidates the flow. Production always requires the
+ * normal encrypted durable persistence path.
+ */
+export function isPreviewOAuthHandoffEnabled(): boolean {
+  return process.env.ASTROCADE_PREVIEW_OAUTH_HANDOFF === 'true'
+    && (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test');
+}
+
 /** A bounded wait: a stalled MCP operation must fail rather than leave the worker running forever. */
 export async function withMcpOperationTimeout<T>(
   operation: Promise<T>,
@@ -152,6 +163,12 @@ async function persistSessionSnapshot(
   session: ServerSession,
   context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
+  if (isPreviewOAuthHandoffEnabled()) {
+    // The preview process cannot promise durable storage or cross-instance
+    // callback recovery. Keep secrets in memory until the explicit encrypted
+    // browser handoff writes the ciphertext envelope through Firebase Auth.
+    return { ok: true };
+  }
   const snap = exportSessionCredentialSnapshot(session);
   if (!snap) {
     return context === 'oauth_initiation'
@@ -198,6 +215,7 @@ async function persistSessionSnapshot(
 }
 
 async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  if (isPreviewOAuthHandoffEnabled()) return;
   if (session.tokens?.access_token) {
     const result = await persistSessionSnapshot(session, 'oauth_callback');
     if (!result.ok) {
