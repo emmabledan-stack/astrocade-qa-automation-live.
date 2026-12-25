@@ -11,11 +11,12 @@ import {
 } from '../utils/firestoreSync';
 
 interface FirestoreSyncCardProps {
+  authenticationOnlyPreview?: boolean;
   automation: AutomationDashboardState | null;
   repairAuditRecords: RepairAuditSummaryRecord[];
 }
 
-export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreSyncCardProps) {
+export function FirestoreSyncCard({ authenticationOnlyPreview = false, automation, repairAuditRecords }: FirestoreSyncCardProps) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
@@ -144,11 +145,13 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {user ? (
             <>
-              <button type="button" onClick={() => void handleSyncNow()} disabled={syncing || authBusy || !user.emailVerified || !firebaseConfigured}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer">
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{syncing ? 'Syncing…' : 'Sync dashboard mirror'}</span>
-              </button>
+              {!authenticationOnlyPreview && (
+                <button type="button" onClick={() => void handleSyncNow()} disabled={syncing || authBusy || !user.emailVerified || !firebaseConfigured}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer">
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{syncing ? 'Syncing…' : 'Sync dashboard mirror'}</span>
+                </button>
+              )}
               <button type="button" onClick={() => void handleSyncEncryptedCredentials()} disabled={credentialSyncing || authBusy || syncing || !user.emailVerified || !firebaseConfigured}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 cursor-pointer">
                 <KeyRound className={`h-3.5 w-3.5 ${credentialSyncing ? 'animate-pulse' : ''}`} aria-hidden="true" />
