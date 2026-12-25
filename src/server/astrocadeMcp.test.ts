@@ -23,6 +23,7 @@ import {
   startOAuthFlow,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
+  restoreStoredOAuthCredentialsIntoSession,
   serializeSessionState,
   setCredentialPersistenceHooks,
   withMcpOperationTimeout,
@@ -659,6 +660,8 @@ test('stale OAuth provider invalidation cannot clear a newer encrypted credentia
   assert.ok(restored.session);
   assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
   persisted = newer;
+  await restoreStoredOAuthCredentialsIntoSession(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
 
   await buildOAuthProvider(restored.session).invalidateCredentials?.('tokens');
 
@@ -699,6 +702,8 @@ test('stale confirmed OAuth expiration cannot clear a newer encrypted credential
   assert.ok(restored.session);
   assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
   persisted = newer;
+  await restoreStoredOAuthCredentialsIntoSession(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
 
   await assert.rejects(
     async () => {
