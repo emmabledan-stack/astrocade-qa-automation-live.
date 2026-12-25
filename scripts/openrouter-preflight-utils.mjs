@@ -22,9 +22,10 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   if (status === 402) return false;
   if (status === 429) {
     const text = String(message || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const accountWideLimit = /insufficient credits|credits exhausted|quota exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|daily limit|rate limit exceeded/.test(text);
+    const modelSpecific = /per[\s-]?model|model[\s-]?specific|provider returned error model/.test(text);
+    const accountWideLimit = /insufficient credits|credits exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free daily (?:quota|limit).*exhausted|daily (?:quota|limit).*exhausted|rate limit exceeded/.test(text);
     if (accountWideLimit) return false;
-    return /per[\s-]?model|model[\s-]?specific|provider returned error model/.test(text);
+    return modelSpecific;
   }
   if (status === 404 || status >= 500) return true;
   if (status === 400) {
