@@ -1,14 +1,23 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import { getFirestore, type Firestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-// This is browser Firebase configuration only. It is not used by the
-// GitHub Actions worker, which continues to authenticate with Google WIF.
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+// Firebase browser API keys are supplied at build time and are not committed.
+// This client is only for the optional dashboard mirror; server workers use WIF.
+const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? '';
+export const firebaseConfigured = apiKey.length > 0;
 
-export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const app: FirebaseApp | null = firebaseConfigured
+  ? (getApps().length > 0
+      ? getApp()
+      : initializeApp({ ...firebaseConfig, apiKey }))
+  : null;
+
+export const auth: Auth | null = app ? getAuth(app) : null;
+export const db: Firestore | null = app
+  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+  : null;
 export const firebaseProjectId = firebaseConfig.projectId;
 export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
 
