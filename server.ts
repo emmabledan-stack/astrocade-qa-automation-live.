@@ -737,7 +737,7 @@ async function startServer(): Promise<void> {
           localBaseUrl: 'http://127.0.0.1:' + port,
           autoRepair: req.body?.autoRepair === true,
           assertLease,
-          maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 30,
+          maxGames: Number.isFinite(Number(req.body?.maxGames)) ? Number(req.body.maxGames) : 40,
           batchIndex: Number.isInteger(Number(req.body?.batchIndex)) && Number(req.body.batchIndex) >= 0 ? Number(req.body.batchIndex) : undefined,
           batchSize: Number.isInteger(Number(req.body?.batchSize)) && Number(req.body.batchSize) > 0 ? Number(req.body.batchSize) : undefined,
           priorityGameIds,
