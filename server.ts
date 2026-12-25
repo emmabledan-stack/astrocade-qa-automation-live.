@@ -515,7 +515,7 @@ async function startServer(): Promise<void> {
     </div>
     <script>
       (function () {
-        var payload = { type: 'OAUTH_AUTH_SUCCESS', sessionId: ${JSON.stringify(session.id)} };
+        var payload = { type: 'OAUTH_AUTH_SUCCESS', sessionId: ${JSON.stringify(session.id)}, previewOAuthHandoff: ${JSON.stringify(previewOAuthHandoffEnabled)} };
         if (window.opener) {
           window.opener.postMessage(payload, window.location.origin);
           setTimeout(function () { window.close(); }, 350);
