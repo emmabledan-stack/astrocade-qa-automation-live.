@@ -41,7 +41,7 @@ const connectivity = await store.verifyReadOnlyConnectivity();
 if (!connectivity.connected) {
   throw new Error('Firestore read-only connectivity failed: ' + (connectivity.error || 'unknown error'));
 }
-console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + '.');
+console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
 const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
 if (!oauthSnapshot?.tokens ||
