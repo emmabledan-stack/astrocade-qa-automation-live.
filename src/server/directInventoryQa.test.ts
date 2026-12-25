@@ -921,7 +921,7 @@ test('test-only Direct Inventory run honors an explicit focused batch limit', as
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: false,
-    maxGames: 40,
+    maxGames: 30,
     runTestOne: async ({ game }) => {
       testedCount++;
       return {
