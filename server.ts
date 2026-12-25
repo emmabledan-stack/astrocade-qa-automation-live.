@@ -144,11 +144,24 @@ function resolveSession(req: Request, res: Response) {
 async function resolveOrRestoreSession(req: Request, res: Response) {
   let session = resolveSession(req, res);
   if (
-    session.oauthStatus === 'unauthenticated' &&
+    session.oauthStatus !== 'authenticated' &&
     !session.pendingState &&
-    !session.oauthExpired &&
-    !findLatestAuthenticatedSession()
+    !session.oauthExpired
   ) {
+    // Startup restoration can create an authenticated session under a new
+    // server-side ID while the browser still holds an older cookie. Reattach
+    // the existing authenticated session instead of returning a stale one.
+    const latestAuthenticated = findLatestAuthenticatedSession();
+    if (latestAuthenticated) {
+      session = latestAuthenticated;
+      attachSessionCookie(req, res, session.id);
+      return session;
+    }
+
+    // The preview handoff is deliberately process-memory-only. Never try to
+    // recover its credentials from Firestore or a local fallback store.
+    if (isEphemeralOAuthHandoffEnabled()) return session;
+
     const readiness = await checkFirestoreFreeTierReadiness();
     if (!readiness.ready) return session;
     const restored = await restoreSessionOnStartup(() =>
