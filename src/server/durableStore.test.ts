@@ -836,7 +836,7 @@ test('Firestore credential restore chooses the newest valid snapshot across prim
     tokens: { access_token: accessToken, refresh_token: accessToken + '-refresh', token_type: 'Bearer' },
   }, secret, { strictKeyRequired: true });
 
-  const primaryEnvelope = makeEnvelope('2026-12-25T15:00:00.000Z', 'primary-old-access');
+  let primaryEnvelope = makeEnvelope('2026-12-25T15:00:00.000Z', 'primary-old-access');
   const newerMirrorEnvelope = makeEnvelope('2026-12-25T15:05:00.000Z', 'browser-new-access');
   const olderMirrorEnvelope = makeEnvelope('2026-12-25T14:55:00.000Z', 'browser-old-access');
   let mirrorEnvelope = newerMirrorEnvelope;
@@ -881,6 +881,12 @@ test('Firestore credential restore chooses the newest valid snapshot across prim
     mirrorEnvelope = olderMirrorEnvelope;
     const primaryWins = await store.loadEncryptedOAuthCredentials();
     assert.equal(primaryWins?.tokens?.access_token, 'primary-old-access');
+
+    primaryEnvelope = makeEnvelope('not-a-valid-timestamp', 'invalid-timestamp-access');
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /invalid savedAt timestamp/i,
+    );
   } finally {
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
