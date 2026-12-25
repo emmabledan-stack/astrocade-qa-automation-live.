@@ -64,9 +64,9 @@ try {
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
+  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
