@@ -1,26 +1,8 @@
 name: Repair Provider Preflight (No Game Access)
-# Live provider health is checked on main workflow changes; no Astrocade inventory is accessed.
+# Manual only: live provider probes may consume configured provider quota.
+# No Astrocade inventory, game QA, repair or publishing is performed.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/provider-preflight.mjs'
-      - 'scripts/openrouter-preflight-utils.mjs'
-      - 'scripts/openrouter-preflight-utils.node-test.mjs'
-      - '.github/workflows/provider-preflight-only.yml'
-  pull_request:
-    paths:
-      - 'scripts/provider-preflight.mjs'
-      - 'scripts/openrouter-preflight-utils.mjs'
-      - 'scripts/openrouter-preflight-utils.node-test.mjs'
-      - '.github/workflows/provider-preflight-only.yml'
-      - 'src/server/cloudflareFallback.ts'
-      - 'src/server/thetaFallback.ts'
-      - 'src/server/aiProviderFallback.ts'
-      - 'src/server/repairService.ts'
-      - '.github/workflows/direct-inventory-qa.yml'
-      - 'src/server/geminiRetry.ts'
   workflow_dispatch:
 
 permissions:
