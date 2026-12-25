@@ -7,6 +7,7 @@ on:
       - '.github/workflows/firestore-wif-preflight.yml'
       - 'src/server/durableStore.ts'
       - 'src/server/durableStore.test.ts'
+      - 'src/server/firestoreCredentialMigration.ts'
       - 'scripts/firestore-preflight.ts'
       - 'scripts/migrate-firestore-oauth-credentials.ts'
       - 'server.ts'
