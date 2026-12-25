@@ -33,7 +33,7 @@ concurrency:
 jobs:
   daily-qa-not-authorized:
     # External dispatches are harmless unless all three independent authorisation gates are explicit.
-    if: ${{ inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
+    if: ${{ inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' || github.actor != 'emmabledan-stack' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,12 +45,12 @@ jobs:
             echo "## Daily QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires enable_game_qa=true, resume_stopped_queue=true, and repository variable ASTROCADE_GAME_ACCESS_APPROVED=true."
+            echo "This workflow requires enable_game_qa=true, resume_stopped_queue=true, repository variable ASTROCADE_GAME_ACCESS_APPROVED=true, and exact repository-owner actor emmabledan-stack."
           } >> "$GITHUB_STEP_SUMMARY"
 
   daily-private-draft-qa:
-    # Require per-run QA confirmation, separate queue-resumption confirmation and persistent owner opt-in.
-    if: ${{ inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
+    # Require per-run QA confirmation, separate queue-resumption confirmation, persistent owner opt-in, and exact owner actor.
+    if: ${{ inputs.enable_game_qa == true && inputs.resume_stopped_queue == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' && github.actor == 'emmabledan-stack' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
