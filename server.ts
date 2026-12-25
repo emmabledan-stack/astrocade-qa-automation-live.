@@ -639,6 +639,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, reports: {}, durableReportsAvailable: false, storageBackend: defaultDurableStore.getStorageStatus().backend, publishingBlocked: true });
+      return;
+    }
     let reports: Record<string, unknown> = getDirectInventoryReports();
     let durableReportsAvailable = false;
     if (defaultDurableStore.loadDirectInventoryQaReports) {
@@ -755,6 +760,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/qa/reports/audit', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, reports: [], publishingBlocked: true });
+      return;
+    }
     const store = loadRepairAuditStore();
     if (!defaultDurableStore.loadRepairAuditRecords && defaultDurableStore.getStorageStatus().backend === 'firestore') {
       res.status(503).json({ error: 'Firestore repair-audit history is unavailable from the configured durable store.' });
@@ -1432,6 +1442,11 @@ async function startServer(): Promise<void> {
   // --- Stage 4: Daily Scheduled Automation & Durable Worker Routes ---
 
   app.get('/api/automation/status', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, storageBackend: defaultDurableStore.getStorageStatus().backend, publishingBlocked: true });
+      return;
+    }
     try {
       const automation = await automationWorker.getDashboardState();
       res.json({ automation });
@@ -1504,6 +1519,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/automation/ready-to-publish', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, publishingBlocked: true, count: 0, items: [] });
+      return;
+    }
     try {
       const items = (await defaultDurableStore.listReadyToPublishQueue?.()) ?? [];
       res.json({
