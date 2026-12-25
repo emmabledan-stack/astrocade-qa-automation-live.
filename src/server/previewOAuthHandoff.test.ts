@@ -45,6 +45,12 @@ test('preview OAuth protects API, auth and sandbox routes while leaving the app 
   assert.equal(isPreviewOAuthHandoffProtectedPath('/auth/callback'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/qa-sandbox/game-1/index.html'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/API/mcp/connect'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/%61pi/mcp/connect'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/api%2fmcp%2fconnect'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/api%252fmcp%252fconnect'), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath('/api/%E0%A4%A'), true);
+  const backslash = String.fromCharCode(92);
+  assert.equal(isPreviewOAuthHandoffProtectedPath(`${backslash}api${backslash}mcp${backslash}connect`), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/api'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/auth'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/'), false);
