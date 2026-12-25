@@ -614,3 +614,64 @@ test('Firestore OAuth credential migration uses an atomic create-only document p
     restore('GOOGLE_OAUTH_ACCESS_TOKEN', originalAuth.googleToken);
   }
 });
+
+
+test('FirestoreDurableStore encrypts and restores pending OAuth PKCE state', async () => {
+  const originalFetch = global.fetch;
+  const originalFirestoreToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  let storedEnvelope: { alg: string; iv: string; tag: string; ciphertext: string } | null = null;
+  const pendingState = 'firestore-pending-state-123456';
+  const codeVerifier = 'firestore-pkce-verifier-never-plaintext';
+  const pendingAuthUrl = 'https://www.astrocade.com/oauth/authorize?state=firestore-pending-state-123456';
+
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    assert.match(url.pathname, /\/documents\/astrocade_qa_automation\/oauth_credentials$/);
+
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as {
+        fields: { jsonPayload: { stringValue: string } };
+      };
+      storedEnvelope = JSON.parse(body.fields.jsonPayload.stringValue);
+      assert.equal(storedEnvelope.alg, 'aes-256-gcm');
+      assert.doesNotMatch(JSON.stringify(storedEnvelope), /firestore-pending-state-123456|firestore-pkce-verifier-never-plaintext/);
+      return new Response(JSON.stringify({ name: 'oauth_credentials' }), { status: 200 });
+    }
+
+    if (!init?.method || init.method === 'GET') {
+      if (!storedEnvelope) return new Response('', { status: 404 });
+      return new Response(JSON.stringify({
+        fields: { jsonPayload: { stringValue: JSON.stringify(storedEnvelope) } },
+      }), { status: 200 });
+    }
+
+    throw new Error('Unexpected Firestore request method: ' + init.method);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: 'test-automation-token-key-32-chars',
+    });
+
+    await store.saveEncryptedOAuthCredentials({
+      savedAt: new Date().toISOString(),
+      redirectUri: 'https://example.test/auth/callback',
+      pendingState,
+      codeVerifier,
+      pendingAuthUrl,
+    });
+
+    const restored = await store.loadEncryptedOAuthCredentials();
+    assert.ok(restored);
+    assert.equal(restored.pendingState, pendingState);
+    assert.equal(restored.codeVerifier, codeVerifier);
+    assert.equal(restored.pendingAuthUrl, pendingAuthUrl);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalFirestoreToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalFirestoreToken;
+  }
+});
