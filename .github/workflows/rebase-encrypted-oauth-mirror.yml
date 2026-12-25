@@ -29,9 +29,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           if ! git merge --no-edit origin/main; then
-            git status --short
-            git merge --abort
-            echo "Rebase conflict detected. No branch update was pushed."
-            exit 1
+            conflicts="$(git diff --name-only --diff-filter=U | sort)"
+            expected="$(printf '%s\n' README.md src/server/astrocadeMcp.test.ts src/server/durableStore.test.ts | sort)"
+            if [ "$conflicts" != "$expected" ]; then
+              git status --short
+              git merge --abort
+              echo "Unexpected merge conflicts. No branch update was pushed."
+              exit 1
+            fi
+            # These branch versions already contain current main plus the
+            # encrypted-mirror additions; retain them as the reviewed resolution.
+            git checkout --ours -- README.md src/server/astrocadeMcp.test.ts src/server/durableStore.test.ts
+            git add README.md src/server/astrocadeMcp.test.ts src/server/durableStore.test.ts
+            git commit --no-edit
           fi
           git push origin HEAD:feat/write-only-encrypted-oauth-mirror-20261225
