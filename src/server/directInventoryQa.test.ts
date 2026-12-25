@@ -372,9 +372,9 @@ test('direct inventory selection rotates across the eligible private-draft catal
   assert.deepEqual(selectRotatingEligibleGames(games.slice(0, 3), 10, 0).map((game) => game.id), ['game-23','game-24','game-25']);
   assert.equal(selectRotatingEligibleGames(games, Number.NaN, 0).length, games.length, 'non-finite limits default to the full eligible catalogue');
   assert.equal(selectRotatingEligibleGames(games, Number.POSITIVE_INFINITY, 0).length, games.length, 'infinite limits default to the full eligible catalogue');
-  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 30-game cap');
+  assert.equal(selectRotatingEligibleGames(games, 100, 0).length, games.length, 'large explicit limits are clamped to the actual catalogue size, not an arbitrary 40-game cap');
   assert.equal(selectRotatingEligibleGames(games, 0, 0).length, games.length, 'zero means inspect every eligible draft');
-  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 30, 'a single dispatch never selects more than 30 eligible drafts');
+  assert.equal(selectRotatingEligibleGames(largeCatalogue, 1000, 0).length, 40, 'a single dispatch never selects more than 40 eligible drafts');
 });
 
 test('auto-repair full-inventory scans start at the rotating window instead of repeating the oldest IDs', async () => {
@@ -696,13 +696,15 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair has no numeric quota; only evidence-backed saved repairs are counted', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 0), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 1), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 10), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(false, 10), false);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN), false);
+test('auto-repair targets five distinct actionable games and counts only verified repairs', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'no actionable defects means no artificial repair quota');
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'a no-defect test-only batch does not require repairs');
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 2, 2), true, 'the target shrinks when only two actionable games exist');
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 4, 5), false, 'four verified repairs cannot satisfy a five-game target');
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 5, 5), true);
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 5, 5), false);
+  assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN, 5), false);
 });
 
 
@@ -952,14 +954,14 @@ test('test-only Direct Inventory defaults to the full catalogue for a non-finite
     localBaseUrl: 'http://127.0.0.1:3000', autoRepair: false, maxGames: Number.NaN,
     runTestOne: async ({ game }) => { testedCount++; return { gameId: game.id, title: game.title, realGameplayExecuted: true, bugsDiscovered: [], finalStatus: 'PASS', featuresTested: [] } as any; },
   });
-  assert.ok(testedCount > 0 && testedCount <= 30);
+  assert.ok(testedCount > 0 && testedCount <= 40);
   assert.equal(result.testedCount, testedCount);
   assert.equal(result.reports.length, testedCount);
 });
 
-test('forced auto-repair respects the hard 30-game maximum', async () => {
+test('forced auto-repair respects the hard 40-game maximum', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
-  const games = Array.from({ length: 32 }, (_, index) => ({
+  const games = Array.from({ length: 42 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
     title: `Draft ${index}`,
     publishedStatus: 'Unpublished',
@@ -976,7 +978,7 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: true,
-    maxGames: 30,
+    maxGames: 40,
     runTestOne: async ({ game }) => {
       testedCount++;
       return {
@@ -989,10 +991,10 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
       } as any;
     },
   });
-  assert.equal(testedCount, 30);
-  assert.equal(result.testedCount, 30);
-  assert.equal(result.eligibleDraftCount, 32);
-  assert.equal(result.batchEligibleDraftCount, 30);
+  assert.equal(testedCount, 40);
+  assert.equal(result.testedCount, 40);
+  assert.equal(result.eligibleDraftCount, 42);
+  assert.equal(result.batchEligibleDraftCount, 40);
   assert.equal(result.remainingEligibleDraftCount, 2);
   assert.equal(result.repairedCount, 0);
   assert.equal(result.repairTargetCount, 0);
@@ -1063,7 +1065,7 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
-  assert.equal(result.repairTargetCount, 0);
+  assert.equal(result.repairTargetCount, 5);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.skippedCount, 0);
@@ -1395,8 +1397,8 @@ test('fast source preflight flags empty runnable source files', () => {
 });
 
 
-test('Direct Inventory candidate selection enforces the hard 30-game maximum', () => {
-  assert.equal(DIRECT_INVENTORY_MAX_GAMES, 30, 'no dispatch may select more than 30 candidates');
+test('Direct Inventory candidate selection enforces the hard 40-game maximum', () => {
+  assert.equal(DIRECT_INVENTORY_MAX_GAMES, 40, 'no dispatch may select more than 40 candidates');
 });
 
 test('candidate selection excludes prohibited occult themes before the rotating window', () => {

@@ -1,4 +1,4 @@
-name: Direct Inventory Test & Repair
+name: Astrocade One-Run QA & Repair
 
 # Independent of the legacy resumable queue. Google Apps Script dispatches this
 # workflow on its externally configured Europe/London schedule. This workflow never
@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 30)"
+        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 40)"
         required: true
         type: number
-        default: 30
+        default: 40
       allow_smaller_batch:
         description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
@@ -26,7 +26,7 @@ on:
         description: "Enable Astrocade inventory access and game QA for this run. Also requires repository variable ASTROCADE_GAME_ACCESS_APPROVED=true and all infrastructure/OAuth gates."
         required: true
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -52,13 +52,14 @@ jobs:
             echo "## Direct Inventory QA held"
             echo
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
-            echo "This workflow requires both the per-run enable_game_qa confirmation and the repository variable ASTROCADE_GAME_ACCESS_APPROVED=true."
+            echo "This workflow requires enable_game_qa=true and repository variable ASTROCADE_GAME_ACCESS_APPROVED=true. Infrastructure checks, inventory, QA and repairs were not run."
           } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   direct-inventory-test-repair:
     # Require both explicit per-run confirmation and a persistent repository opt-in.
     if: ${{ inputs.enable_game_qa == true && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true' }}
-    name: Direct Inventory Test & Repair (maximum 30 candidates)
+    name: Astrocade One-Run QA & Repair (maximum 40 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -354,12 +355,12 @@ jobs:
         id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ inputs.max_games || 30 }}
+          MAX_GAMES: ${{ inputs.max_games || 40 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
           set -euo pipefail
-          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 30 ]; then
-            echo "::error::max_games must be an integer between 1 and 30."
+          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 40 ]; then
+            echo "::error::max_games must be an integer between 1 and 40."
             exit 1
           fi
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
@@ -405,7 +406,7 @@ jobs:
             runId: r.runId,
             status: r.status,
             autoRepair: process.env.AUTO_REPAIR === 'true',
-            maxGamesEffective: process.env.MAX_GAMES === 'all' ? 'all' : Number(process.env.MAX_GAMES || 30),
+            maxGamesEffective: process.env.MAX_GAMES === 'all' ? 'all' : Number(process.env.MAX_GAMES || 40),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
@@ -544,8 +545,12 @@ jobs:
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
-            console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
+          if (summary.testedCount > 40 || summary.batchEligibleDraftCount > 40) {
+            console.error('::error::Direct Inventory exceeded the hard 40-candidate maximum.');
+            process.exit(1);
+          }
+          if (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true) {
+            console.error('::error::The five-game evidence-based repair target was not met. Only saved repairs with a passing independent retest count; the target is reduced only when fewer than five actionable defective games were found.');
             process.exit(1);
           }
           if (summary.testedCount < summary.batchEligibleDraftCount) {

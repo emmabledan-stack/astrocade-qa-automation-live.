@@ -15,8 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-// Every Direct Inventory dispatch is capped at 30 strict eligible private unpublished drafts.
-export const DIRECT_INVENTORY_MAX_GAMES = 30;
+// Every Direct Inventory dispatch is capped at 40 strict eligible private unpublished drafts.
+export const DIRECT_INVENTORY_MAX_GAMES = 40;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
@@ -538,12 +538,19 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-/** No fixed repair quota: only genuinely verified repairs are counted. */
-export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
+/** Aim for five distinct games with confirmed actionable defects; never count unverified repairs. */
+export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
-/** Preserve compatibility while keeping repair completion evidence-based rather than quota-based. */
-export function hasMetDirectInventoryRepairTarget(autoRepair: boolean, repairedCount: number): boolean {
-  return autoRepair && Number.isFinite(repairedCount) && repairedCount >= 0;
+/** The effective target is capped by the number of games with confirmed actionable defects. */
+export function hasMetDirectInventoryRepairTarget(
+  autoRepair: boolean,
+  repairedCount: number,
+  repairTargetCount = DIRECT_INVENTORY_REPAIR_TARGET
+): boolean {
+  if (!Number.isFinite(repairTargetCount) || repairTargetCount < 0) return false;
+  if (!Number.isFinite(repairedCount) || repairedCount < 0) return false;
+  if (repairTargetCount === 0) return true;
+  return autoRepair && repairedCount >= repairTargetCount;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.qa-data');
@@ -1149,7 +1156,6 @@ export async function runDirectInventoryTestAndRepair(params: {
     const batchSize = isBatchMode ? Math.max(1, Math.min(100, Math.floor(params.batchSize as number))) : orderedEligible.length;
     const batchStart = batchIndex === null ? 0 : batchIndex * batchSize;
     const candidatePool = batchIndex === null ? orderedEligible : orderedEligible.slice(batchStart, batchStart + batchSize);
-    const repairTargetCount = 0;
     const requestedLimit = Number.isFinite(params.maxGames) ? Math.floor(params.maxGames as number) : candidatePool.length;
     const limit = candidatePool.length === 0 ? 0 :
       Math.max(1, Math.min(candidatePool.length, DIRECT_INVENTORY_MAX_GAMES,
@@ -1277,7 +1283,15 @@ export async function runDirectInventoryTestAndRepair(params: {
     const reportMetrics = summarizeDirectInventoryReports(runReports);
     const testedCount = reportMetrics.testedCount;
     const repairedCount = reportMetrics.successfulRetestCount;
-    const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount);
+    const actionableRepairGameCount = runReports.filter((report) =>
+      (report.bugsDiscovered?.length ?? 0) > 0 ||
+      (report.featuresTested ?? []).some((step) => step.status === 'failed')
+    ).length;
+    const repairTargetCount = Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount);
+    const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount, repairTargetCount);
+    if (!repairTargetMet) {
+      errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} distinct games were saved and passed independent retesting. No unverified or merely attempted repair is counted.`);
+    }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
     const failedCount = runReports.filter((report) => report.finalStatus === 'FAIL').length;
     const needsReviewCount = runReports.filter((report) => report.finalStatus === 'NEEDS_REVIEW').length;
