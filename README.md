@@ -208,7 +208,7 @@ npm run start
 
 ## Repair Provider Order and Firecrawl
 
-The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
+The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository. OpenRouter is restricted to explicitly free routes (`:free`, `openrouter/free`, or catalogue models whose prompt and completion prices are both zero); paid models are never attempted. A generic provider HTTP 429 rotates to another bounded free candidate, while clear account-wide quota, balance, billing, or payment errors stop OpenRouter rotation.
 
 Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
 
