@@ -53,7 +53,7 @@ export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
   } catch {
     return true;
   }
-  normalizedPath = normalizedPath.split(String.fromCharCode(92)).join('/').toLowerCase();
+  normalizedPath = normalizedPath.split(String.fromCharCode(92)).join('/').replace(/\/+?/g, '/').toLowerCase();
   return (
     normalizedPath === '/api' ||
     normalizedPath.startsWith('/api/') ||
