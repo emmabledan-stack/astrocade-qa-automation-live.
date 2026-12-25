@@ -385,17 +385,29 @@ async function startServer(): Promise<void> {
       const { authorizationUrl } = await startOAuthFlow(session, {
         ephemeralHandoff: isEphemeralOAuthHandoffEnabled(),
       });
-      res.json({
-        authorizationUrl,
-        state: serializeSessionState(session),
-        sessionId: session.id,
-      });
+      res.json(isEphemeralOAuthHandoffEnabled()
+        ? {
+            authorizationUrl,
+            sessionId: session.id,
+            oauthBootstrapMode: 'authentication_only_ephemeral',
+          }
+        : {
+            authorizationUrl,
+            state: serializeSessionState(session),
+            sessionId: session.id,
+          });
     } catch (err) {
-      res.status(502).json({
-        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
-        state: serializeSessionState(session),
-        sessionId: session.id,
-      });
+      res.status(502).json(isEphemeralOAuthHandoffEnabled()
+        ? {
+            error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+            sessionId: session.id,
+            oauthBootstrapMode: 'authentication_only_ephemeral',
+          }
+        : {
+            error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+            state: serializeSessionState(session),
+            sessionId: session.id,
+          });
     }
   });
 
