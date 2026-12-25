@@ -66,7 +66,15 @@ if (oauthCredentialStatus === 'present') {
 } else if (requireOAuthCredentials) {
   throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; no legacy database fallback or credential migration is attempted.');
+}
+
+if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
+  if (oauthCredentialStatus !== 'present') {
+    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable encrypted Astrocade OAuth credential was found. No lock or synthetic probe documents were written.');
+  }
+  console.log('READ-ONLY PREFLIGHT PASS: Firestore connectivity and the existing encrypted OAuth credential were verified. No worker locks or synthetic probe documents were created.');
+  process.exit(0);
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
