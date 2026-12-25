@@ -63,6 +63,7 @@ jobs:
           FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
           FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
@@ -212,6 +213,7 @@ jobs:
           FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
           REQUIRE_FIRESTORE_OAUTH: "false"
         run: npx tsx scripts/firestore-preflight.ts
 
@@ -234,6 +236,7 @@ jobs:
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           DURABLE_STORE_BACKEND: firestore
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+          FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
