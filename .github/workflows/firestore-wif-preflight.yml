@@ -126,7 +126,7 @@ jobs:
             echo "::warning::Cloud Run service discovery is unavailable to the WIF identity (HTTP $code); no Cloud Run settings were changed."
             exit 0
           fi
-          node - "$response_file" <<'NODE'
+          node --input-type=module - "$response_file" <<'NODE'
           const fs = require('node:fs');
           const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
           const services = Array.isArray(payload.services) ? payload.services : [];
