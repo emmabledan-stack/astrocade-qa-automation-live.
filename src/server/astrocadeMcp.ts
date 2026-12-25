@@ -314,9 +314,12 @@ export async function restoreStoredOAuthCredentialsIntoSession(
     return null;
   }
 
+  const previouslyOwnedSnapshot = session.persistedCredentialSnapshot ?? null;
   const snapshot = await credentialHooks.onLoad();
-  session.persistedCredentialSnapshot = snapshot;
-  if (!snapshot) return null;
+  if (!snapshot) {
+    session.persistedCredentialSnapshot = null;
+    return null;
+  }
   const savedAt = Date.parse(snapshot.savedAt);
   if (!Number.isFinite(savedAt) || savedAt > Date.now() + 60_000) {
     throw new Error('Existing encrypted OAuth credential snapshot has an invalid savedAt timestamp; refusing to replace it.');
@@ -332,6 +335,23 @@ export async function restoreStoredOAuthCredentialsIntoSession(
     cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
   }
   if (snapshot.discoveryState) session.discoveryState = snapshot.discoveryState;
+
+  // Do not let an older session adopt a newer durable snapshot merely because it
+  // re-read storage. Only retain it as this session's expected CAS version when
+  // the hydrated in-memory state matches and no different snapshot was already owned.
+  const sessionMatchesSnapshot =
+    (session.restoredRedirectUri || getRedirectUri()) === snapshot.redirectUri &&
+    JSON.stringify(session.clientInformation ?? null) === JSON.stringify(snapshot.clientInformation ?? null) &&
+    JSON.stringify(session.tokens ?? null) === JSON.stringify(snapshot.tokens ?? null) &&
+    JSON.stringify(session.discoveryState ?? null) === JSON.stringify(snapshot.discoveryState ?? null) &&
+    (session.pendingState ?? undefined) === (snapshot.pendingState ?? undefined) &&
+    (session.codeVerifier ?? undefined) === (snapshot.codeVerifier ?? undefined) &&
+    (session.pendingAuthUrl ?? undefined) === (snapshot.pendingAuthUrl ?? undefined);
+  const previouslyOwnedMatches =
+    !previouslyOwnedSnapshot || JSON.stringify(previouslyOwnedSnapshot) === JSON.stringify(snapshot);
+  if (sessionMatchesSnapshot && previouslyOwnedMatches) {
+    session.persistedCredentialSnapshot = snapshot;
+  }
   return snapshot;
 }
 
