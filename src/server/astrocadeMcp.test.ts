@@ -871,6 +871,9 @@ test('ephemeral OAuth handoff keeps PKCE and tokens in memory and never writes o
   assert.equal(session.tokens?.access_token, 'ephemeral-access-token');
   assert.equal(saveCount, 0);
 
+  if (typeof provider.invalidateCredentials !== 'function') {
+    throw new Error('OAuth provider credential invalidation callback is not available.');
+  }
   await provider.invalidateCredentials('tokens');
   assert.equal(session.tokens, undefined);
   assert.equal(clearCount, 0);
