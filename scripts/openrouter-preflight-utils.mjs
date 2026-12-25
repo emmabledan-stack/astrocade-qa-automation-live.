@@ -9,7 +9,12 @@ export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, avai
       if (typeof item?.id !== 'string' || !item.id.trim()) return false;
       const id = item.id.trim();
       const freeById = id === 'openrouter/free' || /:free$/.test(id);
-      const freeByPrice = Number(item.pricing?.prompt) === 0 && Number(item.pricing?.completion) === 0;
+      const promptPrice = item.pricing?.prompt;
+      const completionPrice = item.pricing?.completion;
+      const freeByPrice = promptPrice !== undefined && promptPrice !== null &&
+        completionPrice !== undefined && completionPrice !== null &&
+        Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
+        Number(promptPrice) === 0 && Number(completionPrice) === 0;
       return (freeById || freeByPrice) &&
         (!item.architecture?.modality || String(item.architecture.modality).includes('->text')) &&
         !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id);
