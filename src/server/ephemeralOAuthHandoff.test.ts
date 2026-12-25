@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   isEphemeralOAuthHandoffEnabled,
+  isEphemeralOAuthProtectedPath,
   isEphemeralOAuthRouteAllowed,
 } from './ephemeralOAuthHandoff.ts';
 
@@ -26,6 +27,15 @@ test('ephemeral OAuth handoff is disabled in CI, preflight and scheduled environ
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_PREFLIGHT_READ_ONLY: 'true' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_SCHEDULER_ENABLED: 'true' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, EXTERNAL_SCHEDULER_CONFIGURED: 'true' }), false);
+});
+
+test('ephemeral OAuth protects API/auth/sandbox paths without blocking the app shell or static assets', () => {
+  assert.equal(isEphemeralOAuthProtectedPath('/api/health'), true);
+  assert.equal(isEphemeralOAuthProtectedPath('/auth/callback'), true);
+  assert.equal(isEphemeralOAuthProtectedPath('/qa-sandbox/game-1/index.html'), true);
+  assert.equal(isEphemeralOAuthProtectedPath('/'), false);
+  assert.equal(isEphemeralOAuthProtectedPath('/index.html'), false);
+  assert.equal(isEphemeralOAuthProtectedPath('/assets/app.js'), false);
 });
 
 test('ephemeral OAuth allowlist permits only OAuth handoff and safe read-only endpoints', () => {
