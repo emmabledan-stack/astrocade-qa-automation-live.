@@ -40,8 +40,13 @@ test('preview local OAuth store persists only an encrypted credential envelope',
   try {
     const store = new LocalAtomicDurableStore({ dir, encryptionSecret: KEY, isTestDir: true });
     await store.saveEncryptedOAuthCredentials(snapshot);
-    const encryptedFile = fs.readFileSync(path.join(dir, 'oauth-credentials.enc.json'), 'utf8');
+    const encryptedPath = path.join(dir, 'oauth-credentials.enc.json');
+    const encryptedFile = fs.readFileSync(encryptedPath, 'utf8');
     assert.match(encryptedFile, /aes-256-gcm/);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(encryptedPath).mode & 0o777, 0o600);
+    }
     assert.equal(encryptedFile.includes('preview-access-token-secret'), false);
     assert.equal(encryptedFile.includes('preview-refresh-token-secret'), false);
     const restored = await store.loadEncryptedOAuthCredentials();
