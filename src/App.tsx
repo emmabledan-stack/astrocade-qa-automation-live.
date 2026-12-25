@@ -302,7 +302,11 @@ export default function App() {
         setPendingAuthUrlFallback(null);
         setIsSimulated(false);
         setSimulatedPulledGame(null);
-        void connectAndFetchInventory();
+        // OAuth success establishes the authenticated session only. Inventory access
+        // remains a separate, explicit user action in the inventory panel.
+        void apiFetch('/api/status').catch((err) => {
+          setLocalError(err instanceof Error ? err.message : String(err));
+        });
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         setAuthBusy(false);
         setPendingAuthUrlFallback(null);
@@ -313,7 +317,7 @@ export default function App() {
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [apiFetch, connectAndFetchInventory]);
+  }, [apiFetch]);
 
   const handleConnect = async () => {
     setAuthBusy(true);
@@ -327,8 +331,10 @@ export default function App() {
       const authorizationUrl: string = data?.authorizationUrl ?? '';
 
       if (!authorizationUrl) {
+        // A missing popup URL can mean an existing authenticated session. Refresh
+        // status only; never turn the Connect action into an implicit inventory read.
         setAuthBusy(false);
-        await connectAndFetchInventory();
+        await apiFetch('/api/status');
         return;
       }
 
