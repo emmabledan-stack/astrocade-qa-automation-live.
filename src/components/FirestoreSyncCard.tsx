@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Cloud, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import type { AutomationDashboardState, GameQaReport } from '../types/astrocade';
-import { auth, firebaseProjectId, firestoreDatabaseId, googleProvider } from '../firebase';
+import { auth, firebaseConfigured, firebaseProjectId, firestoreDatabaseId, googleProvider } from '../firebase';
 import {
   loadFirestoreSyncCounts,
   syncDashboardToFirestore,
@@ -24,10 +24,16 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  useEffect(() => onAuthStateChanged(auth, (nextUser) => {
-    setUser(nextUser);
-    setAuthReady(true);
-  }), []);
+  useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
+    return onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+  }, []);
 
   const refreshCounts = useCallback(async (uid: string) => {
     try {
@@ -51,6 +57,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
     setSyncError(null);
     setSyncNotice(null);
     try {
+      if (!auth) throw new Error('Firebase dashboard sync is not configured. Set VITE_FIREBASE_API_KEY in the app environment.');
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : String(error));
@@ -63,6 +70,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
     setAuthBusy(true);
     setSyncError(null);
     try {
+      if (!auth) return;
       await signOut(auth);
       setSummary(null);
     } catch (error) {
@@ -73,7 +81,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
   };
 
   const handleSyncNow = async () => {
-    if (!user || !user.emailVerified) return;
+    if (!auth || !user || !user.emailVerified) return;
     setSyncing(true);
     setSyncError(null);
     setSyncNotice(null);
@@ -117,6 +125,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
             Project <code className="font-mono">{firebaseProjectId}</code> · Database{' '}
             <code className="font-mono break-all">{firestoreDatabaseId}</code>
           </p>
+          {!firebaseConfigured && <p role="status" className="mt-1 text-xs font-medium text-amber-800">Dashboard mirror is not configured: supply the existing Firebase web API key through VITE_FIREBASE_API_KEY. No key is stored in this repository.</p>}
           <p className="mt-1 max-w-3xl text-xs text-slate-600">
             This optional mirror stores owner-scoped dashboard summaries only. OAuth tokens, PKCE verifiers,
             encryption keys, worker locks and server automation state are not written here. A successful mirror
@@ -135,7 +144,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {user ? (
             <>
-              <button type="button" onClick={() => void handleSyncNow()} disabled={syncing || authBusy || !user.emailVerified}
+              <button type="button" onClick={() => void handleSyncNow()} disabled={syncing || authBusy || !user.emailVerified || !firebaseConfigured}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer">
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
                 <span>{syncing ? 'Syncing…' : 'Sync dashboard mirror'}</span>
@@ -146,7 +155,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
               </button>
             </>
           ) : (
-            <button type="button" onClick={() => void handleSignIn()} disabled={!authReady || authBusy}
+            <button type="button" onClick={() => void handleSignIn()} disabled={!authReady || authBusy || !firebaseConfigured}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer">
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" /><span>{authBusy ? 'Signing in…' : 'Sign in with Google'}</span>
             </button>
