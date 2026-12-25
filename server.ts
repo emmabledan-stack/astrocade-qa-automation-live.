@@ -97,6 +97,33 @@ function attachSessionCookie(req: Request, res: Response, sessionId: string): vo
   });
 }
 
+async function checkFirestoreFreeTierReadiness(): Promise<{ ready: boolean; reason?: string }> {
+  if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
+    return { ready: false, reason: 'The existing Firestore backend is not active.' };
+  }
+  try {
+    const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+    if (!connectivity.connected) {
+      return { ready: false, reason: 'The existing Firestore database is not reachable.' };
+    }
+    if (connectivity.freeTier !== true) {
+      return {
+        ready: false,
+        reason: 'The existing Firestore database is not documented as free-tier eligible. Paid database reads/writes and game access remain blocked.',
+      };
+    }
+    if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
+      return { ready: false, reason: 'AUTOMATION_TOKEN_KEY is missing or invalid.' };
+    }
+    return { ready: true };
+  } catch (error) {
+    return {
+      ready: false,
+      reason: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    };
+  }
+}
+
 function resolveSession(req: Request, res: Response) {
   const headerSid =
     typeof req.headers['x-astrocade-session'] === 'string'
@@ -120,6 +147,8 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
     !session.oauthExpired &&
     !findLatestAuthenticatedSession()
   ) {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) return session;
     const restored = await restoreSessionOnStartup(() =>
       defaultDurableStore.loadEncryptedOAuthCredentials()
     );
@@ -135,35 +164,36 @@ async function guardFirestoreGameAccess(
   res: Response,
   requireOAuthCredentials = true,
 ): Promise<boolean> {
-  try {
-    if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
-      throw new Error('Game access is blocked until the existing Firestore backend is active.');
-    }
-    const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
-    if (!connectivity.connected) {
-      throw new Error('Game access is blocked because the existing Firestore database is not reachable.');
-    }
-    if (connectivity.freeTier !== true) {
-      throw new Error('Game access is blocked because the existing Firestore database is not documented as free-tier eligible. No paid database writes are permitted.');
-    }
-    if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
-      throw new Error('Game access is blocked because AUTOMATION_TOKEN_KEY is missing or invalid.');
-    }
-    if (requireOAuthCredentials) {
-      const snapshot = await defaultDurableStore.loadEncryptedOAuthCredentials();
-      if (!snapshot?.tokens?.access_token && !snapshot?.tokens?.refresh_token) {
-        throw new Error('Game access is blocked because no encrypted Astrocade OAuth credentials can be restored from Firestore.');
-      }
-    }
-    return true;
-  } catch (error) {
+  const readiness = await checkFirestoreFreeTierReadiness();
+  if (!readiness.ready) {
     res.status(503).json({
-      error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+      error: readiness.reason || 'Firestore infrastructure is not ready.',
       gameAccessStarted: false,
       publishingBlocked: true,
     });
     return false;
   }
+  if (requireOAuthCredentials) {
+    try {
+      const snapshot = await defaultDurableStore.loadEncryptedOAuthCredentials();
+      if (!snapshot?.tokens?.access_token && !snapshot?.tokens?.refresh_token) {
+        res.status(503).json({
+          error: 'Game access is blocked because no encrypted Astrocade OAuth credentials can be restored from Firestore.',
+          gameAccessStarted: false,
+          publishingBlocked: true,
+        });
+        return false;
+      }
+    } catch (error) {
+      res.status(503).json({
+        error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+        gameAccessStarted: false,
+        publishingBlocked: true,
+      });
+      return false;
+    }
+  }
+  return true;
 }
 
 function escapeHtml(text: string): string {
