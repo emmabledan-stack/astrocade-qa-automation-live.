@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  isEphemeralOAuthCallbackSessionValid,
   isEphemeralOAuthHandoffEnabled,
   isEphemeralOAuthProtectedPath,
   isEphemeralOAuthRouteAllowed,
@@ -21,6 +22,14 @@ test('ephemeral OAuth handoff requires explicit development-only configuration',
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, NODE_ENV: undefined }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_TOKEN_KEY: '' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_TOKEN_KEY: 'CHANGE_ME_AUTOMATION_TOKEN_KEY' }), false);
+});
+
+test('preview OAuth callback fails closed without the original in-memory PKCE session', () => {
+  assert.equal(isEphemeralOAuthCallbackSessionValid(false, undefined, undefined), true);
+  assert.equal(isEphemeralOAuthCallbackSessionValid(true, 'state-123', true), true);
+  assert.equal(isEphemeralOAuthCallbackSessionValid(true, undefined, true), false);
+  assert.equal(isEphemeralOAuthCallbackSessionValid(true, 'state-123', undefined), false);
+  assert.equal(isEphemeralOAuthCallbackSessionValid(true, 'state-123', false), false);
 });
 
 test('preview OAuth initiation requires an exact same-origin browser request', () => {
