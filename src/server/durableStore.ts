@@ -431,6 +431,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly oauthMirrorOwnerUid: string;
   private readonly reportCache = new Map<string, string>();
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -438,10 +439,12 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     projectId: string;
     databaseId?: string;
     encryptionSecret?: string;
+    oauthMirrorOwnerUid?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    this.oauthMirrorOwnerUid = (options.oauthMirrorOwnerUid ?? process.env.FIRESTORE_OAUTH_OWNER_UID ?? '').trim();
   }
 
   public getStorageStatus(): AutomationStorageStatus {
@@ -1066,10 +1069,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
 
   private async listEncryptedOAuthCredentialMirrors(): Promise<Array<{
     id: string;
+    ownerId: string;
     envelope: EncryptedCredentialEnvelope;
   }>> {
     const token = await this.getAccessToken();
-    const results: Array<{ id: string; envelope: EncryptedCredentialEnvelope }> = [];
+    const results: Array<{ id: string; ownerId: string; envelope: EncryptedCredentialEnvelope }> = [];
     let pageToken: string | undefined;
     do {
       const url = new URL(`${this.getDocumentsEndpoint()}/astrocade_oauth_credentials`);
@@ -1100,13 +1104,15 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       for (const doc of body.documents ?? []) {
         const id = doc.name?.split('/').pop();
         const fields = doc.fields;
+        const ownerId = fields?.ownerId?.stringValue;
         const alg = fields?.alg?.stringValue;
         const iv = fields?.iv?.stringValue;
         const tag = fields?.tag?.stringValue;
         const ciphertext = fields?.ciphertext?.stringValue;
         if (
           !id ||
-          fields?.ownerId?.stringValue !== id ||
+          !ownerId ||
+          ownerId !== id ||
           fields?.provider?.stringValue !== 'astrocade' ||
           alg !== 'aes-256-gcm' ||
           !iv ||
@@ -1118,7 +1124,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
         ) {
           throw new Error('Firestore contains an invalid owner-scoped encrypted OAuth mirror; refusing restore.');
         }
-        results.push({ id, envelope: { alg, iv, tag, ciphertext } });
+        results.push({ id, ownerId, envelope: { alg, iv, tag, ciphertext } });
       }
       pageToken = body.nextPageToken;
     } while (pageToken);
@@ -1131,6 +1137,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
+    let primarySnapshot: OAuthCredentialSnapshot | null = null;
     if (await this.hasPrimaryOAuthCredentialDocument()) {
       const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
         'astrocade_qa_automation/oauth_credentials'
@@ -1138,23 +1145,49 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (!doc?.data) {
         throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
       }
-      const restored = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
-      if (!restored) {
-        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY.');
+      primarySnapshot = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+      if (!primarySnapshot) {
+        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY; refusing fallback.');
       }
-      return restored;
     }
 
     const mirrors = await this.listEncryptedOAuthCredentialMirrors();
-    if (mirrors.length === 0) return null;
-    if (mirrors.length !== 1) {
+    if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration.');
     }
-    const restored = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
-    if (!restored) {
-      throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+    let mirrorSnapshot: OAuthCredentialSnapshot | null = null;
+    if (mirrors.length === 1) {
+      const expectedOwnerUid = this.oauthMirrorOwnerUid;
+      if (!expectedOwnerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
+        throw new Error('FIRESTORE_OAUTH_OWNER_UID is required and must be a valid Firebase UID before restoring a browser OAuth mirror.');
+      }
+      if (mirrors[0].id !== expectedOwnerUid || mirrors[0].ownerId !== expectedOwnerUid) {
+        throw new Error('Owner-scoped encrypted OAuth mirror does not match configured FIRESTORE_OAUTH_OWNER_UID; refusing credential restoration.');
+      }
+      mirrorSnapshot = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
+      if (!mirrorSnapshot) {
+        throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+      }
     }
-    return restored;
+
+    // The browser-authenticated mirror may be newer than the server-side
+    // document (for example, after a token refresh on a preview instance that
+    // cannot write with its runtime identity). Compare the authenticated
+    // encrypted snapshots rather than allowing an older primary document to
+    // shadow a newer owner-scoped mirror. Invalid timestamps fail closed.
+    if (primarySnapshot && mirrorSnapshot) {
+      const primarySavedAt = Date.parse(primarySnapshot.savedAt);
+      const mirrorSavedAt = Date.parse(mirrorSnapshot.savedAt);
+      if (!Number.isFinite(primarySavedAt) || !Number.isFinite(mirrorSavedAt)) {
+        throw new Error('Firestore OAuth credential snapshots contain an invalid savedAt timestamp; refusing to choose a credential source.');
+      }
+      return mirrorSavedAt > primarySavedAt ? mirrorSnapshot : primarySnapshot;
+    }
+    const onlySnapshot = primarySnapshot ?? mirrorSnapshot;
+    if (onlySnapshot && !Number.isFinite(Date.parse(onlySnapshot.savedAt))) {
+      throw new Error('Firestore OAuth credential snapshot contains an invalid savedAt timestamp; refusing credential restoration.');
+    }
+    return onlySnapshot;
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
@@ -1162,6 +1195,17 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     if (mirrors.length > 1) {
       throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing bulk credential deletion.');
     }
+    if (mirrors.length === 1) {
+      const expectedOwnerUid = this.oauthMirrorOwnerUid;
+      if (!expectedOwnerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
+        throw new Error('FIRESTORE_OAUTH_OWNER_UID is required before clearing a browser OAuth mirror.');
+      }
+      if (mirrors[0].id !== expectedOwnerUid || mirrors[0].ownerId !== expectedOwnerUid) {
+        throw new Error('Owner-scoped encrypted OAuth mirror does not match configured FIRESTORE_OAUTH_OWNER_UID; refusing credential deletion.');
+      }
+    }
+    // Validate mirror ownership before deleting the primary document too, so a
+    // failed owner check cannot partially clear credentials for another account.
     await this.deleteJsonDoc('astrocade_qa_automation/oauth_credentials');
     for (const mirror of mirrors) {
       await this.deleteJsonDoc(`astrocade_oauth_credentials/${mirror.id}`);

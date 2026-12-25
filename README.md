@@ -242,3 +242,10 @@ The local encrypted file is stored under `.qa-data/preview-oauth` and uses the e
 Before enabling any dashboard controls, the frontend checks `/api/health`. If the mode cannot be verified, it keeps controls disabled. In authentication-only mode it shows only Firebase sign-in and the encrypted credential sync; disconnect, dashboard-summary sync, dashboard polling, inventory, QA, repair and worker controls are hidden.
 
 This mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false in GitHub Actions and production. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
+
+
+## Provider fallback cost and quota safeguards
+
+The repair-provider order remains Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter. Firecrawl is auxiliary research only. OpenRouter runtime and preflight candidates are restricted to explicitly free routes (`:free`, `openrouter/free`) or catalogue models whose prompt and completion prices are both zero; paid routes are never attempted. Model-specific or generic retryable HTTP 429 responses may rotate through a bounded list of free candidates, while account-wide quota, balance, billing or payment errors stop rotation. Live provider probes are manual-only because they can consume provider quota.
+
+The owner-only GitHub comment router is documented in [GITHUB-COMMANDS.md](GITHUB-COMMANDS.md). It accepts only the repository owner's exact allowlisted commands and can dispatch the read-only OAuth check, Firestore WIF preflight, or manual provider preflight. Daily QA and direct-inventory QA are deliberately excluded from the command allowlist.

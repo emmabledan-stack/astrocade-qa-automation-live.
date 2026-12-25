@@ -17,6 +17,26 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Validate GitHub safe command router YAML and fixed workflow allowlist
+        run: |
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
+          grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'GH_TOKEN:' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'github.token' .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
+          grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
+          ! grep -Eq 'workflow="(daily-astrocade-qa|direct-inventory-qa)\.yml"' .github/workflows/github-safe-command-router.yml
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml; do
+            grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
+          done
+          workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
+          test "$workflow_count" -eq 3
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
+          grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
+          ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
@@ -46,3 +66,9 @@ jobs:
 
       - name: Test Groq provider-preflight quota rotation
         run: node --test scripts/groq-preflight-utils.test.mjs
+
+      - name: Test OpenRouter free-only model selection and bounded quota rotation
+        run: node --test scripts/openrouter-preflight-utils.node-test.mjs
+
+      - name: Test provider fallback ordering and free-only OpenRouter runtime
+        run: bunx tsx --test src/server/aiProviderFallback.test.ts

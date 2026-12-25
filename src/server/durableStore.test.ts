@@ -653,6 +653,7 @@ test('createDefaultDurableStore treats Firebase browser config as non-server con
 test('FirestoreDurableStore restores and clears a write-only owner-scoped encrypted OAuth mirror', async () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
   const secret = '0123456789abcdef0123456789abcdef';
   const ownerId = 'firebase-owner-uid';
   const snapshot = {
@@ -669,6 +670,7 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
   const mirrorUrlSuffix = '/documents/astrocade_oauth_credentials';
 
   process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
   global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -722,6 +724,8 @@ test('FirestoreDurableStore restores and clears a write-only owner-scoped encryp
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
     else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
   }
 });
 
@@ -823,5 +827,269 @@ test('Firestore OAuth mirror restoration rejects an owner ID mismatch before dec
     global.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
     else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+  }
+});
+
+test('Firestore credential restore chooses the newest valid snapshot across primary and browser mirror', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const makeEnvelope = (savedAt: string, accessToken: string) => encryptCredentialSnapshot({
+    savedAt,
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: accessToken, refresh_token: accessToken + '-refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+
+  let primaryEnvelope = makeEnvelope('2026-12-25T15:00:00.000Z', 'primary-old-access');
+  const newerMirrorEnvelope = makeEnvelope('2026-12-25T15:05:00.000Z', 'browser-new-access');
+  const olderMirrorEnvelope = makeEnvelope('2026-12-25T14:55:00.000Z', 'browser-old-access');
+  let mirrorEnvelope = newerMirrorEnvelope;
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  process.env.FIRESTORE_OAUTH_OWNER_UID = 'firebase-owner-uid';
+
+  global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response(JSON.stringify({
+        fields: { jsonPayload: { stringValue: JSON.stringify(primaryEnvelope) } },
+        updateTime: '2026-12-25T15:00:00.000Z',
+      }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: 'projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/firebase-owner-uid',
+          fields: {
+            ownerId: { stringValue: 'firebase-owner-uid' },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: mirrorEnvelope.alg },
+            iv: { stringValue: mirrorEnvelope.iv },
+            tag: { stringValue: mirrorEnvelope.tag },
+            ciphertext: { stringValue: mirrorEnvelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore request: ' + url);
+  };
+
+  try {
+    const store = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+
+    const newest = await store.loadEncryptedOAuthCredentials();
+    assert.equal(newest?.tokens?.access_token, 'browser-new-access');
+
+    mirrorEnvelope = olderMirrorEnvelope;
+    const primaryWins = await store.loadEncryptedOAuthCredentials();
+    assert.equal(primaryWins?.tokens?.access_token, 'primary-old-access');
+
+    primaryEnvelope = makeEnvelope('not-a-valid-timestamp', 'invalid-timestamp-access');
+    await assert.rejects(
+      store.loadEncryptedOAuthCredentials(),
+      /invalid savedAt timestamp/i,
+    );
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
+
+test('Firestore OAuth mirror restoration requires the configured Firebase owner UID', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: '2026-12-25T15:05:00.000Z',
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'owner-bound-access', refresh_token: 'owner-bound-refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  const ownerId = 'firebase-owner-uid';
+  global.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      return new Response('', { status: 404 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    throw new Error('Unexpected mocked Firestore request: ' + url);
+  };
+  try {
+    delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    const missingOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      missingOwnerStore.loadEncryptedOAuthCredentials(),
+      /FIRESTORE_OAUTH_OWNER_UID is required/i,
+    );
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    const mismatchedOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      mismatchedOwnerStore.loadEncryptedOAuthCredentials(),
+      /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
+    );
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
+    const ownerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    const restored = await ownerStore.loadEncryptedOAuthCredentials();
+    assert.equal(restored?.tokens?.access_token, 'owner-bound-access');
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
+
+test('Firestore OAuth mirror deletion requires the configured owner and never deletes another owner', async () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.FIRESTORE_ACCESS_TOKEN;
+  const originalOwnerUid = process.env.FIRESTORE_OAUTH_OWNER_UID;
+  const secret = '0123456789abcdef0123456789abcdef';
+  const ownerId = 'firebase-owner-uid';
+  const envelope = encryptCredentialSnapshot({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.test/auth/callback',
+    tokens: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer' },
+  }, secret, { strictKeyRequired: true });
+  const deletedPaths: string[] = [];
+  process.env.FIRESTORE_ACCESS_TOKEN = 'mock-firestore-token';
+  global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url.endsWith('/documents/astrocade_qa_automation/oauth_credentials')) {
+      if (method === 'DELETE') deletedPaths.push('astrocade_qa_automation/oauth_credentials');
+      return new Response(JSON.stringify({ fields: { jsonPayload: { stringValue: '{}' } } }), { status: 200 });
+    }
+    if (url.includes('/documents/astrocade_oauth_credentials') && url.includes('pageSize=100')) {
+      return new Response(JSON.stringify({
+        documents: [{
+          name: `projects/gen-lang-client-0360512290/databases/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/documents/astrocade_oauth_credentials/${ownerId}`,
+          fields: {
+            ownerId: { stringValue: ownerId },
+            provider: { stringValue: 'astrocade' },
+            alg: { stringValue: envelope.alg },
+            iv: { stringValue: envelope.iv },
+            tag: { stringValue: envelope.tag },
+            ciphertext: { stringValue: envelope.ciphertext },
+          },
+        }],
+      }), { status: 200 });
+    }
+    if (url.endsWith(`/documents/astrocade_oauth_credentials/${ownerId}`) && method === 'DELETE') {
+      deletedPaths.push(`astrocade_oauth_credentials/${ownerId}`);
+      return new Response('', { status: 200 });
+    }
+    throw new Error(`Unexpected mocked Firestore request: ${method} ${url}`);
+  };
+
+  try {
+    delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    const missingOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      missingOwnerStore.clearEncryptedOAuthCredentials(),
+      /FIRESTORE_OAUTH_OWNER_UID is required before clearing/i,
+    );
+    process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    const mismatchedOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await assert.rejects(
+      mismatchedOwnerStore.clearEncryptedOAuthCredentials(),
+      /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
+    );
+    assert.deepEqual(deletedPaths, []);
+
+    process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
+    const ownerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await ownerStore.clearEncryptedOAuthCredentials();
+    assert.deepEqual(deletedPaths.sort(), [
+      'astrocade_oauth_credentials/firebase-owner-uid',
+      'astrocade_qa_automation/oauth_credentials',
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.FIRESTORE_ACCESS_TOKEN;
+    else process.env.FIRESTORE_ACCESS_TOKEN = originalToken;
+    if (originalOwnerUid === undefined) delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    else process.env.FIRESTORE_OAUTH_OWNER_UID = originalOwnerUid;
+  }
+});
+
+
+test('LocalAtomicDurableStore encrypts preview OAuth snapshots and restricts local file permissions', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrocade-preview-oauth-'));
+  const secret = '0123456789abcdef0123456789abcdef';
+  const accessToken = 'preview-access-token-must-not-appear-in-plaintext';
+  const refreshToken = 'preview-refresh-token-must-not-appear-in-plaintext';
+  const store = new LocalAtomicDurableStore({ dir: tmpDir, encryptionSecret: secret });
+  const snapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://preview.example.test/auth/callback',
+    tokens: { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer' },
+  } as Parameters<LocalAtomicDurableStore['saveEncryptedOAuthCredentials']>[0];
+  try {
+    await store.saveEncryptedOAuthCredentials(snapshot);
+    const encryptedPath = path.join(tmpDir, 'oauth-credentials.enc.json');
+    const raw = fs.readFileSync(encryptedPath, 'utf8');
+    const parsed = JSON.parse(raw) as { alg?: string; ciphertext?: string };
+    assert.equal(parsed.alg, 'aes-256-gcm');
+    assert.equal(typeof parsed.ciphertext, 'string');
+    assert.doesNotMatch(raw, new RegExp(accessToken));
+    assert.doesNotMatch(raw, new RegExp(refreshToken));
+    const restored = await store.loadEncryptedOAuthCredentials();
+    assert.equal(restored?.tokens?.access_token, accessToken);
+    assert.equal(restored?.tokens?.refresh_token, refreshToken);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(tmpDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(encryptedPath).mode & 0o777, 0o600);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
