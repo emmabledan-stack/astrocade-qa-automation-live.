@@ -119,6 +119,7 @@ export default function App() {
   const [batchSize, setBatchSize] = useState<number>(10);
   const [localError, setLocalError] = useState<string | null>(null);
   const [oauthBootstrapNotice, setOauthBootstrapNotice] = useState<string | null>(null);
+  const [authenticationOnlyPreview, setAuthenticationOnlyPreview] = useState<boolean | null>(null);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
   const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
   const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
@@ -209,6 +210,7 @@ export default function App() {
     const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
 
     const runNormalBootstrap = () => {
+      setAuthenticationOnlyPreview(false);
       void runSequencedAppBootstrap({
         // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
         allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
@@ -254,6 +256,7 @@ export default function App() {
     void apiFetch('/api/health').then((health) => {
       if (isCancelled()) return;
       if (health?.oauthBootstrapMode === 'authentication_only_encrypted_preview') {
+        setAuthenticationOnlyPreview(true);
         setCompatibility(null);
         setCompatibilityLoading(false);
         setBrowserCheckLoading(false);
@@ -573,9 +576,10 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <TopBar
+        readOnlyEnforced={authenticationOnlyPreview === true}
         connectionStatus={state.connectionStatus}
         oauthStatus={state.oauthStatus}
-        isBusy={authBusy || inventoryLoading}
+        isBusy={authBusy || inventoryLoading || authenticationOnlyPreview === null}
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
       />
@@ -586,7 +590,28 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      {authenticationOnlyPreview === null ? (
+        <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+          <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            Checking secure connection mode before enabling dashboard controls…
+          </p>
+        </main>
+      ) : authenticationOnlyPreview ? (
+        <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          <section id="overview" className="space-y-3">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Astrocade OAuth handoff</h1>
+            <p className="max-w-3xl text-sm text-slate-600">
+              This preview is temporarily limited to authentication and encrypted credential transfer.
+              Game inventory, MCP, QA, repairs, worker controls and publishing are unavailable until
+              GitHub verifies the saved credentials through the existing Firestore database.
+            </p>
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
+              Publishing blocked · Game access blocked · Encrypted credential handoff only
+            </div>
+          </section>
+          <RepairBridgeDashboard authenticationOnlyPreview />
+        </main>
+      ) : (
         {/* Page Header + Absolute Publishing Safety Indicator */}
         <section id="overview" className="space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -804,7 +829,7 @@ export default function App() {
         <AiBrainDashboard apiFetch={apiFetch} />
 
         {/* Stage 2 Automatic Repair Bridge Dashboard */}
-        <RepairBridgeDashboard />
+        <RepairBridgeDashboard authenticationOnlyPreview={false} />
 
         {/* Phase 1 Compatibility Probe */}
         <CompatibilityPanel
@@ -821,6 +846,7 @@ export default function App() {
           isSimulated={isSimulated}
         />
       </main>
+      )}
     </div>
   );
 }
