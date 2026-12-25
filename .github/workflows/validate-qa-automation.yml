@@ -23,6 +23,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Verify owner-pinned OAuth mirror wiring and manual-only provider probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workflow in check-oauth-key.yml daily-astrocade-qa.yml direct-inventory-qa.yml firestore-wif-preflight.yml; do
+            grep -Fq 'FIRESTORE_OAUTH_OWNER_UID:' ".github/workflows/$workflow"
+          done
+          grep -Fq 'FIRESTORE_OAUTH_OWNER_UID' src/server/durableStore.ts
+          grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
+          ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
+
       - name: Type-check
         run: bun run lint
 
