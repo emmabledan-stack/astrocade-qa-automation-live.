@@ -87,13 +87,18 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          if [ -z "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] || [ -z "$GCP_SERVICE_ACCOUNT" ]; then
+          provider="$(printf '%s' "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          service_account="$(printf '%s' "${GCP_SERVICE_ACCOUNT:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$provider" ] || [ -z "$service_account" ]; then
             echo "::warning::One or both requested GCP_* repository variables are absent; the existing FIRESTORE_* or secret fallback will still be used for this WIF check."
             exit 0
           fi
-          [ "$GCP_WORKLOAD_IDENTITY_PROVIDER" = "projects/413450145428/locations/global/workloadIdentityPools/github-actions/providers/github" ] || { echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER repository variable does not match the approved provider resource."; exit 1; }
-          [ "$GCP_SERVICE_ACCOUNT" = "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ] || { echo "::error::GCP_SERVICE_ACCOUNT repository variable does not match the approved service account."; exit 1; }
-          echo "Both requested GCP_* repository variables exist and match the approved values."
+          [ "$provider" = "projects/413450145428/locations/global/workloadIdentityPools/github-actions/providers/github" ] || { echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER repository variable does not match the approved provider resource."; exit 1; }
+          [ "$service_account" = "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ] || { echo "::error::GCP_SERVICE_ACCOUNT repository variable does not match the approved service account."; exit 1; }
+          if [ "$provider" != "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] || [ "$service_account" != "$GCP_SERVICE_ACCOUNT" ]; then
+            echo "::warning::A GCP_* repository variable contains surrounding whitespace or line endings; its normalized value matches the approved configuration."
+          fi
+          echo "Both requested GCP_* repository variables exist and normalize to the approved values."
 
       - name: Authenticate to Google Cloud with GitHub OIDC and Workload Identity Federation
         id: google_auth
