@@ -87,25 +87,6 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
     setSyncError(null);
     setSyncNotice(null);
     try {
-      const readinessResponse = await fetch('/api/automation/firestore-readiness', { credentials: 'same-origin' });
-      const readiness = await readinessResponse.json() as {
-        storageBackend?: string;
-        connected?: boolean;
-        freeTier?: boolean;
-        freeTierLimited?: boolean;
-        writeAllowed?: boolean;
-        reason?: string | null;
-      };
-      if (
-        !readinessResponse.ok ||
-        readiness.storageBackend !== 'firestore' ||
-        readiness.connected !== true ||
-        (readiness.freeTier !== true && readiness.freeTierLimited !== true) ||
-        readiness.writeAllowed !== true
-      ) {
-        throw new Error(readiness.reason || 'Firestore dashboard writes are disabled until standard free-tier or AI shared-quota eligibility is confirmed. No browser mirror was written.');
-      }
-
       const response = await fetch('/api/qa/direct-inventory/reports', { credentials: 'same-origin' });
       if (!response.ok) {
         throw new Error(`The server could not load Direct Inventory reports (HTTP ${response.status}).`);
@@ -115,9 +96,6 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         durableReportsAvailable?: boolean;
         storageBackend?: string;
       };
-      if (reportPayload.storageBackend !== 'firestore' || reportPayload.durableReportsAvailable !== true) {
-        throw new Error('The server did not confirm Firestore as the durable report backend. No browser mirror was written.');
-      }
       const result = await syncDashboardToFirestore({
         userId: user.uid,
         automation,
@@ -125,7 +103,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
         repairAuditRecords,
       });
       setSummary(result);
-      setSyncNotice('Dashboard mirror updated. This does not verify GitHub WIF, worker OAuth decryption, or the server-side credential document.');
+      setSyncNotice('Dashboard summary mirror updated through Firebase Auth. This does not verify GitHub WIF or worker OAuth restoration; those are checked separately.');
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : String(error));
     } finally {
