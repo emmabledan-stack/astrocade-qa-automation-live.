@@ -69,6 +69,11 @@ export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string):
   return SAFE_PREVIEW_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
 }
 
+/** Provider discovery is a background side effect and stays off in auth-only preview mode. */
+export function isBackgroundAiDiscoveryAllowed(previewOAuthHandoffEnabled: boolean): boolean {
+  return !previewOAuthHandoffEnabled;
+}
+
 /** Require an explicit same-origin browser POST before starting preview OAuth. */
 export function isSameOriginOAuthStartRequest(
   origin: string | undefined,
