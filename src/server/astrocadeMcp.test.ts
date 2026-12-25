@@ -1010,8 +1010,8 @@ test('encrypted OAuth browser handoff contains ciphertext only and decrypts serv
   );
 
   const restored = decryptCredentialSnapshot(envelope, TEST_HEX_KEY, { strictKeyRequired: true });
-  assert.equal(restoredRef.current?.tokens?.access_token, 'plain-access-token-never-returned');
-  assert.equal(restoredRef.current?.tokens?.refresh_token, 'plain-refresh-token-never-returned');
+  assert.equal(restored?.tokens?.access_token, 'plain-access-token-never-returned');
+  assert.equal(restored?.tokens?.refresh_token, 'plain-refresh-token-never-returned');
   resetOAuthSessionStateForTesting();
 });
 
