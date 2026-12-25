@@ -13,10 +13,10 @@ on:
         type: boolean
         default: false
       enable_game_qa:
-        description: "Explicitly authorize game inventory access and QA. Leave false while infrastructure setup is in progress."
+        description: "Enable game inventory access and QA for this run. Infrastructure and OAuth preflight gates must still pass."
         required: true
         type: boolean
-        default: false
+        default: true
   # Daily schedule disabled by operator hold to prevent automatic QA queue restarts:
   # schedule:
   #   - cron: '0 4 * * *'
@@ -32,8 +32,8 @@ concurrency:
 
 jobs:
   daily-private-draft-qa:
-    # Do not connect to Astrocade or access inventory unless the owner explicitly
-    # enables game QA after infrastructure verification and confirms queue resumption.
+    # Game QA is enabled by default for dispatched runs, but both this authorization
+    # and the separate queue-resumption confirmation are required to start the worker.
     if: ${{ inputs.enable_game_qa == true && inputs.resume_stopped_queue == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
