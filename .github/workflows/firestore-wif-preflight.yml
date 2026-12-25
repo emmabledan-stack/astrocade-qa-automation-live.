@@ -110,6 +110,61 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
+      - name: Discover and probe existing Cloud Run QA service health (read-only)
+        shell: bash
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          code="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GOOGLE_OAUTH_ACCESS_TOKEN" \
+            "https://run.googleapis.com/v2/projects/gen-lang-client-0360512290/locations/-/services?pageSize=100")"
+          if [ "$code" != "200" ]; then
+            echo "::warning::Cloud Run service discovery is unavailable to the WIF identity (HTTP $code); no Cloud Run settings were changed."
+            exit 0
+          fi
+          node - "$response_file" <<'NODE'
+          const fs = require('node:fs');
+          const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const services = Array.isArray(payload.services) ? payload.services : [];
+          const candidates = services.filter(service => /astrocade|qa|automation/i.test(String(service.name || '')) && typeof service.uri === 'string' && service.uri.startsWith('https://'));
+          console.log('CLOUD_RUN_DISCOVERY visible_services=' + services.length + ' qa_candidates=' + candidates.length);
+          if (candidates.length === 0) {
+            console.log('CLOUD_RUN_DISCOVERY no Astrocade/QA Cloud Run service was visible in this project.');
+          }
+          for (const service of candidates) {
+            const name = String(service.name).split('/').pop();
+            try {
+              const health = await fetch(service.uri + '/api/health', { signal: AbortSignal.timeout(10000) });
+              const healthBody = await health.json().catch(() => ({}));
+              console.log('CLOUD_RUN_API_HEALTH service=' + name + ' status=HTTP_' + health.status + ' ok=' + String(healthBody.ok === true));
+            } catch (error) {
+              console.log('CLOUD_RUN_API_HEALTH service=' + name + ' status=' + (error?.name || 'request_failed'));
+            }
+            if (process.env.SCHEDULER_SECRET) {
+              try {
+                const dbHealth = await fetch(service.uri + '/api/automation/db-health', {
+                  headers: { 'x-scheduler-token': process.env.SCHEDULER_SECRET },
+                  signal: AbortSignal.timeout(12000)
+                });
+                const body = await dbHealth.json().catch(() => ({}));
+                console.log('CLOUD_RUN_DB_HEALTH service=' + name + ' status=HTTP_' + dbHealth.status +
+                  ' backend=' + String(body.storageBackend || 'unknown') +
+                  ' firestore=' + String(body.firestoreConnection || 'unknown') +
+                  ' oauth=' + String(body.oauthCredentialsReadOnlyCheck || 'unknown') +
+                  ' database=' + String(body.databaseId || 'unknown'));
+              } catch (error) {
+                console.log('CLOUD_RUN_DB_HEALTH service=' + name + ' status=' + (error?.name || 'request_failed'));
+              }
+            } else {
+              console.log('CLOUD_RUN_DB_HEALTH service=' + name + ' skipped=scheduler_secret_missing');
+            }
+          }
+          NODE
+
       - name: List existing Firestore database metadata (read-only; no document access)
         shell: bash
         env:
