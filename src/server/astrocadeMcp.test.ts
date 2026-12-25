@@ -849,3 +849,47 @@ test('encrypted OAuth browser handoff refuses unauthenticated or pending-PKCE se
   assert.equal(createEncryptedOAuthCredentialEnvelope(session, TEST_HEX_KEY), null);
   resetOAuthSessionStateForTesting();
 });
+
+
+test('ephemeral OAuth handoff keeps PKCE and tokens in memory and never writes or clears durable credentials', async () => {
+  resetOAuthSessionStateForTesting();
+  const session = getOrCreateSession();
+  session.ephemeralOAuthHandoff = true;
+  let saveCount = 0;
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onSave: async () => { saveCount++; },
+    onClear: async () => { clearCount++; },
+  });
+
+  const provider = buildOAuthProvider(session);
+  await provider.saveTokens({
+    access_token: 'ephemeral-access-token',
+    refresh_token: 'ephemeral-refresh-token',
+    token_type: 'Bearer',
+  });
+  assert.equal(session.tokens?.access_token, 'ephemeral-access-token');
+  assert.equal(saveCount, 0);
+
+  await provider.invalidateCredentials('tokens');
+  assert.equal(session.tokens, undefined);
+  assert.equal(clearCount, 0);
+
+  session.oauthStatus = 'authorizing';
+  session.pendingState = 'ephemeral-denied-state-123456';
+  session.codeVerifier = 'ephemeral-pkce-verifier';
+  assert.equal(provider.state?.(), session.pendingState);
+  await assert.rejects(
+    completeOAuthCallback({
+      session,
+      state: session.pendingState,
+      error: 'access_denied',
+      errorDescription: 'User cancelled authorization',
+    }),
+    /access_denied/i,
+  );
+  assert.equal(clearCount, 0);
+  assert.equal(saveCount, 0);
+  assert.equal(session.pendingState, undefined);
+  resetOAuthSessionStateForTesting();
+});
