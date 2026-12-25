@@ -4,6 +4,7 @@ import {
   isEphemeralOAuthHandoffEnabled,
   isEphemeralOAuthProtectedPath,
   isEphemeralOAuthRouteAllowed,
+  isSameOriginOAuthStartRequest,
 } from './ephemeralOAuthHandoff.ts';
 
 const validEnv = {
@@ -20,6 +21,25 @@ test('ephemeral OAuth handoff requires explicit development-only configuration',
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, NODE_ENV: undefined }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_TOKEN_KEY: '' }), false);
   assert.equal(isEphemeralOAuthHandoffEnabled({ ...validEnv, AUTOMATION_TOKEN_KEY: 'CHANGE_ME_AUTOMATION_TOKEN_KEY' }), false);
+});
+
+test('preview OAuth initiation requires an exact same-origin browser request', () => {
+  assert.equal(
+    isSameOriginOAuthStartRequest('https://preview.example.test', 'https://preview.example.test/auth/callback', 'https://internal:3000'),
+    true,
+  );
+  assert.equal(
+    isSameOriginOAuthStartRequest('https://attacker.example', 'https://preview.example.test/auth/callback', 'https://preview.example.test'),
+    false,
+  );
+  assert.equal(
+    isSameOriginOAuthStartRequest(undefined, 'https://preview.example.test/auth/callback', 'https://preview.example.test'),
+    false,
+  );
+  assert.equal(
+    isSameOriginOAuthStartRequest('not-a-url', undefined, 'https://preview.example.test'),
+    false,
+  );
 });
 
 test('ephemeral OAuth handoff is disabled in CI, preflight and scheduled environments', () => {
