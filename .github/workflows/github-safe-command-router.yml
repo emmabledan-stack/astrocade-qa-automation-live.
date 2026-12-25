@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   route:
-    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '!rf help' || github.event.comment.body == '!rf firestore-preflight' || github.event.comment.body == '!rf oauth-check' || github.event.comment.body == '!rf provider-preflight' || github.event.comment.body == '!rf repair-five') }}
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch allowlisted preflights or the full QA run
