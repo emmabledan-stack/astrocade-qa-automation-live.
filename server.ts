@@ -1584,7 +1584,7 @@ async function startServer(): Promise<void> {
     if (defaultDurableStore instanceof FirestoreDurableStore) {
       const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
       const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
-      const freeTierEligible = connectivity.freeTier === true;
+      const freeTierEligible = connectivity.freeTier === true || connectivity.freeTierLimited === true;
       const oauthSnapshot = connectivity.connected && freeTierEligible && keyConfigured
         ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
         : null;
@@ -1610,7 +1610,7 @@ async function startServer(): Promise<void> {
         oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
         neonConnection: 'NOT_USED',
         error: !freeTierEligible
-          ? 'The selected Firestore database is not documented as free-tier eligible; encrypted OAuth credentials were not read and no writes were attempted.'
+          ? 'The selected Firestore database is neither standard free-tier nor AI shared-quota eligible; encrypted OAuth credentials were not read and no writes were attempted.'
           : !keyConfigured
             ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
             : connectivity.error ?? (!oauthCredentialsPresent
