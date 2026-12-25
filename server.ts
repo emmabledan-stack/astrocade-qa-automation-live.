@@ -1487,6 +1487,7 @@ async function startServer(): Promise<void> {
         databaseEdition: connectivity.databaseEdition,
         firestoreDataAccessMode: connectivity.firestoreDataAccessMode,
         freeTier: connectivity.freeTier,
+        freeTierLimited: connectivity.freeTierLimited,
         oauthCredentialsPresent,
         oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
         neonConnection: 'NOT_USED',
