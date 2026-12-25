@@ -152,8 +152,11 @@ async function persistSessionSnapshot(
   context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
   const snap = exportSessionCredentialSnapshot(session);
-  if (!snap || !credentialHooks.onSave) {
-    return { ok: true };
+  if (!snap) return { ok: true };
+  if (!credentialHooks.onSave) {
+    return context === 'oauth_initiation'
+      ? { ok: false, error: 'encrypted durable credential persistence is not configured' }
+      : { ok: true };
   }
 
   const entry: TrackedCredentialSave = {
@@ -866,6 +869,7 @@ export async function completeOAuthCallback(params: {
   if (error) {
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const msg = errorDescription ? `${error}: ${errorDescription}` : error;
     const diag = recordError(
@@ -879,6 +883,9 @@ export async function completeOAuthCallback(params: {
   }
 
   if (!code) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
