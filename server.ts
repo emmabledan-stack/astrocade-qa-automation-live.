@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed } from './src/server/ephemeralOAuthHandoff.ts';
+import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/ephemeralOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -379,6 +379,15 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
+    if (isEphemeralOAuthHandoffEnabled() &&
+        !isSameOriginOAuthStartRequest(
+          req.get('origin'),
+          process.env.APP_URL,
+          `${req.protocol}://${req.get('host')}`,
+        )) {
+      res.status(403).json({ error: 'Preview OAuth initiation must originate from this application origin.' });
+      return;
+    }
     if (!isEphemeralOAuthHandoffEnabled() && !(await guardFirestoreGameAccess(res, false))) return;
     const session = resolveSession(req, res);
     try {
