@@ -38,8 +38,9 @@ import {
   NeonPostgresDurableStore,
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
-import { FirestoreDurableStore } from './src/server/durableStore.ts';
+import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
+import { isPreviewOAuthHandoffEnabled } from './src/server/previewOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -77,6 +78,21 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const SESSION_COOKIE_NAME = 'astrocade_mcp_sid';
+
+// This mode is an explicit, preview-only bridge for AI Studio environments where
+// the preview server cannot access Firestore IAM. It stores OAuth/PKCE material
+// locally with the existing encryption key, but never enables worker/game access.
+const previewOAuthHandoffEnabled = isPreviewOAuthHandoffEnabled();
+const previewOAuthCredentialStore = previewOAuthHandoffEnabled
+  ? new LocalAtomicDurableStore({
+      dir: path.resolve(process.cwd(), '.qa-data', 'preview-oauth'),
+      encryptionSecret: process.env.AUTOMATION_TOKEN_KEY,
+    })
+  : null;
+
+function getOAuthCredentialStore() {
+  return previewOAuthCredentialStore ?? defaultDurableStore;
+}
 
 function isHttpsRequest(req: Request): boolean {
   const forwardedProto = req.headers['x-forwarded-proto'];
@@ -148,10 +164,12 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
     !session.oauthExpired &&
     !findLatestAuthenticatedSession()
   ) {
-    const readiness = await checkFirestoreFreeTierReadiness();
-    if (!readiness.ready) return session;
+    if (!previewOAuthHandoffEnabled) {
+      const readiness = await checkFirestoreFreeTierReadiness();
+      if (!readiness.ready) return session;
+    }
     const restored = await restoreSessionOnStartup(() =>
-      defaultDurableStore.loadEncryptedOAuthCredentials()
+      getOAuthCredentialStore().loadEncryptedOAuthCredentials()
     );
     if (restored.restored && restored.session) {
       session = restored.session;
@@ -193,6 +211,31 @@ async function guardFirestoreGameAccess(
       });
       return false;
     }
+  }
+  return true;
+}
+
+// OAuth authorization is not game access. In the explicit AI Studio preview
+// mode it may use an encrypted local PKCE/token snapshot so the browser can
+// hand off ciphertext to Firestore. Every MCP/game route keeps the strict
+// Firestore/WIF gate above.
+async function guardOAuthAuthorization(res: Response): Promise<boolean> {
+  if (process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true') {
+    res.status(503).json({ error: 'OAuth authorization is disabled during read-only infrastructure preflight.' });
+    return false;
+  }
+  if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
+    res.status(503).json({ error: 'OAuth authorization requires the existing server-side AUTOMATION_TOKEN_KEY.' });
+    return false;
+  }
+  if (previewOAuthHandoffEnabled && previewOAuthCredentialStore) return true;
+  const readiness = await checkFirestoreFreeTierReadiness();
+  if (!readiness.ready) {
+    res.status(503).json({
+      error: readiness.reason || 'Firestore infrastructure is not ready for OAuth credential persistence.',
+      publishingBlocked: true,
+    });
+    return false;
   }
   return true;
 }
@@ -242,34 +285,42 @@ function resolveServerHost(): string {
 }
 
 async function startServer(): Promise<void> {
+  const oauthCredentialStore = getOAuthCredentialStore();
   setCredentialPersistenceHooks({
     onSave: async (snapshot) => {
-      await defaultDurableStore.saveEncryptedOAuthCredentials(snapshot);
+      await oauthCredentialStore.saveEncryptedOAuthCredentials(snapshot);
     },
     onClear: async () => {
-      await defaultDurableStore.clearEncryptedOAuthCredentials();
+      await oauthCredentialStore.clearEncryptedOAuthCredentials();
     },
   });
 
   const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
   if (!preflightReadOnly) {
-    const readiness = await checkFirestoreFreeTierReadiness();
-    if (readiness.ready) {
-      try {
-        await automationWorker.recoverOnStartup();
-      } catch (err) {
-        console.warn(
-          '[Startup] Durable automation store recovery deferred:',
-          sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+    if (previewOAuthHandoffEnabled && previewOAuthCredentialStore) {
+      // Preview-only OAuth bootstrap: restore the local encrypted snapshot, but
+      // never recover/start the worker or access game inventory in this mode.
+      await restoreSessionOnStartup(() => previewOAuthCredentialStore.loadEncryptedOAuthCredentials());
+      console.log('[Startup] Preview OAuth handoff mode is active. OAuth/PKCE uses local encrypted storage; worker recovery and game access remain blocked pending GitHub WIF verification.');
+    } else {
+      const readiness = await checkFirestoreFreeTierReadiness();
+      if (readiness.ready) {
+        try {
+          await automationWorker.recoverOnStartup();
+        } catch (err) {
+          console.warn(
+            '[Startup] Durable automation store recovery deferred:',
+            sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+          );
+        }
+
+        await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+      } else {
+        console.log(
+          '[Startup] Worker recovery and OAuth restoration skipped until Firestore is reachable, documented free-tier eligible, and encryption is configured:',
+          readiness.reason
         );
       }
-
-      await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
-    } else {
-      console.log(
-        '[Startup] Worker recovery and OAuth restoration skipped until Firestore is reachable, documented free-tier eligible, and encryption is configured:',
-        readiness.reason
-      );
     }
   } else {
     console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
@@ -359,7 +410,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!(await guardOAuthAuthorization(res))) return;
     const session = resolveSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
@@ -379,7 +430,7 @@ async function startServer(): Promise<void> {
 
   // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
-    if (!(await guardFirestoreGameAccess(res, false))) return;
+    if (!(await guardOAuthAuthorization(res))) return;
     const code = typeof req.query.code === 'string' ? req.query.code : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     const error = typeof req.query.error === 'string' ? req.query.error : undefined;
@@ -395,7 +446,7 @@ async function startServer(): Promise<void> {
       try {
         matchedByState =
           (await restorePendingOAuthSession(state, () =>
-            defaultDurableStore.loadEncryptedOAuthCredentials()
+            getOAuthCredentialStore().loadEncryptedOAuthCredentials()
           )) ?? undefined;
       } catch (restoreError) {
         console.warn(
@@ -415,7 +466,9 @@ async function startServer(): Promise<void> {
         error,
         errorDescription,
       });
-      await automationWorker.notifyOAuthReconnected();
+      if (!previewOAuthHandoffEnabled) {
+        await automationWorker.notifyOAuthReconnected();
+      }
 
       res.status(200).send(`<!doctype html>
 <html lang="en">
@@ -434,7 +487,9 @@ async function startServer(): Promise<void> {
   <body>
     <div class="card">
       <h1>Astrocade Authentication Successful</h1>
-      <p>Tokens are stored securely on the server. Returning to Astrocade Connection Tester…</p>
+      <p>${escapeHtml(previewOAuthHandoffEnabled
+        ? 'OAuth completed and encrypted locally for this preview. Return to the dashboard and upload the encrypted credential envelope to the existing Firestore database. Game access remains blocked until GitHub WIF verifies credential restoration.'
+        : 'Tokens are stored securely on the server. Returning to Astrocade Connection Tester…')}</p>
       <button type="button" onclick="window.close()">Close Window</button>
     </div>
     <script>
