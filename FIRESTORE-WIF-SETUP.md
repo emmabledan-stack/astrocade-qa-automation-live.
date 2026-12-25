@@ -1,6 +1,6 @@
 # Firestore GitHub Actions authentication (no service-account keys)
 
-The Direct Inventory and manually dispatched daily QA workflows use GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing. The provider trust condition below restricts token exchange to the daily QA workflow (scheduled or manually dispatched), the manually dispatched Direct Inventory workflow, and the manual Firestore preflight. It also temporarily allows the dedicated Firestore preflight workflow on this feature branch so the migration can be tested before merge. Pull-request validation jobs and all other workflows/branches are excluded.
+The Direct Inventory, daily QA, and Firestore preflight workflows use GitHub OIDC and Google Workload Identity Federation (WIF), without a long-lived service-account JSON key or Cloud Billing account. The existing WIF provider condition is repository-scoped to `emmabledan-stack/astrocade-qa-automation-live.`; individual workflows, branch filters, protected inputs, and the owner-only safe-command router provide the additional execution gates. The latest no-game WIF preflight verified that the existing provider and service-account impersonation work. Do not change the provider condition or service-account IAM as part of routine OAuth/Firestore repairs.
 
 **No-billing limit:** This project has two distinct no-cost Firestore eligibility paths. A standard database can report `freeTier: true` (only one standard free-tier database is eligible per project). A database provisioned by Google AI Studio can instead be in the **AI shared quota** group and report `freeTierLimited: true` while `freeTier: false`. Firebase's current AI Studio integration documentation states that this group requires no Cloud Billing account and has shared limits across the project's AI Studio databases: 1 GiB stored data, 40,000 writes/day, 50,000 reads/day, 50,000 real-time updates/day, and 10 GiB network egress/month. The selected database reported `freeTier: false` and `freeTierLimited: true`, which is consistent with the AI shared quota path. The preflight accepts `freeTier: true` OR `freeTierLimited: true`; if both are false, it fails closed. Do not add billing or upgrade the database. Keep report/audit volume bounded and monitor the shared quota. Source: https://firebase.google.com/docs/ai-assistance/ai-studio-integration
 
@@ -12,6 +12,8 @@ In the repository, open **Settings → Secrets and variables → Actions → Var
   `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID`
 - `GCP_SERVICE_ACCOUNT` (or `FIRESTORE_SERVICE_ACCOUNT`): the service-account email used for impersonation.
 - `FIRESTORE_OAUTH_OWNER_UID`: the exact Firebase Authentication UID shown in the Firestore Sync card after signing in with Google. This must match the owner account used for the encrypted OAuth handoff; use the UID, not the email address. It is required only for restoring the browser-encrypted OAuth mirror.
+
+In the Google AI Studio app environment, set `VITE_FIREBASE_API_KEY` to the Firebase web API key for this same project so the preview Firestore Sync card can initialize Firebase Auth. Do not put service-account credentials or OAuth tokens in this client setting; the browser syncs only the AES-256-GCM encrypted envelope.
 
 Both workflows already pin the Firestore target to project `gen-lang-client-0360512290` and database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`. Keep the existing `AUTOMATION_TOKEN_KEY` repository secret unchanged; it is required to decrypt the existing encrypted Astrocade OAuth document.
 
@@ -25,7 +27,7 @@ gcloud firestore databases describe \
   --database="ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197"
 ```
 
-The migration preflight requires all of these exact values:
+The WIF preflight requires these exact values:
 
 - `locationId: europe-west2`
 - `type: FIRESTORE_NATIVE`
@@ -89,7 +91,7 @@ gcloud projects get-iam-policy "gen-lang-client-0360512290" \
   --format="table(bindings.role,bindings.condition.title,bindings.condition.expression)"
 ```
 
-The provider condition previously recorded in the setup was repository-only. Once you have confirmed the existing resources above, tighten that same provider (do not recreate it) so it accepts only this repository's `main` branch:
+**Optional hardening — requires owner approval:** The existing preflight has already verified the repository-scoped WIF provider. The command below would change the Google Cloud IAM trust condition so only `main` can exchange tokens. This is not required for the current Firestore/OAuth repair and would block any future WIF workflow running from a feature branch. Do not run it unless the owner explicitly approves that IAM change:
 
 ```bash
 gcloud iam workload-identity-pools providers update-oidc github \
