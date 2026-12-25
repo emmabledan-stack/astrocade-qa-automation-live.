@@ -2,7 +2,7 @@
 
 The Direct Inventory and manually dispatched daily QA workflows use GitHub OIDC and Google Workload Identity Federation (WIF). It does not need a long-lived service-account JSON key and does not require enabling Google Cloud billing. The provider trust condition below restricts token exchange to the daily QA workflow (scheduled or manually dispatched), the manually dispatched Direct Inventory workflow, and the manual Firestore preflight. It also temporarily allows the dedicated Firestore preflight workflow on this feature branch so the migration can be tested before merge. Pull-request validation jobs and all other workflows/branches are excluded.
 
-**No-billing limit:** Google documents a Firestore Enterprise free tier of 1 GiB stored data, 50,000 read units/day, 40,000 write units/day, and 10 GiB outbound transfer/month. The free tier applies to only one Firestore database per project. Confirm that this exact existing database is the project's free-tier database; this workflow never enables billing. If the applicable free quota is exhausted or this database is not the free-tier database, operations may be rejected rather than covered by a new billing account. Keep the report/audit volume bounded and monitor Firestore usage.
+**No-billing limit:** This project has two distinct no-cost Firestore eligibility paths. A standard database can report `freeTier: true` (only one standard free-tier database is eligible per project). A database provisioned by Google AI Studio can instead be in the **AI shared quota** group and report `freeTierLimited: true` while `freeTier: false`. Firebase's current AI Studio integration documentation states that this group requires no Cloud Billing account and has shared limits across the project's AI Studio databases: 1 GiB stored data, 40,000 writes/day, 50,000 reads/day, 50,000 real-time updates/day, and 10 GiB network egress/month. The selected database reported `freeTier: false` and `freeTierLimited: true`, which is consistent with the AI shared quota path. The preflight accepts `freeTier: true` OR `freeTierLimited: true`; if both are false, it fails closed. Do not add billing or upgrade the database. Keep report/audit volume bounded and monitor the shared quota. Source: https://firebase.google.com/docs/ai-assistance/ai-studio-integration
 
 ## Required GitHub Actions variables
 
@@ -11,6 +11,7 @@ In the repository, open **Settings → Secrets and variables → Actions → Var
 - `GCP_WORKLOAD_IDENTITY_PROVIDER` (or `FIRESTORE_WIF_PROVIDER`): the full provider resource name:
   `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID`
 - `GCP_SERVICE_ACCOUNT` (or `FIRESTORE_SERVICE_ACCOUNT`): the service-account email used for impersonation.
+- `FIRESTORE_OAUTH_OWNER_UID`: the exact Firebase Authentication UID shown in the Firestore Sync card after signing in with Google. This must match the owner account used for the encrypted OAuth handoff; use the UID, not the email address. It is required only for restoring the browser-encrypted OAuth mirror.
 
 Both workflows already pin the Firestore target to project `gen-lang-client-0360512290` and database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`. Keep the existing `AUTOMATION_TOKEN_KEY` repository secret unchanged; it is required to decrypt the existing encrypted Astrocade OAuth document.
 
@@ -30,7 +31,7 @@ The migration preflight requires all of these exact values:
 - `type: FIRESTORE_NATIVE`
 - `databaseEdition: ENTERPRISE`
 - `firestoreDataAccessMode: DATA_ACCESS_MODE_ENABLED`
-- `freeTier: true`
+- Either `freeTier: true` (standard free tier) OR `freeTierLimited: true` (Google AI Studio AI shared quota; no Cloud Billing account required).
 
 **Important:** Firestore Enterprise defaults Firestore API data access to disabled unless it was explicitly enabled. If the existing database reports `DATA_ACCESS_MODE_DISABLED`, the API can be enabled on that same database (this does not create or delete a database and does not enable billing):
 
@@ -41,7 +42,7 @@ gcloud firestore databases update \
   --enable-firestore-data-access
 ```
 
-Do not run that update without checking the current database details first. If `freeTier` is not `true`, stop: this workflow will refuse to write anything rather than risk billable usage while no billing account is linked. The free tier is available to only one eligible database per project.
+Do not run that update without checking the current database details first. If both `freeTier` and `freeTierLimited` are not `true`, stop: the workflow refuses writes rather than risk billable usage. `freeTierLimited: true` identifies the AI Studio shared-quota path; do not clear that flag or upgrade the database. The standard free tier and AI shared quota are separate no-billing eligibility paths.
 
 ## Verify and tighten the existing Google Cloud WIF resources
 
@@ -112,15 +113,16 @@ API enablement is separate from billing and does not create a billing account.
 
 ## First no-game preflight
 
-GitHub only offers `workflow_dispatch` for a workflow file once that file exists on the repository's default branch. The preflight workflow is on `main`, and the Firestore migration PR #273 is merged. The preflight job is now deliberately restricted to `main`. Open **Actions → Firestore WIF Preflight (No Game Access) → Run workflow** and select `main` in the Branch dropdown. This runs the merged migration code from the default branch. Do not start Direct Inventory until this no-game preflight passes.
+The owner-only GitHub comment router can dispatch the read-only Firestore preflight with the exact comment `!rf firestore-preflight`. It verifies WIF, the selected database's no-billing eligibility, temporary worker-lock/report/audit probes (which it removes), and the app health endpoint. It does not read Astrocade game inventory or restore OAuth credentials. OAuth credential availability is a separate read-only check (`!rf oauth-check`) and requires the encrypted credential snapshot plus `FIRESTORE_OAUTH_OWNER_UID` when using the browser mirror. Do not start Direct Inventory or daily game QA until both infrastructure and OAuth checks pass and the separate game-access opt-in is approved.
 
 ## Safety and verification
 
-- The workflow first checks Firestore and preserves any existing OAuth credential document. If a Firestore credential already exists, Neon is not queried and the document is never overwritten.
-- Only when the Firestore credential document is absent, the workflow performs a strictly read-only Neon `SELECT` against the existing OAuth row. It does not run schema creation or any Neon write. The source envelope must decrypt with the unchanged `AUTOMATION_TOKEN_KEY` and contain an access or refresh token before it is copied and re-encrypted into Firestore.
-- The Firestore copy is read back and compared before the migration is considered successful. Neon is never cleared or modified. If the Neon read fails (including quota exhaustion), or Firestore read-after-write verification fails, the workflow stops before provider/Firecrawl calls and before any game testing. No Firestore credential is written when the source cannot be read and decrypted.
-- If an existing Firestore document is unreadable or lacks usable token material, it is preserved and the workflow fails closed; it does not replace that document from Neon.
+- Firestore is the only active durable backend. Neon is retired and is not queried, migrated, or used as a fallback.
+- The server-side primary OAuth credential snapshot is stored encrypted under `astrocade_qa_automation/oauth_credentials`. In AI Studio preview, if the preview server lacks Firestore IAM, the browser can write an AES-256-GCM encrypted, owner-scoped mirror through Firebase Auth. The browser cannot read or delete that mirror; GitHub Actions restores it through WIF.
+- The WIF worker requires `FIRESTORE_OAUTH_OWNER_UID` to match the Firebase Auth UID and mirror document owner. It fails closed if the UID is missing or mismatched. The variable is not needed when the server-side primary credential document is already available.
+- OAuth credential retrieval is checked separately from Firestore connectivity. A successful WIF health check alone does not prove that an encrypted Astrocade credential snapshot exists or can be restored.
+- The WIF preflight creates only temporary synthetic worker-lock/report/audit probe documents and removes them before exiting. It does not read game inventory or modify existing OAuth credentials.
 - Worker leases, Direct Inventory reports, repair audit records, worker control signals, ready-to-publish state, and AI Brain conversations are stored in Firestore.
 - GitHub OIDC tokens are exchanged again when the short-lived Firestore access token expires, so long-running runs do not depend on a single one-hour token.
-- Firecrawl remains in the workflow. The AI provider order remains Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter.
-- The Direct Inventory workflow continues to block publishing and only handles eligible private unpublished drafts.
+- Firecrawl remains auxiliary research. The AI provider order remains Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter; OpenRouter uses free routes only.
+- Direct Inventory and daily QA remain gated by explicit authorization, and publishing remains blocked.
