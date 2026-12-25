@@ -20,6 +20,7 @@ import {
   resolveBrowserSession,
   restorePendingOAuthSession,
   prepareOAuthInitiation,
+  startOAuthFlow,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
   serializeSessionState,
@@ -940,6 +941,96 @@ test('stale denied callback cannot clear a newer pending OAuth flow', async () =
   assert.equal(storedRef.current?.tokens?.access_token, 'preserved-access-token');
   assert.equal(saveCalls, 0);
   assert.equal(clearCalls, 0);
+});
+
+test('stale denied callback cannot overwrite a newer completed OAuth snapshot', async () => {
+  resetOAuthSessionStateForTesting();
+  const oldPending: OAuthCredentialSnapshot = {
+    savedAt: new Date(Date.now() - 30_000).toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'old-access-token', refresh_token: 'old-refresh-token', token_type: 'bearer' },
+    pendingState: 'old-pending-state',
+    codeVerifier: 'old-pkce-verifier',
+  };
+  const completed: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'new-access-token', refresh_token: 'new-refresh-token', token_type: 'bearer' },
+  };
+  let loadCount = 0;
+  let saveCount = 0;
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(++loadCount === 1 ? oldPending : completed),
+    onSave: async () => { saveCount++; },
+    onClear: async () => { clearCount++; },
+  });
+  const session = getOrCreateSession();
+  session.pendingState = 'old-pending-state';
+  session.codeVerifier = 'old-pkce-verifier';
+
+  await assert.rejects(
+    completeOAuthCallback({
+      session,
+      state: 'old-pending-state',
+      error: 'access_denied',
+      errorDescription: 'An older tab returned after a newer flow completed',
+    }),
+    /access_denied/i,
+  );
+
+  assert.equal(loadCount, 2);
+  assert.equal(saveCount, 0);
+  assert.equal(clearCount, 0);
+  assert.equal(completed.tokens?.access_token, 'new-access-token');
+  assert.equal(completed.tokens?.refresh_token, 'new-refresh-token');
+  assert.equal(completed.pendingState, undefined);
+  resetOAuthSessionStateForTesting();
+});
+
+test('failed OAuth initiation cannot erase another tab pending flow before generating its own state', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState: 'other-tab-pending-state',
+    codeVerifier: 'other-tab-pkce-verifier',
+  };
+  let loadCount = 0;
+  let saveCount = 0;
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => { loadCount++; return structuredClone(stored); },
+    onSave: async () => { saveCount++; },
+    onClear: async () => { clearCount++; },
+  });
+  const session = getOrCreateSession();
+  await assert.rejects(startOAuthFlow(session), /another Astrocade OAuth authorization is already pending/i);
+  assert.equal(loadCount, 2);
+  assert.equal(saveCount, 0);
+  assert.equal(clearCount, 0);
+  assert.equal(stored.pendingState, 'other-tab-pending-state');
+  assert.equal(stored.codeVerifier, 'other-tab-pkce-verifier');
+  resetOAuthSessionStateForTesting();
+});
+
+test('OAuth initiation does not revive stored tokens after the session is confirmed expired', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'expired-access-token', refresh_token: 'expired-refresh-token', token_type: 'bearer' },
+  };
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => {},
+  });
+  const session = getOrCreateSession();
+  session.oauthExpired = true;
+  await prepareOAuthInitiation(session);
+  assert.equal(session.tokens, undefined);
+  assert.equal(session.oauthExpired, true);
+  resetOAuthSessionStateForTesting();
 });
 
 test('denied OAuth callback clears encrypted pending PKCE state', async () => {
