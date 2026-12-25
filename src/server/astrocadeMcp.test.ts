@@ -317,6 +317,7 @@ test('token refresh persists rotated tokens to Neon and surfaces sanitized save 
 
   let shouldFailSave = false;
   setCredentialPersistenceHooks({
+    onLoad: () => store.loadEncryptedOAuthCredentials(),
     onSave: async (snap) => {
       if (shouldFailSave) {
         throw new Error(
@@ -1031,6 +1032,125 @@ test('OAuth initiation does not revive stored tokens after the session is confir
   assert.equal(session.tokens, undefined);
   assert.equal(session.oauthExpired, true);
   resetOAuthSessionStateForTesting();
+});
+
+test('OAuth token persistence refuses to overwrite a different tab pending PKCE flow', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'stored-access', refresh_token: 'stored-refresh', token_type: 'bearer' },
+    pendingState: 'newer-tab-pending-state',
+    codeVerifier: 'newer-tab-verifier',
+  };
+  let saveCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => { saveCalls += 1; },
+  });
+  const session = getOrCreateSession();
+  session.pendingState = 'older-session-pending-state';
+  session.codeVerifier = 'older-session-verifier';
+  const provider = buildOAuthProvider(session);
+  await assert.rejects(
+    provider.saveTokens({
+      access_token: 'stale-callback-access',
+      refresh_token: 'stale-callback-refresh',
+      token_type: 'bearer',
+    }),
+    /pending state changed.*refusing to overwrite/i,
+  );
+  assert.equal(saveCalls, 0);
+  assert.equal(stored.pendingState, 'newer-tab-pending-state');
+});
+
+test('OAuth token persistence refuses to save after the pending authorization expires', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date(Date.now() - 16 * 60 * 1000).toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState: 'expired-pending-state',
+    codeVerifier: 'expired-pkce-verifier',
+  };
+  let saveCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => { saveCalls += 1; },
+  });
+  const session = getOrCreateSession();
+  session.pendingState = 'expired-pending-state';
+  session.codeVerifier = 'expired-pkce-verifier';
+  const provider = buildOAuthProvider(session);
+  await assert.rejects(
+    provider.saveTokens({
+      access_token: 'late-access-token',
+      refresh_token: 'late-refresh-token',
+      token_type: 'bearer',
+    }),
+    /authorization expired before token persistence/i,
+  );
+  assert.equal(saveCalls, 0);
+  assert.equal(stored.pendingState, 'expired-pending-state');
+});
+
+test('normal token refresh cannot erase another tab pending OAuth flow', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState: 'other-tab-pending-state',
+    codeVerifier: 'other-tab-verifier',
+  };
+  let saveCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => { saveCalls += 1; },
+  });
+  const session = getOrCreateSession();
+  const provider = buildOAuthProvider(session);
+  await assert.rejects(
+    provider.saveTokens({
+      access_token: 'normal-refresh-access',
+      refresh_token: 'normal-refresh-token',
+      token_type: 'bearer',
+    }),
+    /pending state changed.*refusing to overwrite/i,
+  );
+  assert.equal(saveCalls, 0);
+  assert.equal(stored.pendingState, 'other-tab-pending-state');
+});
+
+test('failed OAuth preparation with no new PKCE state does not overwrite a completed credential snapshot', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: { access_token: 'newer-access-token', refresh_token: 'newer-refresh-token', token_type: 'bearer' },
+  };
+  let readCalls = 0;
+  let saveCalls = 0;
+  let clearCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => {
+      readCalls += 1;
+      if (readCalls === 1) throw new Error('temporary encrypted snapshot read failure');
+      return structuredClone(stored);
+    },
+    onSave: async () => { saveCalls += 1; },
+    onClear: async () => { clearCalls += 1; },
+  });
+  const session = getOrCreateSession();
+  session.tokens = {
+    access_token: 'stale-in-memory-access-token',
+    refresh_token: 'stale-in-memory-refresh-token',
+    token_type: 'bearer',
+  };
+  await assert.rejects(startOAuthFlow(session), /temporary encrypted snapshot read failure/i);
+  assert.equal(readCalls, 1);
+  assert.equal(saveCalls, 0);
+  assert.equal(clearCalls, 0);
+  assert.equal(stored.tokens?.access_token, 'newer-access-token');
+  assert.equal(stored.tokens?.refresh_token, 'newer-refresh-token');
 });
 
 test('denied OAuth callback clears encrypted pending PKCE state', async () => {
