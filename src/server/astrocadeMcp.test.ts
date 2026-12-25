@@ -20,6 +20,7 @@ import {
   resolveBrowserSession,
   restorePendingOAuthSession,
   restoreStoredOAuthCredentialsIntoSession,
+  prepareOAuthInitiation,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
   serializeSessionState,
@@ -781,7 +782,7 @@ test('OAuth initiation restores an existing refreshable snapshot before a tokenl
 
   const session = getOrCreateSession();
   assert.equal(session.tokens, undefined);
-  await restoreStoredOAuthCredentialsIntoSession(session);
+  await prepareOAuthInitiation(session);
 
   assert.equal(session.tokens?.access_token, 'existing-access-token');
   assert.equal(session.tokens?.refresh_token, 'existing-refresh-token');
@@ -801,8 +802,32 @@ test('OAuth initiation refuses read-before-write when durable loading is not con
   setCredentialPersistenceHooks({ onSave: async () => {} });
   const session = getOrCreateSession();
   await assert.rejects(
-    restoreStoredOAuthCredentialsIntoSession(session),
+    prepareOAuthInitiation(session),
     /durable credential read hook.*refusing a destructive credential overwrite/i,
+  );
+});
+
+test('OAuth initiation refuses to replace another active PKCE flow', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: {
+      access_token: 'existing-access-token',
+      refresh_token: 'existing-refresh-token',
+      token_type: 'bearer',
+    },
+    pendingState: 'another-tab-pending-state',
+    codeVerifier: 'another-tab-pkce-verifier',
+  };
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => {},
+  });
+  const session = getOrCreateSession();
+  await assert.rejects(
+    prepareOAuthInitiation(session),
+    /another Astrocade OAuth authorization is already pending/i,
   );
 });
 
@@ -815,7 +840,7 @@ test('OAuth initiation fails closed when the existing credential snapshot cannot
   });
   const session = getOrCreateSession();
   await assert.rejects(
-    restoreStoredOAuthCredentialsIntoSession(session),
+    prepareOAuthInitiation(session),
     /encrypted credential read unavailable/i,
   );
   assert.equal(saveCalls, 0);
@@ -860,6 +885,46 @@ test('denied OAuth callback preserves existing encrypted tokens when the browser
   assert.equal(stored?.tokens?.refresh_token, 'preserved-refresh-token');
   assert.equal(stored?.pendingState, undefined);
   assert.equal(stored?.codeVerifier, undefined);
+  assert.equal(clearCalls, 0);
+});
+
+test('stale denied callback cannot clear a newer pending OAuth flow', async () => {
+  resetOAuthSessionStateForTesting();
+  let stored: OAuthCredentialSnapshot | null = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    tokens: {
+      access_token: 'preserved-access-token',
+      refresh_token: 'preserved-refresh-token',
+      token_type: 'bearer',
+    },
+    pendingState: 'newer-tab-pending-state',
+    codeVerifier: 'newer-tab-pkce-verifier',
+  };
+  let saveCalls = 0;
+  let clearCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => stored ? structuredClone(stored) : null,
+    onSave: async (snapshot) => { saveCalls += 1; stored = structuredClone(snapshot); },
+    onClear: async () => { clearCalls += 1; stored = null; },
+  });
+
+  const session = getOrCreateSession();
+  session.pendingState = 'older-tab-pending-state';
+  session.codeVerifier = 'older-tab-pkce-verifier';
+  await assert.rejects(
+    completeOAuthCallback({
+      session,
+      state: 'older-tab-pending-state',
+      error: 'access_denied',
+    }),
+    /access_denied/i,
+  );
+
+  assert.equal(stored?.pendingState, 'newer-tab-pending-state');
+  assert.equal(stored?.codeVerifier, 'newer-tab-pkce-verifier');
+  assert.equal(stored?.tokens?.access_token, 'preserved-access-token');
+  assert.equal(saveCalls, 0);
   assert.equal(clearCalls, 0);
 });
 
