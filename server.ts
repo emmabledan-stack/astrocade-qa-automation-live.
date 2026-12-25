@@ -304,8 +304,9 @@ async function startServer(): Promise<void> {
     const aiBrain = aiBrainService.getState();
     res.json({
       ok: true,
-      readOnlyEnforced: false,
+      readOnlyEnforced: isEphemeralOAuthHandoffEnabled(),
       publishingBlocked: true,
+      oauthBootstrapMode: isEphemeralOAuthHandoffEnabled() ? 'authentication_only_ephemeral' : 'durable',
       storageBackend: defaultDurableStore.getStorageStatus().backend,
       geminiConfigured: aiBrain.geminiHealth.configured,
       aiBrainStatus: aiBrain.status,
