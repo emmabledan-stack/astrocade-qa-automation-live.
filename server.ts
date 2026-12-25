@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   completeOAuthCallback,
+  createEncryptedOAuthCredentialEnvelope,
   connectAndDiscoverMcp,
   createQaBridge,
   disconnectSession,
@@ -235,6 +236,52 @@ async function startServer(): Promise<void> {
   app.get('/api/status', async (req, res) => {
     const session = await resolveOrRestoreSession(req, res);
     res.json({ state: serializeSessionState(session), sessionId: session.id });
+  });
+
+  app.get('/api/oauth/encrypted-credential-envelope', async (req, res) => {
+    try {
+      const session = await resolveOrRestoreSession(req, res);
+      if (
+        session.oauthStatus !== 'authenticated' ||
+        !session.tokens?.access_token ||
+        !session.tokens.refresh_token
+      ) {
+        res.status(409).json({
+          error: 'Complete the Astrocade OAuth connection before syncing encrypted credentials.',
+        });
+        return;
+      }
+
+      const encryptionSecret = process.env.AUTOMATION_TOKEN_KEY;
+      if (!isConfiguredEncryptionSecret(encryptionSecret)) {
+        res.status(503).json({
+          error: 'Server-side credential encryption is not configured.',
+        });
+        return;
+      }
+
+      const envelope = createEncryptedOAuthCredentialEnvelope(session, encryptionSecret);
+      if (!envelope) {
+        res.status(409).json({
+          error: 'No complete authenticated OAuth credential snapshot is available to encrypt.',
+        });
+        return;
+      }
+
+      // The browser receives only AES-256-GCM ciphertext. Access tokens,
+      // refresh tokens, PKCE verifiers and the encryption key stay server-side.
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.setHeader('Vary', 'Cookie');
+      res.status(200).json({
+        envelope,
+        savedAt: new Date().toISOString(),
+        encrypted: true,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
   });
 
   app.post('/api/oauth/start', async (req, res) => {
