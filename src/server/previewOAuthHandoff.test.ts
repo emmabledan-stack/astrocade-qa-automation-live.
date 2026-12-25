@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { LocalAtomicDurableStore } from './durableStore.ts';
+import { hasRefreshableOAuthTokens } from './storeShared.ts';
 import { isPreviewOAuthHandoffEnabled } from './previewOAuthHandoff.ts';
 
 const KEY = '0123456789abcdef0123456789abcdef';
@@ -55,4 +56,13 @@ test('preview local OAuth store persists only an encrypted credential envelope',
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('worker OAuth readiness requires both non-empty access and refresh tokens', () => {
+  assert.equal(hasRefreshableOAuthTokens(undefined), false);
+  assert.equal(hasRefreshableOAuthTokens({ access_token: 'access-only' }), false);
+  assert.equal(hasRefreshableOAuthTokens({ refresh_token: 'refresh-only' }), false);
+  assert.equal(hasRefreshableOAuthTokens({ access_token: ' ', refresh_token: 'refresh' }), false);
+  assert.equal(hasRefreshableOAuthTokens({ access_token: 'access', refresh_token: ' ' }), false);
+  assert.equal(hasRefreshableOAuthTokens({ access_token: 'access', refresh_token: 'refresh' }), true);
 });

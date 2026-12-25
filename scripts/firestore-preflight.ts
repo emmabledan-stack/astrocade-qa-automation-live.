@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { FirestoreDurableStore } from '../src/server/durableStore.ts';
-import { isConfiguredEncryptionSecret, isGoogleServiceAccountEmail } from '../src/server/storeShared.ts';
+import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret, isGoogleServiceAccountEmail } from '../src/server/storeShared.ts';
 
 const projectId = process.env.FIRESTORE_PROJECT_ID?.trim() || process.env.FIREBASE_PROJECT_ID?.trim() || '';
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || '';
@@ -54,8 +54,7 @@ const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
 let oauthCredentialStatus: 'present' | 'missing' | 'unreadable' = 'missing';
 try {
   const oauthSnapshot = await store.loadEncryptedOAuthCredentials();
-  if (oauthSnapshot?.tokens &&
-      (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)) {
+  if (hasRefreshableOAuthTokens(oauthSnapshot?.tokens)) {
     oauthCredentialStatus = 'present';
   }
 } catch {
@@ -64,14 +63,14 @@ try {
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
+throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing, unreadable, or lacks both access and refresh tokens. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
 } else {
   console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
 }
 
 if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
   if (oauthCredentialStatus !== 'present') {
-    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable encrypted Astrocade OAuth credential was found. No lock or synthetic probe documents were written.');
+    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable refreshable OAuth credential was found; both access and refresh tokens are required. No lock or synthetic probe documents were written.');
   }
   console.log('READ-ONLY PREFLIGHT PASS: Firestore connectivity and the existing encrypted OAuth credential were verified. No worker locks or synthetic probe documents were created.');
   process.exit(0);

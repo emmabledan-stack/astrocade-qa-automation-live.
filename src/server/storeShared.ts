@@ -169,6 +169,15 @@ export function isConfiguredEncryptionSecret(rawSecret?: string): boolean {
   );
 }
 
+export function hasRefreshableOAuthTokens(tokens?: Partial<OAuthTokens> | null): boolean {
+  return Boolean(
+    typeof tokens?.access_token === 'string' &&
+    tokens.access_token.trim() &&
+    typeof tokens.refresh_token === 'string' &&
+    tokens.refresh_token.trim()
+  );
+}
+
 export function deriveEncryptionKey(
   rawSecret?: string,
   options?: { strictKeyRequired?: boolean }
