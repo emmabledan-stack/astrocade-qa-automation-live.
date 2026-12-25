@@ -40,7 +40,7 @@ import {
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore } from './src/server/durableStore.ts';
 import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
-import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthRouteAllowed } from './src/server/ephemeralOAuthHandoff.ts';
+import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed } from './src/server/ephemeralOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -290,7 +290,7 @@ async function startServer(): Promise<void> {
   // read-only health/readiness endpoints. All MCP, compatibility, game, sandbox,
   // QA, AI execution, disconnect and worker mutation surfaces remain blocked.
   app.use((req, res, next) => {
-    if (!isEphemeralOAuthHandoffEnabled()) return next();
+    if (!isEphemeralOAuthHandoffEnabled() || !isEphemeralOAuthProtectedPath(req.path)) return next();
     if (!isEphemeralOAuthRouteAllowed(req.method, req.path)) {
       res.status(423).json({
         error: 'This server is in authentication-only OAuth handoff mode. Only OAuth authorization, encrypted credential handoff and safe read-only status endpoints are available; game and worker operations remain disabled until GitHub WIF verifies credential restoration.',
