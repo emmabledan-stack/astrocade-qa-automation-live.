@@ -76,6 +76,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
 | `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
 | `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; it is not server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
+| `FIRESTORE_OAUTH_OWNER_UID` | Firebase Auth UID whose encrypted OAuth mirror the GitHub WIF worker is allowed to restore. Required when the primary server-owned credential document is absent. | `CHANGE_ME_FIREBASE_AUTH_UID` |
 
 Additional variables documented in `.env.example`:
 - `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
@@ -221,7 +222,7 @@ OAuth credential handoff is separate and write-only:
 - The authenticated app server creates an AES-256-GCM envelope using the server-only `AUTOMATION_TOKEN_KEY`.
 - The browser receives ciphertext only, then writes the envelope to `/astrocade_oauth_credentials/{uid}`.
 - Firestore rules allow a verified owner to create/update only their own envelope. Browser reads, lists and deletes are denied.
-- The GitHub Actions worker uses WIF to read and decrypt the mirror. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains authoritative when present. Ambiguous multiple mirrors fail closed.
+- The GitHub Actions worker uses WIF to read and decrypt only the mirror whose document ID matches the configured `FIRESTORE_OAUTH_OWNER_UID` Firebase Auth UID. Other verified Firebase users' mirrors are ignored and can never become the worker credential source. The existing server-owned `astrocade_qa_automation/oauth_credentials` document remains usable when present. If the primary document is absent and the owner UID is not configured, mirror restoration fails closed.
 - Raw access tokens, refresh tokens, PKCE verifiers and the encryption key are never sent to or stored in browser-readable Firestore documents.
 
 The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the currently deployed rules before deploying `firestore.rules`.
@@ -245,3 +246,6 @@ The AI Studio preview can lack server-side Firestore IAM, which otherwise preven
 - While enabled, MCP inventory, QA, repair, AI execution and worker mutation endpoints are blocked. Publishing remains blocked.
 - This mode is not a production multi-instance OAuth design. Use a stable public HTTPS `APP_URL` callback and complete the explicit encrypted credential sync. GitHub Actions WIF must then independently verify Firestore access, decryptability and OAuth restoration before any game operation is enabled.
 - Firestore rules still require a separately reviewed deployment, and the browser Firebase SDK requires the existing project's `VITE_FIREBASE_API_KEY`. This code change does not deploy rules or change IAM, billing, databases or secrets.
+
+
+Set `FIRESTORE_OAUTH_OWNER_UID` as a GitHub repository variable when using the browser-authenticated mirror. It must match the Firebase Auth UID shown for the intended owner account in the dashboard. This is an identity allowlist, not a secret. Do not guess it; if it is absent, the worker will not restore an owner-scoped mirror.

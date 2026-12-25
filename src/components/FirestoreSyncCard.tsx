@@ -132,7 +132,7 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
           </p>
           {user && (
             <p className="mt-1 text-xs text-slate-700">
-              Signed in as <span className="font-medium">{user.email ?? 'Google account'}</span>
+              Signed in as <span className="font-medium">{user.email ?? 'Google account'}</span> · Firebase UID <code className="font-mono select-all">{user.uid}</code>
               {summary ? ` · ${summary.needsReviewCount} review · ${summary.directReportsCount} direct reports · ${summary.repairAuditCount} audit` : ''}
             </p>
           )}

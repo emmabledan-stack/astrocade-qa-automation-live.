@@ -428,6 +428,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly oauthMirrorOwnerUid: string;
   private readonly reportCache = new Map<string, string>();
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -435,10 +436,12 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     projectId: string;
     databaseId?: string;
     encryptionSecret?: string;
+    oauthMirrorOwnerUid?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    this.oauthMirrorOwnerUid = (options.oauthMirrorOwnerUid ?? process.env.FIRESTORE_OAUTH_OWNER_UID ?? '').trim();
   }
 
   public getStorageStatus(): AutomationStorageStatus {
@@ -1065,6 +1068,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     id: string;
     envelope: EncryptedCredentialEnvelope;
   }>> {
+    const expectedOwnerUid = this.oauthMirrorOwnerUid;
+    if (!expectedOwnerUid) return [];
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
+      throw new Error('FIRESTORE_OAUTH_OWNER_UID is invalid; refusing to restore owner-scoped OAuth credentials.');
+    }
     const token = await this.getAccessToken();
     const results: Array<{ id: string; envelope: EncryptedCredentialEnvelope }> = [];
     let pageToken: string | undefined;
@@ -1096,6 +1104,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       };
       for (const doc of body.documents ?? []) {
         const id = doc.name?.split('/').pop();
+        if (id !== expectedOwnerUid) continue;
         const fields = doc.fields;
         const alg = fields?.alg?.stringValue;
         const iv = fields?.iv?.stringValue;
@@ -1388,6 +1397,7 @@ export function createDefaultDurableStore(): DurableAutomationStore {
       projectId,
       databaseId,
       encryptionSecret,
+      oauthMirrorOwnerUid: process.env.FIRESTORE_OAUTH_OWNER_UID,
     });
   }
 
