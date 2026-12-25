@@ -230,6 +230,8 @@ The authenticated app server exposes sanitized QA report summaries to the browse
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
 
+**Node/lockfile compatibility:** do not copy the newer AI Studio export's dependency manifests over the live repository. That export pins Firebase 13.5.1, whose locked `@firebase/*` packages declare Node.js `>=24.12.0`; the existing validation and worker workflows still use Node.js 22. The live repository intentionally pins Firebase 12.17.1, whose locked Firebase packages declare Node.js `>=20.0.0`. The current npm lockfile and Bun lockfile are aligned with `package.json`, and the Node 22 `npm ci` validation passes. Keep both lockfiles synchronized and only reconsider Firebase 13 after an explicit Node 24.12+ migration is tested across all workflows.
+
 
 ### Authentication-only preview bootstrap (opt-in)
 
