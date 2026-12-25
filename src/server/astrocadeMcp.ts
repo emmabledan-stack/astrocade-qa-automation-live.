@@ -113,6 +113,7 @@ const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>
 let latestCompatibilityReport: CompatibilityReport | null = null;
 
 type CredentialPersistenceHooks = {
+  onLoad?: () => Promise<OAuthCredentialSnapshot | null>;
   onSave?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
   onClear?: () => Promise<void>;
 };
@@ -198,6 +199,9 @@ async function persistSessionSnapshot(
 }
 
 async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  // Re-read the canonical encrypted snapshot before cleanup. A fresh browser
+  // session may be tokenless even though an older valid credential exists.
+  const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
   if (session.tokens?.access_token) {
     const result = await persistSessionSnapshot(session, 'oauth_callback');
     if (!result.ok) {
@@ -205,7 +209,9 @@ async function persistClearedPendingOAuthState(session: ServerSession): Promise<
     }
     return;
   }
-  if (credentialHooks.onClear) {
+  // Only delete a snapshot that contains no existing OAuth tokens. If there
+  // was no stored snapshot, there is nothing to clear.
+  if (existingSnapshot && credentialHooks.onClear) {
     await credentialHooks.onClear();
   }
 }
@@ -233,6 +239,45 @@ export async function flushPendingCredentialSaves(options?: {
     );
   }
   return result;
+}
+
+/**
+ * Load the durable credential snapshot before starting/replacing OAuth state.
+ * A browser may arrive with a fresh session cookie while a valid credential
+ * already exists in Firestore (or the preview encrypted file). Preserve that
+ * stored token/client context before writing a new pending PKCE snapshot.
+ */
+export async function restoreStoredOAuthCredentialsIntoSession(
+  session: ServerSession
+): Promise<OAuthCredentialSnapshot | null> {
+  if (!credentialHooks.onLoad) {
+    if (credentialHooks.onSave) {
+      throw new Error('Cannot safely start or clear OAuth state without a durable credential read hook; refusing a destructive credential overwrite.');
+    }
+    return null;
+  }
+
+  const snapshot = await credentialHooks.onLoad();
+  if (!snapshot) return null;
+  const savedAt = Date.parse(snapshot.savedAt);
+  if (!Number.isFinite(savedAt) || savedAt > Date.now() + 60_000) {
+    throw new Error('Existing encrypted OAuth credential snapshot has an invalid savedAt timestamp; refusing to replace it.');
+  }
+
+  const storedHasTokens = Boolean(snapshot.tokens?.access_token || snapshot.tokens?.refresh_token);
+  if (storedHasTokens && (
+    !hasRefreshableOAuthTokens(session.tokens) ||
+    hasRefreshableOAuthTokens(snapshot.tokens)
+  )) {
+    session.tokens = snapshot.tokens;
+  }
+  if (snapshot.redirectUri) session.restoredRedirectUri = snapshot.redirectUri;
+  if (snapshot.clientInformation) {
+    session.clientInformation = snapshot.clientInformation;
+    cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
+  }
+  if (snapshot.discoveryState) session.discoveryState = snapshot.discoveryState;
+  return snapshot;
 }
 
 export function exportSessionCredentialSnapshot(
@@ -813,15 +858,18 @@ export async function runCompatibilityProbe(session?: ServerSession): Promise<Co
 export async function startOAuthFlow(
   session: ServerSession
 ): Promise<{ authorizationUrl: string; state: string }> {
-  session.lastError = null;
-  session.oauthExpired = false;
-  session.oauthStatus = 'authorizing';
-  session.connectionStatus = 'connecting';
-  removeOAuthStateMapping(session);
-  session.pendingState = crypto.randomBytes(24).toString('base64url');
-  session.pendingAuthUrl = undefined;
-
   try {
+    // Read-before-write prevents a fresh/tokenless browser session from
+    // replacing an existing refreshable Firestore credential with PKCE-only data.
+    await restoreStoredOAuthCredentialsIntoSession(session);
+    session.lastError = null;
+    session.oauthExpired = false;
+    session.oauthStatus = 'authorizing';
+    session.connectionStatus = 'connecting';
+    removeOAuthStateMapping(session);
+    session.pendingState = crypto.randomBytes(24).toString('base64url');
+    session.pendingAuthUrl = undefined;
+
     const provider = buildOAuthProvider(session);
     const result = await auth(provider, {
       serverUrl: ASTROCADE_MCP_ENDPOINT,
