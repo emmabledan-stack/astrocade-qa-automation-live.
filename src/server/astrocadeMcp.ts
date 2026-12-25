@@ -522,6 +522,7 @@ export function getOrCreateSession(sessionId?: string): ServerSession {
     syncTokensByGameId: new Map<string, string>(),
     checks: createInitialChecks(),
     lastError: null,
+    lastCredentialSaveError: null,
   };
   sessions.set(id, session);
   return session;
