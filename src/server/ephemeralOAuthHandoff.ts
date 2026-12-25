@@ -40,7 +40,10 @@ const SAFE_READ_ONLY_ROUTES = new Set([
 
 /** Only API/auth/sandbox surfaces are protected; static app assets must still load. */
 export function isEphemeralOAuthProtectedPath(path: string): boolean {
-  return path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/qa-sandbox/');
+  const normalizedPath = path.toLowerCase();
+  return normalizedPath.startsWith('/api/') ||
+    normalizedPath.startsWith('/auth/') ||
+    normalizedPath.startsWith('/qa-sandbox/');
 }
 
 /** Default-deny every protected API, compatibility, sandbox, inventory and mutation route. */
