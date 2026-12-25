@@ -78,7 +78,7 @@ async function openrouter(){
   if(catalogResponse.ok&&Array.isArray(catalogPayload.data)) availableModels=catalogPayload.data;
   console.log('OPENROUTER_CATALOG_DISCOVERY status=HTTP_'+catalogResponse.status+' text_models='+availableModels.filter(x=>String(x.architecture?.modality||'').includes('->text')&&!/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(String(x.id||''))).length);
  } catch(error) { console.log('OPENROUTER_CATALOG_DISCOVERY status='+(error?.name||'unavailable')); }
- const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL,availableModels);
+ const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL,availableModels).slice(0,4);
  put('openrouter_http_status','0');
  put('openrouter_actual_model','');
  put('openrouter_request_id','');
