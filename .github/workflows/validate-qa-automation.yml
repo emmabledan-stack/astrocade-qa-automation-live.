@@ -65,13 +65,16 @@ jobs:
           const source = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const input = source.match(/enable_game_qa:[\s\S]*?default:\s*(true|false)/);
           if (!input || input[1] !== 'true') throw new Error('Direct Inventory enable_game_qa must default to true for the owner-approved automated run');
-          if (!/if:\s*\$\{\{\s*inputs\.enable_game_qa\s*==\s*true\s*\}\}/.test(source)) {
+          if (!source.includes('inputs.enable_game_qa == true')) {
             throw new Error('Direct Inventory must require the explicit per-run enable_game_qa input');
           }
           if (source.includes('ASTROCADE_GAME_ACCESS_APPROVED')) {
             throw new Error('Direct Inventory must not depend on a second persistent approval variable');
           }
-          if (!source.includes('::error::Game QA was not authorized for this run') || !source.includes('exit 1')) {
+          if (!source.includes("github.actor == 'emmabledan-stack'") || !source.includes("github.actor == 'github-actions[bot]'")) {
+            throw new Error('Direct Inventory must restrict authorized dispatches to the owner or the owner-only GitHub router bot');
+          }
+          if (!source.includes('::error::Game QA requires enable_game_qa=true and a dispatch actor') || !source.includes('exit 1')) {
             throw new Error('A disabled Direct Inventory run must fail visibly rather than green-pass a no-op');
           }
           console.log('Direct Inventory uses per-run authorization, preserves infrastructure/OAuth gates, and fails visibly when disabled.');
