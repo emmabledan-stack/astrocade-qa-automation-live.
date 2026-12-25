@@ -1197,6 +1197,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     databaseEdition?: string;
     firestoreDataAccessMode?: string;
     freeTier?: boolean;
+    freeTierLimited?: boolean;
     error?: string;
   }> {
     let metadata: {
@@ -1205,6 +1206,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       databaseEdition?: string;
       firestoreDataAccessMode?: string;
       freeTier?: boolean;
+      freeTierLimited?: boolean;
     } = {};
     try {
       const token = await this.getAccessToken();
@@ -1223,7 +1225,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       if (metadata.type !== 'FIRESTORE_NATIVE') configurationErrors.push('database type must be FIRESTORE_NATIVE');
       if (metadata.databaseEdition !== 'ENTERPRISE') configurationErrors.push('database edition must be ENTERPRISE');
       if (metadata.firestoreDataAccessMode !== 'DATA_ACCESS_MODE_ENABLED') configurationErrors.push('Firestore API data access must be enabled');
-      if (metadata.freeTier !== true) configurationErrors.push('database is not marked free-tier eligible; refusing to risk billable usage without a billing account');
+      if (metadata.freeTier !== true && metadata.freeTierLimited !== true) configurationErrors.push('database is neither standard free-tier eligible nor marked free-tier-limited for AI shared quota; refusing to risk billable usage without a billing account');
       if (configurationErrors.length) {
         throw new Error('Firestore database configuration is not safe for this migration: ' + configurationErrors.join('; ') + '.');
       }
@@ -1249,6 +1251,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
           databaseEdition: metadata.databaseEdition,
           firestoreDataAccessMode: metadata.firestoreDataAccessMode,
           freeTier: metadata.freeTier,
+          freeTierLimited: metadata.freeTierLimited,
         };
       }
       throw new Error(`Firestore read-only connectivity request failed (${resp.status}).`);
