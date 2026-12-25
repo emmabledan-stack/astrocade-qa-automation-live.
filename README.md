@@ -249,3 +249,12 @@ The AI Studio preview can lack server-side Firestore IAM, which otherwise preven
 
 
 Set `FIRESTORE_OAUTH_OWNER_UID` as a GitHub repository variable when using the browser-authenticated mirror. It must match the Firebase Auth UID shown for the intended owner account in the dashboard. This is an identity allowlist, not a secret. Do not guess it; if it is absent, the worker will not restore an owner-scoped mirror.
+
+
+## AI Studio preview OAuth handoff without server Firestore IAM
+
+The AI Studio preview may not have permission to access the existing Firestore database directly. In that environment only, set `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` alongside the existing `AUTOMATION_TOKEN_KEY`. The opt-in is limited to development/test, is unavailable in production and GitHub Actions, and is disabled during read-only preflight or scheduled execution. It stores the pending PKCE/OAuth snapshot in the preview's local encrypted store at `.qa-data/preview-oauth`; directory and temporary-file permissions are restricted on POSIX systems.
+
+After OAuth succeeds, return to the dashboard and use **Sync encrypted OAuth credentials**. The browser uploads only the AES-256-GCM ciphertext envelope to the existing owner-scoped Firestore mirror. GitHub Actions restores it through the existing WIF identity and requires `FIRESTORE_OAUTH_OWNER_UID` to match the Firebase Auth UID. A successful browser write alone does not prove worker credential restoration; the read-only GitHub OAuth preflight must verify decryption before game access is enabled.
+
+Preview mode is authentication-only: MCP, inventory, QA, repairs, worker controls and publishing remain blocked. No second database or paid service is introduced.

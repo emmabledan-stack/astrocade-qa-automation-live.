@@ -119,6 +119,7 @@ export default function App() {
   const [batchSize, setBatchSize] = useState<number>(10);
   const [localError, setLocalError] = useState<string | null>(null);
   const [oauthBootstrapNotice, setOauthBootstrapNotice] = useState<string | null>(null);
+  const [authenticationOnlyPreview, setAuthenticationOnlyPreview] = useState<boolean | null>(null);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
   const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
   const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
@@ -208,51 +209,54 @@ export default function App() {
     const seq = ++bootstrapSeqRef.current;
     const isCancelled = () => cancelled || bootstrapSeqRef.current !== seq;
 
-    const runNormalBootstrap = () => runSequencedAppBootstrap({
-      // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
-      allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
-      isCancelled,
-      fetchStatus: () => apiFetch('/api/status'),
-      runCompatibility: () => runCompatibilityCheck(),
-      runBrowserHealth: () => checkBrowserHealth(),
-      connectMcp: async () => {
-        setState((prev) => ({
-          ...prev,
-          mcpStatus: 'connecting',
-          connectionStatus: 'connecting',
-        }));
-        try {
-          return await apiFetch('/api/mcp/connect', { method: 'POST' });
-        } catch (err) {
+    const runNormalBootstrap = () => {
+      setAuthenticationOnlyPreview(false);
+      void runSequencedAppBootstrap({
+        // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
+        allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
+        isCancelled,
+        fetchStatus: () => apiFetch('/api/status'),
+        runCompatibility: () => runCompatibilityCheck(),
+        runBrowserHealth: () => checkBrowserHealth(),
+        connectMcp: async () => {
+          setState((prev) => ({
+            ...prev,
+            mcpStatus: 'connecting',
+            connectionStatus: 'connecting',
+          }));
+          try {
+            return await apiFetch('/api/mcp/connect', { method: 'POST' });
+          } catch (err) {
+            setLocalError(err instanceof Error ? err.message : String(err));
+            throw err;
+          }
+        },
+        loadInventory: async () => {
+          setInventoryLoading(true);
+          try {
+            const data = await apiFetch('/api/mcp/games', { method: 'POST' });
+            selectDefaultCandidate(data?.state?.games ?? []);
+            return data;
+          } catch (err) {
+            setLocalError(err instanceof Error ? err.message : String(err));
+            throw err;
+          } finally {
+            setInventoryLoading(false);
+          }
+        },
+      }).catch((err) => {
+        if (!isCancelled()) {
           setLocalError(err instanceof Error ? err.message : String(err));
-          throw err;
         }
-      },
-      loadInventory: async () => {
-        setInventoryLoading(true);
-        try {
-          const data = await apiFetch('/api/mcp/games', { method: 'POST' });
-          selectDefaultCandidate(data?.state?.games ?? []);
-          return data;
-        } catch (err) {
-          setLocalError(err instanceof Error ? err.message : String(err));
-          throw err;
-        } finally {
-          setInventoryLoading(false);
-        }
-      },
-    }).catch((err) => {
-      if (!isCancelled()) {
-        setLocalError(err instanceof Error ? err.message : String(err));
-      }
-    });
+      });
+    };
 
-    // Detect the authentication-only preview before attempting compatibility,
-    // browser-runner, MCP or inventory checks. The server intentionally rejects
-    // those routes until the encrypted handoff is verified by GitHub WIF.
+    // Detect authentication-only preview mode before attempting compatibility,
+    // browser-runner, MCP or inventory checks.
     void apiFetch('/api/health').then((health) => {
       if (isCancelled()) return;
-      if (health?.oauthBootstrapMode === 'authentication_only_ephemeral') {
+      if (health?.oauthBootstrapMode === 'authentication_only_encrypted_preview') {
+        setAuthenticationOnlyPreview(true);
         setCompatibility(null);
         setCompatibilityLoading(false);
         setBrowserCheckLoading(false);
@@ -260,6 +264,8 @@ export default function App() {
           ...prev,
           readOnlyEnforced: true,
           publishingBlocked: true,
+          oauthStatus: health?.oauthStatus === 'authenticated' ? 'authenticated' : 'unauthenticated',
+          oauthExpired: health?.oauthExpired === true,
           connectionStatus: 'disconnected',
           mcpStatus: 'disconnected',
           inventoryLoaded: false,
@@ -269,9 +275,13 @@ export default function App() {
         }));
         return;
       }
-      return runNormalBootstrap();
-    }).catch(() => {
-      if (!isCancelled()) return runNormalBootstrap();
+      runNormalBootstrap();
+    }, (error) => {
+      if (isCancelled()) return;
+      // If the server mode cannot be verified, do not fall back to normal
+      // dashboard bootstrap. Keep all controls disabled until a refresh can
+      // establish whether this is an authentication-only preview.
+      setLocalError(error instanceof Error ? error.message : 'Could not verify server mode. Refresh before using dashboard controls.');
     });
 
     return () => {
@@ -330,7 +340,7 @@ export default function App() {
         setPendingAuthUrlFallback(null);
         setIsSimulated(false);
         setSimulatedPulledGame(null);
-        if (event.data?.ephemeralOAuthHandoff === true) {
+        if (event.data?.previewOAuthHandoff === true) {
           setState((prev) => ({
             ...prev,
             oauthStatus: 'authenticated',
@@ -345,7 +355,7 @@ export default function App() {
           }));
           setLocalError(null);
           setOauthBootstrapNotice(
-            'Astrocade authorization succeeded in this preview process. Open Repair Bridge and use “Sync encrypted OAuth credentials” before the preview restarts. Inventory, QA and worker actions remain disabled until GitHub WIF verifies the saved credentials.'
+            'Astrocade authorization succeeded in this preview process. Use “Sync encrypted OAuth credentials” to save the encrypted credential mirror before the preview restarts. Inventory, QA, repair and worker actions remain disabled until GitHub WIF verifies the saved credentials.'
           );
           return;
         }
@@ -370,7 +380,6 @@ export default function App() {
   const handleConnect = async () => {
     setAuthBusy(true);
     setLocalError(null);
-    setOauthBootstrapNotice(null);
     setPendingAuthUrlFallback(null);
     setIsSimulated(false);
     setSimulatedPulledGame(null);
@@ -571,10 +580,10 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <TopBar
-        readOnlyEnforced={state.readOnlyEnforced}
+        readOnlyEnforced={authenticationOnlyPreview === true}
         connectionStatus={state.connectionStatus}
         oauthStatus={state.oauthStatus}
-        isBusy={authBusy || inventoryLoading}
+        isBusy={authBusy || inventoryLoading || authenticationOnlyPreview === null}
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
       />
@@ -585,7 +594,34 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      {authenticationOnlyPreview === null ? (
+        <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+          <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            Checking secure connection mode before enabling dashboard controls…
+          </p>
+          {localError && (
+            <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              {localError} Dashboard controls remain disabled until server mode can be verified.
+            </p>
+          )}
+        </main>
+      ) : authenticationOnlyPreview ? (
+        <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          <section id="overview" className="space-y-3">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Astrocade OAuth handoff</h1>
+            <p className="max-w-3xl text-sm text-slate-600">
+              This preview is temporarily limited to authentication and encrypted credential transfer.
+              Game inventory, MCP, QA, repairs, worker controls and publishing are unavailable until
+              GitHub verifies the saved credentials through the existing Firestore database.
+            </p>
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
+              Publishing blocked · Game access blocked · Encrypted credential handoff only
+            </div>
+          </section>
+          <RepairBridgeDashboard authenticationOnlyPreview />
+        </main>
+      ) : (
+        <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {/* Page Header + Absolute Publishing Safety Indicator */}
         <section id="overview" className="space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -803,7 +839,7 @@ export default function App() {
         <AiBrainDashboard apiFetch={apiFetch} />
 
         {/* Stage 2 Automatic Repair Bridge Dashboard */}
-        <RepairBridgeDashboard authenticationOnlyPreview={state.readOnlyEnforced} />
+        <RepairBridgeDashboard authenticationOnlyPreview={false} />
 
         {/* Phase 1 Compatibility Probe */}
         <CompatibilityPanel
@@ -820,6 +856,7 @@ export default function App() {
           isSimulated={isSimulated}
         />
       </main>
+      )}
     </div>
   );
 }

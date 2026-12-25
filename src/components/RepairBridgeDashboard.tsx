@@ -286,7 +286,6 @@ export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { a
 
       <div className="p-4 sm:p-6 space-y-6">
         <FirestoreSyncCard
-          authenticationOnlyPreview={authenticationOnlyPreview}
           automation={automation}
           repairAuditRecords={Object.values(store?.reports ?? {}).map((record): RepairAuditSummaryRecord => ({
             reportId: record.reportId,

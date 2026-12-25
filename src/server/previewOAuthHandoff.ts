@@ -1,6 +1,6 @@
 import { isConfiguredEncryptionSecret } from './storeShared.ts';
 
-export interface EphemeralOAuthHandoffEnvironment {
+export interface PreviewOAuthHandoffEnvironment {
   ASTROCADE_PREVIEW_OAUTH_HANDOFF?: string;
   AUTOMATION_TOKEN_KEY?: string;
   NODE_ENV?: string;
@@ -11,11 +11,12 @@ export interface EphemeralOAuthHandoffEnvironment {
 }
 
 /**
- * Authentication-only bootstrap for a local AI Studio development preview.
- * Never enable this in production, GitHub Actions, preflight, or scheduled runs.
+ * Enables only the explicit AI Studio development-preview OAuth bootstrap.
+ * It is unavailable in production, GitHub Actions, read-only preflight or
+ * while any scheduler is configured.
  */
-export function isEphemeralOAuthHandoffEnabled(
-  env: EphemeralOAuthHandoffEnvironment = process.env,
+export function isPreviewOAuthHandoffEnabled(
+  env: PreviewOAuthHandoffEnvironment = process.env,
 ): boolean {
   return (
     env.ASTROCADE_PREVIEW_OAUTH_HANDOFF === 'true' &&
@@ -28,7 +29,7 @@ export function isEphemeralOAuthHandoffEnabled(
   );
 }
 
-const SAFE_READ_ONLY_ROUTES = new Set([
+const SAFE_PREVIEW_ROUTES = new Set([
   'GET /api/health',
   'GET /api/oauth/encrypted-credential-envelope',
   'POST /api/oauth/start',
@@ -38,19 +39,25 @@ const SAFE_READ_ONLY_ROUTES = new Set([
   'GET /auth/callback/',
 ]);
 
-/** Only API/auth/sandbox surfaces are protected; static app assets must still load. */
-export function isEphemeralOAuthProtectedPath(path: string): boolean {
+/** Keep the app shell and static assets available while protecting all API/auth/sandbox surfaces. */
+export function isPreviewOAuthHandoffProtectedPath(path: string): boolean {
   const normalizedPath = path.toLowerCase();
-  return normalizedPath.startsWith('/api/') ||
+  return (
+    normalizedPath === '/api' ||
+    normalizedPath.startsWith('/api/') ||
+    normalizedPath === '/auth' ||
     normalizedPath.startsWith('/auth/') ||
-    normalizedPath.startsWith('/qa-sandbox/');
+    normalizedPath === '/qa-sandbox' ||
+    normalizedPath.startsWith('/qa-sandbox/')
+  );
 }
 
-/** Default-deny every protected API, compatibility, sandbox, inventory and mutation route. */
-export function isEphemeralOAuthRouteAllowed(method: string, path: string): boolean {
-  return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path}`);
+/** Default-deny every protected route except the minimal OAuth handoff and safe read-only status endpoints. */
+export function isPreviewOAuthHandoffRouteAllowed(method: string, path: string): boolean {
+  return SAFE_PREVIEW_ROUTES.has(`${method.toUpperCase()} ${path.toLowerCase()}`);
 }
-/** Require a browser same-origin POST before starting the preview OAuth flow. */
+
+/** Require an explicit same-origin browser POST before starting preview OAuth. */
 export function isSameOriginOAuthStartRequest(
   origin: string | undefined,
   appUrl: string | undefined,
@@ -63,12 +70,4 @@ export function isSameOriginOAuthStartRequest(
   } catch {
     return false;
   }
-}
-/** A preview callback may complete only in the process that still owns its PKCE state. */
-export function isEphemeralOAuthCallbackSessionValid(
-  enabled: boolean,
-  state: string | undefined,
-  sessionIsEphemeral: boolean | undefined,
-): boolean {
-  return !enabled || Boolean(state && sessionIsEphemeral === true);
 }
