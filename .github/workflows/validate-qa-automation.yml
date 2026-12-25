@@ -109,8 +109,8 @@ jobs:
           grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
-          ! grep -Eq 'workflow="daily-astrocade-qa\\.yml"' .github/workflows/github-safe-command-router.yml
-          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml;
+          ! grep -Eq 'workflow="daily-astrocade-qa\.yml"' .github/workflows/github-safe-command-router.yml
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml; do
             grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
           done
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
