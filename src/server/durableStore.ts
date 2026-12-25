@@ -428,6 +428,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly encryptionSecret?: string;
+  private readonly oauthMirrorOwnerUid: string;
   private readonly reportCache = new Map<string, string>();
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -435,10 +436,12 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     projectId: string;
     databaseId?: string;
     encryptionSecret?: string;
+    oauthMirrorOwnerUid?: string;
   }) {
     this.projectId = options.projectId;
     this.databaseId = options.databaseId || '(default)';
     this.encryptionSecret = options.encryptionSecret;
+    this.oauthMirrorOwnerUid = (options.oauthMirrorOwnerUid ?? process.env.FIRESTORE_OAUTH_OWNER_UID ?? '').trim();
   }
 
   public getStorageStatus(): AutomationStorageStatus {
