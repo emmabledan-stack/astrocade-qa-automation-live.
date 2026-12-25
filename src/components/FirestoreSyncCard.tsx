@@ -93,9 +93,10 @@ export function FirestoreSyncCard({ automation, repairAuditRecords }: FirestoreS
       const reportPayload = await response.json() as {
         reports?: Record<string, GameQaReport>;
         durableReportsAvailable?: boolean;
+        storageBackend?: string;
       };
-      if (reportPayload.durableReportsAvailable !== true) {
-        throw new Error('The worker has not confirmed durable Direct Inventory report storage. No browser mirror was written.');
+      if (reportPayload.storageBackend !== 'firestore' || reportPayload.durableReportsAvailable !== true) {
+        throw new Error('The server did not confirm Firestore as the durable report backend. No browser mirror was written.');
       }
       const result = await syncDashboardToFirestore({
         userId: user.uid,
