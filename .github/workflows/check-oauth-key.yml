@@ -19,7 +19,7 @@ jobs:
       GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
       AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
       REQUIRE_FIRESTORE_OAUTH: 'true'
-      AUTOMATION_PREFLIGHT_READ_ONLY: 'true'
+      FIRESTORE_PREFLIGHT_READ_ONLY: 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
