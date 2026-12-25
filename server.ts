@@ -41,6 +41,7 @@ import {
 import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { isBackgroundAiDiscoveryAllowed, isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/previewOAuthHandoff.ts';
+import { isAuthorizedGitHubWorkflowGameAccess } from './src/server/githubWorkflowGameAccess.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -188,10 +189,21 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
   return session;
 }
 
+function guardGitHubWorkflowGameAccess(res: Response): boolean {
+  if (isAuthorizedGitHubWorkflowGameAccess(process.env)) return true;
+  res.status(403).json({
+    error: 'Game and MCP operations are restricted to an owner-authorized GitHub Actions run. Use the owner schedule with ASTROCADE_GAME_ACCESS_APPROVED=true or the owner-only one-run command.',
+    gameAccessStarted: false,
+    publishingBlocked: true,
+  });
+  return false;
+}
+
 async function guardFirestoreGameAccess(
   res: Response,
   requireOAuthCredentials = true,
 ): Promise<boolean> {
+  if (!guardGitHubWorkflowGameAccess(res)) return false;
   const readiness = await checkFirestoreFreeTierReadiness();
   if (!readiness.ready) {
     res.status(503).json({
@@ -594,6 +606,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/connect', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await connectAndDiscoverMcp(session);
@@ -610,6 +623,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await fetchMyGames(session);
@@ -626,6 +640,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games/:gameId/pull', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     const gameId = req.params.gameId;
     try {
@@ -1178,6 +1193,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/ai/brain/controlled-candidate', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const session = await resolveOrRestoreSession(req, res);
       const candidate = aiBrainService.selectControlledCandidate(session.games);
@@ -1199,6 +1215,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/ai/brain/analyze/:gameId', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const session = await resolveOrRestoreSession(req, res);
       const gameId = req.params.gameId;
@@ -1241,6 +1258,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/ai/brain/run-autonomous', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const session = await resolveOrRestoreSession(req, res);
       const snapshot = qaManager.getSnapshot(session.games);
@@ -1534,6 +1552,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/ai/brain/chat/message', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const session = await resolveOrRestoreSession(req, res);
       const serialized = serializeSessionState(session);
