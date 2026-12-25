@@ -77,6 +77,10 @@ jobs:
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
           if (!implementation.includes('Math.min(DIRECT_INVENTORY_REPAIR_TARGET, actionableRepairGameCount)')) throw new Error('Repair target must shrink only when fewer than five actionable games were found');
+          const holdStart = source.indexOf('  direct-inventory-not-authorized:');
+          const activeStart = source.indexOf('  direct-inventory-test-repair:', holdStart);
+          const holdJob = holdStart >= 0 && activeStart > holdStart ? source.slice(holdStart, activeStart) : '';
+          if (!holdJob.includes('exit 1')) throw new Error('A held Direct Inventory run must fail visibly rather than report a green no-op');
           const preflight = readFileSync('scripts/firestore-preflight.ts', 'utf8');
           if (!preflight.includes('FIRESTORE_OAUTH_OWNER_UID is empty')) throw new Error('OAuth preflight must identify a missing Firebase Auth owner binding without exposing the UID');
           const envExample = readFileSync('.env.example', 'utf8');
