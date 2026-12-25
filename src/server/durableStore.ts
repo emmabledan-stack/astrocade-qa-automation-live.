@@ -330,13 +330,8 @@ export class LocalAtomicDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    try {
-      if (fs.existsSync(this.oauthPath)) {
-        fs.unlinkSync(this.oauthPath);
-      }
-    } catch {
-      // Ignore cleanup errors
-    }
+    const current = await this.loadEncryptedOAuthCredentials();
+    if (current) await this.clearEncryptedOAuthCredentialsIfUnchanged(current);
   }
 
   private readChatMap(): Record<string, AiBrainChatConversationDetail> {
@@ -1340,25 +1335,8 @@ export class FirestoreDurableStore implements DurableAutomationStore {
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    const mirrors = await this.listEncryptedOAuthCredentialMirrors();
-    if (mirrors.length > 1) {
-      throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing bulk credential deletion.');
-    }
-    if (mirrors.length === 1) {
-      const expectedOwnerUid = this.oauthMirrorOwnerUid;
-      if (!expectedOwnerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOwnerUid)) {
-        throw new Error('FIRESTORE_OAUTH_OWNER_UID is required before clearing a browser OAuth mirror.');
-      }
-      if (mirrors[0].id !== expectedOwnerUid || mirrors[0].ownerId !== expectedOwnerUid) {
-        throw new Error('Owner-scoped encrypted OAuth mirror does not match configured FIRESTORE_OAUTH_OWNER_UID; refusing credential deletion.');
-      }
-    }
-    // Validate mirror ownership before deleting the primary document too, so a
-    // failed owner check cannot partially clear credentials for another account.
-    await this.deleteJsonDoc('astrocade_qa_automation/oauth_credentials');
-    for (const mirror of mirrors) {
-      await this.deleteJsonDoc(`astrocade_oauth_credentials/${mirror.id}`);
-    }
+    const current = await this.loadEncryptedOAuthCredentials();
+    if (current) await this.clearEncryptedOAuthCredentialsIfUnchanged(current);
   }
 
   private async listJsonDocs<T>(collectionPath: string): Promise<Array<{ id: string; data: T }>> {
