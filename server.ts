@@ -39,7 +39,7 @@ import {
   isConfiguredDatabaseUrl,
 } from './src/server/neonStore.ts';
 import { FirestoreDurableStore } from './src/server/durableStore.ts';
-import { isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
+import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { isEphemeralOAuthHandoffEnabled, isEphemeralOAuthProtectedPath, isEphemeralOAuthRouteAllowed, isSameOriginOAuthStartRequest, isEphemeralOAuthCallbackSessionValid } from './src/server/ephemeralOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
@@ -178,7 +178,7 @@ async function guardFirestoreGameAccess(
   if (requireOAuthCredentials) {
     try {
       const snapshot = await defaultDurableStore.loadEncryptedOAuthCredentials();
-      if (!snapshot?.tokens?.access_token && !snapshot?.tokens?.refresh_token) {
+      if (!hasRefreshableOAuthTokens(snapshot?.tokens)) {
         res.status(503).json({
           error: 'Game access is blocked because no encrypted Astrocade OAuth credentials can be restored from Firestore.',
           gameAccessStarted: false,
@@ -547,6 +547,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/connect', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await connectAndDiscoverMcp(session);
@@ -563,6 +564,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       await fetchMyGames(session);
@@ -579,6 +581,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/mcp/games/:gameId/pull', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     const gameId = req.params.gameId;
     try {
@@ -1750,9 +1753,7 @@ async function startServer(): Promise<void> {
       const oauthSnapshot = connectivity.connected && freeTierEligible && keyConfigured
         ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
         : null;
-      const oauthCredentialsPresent = Boolean(
-        oauthSnapshot?.tokens && (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)
-      );
+      const oauthCredentialsPresent = hasRefreshableOAuthTokens(oauthSnapshot?.tokens);
       const ok = connectivity.connected && freeTierEligible && keyConfigured && oauthCredentialsPresent;
       res.status(ok ? 200 : 503).json({
         ok,
