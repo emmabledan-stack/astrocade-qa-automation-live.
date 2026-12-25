@@ -47,7 +47,7 @@
     "eslint": "10.17.0"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.13.6",
-    "hono": "^4.13.26"
+    "@grpc/grpc-js": "1.13.6",
+    "hono": "4.13.26"
   }
 }
