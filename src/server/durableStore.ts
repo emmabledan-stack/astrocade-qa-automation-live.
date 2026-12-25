@@ -1167,7 +1167,11 @@ export class FirestoreDurableStore implements DurableAutomationStore {
       }
       return mirrorSavedAt > primarySavedAt ? mirrorSnapshot : primarySnapshot;
     }
-    return primarySnapshot ?? mirrorSnapshot;
+    const onlySnapshot = primarySnapshot ?? mirrorSnapshot;
+    if (onlySnapshot && !Number.isFinite(Date.parse(onlySnapshot.savedAt))) {
+      throw new Error('Firestore OAuth credential snapshot contains an invalid savedAt timestamp; refusing credential restoration.');
+    }
+    return onlySnapshot;
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
