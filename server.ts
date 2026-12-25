@@ -252,16 +252,24 @@ async function startServer(): Promise<void> {
 
   const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
   if (!preflightReadOnly) {
-    try {
-      await automationWorker.recoverOnStartup();
-    } catch (err) {
-      console.warn(
-        '[Startup] Durable automation store recovery deferred:',
-        sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (readiness.ready) {
+      try {
+        await automationWorker.recoverOnStartup();
+      } catch (err) {
+        console.warn(
+          '[Startup] Durable automation store recovery deferred:',
+          sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+        );
+      }
+
+      await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+    } else {
+      console.log(
+        '[Startup] Worker recovery and OAuth restoration skipped until Firestore is reachable, documented free-tier eligible, and encryption is configured:',
+        readiness.reason
       );
     }
-
-    await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
   } else {
     console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
   }
@@ -720,6 +728,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/reports', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const result = validateAndReceiveQaReport(req.body);
     if (!result.valid) {
       res.status(400).json({ error: result.error });
