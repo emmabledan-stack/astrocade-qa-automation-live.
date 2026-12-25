@@ -938,24 +938,34 @@ test('Firestore OAuth mirror restoration requires the configured Firebase owner 
   };
   try {
     delete process.env.FIRESTORE_OAUTH_OWNER_UID;
-    const store = new FirestoreDurableStore({
+    const missingOwnerStore = new FirestoreDurableStore({
       projectId: 'gen-lang-client-0360512290',
       databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
       encryptionSecret: secret,
     });
     await assert.rejects(
-      store.loadEncryptedOAuthCredentials(),
+      missingOwnerStore.loadEncryptedOAuthCredentials(),
       /FIRESTORE_OAUTH_OWNER_UID is required/i,
     );
 
     process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    const mismatchedOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
     await assert.rejects(
-      store.loadEncryptedOAuthCredentials(),
+      mismatchedOwnerStore.loadEncryptedOAuthCredentials(),
       /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
     );
 
     process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
-    const restored = await store.loadEncryptedOAuthCredentials();
+    const ownerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    const restored = await ownerStore.loadEncryptedOAuthCredentials();
     assert.equal(restored?.tokens?.access_token, 'owner-bound-access');
   } finally {
     global.fetch = originalFetch;
@@ -1016,19 +1026,34 @@ test('Firestore OAuth mirror deletion requires the configured owner and never de
     });
 
     delete process.env.FIRESTORE_OAUTH_OWNER_UID;
+    const missingOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
     await assert.rejects(
-      store.clearEncryptedOAuthCredentials(),
+      missingOwnerStore.clearEncryptedOAuthCredentials(),
       /FIRESTORE_OAUTH_OWNER_UID is required before clearing/i,
     );
     process.env.FIRESTORE_OAUTH_OWNER_UID = 'another-firebase-owner';
+    const mismatchedOwnerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
     await assert.rejects(
-      store.clearEncryptedOAuthCredentials(),
+      mismatchedOwnerStore.clearEncryptedOAuthCredentials(),
       /does not match configured FIRESTORE_OAUTH_OWNER_UID/i,
     );
     assert.deepEqual(deletedPaths, []);
 
     process.env.FIRESTORE_OAUTH_OWNER_UID = ownerId;
-    await store.clearEncryptedOAuthCredentials();
+    const ownerStore = new FirestoreDurableStore({
+      projectId: 'gen-lang-client-0360512290',
+      databaseId: 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197',
+      encryptionSecret: secret,
+    });
+    await ownerStore.clearEncryptedOAuthCredentials();
     assert.deepEqual(deletedPaths.sort(), [
       'astrocade_oauth_credentials/firebase-owner-uid',
       'astrocade_qa_automation/oauth_credentials',
