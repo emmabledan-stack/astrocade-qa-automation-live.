@@ -25,8 +25,8 @@ jobs:
         id: normalize_wif
         shell: bash
         env:
-          FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
-          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
+          FIRESTORE_WIF_PROVIDER: ${{ vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           provider="$(printf '%s' "$FIRESTORE_WIF_PROVIDER" | tr -d '\r\n')"
