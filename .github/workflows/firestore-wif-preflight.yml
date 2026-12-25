@@ -123,6 +123,14 @@ jobs:
             --header "Authorization: Bearer $GOOGLE_OAUTH_ACCESS_TOKEN" \
             "https://run.googleapis.com/v2/projects/gen-lang-client-0360512290/locations/-/services?pageSize=100")"
           if [ "$code" != "200" ]; then
+            node - "$response_file" "$code" <<'NODE'
+          const fs = require('node:fs');
+          let payload = {};
+          try { payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); } catch {}
+          const error = payload.error || {};
+          const message = String(error.message || 'No API error detail returned').replace(/https?:\/\/\S+/g, '[url]').slice(0, 220);
+          console.log('CLOUD_RUN_DISCOVERY_DENIED http=' + process.argv[3] + ' status=' + String(error.status || 'unknown') + ' reason=' + String(error.details?.[0]?.reason || 'unknown') + ' message=' + message);
+          NODE
             echo "::warning::Cloud Run service discovery is unavailable to the WIF identity (HTTP $code); no Cloud Run settings were changed."
             exit 0
           fi
