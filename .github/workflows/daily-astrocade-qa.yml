@@ -31,7 +31,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  daily-private-draft-qa:
   daily-qa-not-authorized:
     # External dispatches are harmless unless all three independent authorisation gates are explicit.
     if: ${{ inputs.enable_game_qa != true || inputs.resume_stopped_queue != true || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true' }}
