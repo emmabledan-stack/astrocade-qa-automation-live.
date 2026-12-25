@@ -57,7 +57,7 @@ jobs:
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::Unexpected Firestore project"; exit 1; }
           [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::Unexpected Firestore database"; exit 1; }
           [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::Invalid Workload Identity Provider resource name"; exit 1; }
-          [[ "$FIRESTORE_SERVICE_ACCOUNT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.iam\\.gserviceaccount\\.com$ ]] || { echo "::error::Invalid Google service-account email"; exit 1; }
+          [[ "$FIRESTORE_SERVICE_ACCOUNT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$ ]] || { echo "::error::Invalid Google service-account email"; exit 1; }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short; it will not be changed"; exit 1; }
           printf 'firestore_wif_provider=%s\n' "$FIRESTORE_WIF_PROVIDER" >> "$GITHUB_OUTPUT"
           printf 'firestore_service_account=%s\n' "$FIRESTORE_SERVICE_ACCOUNT" >> "$GITHUB_OUTPUT"
