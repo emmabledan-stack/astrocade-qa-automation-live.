@@ -996,6 +996,10 @@ export async function completeOAuthCallback(params: {
   }
 
   const callbackPendingState = session.pendingState;
+  const persistedSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  if (credentialHooks.onLoad && persistedSnapshot?.pendingState !== callbackPendingState) {
+    throw new Error('Persisted OAuth state no longer matches this callback; refusing a stale or superseded authorization response.');
+  }
   removeOAuthStateMapping(session);
 
   if (error) {
