@@ -1,0 +1,72 @@
+name: GitHub MCP Safe Command Router
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write
+  issues: write
+
+concurrency:
+  group: github-safe-command-router-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch allowlisted infrastructure preflights
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          command="$(printf '%s' "$COMMENT_BODY" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          workflow=""
+          label=""
+          message=""
+
+          case "$command" in
+            "!rf help")
+              message="$(printf '%s\n' \
+                'Available safe GitHub commands:' \
+                '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
+                '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
+                '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
+                '' \
+                'Game QA, inventory, repair and publishing workflows are deliberately not exposed by this command router.')"
+              ;;
+            "!rf firestore-preflight")
+              workflow="firestore-wif-preflight.yml"
+              label="Firestore WIF preflight"
+              ;;
+            "!rf oauth-check")
+              workflow="check-oauth-key.yml"
+              label="Read-only encrypted OAuth check"
+              ;;
+            "!rf provider-preflight")
+              workflow="provider-preflight-only.yml"
+              label="Repair provider preflight"
+              ;;
+            "!rf"*)
+              message="Unknown safe command. Comment `!rf help` for the allowlisted commands."
+              ;;
+            *)
+              exit 0
+              ;;
+          esac
+
+          if [[ -n "$workflow" ]]; then
+            if gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref=main >/dev/null; then
+              message="Queued: ${label}. This command only starts the allowlisted preflight; it does not access Astrocade inventory, repair games or publish."
+            else
+              message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
+            fi
+          fi
+
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" -f body="$message" >/dev/null

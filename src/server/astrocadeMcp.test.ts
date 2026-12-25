@@ -258,7 +258,7 @@ test('unauthenticated or stale browser cookies resolve to restored session and n
   const idleUnauth = getOrCreateSession();
   assert.equal(idleUnauth.oauthStatus, 'unauthenticated');
 
-  // Startup restoration restores Neon OAuth session
+  // Startup restoration restores the encrypted OAuth session
   const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
   assert.equal(restored.restored, true);
   assert.ok(restored.session);
@@ -286,7 +286,7 @@ test('unauthenticated or stale browser cookies resolve to restored session and n
   assert.equal(resolvedAuthorizing.id, authInProgress.id);
   assert.equal(resolvedAuthorizing.oauthStatus, 'authorizing');
 
-  // Stored Neon credentials remain completely intact and never cleared
+  // Stored encrypted credentials remain completely intact and are never cleared
   assert.equal(clearCount, 0);
   const persisted = await store.loadEncryptedOAuthCredentials();
   assert.equal(persisted?.tokens?.access_token, 'initial-access-token');

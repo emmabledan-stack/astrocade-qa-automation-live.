@@ -209,7 +209,7 @@ npm run start
 
 ## Repair Provider Order and Firecrawl
 
-The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
+The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository. OpenRouter is restricted to explicitly free routes (`:free`, `openrouter/free`, or catalogue models whose prompt and completion prices are both zero); paid models are never attempted. A generic provider HTTP 429 rotates to another bounded free candidate, while clear account-wide quota, balance, billing, or payment errors stop OpenRouter rotation.
 
 Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
 
@@ -227,9 +227,23 @@ OAuth credential handoff is separate and write-only:
 
 The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the currently deployed rules before deploying `firestore.rules`.
 
-The dashboard summary mirror and encrypted OAuth handoff are distinct from worker WIF; a successful browser write alone does not prove worker restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
+The authenticated app server exposes sanitized QA report summaries to the browser. In AI Studio preview, if the server lacks Firestore IAM, it serves its local report snapshot and the browser writes the owner-scoped mirror directly through Firebase Auth. Worker WIF readiness remains separate; a successful browser write alone does not prove worker credential restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
 
 
+ test/oauth-mirror-fail-closed-regressions
 **Owner binding for browser OAuth mirrors:** The WIF worker does not trust an arbitrary first mirror. Set the repository variable `FIRESTORE_OAUTH_OWNER_UID` to the Firebase Authentication UID of the intended owner. Mirror restore fails closed if that variable is absent or the document ID/`ownerId` does not match. The server-side primary credential document remains usable without this variable; the variable is required only when restoring a browser-authenticated mirror.
+=======
+## AI Studio preview OAuth handoff without server Firestore IAM
+
+The AI Studio preview may not have permission to access the existing Firestore database directly. In that environment only, set `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` alongside the existing `AUTOMATION_TOKEN_KEY`. This explicit mode stores only the pending PKCE/OAuth snapshot in a local encrypted preview file so the user can complete Astrocade authorization and request the encrypted handoff envelope.
+
+After OAuth succeeds, return to the dashboard and use **Sync encrypted credentials**. The browser uploads only the AES-256-GCM ciphertext envelope to the existing owner-scoped Firestore mirror. GitHub Actions then restores and decrypts it through the existing WIF identity.
+
+The local encrypted file is stored under `.qa-data/preview-oauth` and uses the existing `AUTOMATION_TOKEN_KEY`; on POSIX systems the directory and files are restricted to `0700` and `0600`. A restart on the same preview workspace can restore this encrypted snapshot, but a different preview instance or lost workspace storage may not share it. If PKCE state cannot be restored and matched, the callback fails closed and OAuth must be restarted. The browser never receives plaintext access tokens, refresh tokens, PKCE verifiers or the encryption key.
+
+Before enabling any dashboard controls, the frontend checks `/api/health`. If the mode cannot be verified, it keeps controls disabled. In authentication-only mode it shows only Firebase sign-in and the encrypted credential sync; disconnect, dashboard-summary sync, dashboard polling, inventory, QA, repair and worker controls are hidden.
+
+This mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false in GitHub Actions and production. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
+ main

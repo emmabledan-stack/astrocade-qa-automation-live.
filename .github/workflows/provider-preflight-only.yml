@@ -1,6 +1,11 @@
 name: Repair Provider Preflight (No Game Access)
+ test/oauth-mirror-fail-closed-regressions
 # Manual only: live provider probes may consume configured provider quota.
 # No Astrocade inventory, game QA, repair or publishing is performed.
+=======
+# Provider API probes can consume quota; run only when explicitly requested.
+# No Astrocade inventory is accessed.
+ main
 
 on:
   workflow_dispatch:

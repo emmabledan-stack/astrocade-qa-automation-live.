@@ -74,9 +74,14 @@ test('OpenRouter payment and generic account quota errors stop without model rot
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Rate limit exceeded.'), false);
 });
 
-test('only an explicitly model-specific 429 permits trying the next free model', () => {
+test('generic provider 429 rotates but explicit account-wide quota and payment errors stop', () => {
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Per-model rate limit reached for this model.'), true);
   assert.equal(shouldContinueOpenRouterPreflight(429, 'Model-specific quota exhausted.'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Provider returned error'), true);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Free daily quota exhausted.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Free model daily quota exceeded.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(429, 'Insufficient balance for this account.'), false);
+  assert.equal(shouldContinueOpenRouterPreflight(402, 'Insufficient credits.'), false);
 });
 
 test('OpenRouter provider-returned model errors rotate within a bounded model list', () => {
@@ -90,4 +95,18 @@ test('model-not-found, transient server and unsupported JSON-mode responses can 
   assert.equal(shouldContinueOpenRouterPreflight(503, 'Service unavailable.'), true);
   assert.equal(shouldContinueOpenRouterPreflight(400, 'Model does not support response_format json_object.'), true);
   assert.equal(shouldContinueOpenRouterPreflight(400, 'Malformed request payload.'), false);
+});
+
+test('catalog selection excludes paid routes and retains zero-priced text models only', () => {
+  assert.deepEqual(
+    buildOpenRouterPreflightModels('paid/primary', 'paid/fallback', [
+      { id: 'paid/text', architecture: { modality: 'text->text' }, pricing: { prompt: '0.00001', completion: '0.00002' } },
+      { id: 'unknown-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: null, completion: null } },
+      { id: 'free/model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+      { id: 'zero-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+      { id: 'audio/model', architecture: { modality: 'audio->audio' }, pricing: { prompt: '0', completion: '0' } },
+      { id: 'image/model', architecture: { modality: 'text->image' }, pricing: { prompt: '0', completion: '0' } },
+    ]),
+    ['openrouter/free', 'free/model:free', 'zero-price/model'],
+  );
 });
