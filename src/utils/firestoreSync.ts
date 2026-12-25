@@ -168,7 +168,7 @@ export async function syncDashboardToFirestore(params: {
         summary: safeText(report.retestReport?.summary || report.repairRecord?.summary, 1000),
         repairAttempted: Boolean(report.repairRecord?.attempted),
         draftSaved: Boolean(report.repairRecord?.savedToAstrocade),
-        persistenceVerified: Boolean(report.retestReport?.ran),
+        persistenceVerified: report.retestReport?.ran === true && report.retestReport?.passed === true,
       });
     }
 
