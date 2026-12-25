@@ -458,7 +458,8 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
         type: 'FIRESTORE_NATIVE',
         databaseEdition: 'ENTERPRISE',
         firestoreDataAccessMode: 'DATA_ACCESS_MODE_ENABLED',
-        freeTier: true,
+        freeTier: false,
+        freeTierLimited: true,
       }), { status: 200 });
     }
     if (url.includes('firestore.googleapis.com') && url.includes('/documents/astrocade_qa_automation/state')) {
@@ -476,7 +477,8 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
     assert.equal(result.databaseType, 'FIRESTORE_NATIVE');
     assert.equal(result.databaseEdition, 'ENTERPRISE');
     assert.equal(result.firestoreDataAccessMode, 'DATA_ACCESS_MODE_ENABLED');
-    assert.equal(result.freeTier, true);
+    assert.equal(result.freeTier, false);
+    assert.equal(result.freeTierLimited, true);
     assert.ok(calls.some((url) => url === 'https://sts.googleapis.com/v1/token'));
     assert.ok(calls.some((url) => url.includes('iamcredentials.googleapis.com')));
   } finally {
@@ -488,7 +490,7 @@ test('FirestoreDurableStore exchanges GitHub OIDC through STS and service-accoun
   }
 });
 
-test('Firestore read-only preflight refuses a database that is not free-tier eligible or has the wrong configuration', async () => {
+test('Firestore read-only preflight refuses a database without standard free tier or AI shared quota and with the wrong configuration', async () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.GOOGLE_OAUTH_ACCESS_TOKEN;
   process.env.GOOGLE_OAUTH_ACCESS_TOKEN = 'mock-firestore-access-token';
@@ -513,7 +515,7 @@ test('Firestore read-only preflight refuses a database that is not free-tier eli
     assert.equal(result.connected, false);
     assert.match(result.error || '', /locationId must be europe-west2/);
     assert.match(result.error || '', /Firestore API data access must be enabled/);
-    assert.match(result.error || '', /not marked free-tier eligible/);
+    assert.match(result.error || '', /neither standard free-tier eligible nor marked free-tier-limited/);
     assert.equal(calls.some((url) => url.includes('/documents/astrocade_qa_automation/state')), false);
   } finally {
     global.fetch = originalFetch;
