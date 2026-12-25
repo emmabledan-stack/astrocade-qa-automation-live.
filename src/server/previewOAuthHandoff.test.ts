@@ -51,6 +51,7 @@ test('preview OAuth protects API, auth and sandbox routes while leaving the app 
   assert.equal(isPreviewOAuthHandoffProtectedPath('/api/%E0%A4%A'), true);
   const backslash = String.fromCharCode(92);
   assert.equal(isPreviewOAuthHandoffProtectedPath(`${backslash}api${backslash}mcp${backslash}connect`), true);
+  assert.equal(isPreviewOAuthHandoffProtectedPath(`/${backslash}api${backslash}mcp${backslash}connect`), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/api'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/auth'), true);
   assert.equal(isPreviewOAuthHandoffProtectedPath('/'), false);
