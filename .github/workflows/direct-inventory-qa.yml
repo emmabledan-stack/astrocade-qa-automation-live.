@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 30)"
+        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 40)"
         required: true
         type: number
-        default: 30
+        default: 40
       allow_smaller_batch:
         description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
@@ -336,12 +336,12 @@ jobs:
         id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ inputs.max_games || 30 }}
+          MAX_GAMES: ${{ inputs.max_games || 40 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
           set -euo pipefail
-          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 30 ]; then
-            echo "::error::max_games must be an integer between 1 and 30."
+          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 40 ]; then
+            echo "::error::max_games must be an integer between 1 and 40."
             exit 1
           fi
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
@@ -387,7 +387,7 @@ jobs:
             runId: r.runId,
             status: r.status,
             autoRepair: process.env.AUTO_REPAIR === 'true',
-            maxGamesEffective: process.env.MAX_GAMES === 'all' ? 'all' : Number(process.env.MAX_GAMES || 30),
+            maxGamesEffective: process.env.MAX_GAMES === 'all' ? 'all' : Number(process.env.MAX_GAMES || 40),
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
@@ -526,8 +526,8 @@ jobs:
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
-            console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
+          if (summary.testedCount > 40 || summary.batchEligibleDraftCount > 40) {
+            console.error('::error::Direct Inventory exceeded the hard 40-candidate maximum.');
             process.exit(1);
           }
           if (summary.testedCount < summary.batchEligibleDraftCount) {
@@ -537,6 +537,11 @@ jobs:
           }
           if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
             console.error('::error::Forced-repair completion gate failed: unresolved QA outcomes, provider deferrals, or incomplete game processing remain. The workflow must not be marked complete until every selected draft is clear.');
+            process.exit(1);
+          }
+          if (summary.autoRepair === true && (summary.repairTargetMet !== true || summary.repairedCount < 5)) {
+            console.error('::error::Minimum repair target not met: at least 5 saved repairs must pass independent retesting.');
+            console.error(JSON.stringify({ repairedCount: summary.repairedCount, repairTargetCount: summary.repairTargetCount, repairTargetMet: summary.repairTargetMet }));
             process.exit(1);
           }
           if (summary.batchEligibleDraftCount > 0 && summary.testedCount === 0) {
