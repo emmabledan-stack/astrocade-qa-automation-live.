@@ -113,6 +113,7 @@ const connectInFlightBySessionId = new Map<string, Promise<DiscoveredMcpTool[]>>
 let latestCompatibilityReport: CompatibilityReport | null = null;
 
 type CredentialPersistenceHooks = {
+  onLoad?: () => Promise<OAuthCredentialSnapshot | null>;
   onSave?: (snapshot: OAuthCredentialSnapshot) => Promise<void>;
   onClear?: () => Promise<void>;
 };
@@ -197,15 +198,28 @@ async function persistSessionSnapshot(
   return runPromise;
 }
 
-async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
-  if (session.tokens?.access_token) {
+async function persistClearedPendingOAuthState(
+  session: ServerSession,
+  expectedPendingState?: string,
+): Promise<void> {
+  // Re-read the canonical encrypted snapshot before cleanup. A fresh browser
+  // session may be tokenless even though an older valid credential exists.
+  const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  // A different tab may have replaced the stored pending flow. Never let an
+  // older callback erase or overwrite that newer PKCE state.
+  if (existingSnapshot?.pendingState && existingSnapshot.pendingState !== expectedPendingState) {
+    return;
+  }
+  if (session.tokens?.access_token || session.tokens?.refresh_token) {
     const result = await persistSessionSnapshot(session, 'oauth_callback');
     if (!result.ok) {
       throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
     }
     return;
   }
-  if (credentialHooks.onClear) {
+  // Only delete a snapshot that contains no existing OAuth tokens. If there
+  // was no stored snapshot, there is nothing to clear.
+  if (existingSnapshot && credentialHooks.onClear) {
     await credentialHooks.onClear();
   }
 }
@@ -235,10 +249,61 @@ export async function flushPendingCredentialSaves(options?: {
   return result;
 }
 
+/**
+ * Load the durable credential snapshot before starting/replacing OAuth state.
+ * A browser may arrive with a fresh session cookie while a valid credential
+ * already exists in Firestore (or the preview encrypted file). Preserve that
+ * stored token/client context before writing a new pending PKCE snapshot.
+ */
+export async function restoreStoredOAuthCredentialsIntoSession(
+  session: ServerSession
+): Promise<OAuthCredentialSnapshot | null> {
+  if (!credentialHooks.onLoad) {
+    if (credentialHooks.onSave) {
+      throw new Error('Cannot safely start or clear OAuth state without a durable credential read hook; refusing a destructive credential overwrite.');
+    }
+    return null;
+  }
+
+  const snapshot = await credentialHooks.onLoad();
+  if (!snapshot) return null;
+  const savedAt = Date.parse(snapshot.savedAt);
+  if (!Number.isFinite(savedAt) || savedAt > Date.now() + 60_000) {
+    throw new Error('Existing encrypted OAuth credential snapshot has an invalid savedAt timestamp; refusing to replace it.');
+  }
+
+  const storedHasTokens = Boolean(snapshot.tokens?.access_token || snapshot.tokens?.refresh_token);
+  if (storedHasTokens && !hasRefreshableOAuthTokens(session.tokens)) {
+    session.tokens = snapshot.tokens;
+  }
+  if (snapshot.redirectUri) session.restoredRedirectUri = snapshot.redirectUri;
+  if (snapshot.clientInformation) {
+    session.clientInformation = snapshot.clientInformation;
+    cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
+  }
+  if (snapshot.discoveryState) session.discoveryState = snapshot.discoveryState;
+  return snapshot;
+}
+
+export async function prepareOAuthInitiation(
+  session: ServerSession,
+): Promise<OAuthCredentialSnapshot | null> {
+  const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  if (
+    existingSnapshot?.pendingState &&
+    existingSnapshot.pendingState !== session.pendingState &&
+    existingSnapshot.codeVerifier &&
+    Date.now() - Date.parse(existingSnapshot.savedAt) <= 15 * 60 * 1000
+  ) {
+    throw new Error('Another Astrocade OAuth authorization is already pending. Complete it in the original tab before starting another flow.');
+  }
+  return existingSnapshot;
+}
+
 export function exportSessionCredentialSnapshot(
   session: ServerSession
 ): OAuthCredentialSnapshot | null {
-  const hasTokens = Boolean(session.tokens?.access_token);
+  const hasTokens = Boolean(session.tokens?.access_token || session.tokens?.refresh_token);
   const hasPendingPkce = Boolean(session.pendingState && session.codeVerifier);
   if (!hasTokens && !hasPendingPkce) return null;
   return {
@@ -813,15 +878,18 @@ export async function runCompatibilityProbe(session?: ServerSession): Promise<Co
 export async function startOAuthFlow(
   session: ServerSession
 ): Promise<{ authorizationUrl: string; state: string }> {
-  session.lastError = null;
-  session.oauthExpired = false;
-  session.oauthStatus = 'authorizing';
-  session.connectionStatus = 'connecting';
-  removeOAuthStateMapping(session);
-  session.pendingState = crypto.randomBytes(24).toString('base64url');
-  session.pendingAuthUrl = undefined;
-
   try {
+    // Read-before-write prevents a fresh/tokenless browser session from
+    // replacing an existing refreshable Firestore credential with PKCE-only data.
+    await prepareOAuthInitiation(session);
+    session.lastError = null;
+    session.oauthExpired = false;
+    session.oauthStatus = 'authorizing';
+    session.connectionStatus = 'connecting';
+    removeOAuthStateMapping(session);
+    session.pendingState = crypto.randomBytes(24).toString('base64url');
+    session.pendingAuthUrl = undefined;
+
     const provider = buildOAuthProvider(session);
     const result = await auth(provider, {
       serverUrl: ASTROCADE_MCP_ENDPOINT,
@@ -829,9 +897,20 @@ export async function startOAuthFlow(
     });
 
     if (result === 'AUTHORIZED' && session.tokens) {
+      // No redirect is needed. Remove the temporary state created for this
+      // attempt so encrypted credential handoff is not blocked by stale PKCE.
+      removeOAuthStateMapping(session);
+      session.pendingState = undefined;
+      session.pendingAuthUrl = undefined;
+      session.codeVerifier = undefined;
       session.oauthStatus = 'authenticated';
+      session.oauthExpired = false;
+      const saved = await persistSessionSnapshot(session, 'oauth_callback');
+      if (!saved.ok) {
+        throw new Error(`Existing Astrocade OAuth session is active but its cleared state could not be persisted: ${saved.error ?? 'storage unavailable'}`);
+      }
       setCheck(session, 'oauth_auth', 'passed', 'Server-side OAuth access token active.');
-      return { authorizationUrl: '', state: session.pendingState };
+      return { authorizationUrl: '', state: '' };
     }
 
     if (!session.pendingAuthUrl) {
@@ -865,10 +944,19 @@ export async function startOAuthFlow(
       state: session.pendingState,
     };
   } catch (err) {
+    const failedPendingState = session.pendingState;
     removeOAuthStateMapping(session);
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
     session.codeVerifier = undefined;
+    try {
+      await persistClearedPendingOAuthState(session, failedPendingState);
+    } catch (cleanupError) {
+      console.warn(
+        '[OAuthCredentialPersistence] Could not clear transient PKCE state after OAuth initiation failed:',
+        sanitizeDiagnosticText(cleanupError instanceof Error ? cleanupError.message : String(cleanupError))
+      );
+    }
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -904,6 +992,11 @@ export async function completeOAuthCallback(params: {
     throw new Error('OAuth state parameter mismatch or expired authorization attempt.');
   }
 
+  const callbackPendingState = session.pendingState;
+  const persistedSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  if (credentialHooks.onLoad && persistedSnapshot?.pendingState !== callbackPendingState) {
+    throw new Error('Persisted OAuth state no longer matches this callback; refusing a stale or superseded authorization response.');
+  }
   removeOAuthStateMapping(session);
 
   if (error) {
@@ -919,7 +1012,7 @@ export async function completeOAuthCallback(params: {
       'Click "Connect to Astrocade" and approve creator access when prompted.'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
-    await persistClearedPendingOAuthState(session);
+    await persistClearedPendingOAuthState(session, callbackPendingState);
     throw new Error(diag.message);
   }
 
@@ -935,7 +1028,7 @@ export async function completeOAuthCallback(params: {
       'Restart the OAuth sign-in flow using "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
-    await persistClearedPendingOAuthState(session);
+    await persistClearedPendingOAuthState(session, callbackPendingState);
     throw new Error(diag.message);
   }
 
@@ -987,7 +1080,7 @@ export async function completeOAuthCallback(params: {
       'Ensure the authorization code has not expired and retry "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
-    await persistClearedPendingOAuthState(session);
+    await persistClearedPendingOAuthState(session, callbackPendingState);
     throw err;
   }
 }
