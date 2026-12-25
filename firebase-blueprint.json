@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "AutomationStateDoc": {
+      "description": "Owner-scoped compact QA worker status; publishing always remains blocked.",
+      "required": [
+        "ownerId",
+        "workerStatus",
+        "oauthReconnectRequired",
+        "publishingBlocked",
+        "totalPrivateDraftsDiscovered",
+        "gamesTested",
+        "gamesPassed",
+        "confirmedFailures",
+        "repairsAttempted",
+        "repairsSaved",
+        "successfulRetests",
+        "needsReviewCount",
+        "remainingQueueCount",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "ownerId": "string<=128",
+        "workerStatus": "idle|running|paused|stopped|completed|error",
+        "oauthReconnectRequired": "boolean",
+        "publishingBlocked": "boolean:true",
+        "totalPrivateDraftsDiscovered": "integer 0..1000000",
+        "gamesTested": "integer 0..1000000",
+        "gamesPassed": "integer 0..1000000",
+        "confirmedFailures": "integer 0..1000000",
+        "repairsAttempted": "integer 0..1000000",
+        "repairsSaved": "integer 0..1000000",
+        "successfulRetests": "integer 0..1000000",
+        "needsReviewCount": "integer 0..1000000",
+        "remainingQueueCount": "integer 0..1000000",
+        "lastRunSummary": "string<=1000 optional",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    "NeedsReviewDoc": {
+      "description": "Persistent unresolved review case.",
+      "required": [
+        "ownerId",
+        "gameId",
+        "title",
+        "reason",
+        "repairAttempted",
+        "draftSaved",
+        "retestResult",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "ownerId": "string<=128",
+        "gameId": "string<=128",
+        "title": "string 1..200",
+        "reason": "string 1..1000",
+        "repairAttempted": "boolean",
+        "draftSaved": "boolean",
+        "retestResult": "PASS|FAIL|NEEDS_REVIEW",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    "DirectInventoryReportDoc": {
+      "description": "Compact Direct Inventory QA and repair summary.",
+      "required": [
+        "ownerId",
+        "gameId",
+        "title",
+        "classification",
+        "summary",
+        "repairAttempted",
+        "draftSaved",
+        "persistenceVerified",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "ownerId": "string<=128",
+        "gameId": "string<=128",
+        "title": "string 1..200",
+        "classification": "PASS|FAIL|NEEDS_REVIEW|REPAIRED_RETEST_PASSED|SKIPPED",
+        "summary": "string<=1000",
+        "repairAttempted": "boolean",
+        "draftSaved": "boolean",
+        "persistenceVerified": "boolean",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    "RepairAuditDoc": {
+      "description": "Compact Repair Bridge audit record.",
+      "required": [
+        "ownerId",
+        "reportId",
+        "gameId",
+        "gameTitle",
+        "visibility",
+        "qaStatus",
+        "status",
+        "eligibilityPassed",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "ownerId": "string<=128",
+        "reportId": "string<=128",
+        "gameId": "string<=128",
+        "gameTitle": "string 1..200",
+        "visibility": "string<=64",
+        "qaStatus": "string<=64",
+        "status": "string<=64",
+        "eligibilityPassed": "boolean",
+        "rejectionReason": "string<=500 optional",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}/qa_automation/{docId}": "AutomationStateDoc",
+    "/users/{userId}/needs_review/{gameId}": "NeedsReviewDoc",
+    "/users/{userId}/direct_inventory_reports/{gameId}": "DirectInventoryReportDoc",
+    "/users/{userId}/repair_audit/{reportId}": "RepairAuditDoc"
+  },
+  "security": {
+    "defaultDeny": true,
+    "requireVerifiedEmail": true,
+    "ownerScoped": true,
+    "publishingBlocked": true,
+    "clientOAuthCredentials": false
+  }
+}

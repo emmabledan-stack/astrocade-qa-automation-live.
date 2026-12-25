@@ -54,6 +54,7 @@ test('runSequencedAppBootstrap fetches /api/status first, then diagnostics, then
   const callOrder: string[] = [];
 
   const result = await runSequencedAppBootstrap({
+    allowAutomaticMcpAccess: true,
     fetchStatus: async () => {
       callOrder.push('status');
       return {
@@ -117,6 +118,35 @@ test('runSequencedAppBootstrap fetches /api/status first, then diagnostics, then
   assert.equal(result.inventoryLoadCalled, true);
 });
 
+test('startup does not connect to Astrocade or load inventory without explicit opt-in', async () => {
+  let connectCalls = 0;
+  let inventoryCalls = 0;
+  const authenticatedState = makeState({
+    oauthStatus: 'authenticated',
+    mcpStatus: 'disconnected',
+    inventoryLoaded: false,
+  });
+
+  const result = await runSequencedAppBootstrap({
+    fetchStatus: async () => ({ sessionId: 'restored-session', state: authenticatedState }),
+    runCompatibility: async () => undefined,
+    runBrowserHealth: async () => undefined,
+    connectMcp: async () => {
+      connectCalls++;
+      return { state: authenticatedState };
+    },
+    loadInventory: async () => {
+      inventoryCalls++;
+      return { state: authenticatedState };
+    },
+  });
+
+  assert.equal(connectCalls, 0);
+  assert.equal(inventoryCalls, 0);
+  assert.equal(result.mcpConnectCalled, false);
+  assert.equal(result.inventoryLoadCalled, false);
+});
+
 test('does not loop or re-fetch inventory when account legitimately has 0 games (inventoryLoaded = true)', async () => {
   let inventoryCalls = 0;
 
@@ -154,6 +184,7 @@ test('stops cleanly without retry loops when MCP connect fails or OAuth is expir
   let inventoryAttempts = 0;
 
   const result = await runSequencedAppBootstrap({
+    allowAutomaticMcpAccess: true,
     fetchStatus: async () => ({
       sessionId: 'sid-1',
       state: makeState({ oauthStatus: 'authenticated', mcpStatus: 'disconnected' }),

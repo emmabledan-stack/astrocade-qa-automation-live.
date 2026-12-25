@@ -150,11 +150,18 @@ export function resetOAuthSessionStateForTesting(): void {
 
 async function persistSessionSnapshot(
   session: ServerSession,
-  context: 'oauth_callback' | 'token_refresh'
+  context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
   const snap = exportSessionCredentialSnapshot(session);
-  if (!snap || !credentialHooks.onSave) {
-    return { ok: true };
+  if (!snap) {
+    return context === 'oauth_initiation'
+      ? { ok: false, error: 'pending OAuth state and PKCE verifier are missing' }
+      : { ok: true };
+  }
+  if (!credentialHooks.onSave) {
+    return context === 'oauth_initiation'
+      ? { ok: false, error: 'encrypted durable credential persistence is not configured' }
+      : { ok: true };
   }
 
   const entry: TrackedCredentialSave = {
@@ -190,6 +197,19 @@ async function persistSessionSnapshot(
   return runPromise;
 }
 
+async function persistClearedPendingOAuthState(session: ServerSession): Promise<void> {
+  if (session.tokens?.access_token) {
+    const result = await persistSessionSnapshot(session, 'oauth_callback');
+    if (!result.ok) {
+      throw new Error(`Could not clear pending OAuth state from encrypted storage: ${result.error ?? 'storage unavailable'}`);
+    }
+    return;
+  }
+  if (credentialHooks.onClear) {
+    await credentialHooks.onClear();
+  }
+}
+
 export async function flushPendingCredentialSaves(options?: {
   throwOnError?: boolean;
 }): Promise<CredentialFlushResult> {
@@ -218,13 +238,22 @@ export async function flushPendingCredentialSaves(options?: {
 export function exportSessionCredentialSnapshot(
   session: ServerSession
 ): OAuthCredentialSnapshot | null {
-  if (!session.tokens?.access_token) return null;
+  const hasTokens = Boolean(session.tokens?.access_token);
+  const hasPendingPkce = Boolean(session.pendingState && session.codeVerifier);
+  if (!hasTokens && !hasPendingPkce) return null;
   return {
     savedAt: new Date().toISOString(),
     redirectUri: session.restoredRedirectUri || getRedirectUri(),
     clientInformation: session.clientInformation,
     tokens: session.tokens,
     discoveryState: session.discoveryState,
+    ...(hasPendingPkce
+      ? {
+          pendingState: session.pendingState,
+          codeVerifier: session.codeVerifier,
+          ...(session.pendingAuthUrl ? { pendingAuthUrl: session.pendingAuthUrl } : {}),
+        }
+      : {}),
   };
 }
 
@@ -254,7 +283,15 @@ export function createRestoredSessionFromSnapshot(
   session.clientInformation = snapshot.clientInformation;
   session.tokens = snapshot.tokens;
   session.discoveryState = snapshot.discoveryState;
-  if (snapshot.tokens?.access_token) {
+  if (snapshot.pendingState && snapshot.codeVerifier) {
+    session.pendingState = snapshot.pendingState;
+    session.codeVerifier = snapshot.codeVerifier;
+    session.pendingAuthUrl = snapshot.pendingAuthUrl;
+    session.oauthStatus = 'authorizing';
+    session.connectionStatus = 'connecting';
+    stateToSessionId.set(snapshot.pendingState, session.id);
+  }
+  if (snapshot.tokens?.access_token && !snapshot.pendingState) {
     session.oauthStatus = 'authenticated';
     session.oauthExpired = false;
     session.lastError = null;
@@ -270,6 +307,29 @@ export function createRestoredSessionFromSnapshot(
     cachedClientByRedirectUri.set(snapshot.redirectUri || getRedirectUri(), snapshot.clientInformation);
   }
   return session;
+}
+
+export async function restorePendingOAuthSession(
+  receivedState: string,
+  loadSnapshot: () => Promise<OAuthCredentialSnapshot | null>,
+): Promise<ServerSession | null> {
+  const existing = getSessionByOAuthState(receivedState);
+  if (existing) return existing;
+  if (!receivedState) return null;
+
+  const snapshot = await loadSnapshot();
+  if (
+    !snapshot ||
+    snapshot.pendingState !== receivedState ||
+    !snapshot.codeVerifier ||
+    !Number.isFinite(Date.parse(snapshot.savedAt)) ||
+    Date.now() - Date.parse(snapshot.savedAt) > 15 * 60 * 1000 ||
+    Date.parse(snapshot.savedAt) > Date.now() + 60 * 1000
+  ) {
+    return null;
+  }
+
+  return createRestoredSessionFromSnapshot(snapshot);
 }
 
 export function findLatestAuthenticatedSession(): ServerSession | null {
@@ -779,6 +839,21 @@ export async function startOAuthFlow(
       throw new Error('OAuth SDK did not yield an Astrocade authorization URL.');
     }
 
+    // The SDK must have generated and saved the PKCE verifier before redirect.
+    if (!session.pendingState || !session.codeVerifier) {
+      throw new Error('The OAuth SDK did not provide both state and PKCE code_verifier; refusing to redirect.');
+    }
+
+    // Persist state and PKCE verifier in the encrypted durable credential
+    // envelope before sending the user to Astrocade. This allows a callback
+    // handled by a different Cloud Run instance to restore the same flow.
+    const pendingSave = await persistSessionSnapshot(session, 'oauth_initiation');
+    if (!pendingSave.ok) {
+      throw new Error(
+        `Could not persist the pending OAuth state and PKCE verifier: ${pendingSave.error ?? 'durable storage unavailable'}`
+      );
+    }
+
     setCheck(
       session,
       'oauth_auth',
@@ -791,6 +866,10 @@ export async function startOAuthFlow(
       state: session.pendingState,
     };
   } catch (err) {
+    removeOAuthStateMapping(session);
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -831,6 +910,7 @@ export async function completeOAuthCallback(params: {
   if (error) {
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const msg = errorDescription ? `${error}: ${errorDescription}` : error;
     const diag = recordError(
@@ -840,10 +920,14 @@ export async function completeOAuthCallback(params: {
       'Click "Connect to Astrocade" and approve creator access when prompted.'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw new Error(diag.message);
   }
 
   if (!code) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -852,6 +936,7 @@ export async function completeOAuthCallback(params: {
       'Restart the OAuth sign-in flow using "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw new Error(diag.message);
   }
 
@@ -869,19 +954,20 @@ export async function completeOAuthCallback(params: {
 
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'authenticated';
     session.oauthExpired = false;
     session.lastError = null;
     session.lastCredentialSaveError = null;
 
-    const flushRes = await flushPendingCredentialSaves({ throwOnError: true });
-    if (flushRes.attemptedCount === 0) {
-      const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
-      if (!saveRes.ok) {
-        throw new Error(
-          `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
-        );
-      }
+    await flushPendingCredentialSaves({ throwOnError: true });
+    // Always persist once more after clearing state/verifier so a token-refresh
+    // save performed during the code exchange cannot leave stale PKCE material.
+    const saveRes = await persistSessionSnapshot(session, 'oauth_callback');
+    if (!saveRes.ok) {
+      throw new Error(
+        `Authenticated with Astrocade, but failed to persist encrypted OAuth credentials: ${saveRes.error ?? 'Unknown error'}`
+      );
     }
 
     setCheck(
@@ -891,6 +977,9 @@ export async function completeOAuthCallback(params: {
       'Authenticated with Astrocade; access & refresh tokens encrypted and stored server-side only.'
     );
   } catch (err) {
+    session.pendingState = undefined;
+    session.pendingAuthUrl = undefined;
+    session.codeVerifier = undefined;
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
@@ -899,6 +988,7 @@ export async function completeOAuthCallback(params: {
       'Ensure the authorization code has not expired and retry "Connect to Astrocade".'
     );
     setCheck(session, 'oauth_auth', 'failed', diag.message);
+    await persistClearedPendingOAuthState(session);
     throw err;
   }
 }

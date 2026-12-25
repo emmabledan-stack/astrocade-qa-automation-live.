@@ -187,9 +187,6 @@ export interface SecondaryProviderCircuitState {
   openrouterUnavailable?: boolean;
   openrouterStatus?: number;
   openrouterReason?: string;
-  /** Firecrawl Agent is attempted at most once per Direct Inventory batch. */
-  firecrawlAttempted?: boolean;
-  firecrawlUnavailable?: boolean;
 }
 
 export interface AiProviderFallbackResult<T = string> {

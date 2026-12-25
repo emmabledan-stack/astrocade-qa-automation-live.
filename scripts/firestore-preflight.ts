@@ -41,6 +41,13 @@ const connectivity = await store.verifyReadOnlyConnectivity();
 if (!connectivity.connected) {
   throw new Error('Firestore read-only connectivity failed: ' + (connectivity.error || 'unknown error'));
 }
+
+// AI Studio-created databases may be assigned to the documented AI shared
+// quota group instead of the standard single-database free tier. The existing
+// database reports freeTierLimited=true for that no-billing shared quota.
+if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
+  throw new Error('STAGE 1 FAIL: the selected Firestore database is neither standard free-tier nor AI shared-quota eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
+}
 console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
 const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
@@ -57,9 +64,17 @@ try {
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
+throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
+}
+
+if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {
+  if (oauthCredentialStatus !== 'present') {
+    throw new Error('READ-ONLY PREFLIGHT FAIL: no decryptable encrypted Astrocade OAuth credential was found. No lock or synthetic probe documents were written.');
+  }
+  console.log('READ-ONLY PREFLIGHT PASS: Firestore connectivity and the existing encrypted OAuth credential were verified. No worker locks or synthetic probe documents were created.');
+  process.exit(0);
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();

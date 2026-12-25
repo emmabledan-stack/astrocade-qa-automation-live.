@@ -1392,14 +1392,8 @@ export function createDefaultDurableStore(): DurableAutomationStore {
   }
 
   if (isConfiguredDatabaseUrl(databaseUrl)) {
-    if (isConfiguredEncryptionSecret(encryptionSecret)) {
-      return new NeonPostgresDurableStore({
-        connectionString: databaseUrl,
-        encryptionSecret,
-      });
-    }
     console.warn(
-      '[Startup] DATABASE_URL is set, but AUTOMATION_TOKEN_KEY (16+ chars) is missing or placeholder. Using local fallback until AUTOMATION_TOKEN_KEY is configured.'
+      '[Startup] DATABASE_URL is ignored because Neon is retired as an active backend. Configure server-side Firestore explicitly; using local fallback.'
     );
   }
 
