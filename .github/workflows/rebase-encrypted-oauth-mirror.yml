@@ -22,16 +22,16 @@ jobs:
           ref: feat/write-only-encrypted-oauth-mirror-20261225
           fetch-depth: 0
 
-      - name: Rebase feature commits onto current main without merging the PR
+      - name: Merge current main into the feature branch without merging the PR
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          if ! git rebase origin/main; then
+          if ! git merge --no-edit origin/main; then
             git status --short
-            git rebase --abort
+            git merge --abort
             echo "Rebase conflict detected. No branch update was pushed."
             exit 1
           fi
-          git push --force-with-lease origin HEAD:feat/write-only-encrypted-oauth-mirror-20261225
+          git push origin HEAD:feat/write-only-encrypted-oauth-mirror-20261225
