@@ -625,6 +625,7 @@ test('genuine OAuth expiration (401 / invalid_grant) clears only the exact store
   const serialized = serializeSessionState(restored.session);
   assert.equal(serialized.oauthExpired, true);
   assert.equal(serialized.oauthStatus, 'unauthenticated');
+  assert.equal('persistedCredentialSnapshot' in serialized, false, 'the internal expected snapshot must never be exposed in the browser session payload');
 });
 
 test('stale OAuth provider invalidation cannot clear a newer encrypted credential snapshot', async () => {
