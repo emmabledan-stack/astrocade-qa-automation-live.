@@ -76,7 +76,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
 | `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
 | `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; it is not server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
-| `FIRESTORE_OAUTH_OWNER_UID` | Firebase Auth UID whose encrypted OAuth mirror the GitHub WIF worker is allowed to restore. Required when the primary server-owned credential document is absent. | `CHANGE_ME_FIREBASE_AUTH_UID` |
+| `FIRESTORE_OAUTH_OWNER_UID` | Firebase Auth UID whose encrypted OAuth mirror the GitHub WIF worker is allowed to restore. Required whenever a browser-authenticated mirror exists or is used; primary-only storage can work without it. | `CHANGE_ME_FIREBASE_AUTH_UID` |
 
 Additional variables documented in `.env.example`:
 - `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
