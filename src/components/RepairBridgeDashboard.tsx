@@ -15,6 +15,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { parseApiJsonResponse } from '../lib/apiJson';
+import { FirestoreSyncCard } from './FirestoreSyncCard';
+import type { RepairAuditSummaryRecord } from '../utils/firestoreSync';
 import type { AutomationDashboardState } from '../types/astrocade';
 
 interface RepairAuditRecord {
@@ -260,6 +262,19 @@ export function RepairBridgeDashboard() {
       </div>
 
       <div className="p-4 sm:p-6 space-y-6">
+        <FirestoreSyncCard
+          automation={automation}
+          repairAuditRecords={Object.values(store?.reports ?? {}).map((record): RepairAuditSummaryRecord => ({
+            reportId: record.reportId,
+            gameId: record.gameId,
+            gameTitle: record.gameTitle,
+            visibility: record.visibility,
+            qaStatus: record.qaStatus,
+            status: record.status,
+            eligibilityPassed: record.eligibilityPassed,
+            ...(record.rejectionReason ? { rejectionReason: record.rejectionReason } : {}),
+          }))}
+        />
         {errorMsg && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800">
             <strong>Error:</strong> {errorMsg}

@@ -206,3 +206,16 @@ npm run start
 The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
 
 Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
+
+
+## Firebase dashboard mirror (separate from worker storage)
+
+The optional dashboard mirror uses the Firebase browser SDK and Google Sign-In. It writes only owner-scoped dashboard summaries under `/users/{uid}/...`; it never stores Astrocade OAuth tokens, PKCE verifiers, encryption keys, worker locks, or the server-side automation credential document.
+
+The Firebase web API key is read from `VITE_FIREBASE_API_KEY`, or from the existing AI Studio `firebase-applet-config.json` when that file supplies it. Do not commit private API keys or OAuth secrets.
+
+The dashboard mirror is distinct from the GitHub Actions backend. GitHub Actions continues to use Workload Identity Federation (WIF) and the server-side encrypted Firestore document. A successful browser mirror does not prove WIF or OAuth credential restoration.
+
+Before enabling browser writes, deploy and review `firestore.rules` against the existing Firestore database. The app's readiness endpoint also requires the server to confirm that the database is reachable and belongs to either the standard free tier or the Google AI Studio AI shared quota. AI shared quota has daily caps and does not require a Cloud Billing account. The mirror remains disabled when the no-billing readiness check fails.
+
+The browser mirror is opt-in and manual; it does not run game QA or publish games.
