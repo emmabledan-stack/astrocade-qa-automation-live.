@@ -50,3 +50,17 @@ export function isEphemeralOAuthProtectedPath(path: string): boolean {
 export function isEphemeralOAuthRouteAllowed(method: string, path: string): boolean {
   return SAFE_READ_ONLY_ROUTES.has(`${method.toUpperCase()} ${path}`);
 }
+/** Require a browser same-origin POST before starting the preview OAuth flow. */
+export function isSameOriginOAuthStartRequest(
+  origin: string | undefined,
+  appUrl: string | undefined,
+  requestOrigin: string,
+): boolean {
+  if (!origin) return false;
+  try {
+    const expectedOrigin = appUrl ? new URL(appUrl).origin : new URL(requestOrigin).origin;
+    return new URL(origin).origin === expectedOrigin;
+  } catch {
+    return false;
+  }
+}
