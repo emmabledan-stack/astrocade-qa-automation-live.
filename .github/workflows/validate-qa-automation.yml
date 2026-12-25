@@ -33,6 +33,9 @@ jobs:
           done
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
           test "$workflow_count" -eq 3
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
+          grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
+          ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
