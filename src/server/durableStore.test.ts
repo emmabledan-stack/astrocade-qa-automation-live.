@@ -616,7 +616,7 @@ test('Firestore OAuth credential migration uses an atomic create-only document p
 });
 
 
-test('createDefaultDurableStore prefers configured Firebase Firestore over a stale Neon DATABASE_URL', () => {
+test('createDefaultDurableStore treats Firebase browser config as non-server config and never reactivates Neon', () => {
   const names = [
     'DURABLE_STORE_BACKEND', 'FIRESTORE_PROJECT_ID', 'FIREBASE_PROJECT_ID',
     'FIRESTORE_DATABASE_ID', 'DATABASE_URL', 'AUTOMATION_TOKEN_KEY',
@@ -639,8 +639,8 @@ test('createDefaultDurableStore prefers configured Firebase Firestore over a sta
     delete process.env.K_SERVICE;
 
     const store = createDefaultDurableStore();
-    assert.ok(store instanceof FirestoreDurableStore);
-    assert.match(store.getStorageStatus().label, /gen-lang-client-0360512290\/ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197/);
+    assert.ok(store instanceof LocalAtomicDurableStore);
+    assert.equal(store.getStorageStatus().backend, 'local');
   } finally {
     for (const name of names) {
       const value = previous.get(name);
