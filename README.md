@@ -233,7 +233,7 @@ The encrypted OAuth handoff is explicit and user-initiated. It does not start ga
 
 ### Authentication-only preview bootstrap (opt-in)
 
-The AI Studio preview can lack server-side Firestore IAM, which otherwise prevents OAuth initiation before the browser can perform the encrypted credential handoff. For that environment only, an operator may explicitly set `ASTROCADE_EPHEMERAL_OAUTH_HANDOFF=true`.
+The AI Studio preview can lack server-side Firestore IAM, which otherwise prevents OAuth initiation before the browser can perform the encrypted credential handoff. For that environment only, an operator may explicitly set `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true`.
 
 - Default is disabled. The normal durable Firestore OAuth flow is unchanged unless the flag is explicitly enabled.
 - OAuth start and callback keep PKCE state and tokens in the same server process only; a process restart or callback routed to another instance fails closed and requires a fresh sign-in.
