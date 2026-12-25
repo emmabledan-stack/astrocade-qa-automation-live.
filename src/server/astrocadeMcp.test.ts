@@ -4,6 +4,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import {
   buildOAuthProvider,
+  completeOAuthCallback,
   connectAndDiscoverMcp,
   fetchMyGames,
   hydrateDownloadedGameFiles,
@@ -16,6 +17,7 @@ import {
   hydrateDownloadedPullGameFiles,
   resetOAuthSessionStateForTesting,
   resolveBrowserSession,
+  restorePendingOAuthSession,
   restoreSessionOnStartup,
   serializeSessionState,
   setCredentialPersistenceHooks,
@@ -714,6 +716,83 @@ test('OAuth callback state must match before either success or error callbacks a
   assert.equal(isOAuthCallbackStateValid(undefined, undefined), false);
 });
 
+
+test('encrypted pending OAuth state restores the PKCE verifier after a server restart', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+  const pendingState = 'persisted-csrf-state-123456';
+  const codeVerifier = 'pkce-secret-verifier-1234567890';
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-pkce-restore-1234' },
+    pendingState,
+    codeVerifier,
+    pendingAuthUrl: 'https://www.astrocade.com/oauth/authorize?state=persisted-csrf-state-123456',
+  });
+
+  // A different server instance has no in-memory state map or PKCE verifier.
+  resetOAuthSessionStateForTesting();
+  const restored = await restorePendingOAuthSession(
+    pendingState,
+    () => store.loadEncryptedOAuthCredentials(),
+  );
+
+  assert.ok(restored);
+  assert.equal(restored.oauthStatus, 'authorizing');
+  assert.equal(restored.pendingState, pendingState);
+  assert.equal(getSessionByOAuthState(pendingState)?.id, restored.id);
+  const provider = buildOAuthProvider(restored);
+  assert.equal(provider.state?.(), pendingState);
+  assert.equal(provider.codeVerifier?.(), codeVerifier);
+  assert.equal(JSON.stringify(serializeSessionState(restored)).includes(codeVerifier), false);
+
+  const wrongState = await restorePendingOAuthSession(
+    'attacker-supplied-state',
+    () => store.loadEncryptedOAuthCredentials(),
+  );
+  assert.equal(wrongState, null);
+});
+
+test('denied OAuth callback clears encrypted pending PKCE state', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+  const pendingState = 'denied-callback-state-123456';
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState,
+    codeVerifier: 'denied-callback-pkce-verifier',
+  });
+  setCredentialPersistenceHooks({
+    onSave: (snapshot) => store.saveEncryptedOAuthCredentials(snapshot),
+    onClear: () => store.clearEncryptedOAuthCredentials(),
+  });
+
+  const restored = await restorePendingOAuthSession(
+    pendingState,
+    () => store.loadEncryptedOAuthCredentials(),
+  );
+  assert.ok(restored);
+  await assert.rejects(
+    completeOAuthCallback({
+      session: restored,
+      state: pendingState,
+      error: 'access_denied',
+      errorDescription: 'User cancelled authorization',
+    }),
+    /access_denied/i,
+  );
+  assert.equal(await store.loadEncryptedOAuthCredentials(), null);
+});
 
 test('replacing or expiring an OAuth flow removes its old state lookup', () => {
   const session = getOrCreateSession();

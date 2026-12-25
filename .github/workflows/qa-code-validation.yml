@@ -56,5 +56,11 @@ jobs:
       - name: TypeScript validation
         run: bun run lint
 
+      - name: Lint Firestore security rules
+        run: bun run lint:firestore-rules
+
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Unit and regression tests (no live Astrocade connection)
         run: bunx tsx --test src/lib/*.test.ts src/server/*.test.ts

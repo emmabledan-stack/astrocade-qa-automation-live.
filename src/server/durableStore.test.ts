@@ -614,3 +614,38 @@ test('Firestore OAuth credential migration uses an atomic create-only document p
     restore('GOOGLE_OAUTH_ACCESS_TOKEN', originalAuth.googleToken);
   }
 });
+
+
+test('createDefaultDurableStore treats Firebase browser config as non-server config and never reactivates Neon', () => {
+  const names = [
+    'DURABLE_STORE_BACKEND', 'FIRESTORE_PROJECT_ID', 'FIREBASE_PROJECT_ID',
+    'FIRESTORE_DATABASE_ID', 'DATABASE_URL', 'AUTOMATION_TOKEN_KEY',
+    'GITHUB_ACTIONS', 'FIRESTORE_WIF_PROVIDER', 'GCP_WORKLOAD_IDENTITY_PROVIDER',
+    'FIRESTORE_SERVICE_ACCOUNT', 'GCP_SERVICE_ACCOUNT', 'K_SERVICE',
+  ];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  try {
+    delete process.env.DURABLE_STORE_BACKEND;
+    delete process.env.FIRESTORE_PROJECT_ID;
+    process.env.FIREBASE_PROJECT_ID = 'gen-lang-client-0360512290';
+    process.env.FIRESTORE_DATABASE_ID = 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197';
+    process.env.DATABASE_URL = 'postgresql://legacy-user:legacy-password@localhost:5432/legacy_db';
+    process.env.AUTOMATION_TOKEN_KEY = 'a'.repeat(64);
+    delete process.env.GITHUB_ACTIONS;
+    delete process.env.FIRESTORE_WIF_PROVIDER;
+    delete process.env.GCP_WORKLOAD_IDENTITY_PROVIDER;
+    delete process.env.FIRESTORE_SERVICE_ACCOUNT;
+    delete process.env.GCP_SERVICE_ACCOUNT;
+    delete process.env.K_SERVICE;
+
+    const store = createDefaultDurableStore();
+    assert.ok(store instanceof LocalAtomicDurableStore);
+    assert.equal(store.getStorageStatus().backend, 'local_ephemeral_dev_only');
+  } finally {
+    for (const name of names) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

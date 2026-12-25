@@ -64,9 +64,9 @@ try {
 if (oauthCredentialStatus === 'present') {
   console.log('STAGE 2 PASS: existing encrypted Astrocade OAuth credentials were retrieved and decrypted in memory; credential values were not displayed.');
 } else if (requireOAuthCredentials) {
-  throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. No legacy database fallback, migration, Firestore write, worker lock, or game access was attempted.');
+throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable. Complete the existing Astrocade OAuth connection flow and verify its Firestore save before enabling game QA. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; no legacy database fallback or credential migration is attempted.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
 }
 
 if (process.env.FIRESTORE_PREFLIGHT_READ_ONLY === 'true') {

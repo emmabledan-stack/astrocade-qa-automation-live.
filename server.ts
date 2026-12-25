@@ -17,6 +17,7 @@ import {
   getSessionByOAuthState,
   pullSelectedGame,
   resolveBrowserSession,
+  restorePendingOAuthSession,
   restoreSessionOnStartup,
   runCompatibilityProbe,
   serializeSessionState,
@@ -96,6 +97,33 @@ function attachSessionCookie(req: Request, res: Response, sessionId: string): vo
   });
 }
 
+async function checkFirestoreFreeTierReadiness(): Promise<{ ready: boolean; reason?: string }> {
+  if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
+    return { ready: false, reason: 'The existing Firestore backend is not active.' };
+  }
+  try {
+    const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+    if (!connectivity.connected) {
+      return { ready: false, reason: 'The existing Firestore database is not reachable.' };
+    }
+    if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
+      return {
+        ready: false,
+        reason: 'The existing Firestore database is neither standard free-tier eligible nor marked free-tier-limited for AI shared quota. Paid database reads/writes and game access remain blocked.',
+      };
+    }
+    if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
+      return { ready: false, reason: 'AUTOMATION_TOKEN_KEY is missing or invalid.' };
+    }
+    return { ready: true };
+  } catch (error) {
+    return {
+      ready: false,
+      reason: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+    };
+  }
+}
+
 function resolveSession(req: Request, res: Response) {
   const headerSid =
     typeof req.headers['x-astrocade-session'] === 'string'
@@ -119,6 +147,8 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
     !session.oauthExpired &&
     !findLatestAuthenticatedSession()
   ) {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) return session;
     const restored = await restoreSessionOnStartup(() =>
       defaultDurableStore.loadEncryptedOAuthCredentials()
     );
@@ -128,6 +158,42 @@ async function resolveOrRestoreSession(req: Request, res: Response) {
     }
   }
   return session;
+}
+
+async function guardFirestoreGameAccess(
+  res: Response,
+  requireOAuthCredentials = true,
+): Promise<boolean> {
+  const readiness = await checkFirestoreFreeTierReadiness();
+  if (!readiness.ready) {
+    res.status(503).json({
+      error: readiness.reason || 'Firestore infrastructure is not ready.',
+      gameAccessStarted: false,
+      publishingBlocked: true,
+    });
+    return false;
+  }
+  if (requireOAuthCredentials) {
+    try {
+      const snapshot = await defaultDurableStore.loadEncryptedOAuthCredentials();
+      if (!snapshot?.tokens?.access_token && !snapshot?.tokens?.refresh_token) {
+        res.status(503).json({
+          error: 'Game access is blocked because no encrypted Astrocade OAuth credentials can be restored from Firestore.',
+          gameAccessStarted: false,
+          publishingBlocked: true,
+        });
+        return false;
+      }
+    } catch (error) {
+      res.status(503).json({
+        error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+        gameAccessStarted: false,
+        publishingBlocked: true,
+      });
+      return false;
+    }
+  }
+  return true;
 }
 
 function escapeHtml(text: string): string {
@@ -186,16 +252,24 @@ async function startServer(): Promise<void> {
 
   const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
   if (!preflightReadOnly) {
-    try {
-      await automationWorker.recoverOnStartup();
-    } catch (err) {
-      console.warn(
-        '[Startup] Durable automation store recovery deferred:',
-        sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (readiness.ready) {
+      try {
+        await automationWorker.recoverOnStartup();
+      } catch (err) {
+        console.warn(
+          '[Startup] Durable automation store recovery deferred:',
+          sanitizeDiagnosticText(err instanceof Error ? err.message : String(err))
+        );
+      }
+
+      await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+    } else {
+      console.log(
+        '[Startup] Worker recovery and OAuth restoration skipped until Firestore is reachable, documented free-tier eligible, and encryption is configured:',
+        readiness.reason
       );
     }
-
-    await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
   } else {
     console.log('[Startup] Read-only infrastructure preflight mode: worker recovery and OAuth session restoration are disabled.');
   }
@@ -238,6 +312,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/oauth/start', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, false))) return;
     const session = resolveSession(req, res);
     try {
       const { authorizationUrl } = await startOAuthFlow(session);
@@ -257,6 +332,7 @@ async function startServer(): Promise<void> {
 
   // Handle both /auth/callback and /auth/callback/ per OAuth redirect reliability rules
   app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, false))) return;
     const code = typeof req.query.code === 'string' ? req.query.code : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     const error = typeof req.query.error === 'string' ? req.query.error : undefined;
@@ -267,7 +343,20 @@ async function startServer(): Promise<void> {
       typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
         ? req.cookies[SESSION_COOKIE_NAME]
         : undefined;
-    const matchedByState = state ? getSessionByOAuthState(state) : undefined;
+    let matchedByState = state ? getSessionByOAuthState(state) : undefined;
+    if (!matchedByState && state) {
+      try {
+        matchedByState =
+          (await restorePendingOAuthSession(state, () =>
+            defaultDurableStore.loadEncryptedOAuthCredentials()
+          )) ?? undefined;
+      } catch (restoreError) {
+        console.warn(
+          '[OAuthCallback] Encrypted pending-state restoration failed:',
+          sanitizeDiagnosticText(restoreError instanceof Error ? restoreError.message : String(restoreError))
+        );
+      }
+    }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
     attachSessionCookie(req, res, session.id);
 
@@ -468,6 +557,7 @@ async function startServer(): Promise<void> {
 
   // Direct inventory QA is deliberately separate from qaManager's resumable batch queue.
   app.post('/api/qa/direct-inventory/run', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = await resolveOrRestoreSession(req, res);
     try {
       if (session.mcpStatus !== 'connected') {
@@ -549,6 +639,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/qa/direct-inventory/reports', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, reports: {}, durableReportsAvailable: false, storageBackend: defaultDurableStore.getStorageStatus().backend, publishingBlocked: true });
+      return;
+    }
     let reports: Record<string, unknown> = getDirectInventoryReports();
     let durableReportsAvailable = false;
     if (defaultDurableStore.loadDirectInventoryQaReports) {
@@ -566,12 +661,14 @@ async function startServer(): Promise<void> {
     res.json({
       reports,
       durableReportsAvailable,
+      storageBackend: defaultDurableStore.getStorageStatus().backend,
       queueIndependent: true,
       publishingBlocked: true,
     });
   });
 
   app.post('/api/qa/games/:gameId/test', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const gameId = req.params.gameId;
     const autoRepairPrivateDrafts = Boolean(req.body?.autoRepairPrivateDrafts);
@@ -605,6 +702,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/games/:gameId/repair', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const gameId = req.params.gameId;
     const game = session.games.find((g) => g.id === gameId);
@@ -636,6 +734,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/reports', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const result = validateAndReceiveQaReport(req.body);
     if (!result.valid) {
       res.status(400).json({ error: result.error });
@@ -662,6 +761,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/qa/reports/audit', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, reports: [], publishingBlocked: true });
+      return;
+    }
     const store = loadRepairAuditStore();
     if (!defaultDurableStore.loadRepairAuditRecords && defaultDurableStore.getStorageStatus().backend === 'firestore') {
       res.status(503).json({ error: 'Firestore repair-audit history is unavailable from the configured durable store.' });
@@ -691,6 +795,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/qa/reports/:reportId/verify-and-repair', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     const reportId = req.params.reportId;
     try {
@@ -733,7 +838,8 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/qa/batch/start', (req, res) => {
+  app.post('/api/qa/batch/start', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     const session = resolveSession(req, res);
     if (session.games.length === 0) {
       res.status(400).json({
@@ -1337,6 +1443,11 @@ async function startServer(): Promise<void> {
   // --- Stage 4: Daily Scheduled Automation & Durable Worker Routes ---
 
   app.get('/api/automation/status', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, storageBackend: defaultDurableStore.getStorageStatus().backend, publishingBlocked: true });
+      return;
+    }
     try {
       const automation = await automationWorker.getDashboardState();
       res.json({ automation });
@@ -1348,6 +1459,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/automation/scheduler/trigger', async (req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const providedSecret = extractSchedulerSecretFromHeaders(req.headers);
       const result = await automationWorker.triggerScheduledRun({
@@ -1379,6 +1491,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/automation/resume', async (_req, res) => {
+    if (!(await guardFirestoreGameAccess(res, true))) return;
     try {
       const result = await automationWorker.resumeWorker({ waitForCompletion: false });
       res.status(result.resumed ? 202 : 409).json({
@@ -1407,6 +1520,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/automation/ready-to-publish', async (_req, res) => {
+    const readiness = await checkFirestoreFreeTierReadiness();
+    if (!readiness.ready) {
+      res.status(503).json({ error: readiness.reason, publishingBlocked: true, count: 0, items: [] });
+      return;
+    }
     try {
       const items = (await defaultDurableStore.listReadyToPublishQueue?.()) ?? [];
       res.json({
@@ -1418,6 +1536,46 @@ async function startServer(): Promise<void> {
     } catch (err) {
       res.status(500).json({
         error: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  });
+
+  // Read-only gate for the optional browser dashboard mirror. Do not permit
+  // client writes unless the selected database is explicitly marked free-tier
+  // eligible by the documented Firestore metadata field.
+  app.get('/api/automation/firestore-readiness', async (_req, res) => {
+    if (!(defaultDurableStore instanceof FirestoreDurableStore)) {
+      res.status(503).json({
+        storageBackend: defaultDurableStore.getStorageStatus().backend,
+        connected: false,
+        freeTier: false,
+        writeAllowed: false,
+      });
+      return;
+    }
+    try {
+      const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
+      const freeTier = connectivity.freeTier === true;
+      const freeTierLimited = connectivity.freeTierLimited === true;
+      const writeAllowed = connectivity.connected === true && (freeTier || freeTierLimited);
+      res.status(writeAllowed ? 200 : 503).json({
+        storageBackend: 'firestore',
+        connected: connectivity.connected === true,
+        freeTier,
+        freeTierLimited,
+        databaseId: connectivity.databaseId,
+        writeAllowed,
+        reason: writeAllowed
+          ? null
+          : 'Firestore dashboard writes are disabled until standard free-tier or AI shared-quota eligibility is confirmed.',
+      });
+    } catch (err) {
+      res.status(503).json({
+        storageBackend: 'firestore',
+        connected: false,
+        freeTier: false,
+        writeAllowed: false,
+        reason: sanitizeDiagnosticText(err instanceof Error ? err.message : String(err)),
       });
     }
   });
@@ -1467,13 +1625,14 @@ async function startServer(): Promise<void> {
     if (defaultDurableStore instanceof FirestoreDurableStore) {
       const connectivity = await defaultDurableStore.verifyReadOnlyConnectivity();
       const keyConfigured = secrets.AUTOMATION_TOKEN_KEY.meetsMinLength16;
-      const oauthSnapshot = connectivity.connected && keyConfigured
+      const freeTierEligible = connectivity.freeTier === true || connectivity.freeTierLimited === true;
+      const oauthSnapshot = connectivity.connected && freeTierEligible && keyConfigured
         ? await defaultDurableStore.loadEncryptedOAuthCredentials().catch(() => null)
         : null;
       const oauthCredentialsPresent = Boolean(
         oauthSnapshot?.tokens && (oauthSnapshot.tokens.access_token || oauthSnapshot.tokens.refresh_token)
       );
-      const ok = connectivity.connected && keyConfigured && oauthCredentialsPresent;
+      const ok = connectivity.connected && freeTierEligible && keyConfigured && oauthCredentialsPresent;
       res.status(ok ? 200 : 503).json({
         ok,
         authMethod: auth.method,
@@ -1491,11 +1650,13 @@ async function startServer(): Promise<void> {
         oauthCredentialsPresent,
         oauthCredentialsReadOnlyCheck: oauthCredentialsPresent ? 'PASS' : 'FAIL',
         neonConnection: 'NOT_USED',
-        error: !keyConfigured
-          ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
-          : connectivity.error ?? (!oauthCredentialsPresent
-            ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
-            : null),
+        error: !freeTierEligible
+          ? 'The selected Firestore database is neither standard free-tier nor AI shared-quota eligible; encrypted OAuth credentials were not read and no writes were attempted.'
+          : !keyConfigured
+            ? 'AUTOMATION_TOKEN_KEY is missing or invalid; encrypted OAuth credentials cannot be safely decrypted.'
+            : connectivity.error ?? (!oauthCredentialsPresent
+              ? 'Firestore is reachable, but no decryptable encrypted Astrocade OAuth session was found. Existing credentials were not replaced.'
+              : null),
       });
       return;
     }
