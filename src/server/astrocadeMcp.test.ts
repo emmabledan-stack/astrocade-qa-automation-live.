@@ -806,6 +806,22 @@ test('OAuth initiation refuses read-before-write when durable loading is not con
   );
 });
 
+test('OAuth initiation fails closed when the existing credential snapshot cannot be read', async () => {
+  resetOAuthSessionStateForTesting();
+  let saveCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => { throw new Error('encrypted credential read unavailable'); },
+    onSave: async () => { saveCalls += 1; },
+  });
+  const session = getOrCreateSession();
+  await assert.rejects(
+    restoreStoredOAuthCredentialsIntoSession(session),
+    /encrypted credential read unavailable/i,
+  );
+  assert.equal(saveCalls, 0);
+  assert.equal(session.tokens, undefined);
+});
+
 test('denied OAuth callback preserves existing encrypted tokens when the browser session is tokenless', async () => {
   resetOAuthSessionStateForTesting();
   let stored: OAuthCredentialSnapshot | null = {
