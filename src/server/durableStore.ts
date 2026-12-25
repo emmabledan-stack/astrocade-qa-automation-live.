@@ -1050,7 +1050,7 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     await this.writeJsonDoc('astrocade_qa_automation/oauth_credentials', envelope, undefined, true);
   }
 
-  public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
+  private async hasPrimaryOAuthCredentialDocument(): Promise<boolean> {
     const token = await this.getAccessToken();
     const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
       headers: { Authorization: `Bearer ${token}` },
@@ -1061,25 +1061,104 @@ export class FirestoreDurableStore implements DurableAutomationStore {
     throw new Error(`Firestore OAuth credential document check failed (${resp.status}).`);
   }
 
+  private async listEncryptedOAuthCredentialMirrors(): Promise<Array<{
+    id: string;
+    envelope: EncryptedCredentialEnvelope;
+  }>> {
+    const token = await this.getAccessToken();
+    const results: Array<{ id: string; envelope: EncryptedCredentialEnvelope }> = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(`${this.getDocumentsEndpoint()}/astrocade_oauth_credentials`);
+      url.searchParams.set('pageSize', '100');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (resp.status === 404) return results;
+      if (!resp.ok) {
+        throw new Error(`Firestore encrypted OAuth mirror read failed (${resp.status}).`);
+      }
+      const body = await resp.json() as {
+        documents?: Array<{
+          name?: string;
+          fields?: {
+            ownerId?: { stringValue?: string };
+            provider?: { stringValue?: string };
+            alg?: { stringValue?: string };
+            iv?: { stringValue?: string };
+            tag?: { stringValue?: string };
+            ciphertext?: { stringValue?: string };
+          };
+        }>;
+        nextPageToken?: string;
+      };
+      for (const doc of body.documents ?? []) {
+        const id = doc.name?.split('/').pop();
+        const fields = doc.fields;
+        const alg = fields?.alg?.stringValue;
+        const iv = fields?.iv?.stringValue;
+        const tag = fields?.tag?.stringValue;
+        const ciphertext = fields?.ciphertext?.stringValue;
+        if (
+          !id ||
+          fields?.ownerId?.stringValue !== id ||
+          fields?.provider?.stringValue !== 'astrocade' ||
+          alg !== 'aes-256-gcm' ||
+          !iv ||
+          !tag ||
+          !ciphertext ||
+          Buffer.from(iv, 'base64').length !== 12 ||
+          Buffer.from(tag, 'base64').length !== 16 ||
+          Buffer.from(ciphertext, 'base64').length === 0
+        ) {
+          throw new Error('Firestore contains an invalid owner-scoped encrypted OAuth mirror; refusing restore.');
+        }
+        results.push({ id, envelope: { alg, iv, tag, ciphertext } });
+      }
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+    return results;
+  }
+
+  public async hasEncryptedOAuthCredentialDocument(): Promise<boolean> {
+    if (await this.hasPrimaryOAuthCredentialDocument()) return true;
+    return (await this.listEncryptedOAuthCredentialMirrors()).length > 0;
+  }
+
   public async loadEncryptedOAuthCredentials(): Promise<OAuthCredentialSnapshot | null> {
-    const doc = await this.readJsonDoc<{
-      alg: string;
-      iv: string;
-      tag: string;
-      ciphertext: string;
-    }>('astrocade_qa_automation/oauth_credentials');
-    if (!doc?.data) return null;
-    return decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+    if (await this.hasPrimaryOAuthCredentialDocument()) {
+      const doc = await this.readJsonDoc<EncryptedCredentialEnvelope>(
+        'astrocade_qa_automation/oauth_credentials'
+      );
+      if (!doc?.data) {
+        throw new Error('Existing Firestore OAuth credential document has no encrypted payload; refusing fallback.');
+      }
+      const restored = decryptCredentialSnapshot(doc.data, this.encryptionSecret);
+      if (!restored) {
+        throw new Error('Existing Firestore OAuth credential document is not decryptable with AUTOMATION_TOKEN_KEY.');
+      }
+      return restored;
+    }
+
+    const mirrors = await this.listEncryptedOAuthCredentialMirrors();
+    if (mirrors.length === 0) return null;
+    if (mirrors.length !== 1) {
+      throw new Error('Multiple owner-scoped encrypted OAuth mirrors exist; refusing ambiguous credential restoration.');
+    }
+    const restored = decryptCredentialSnapshot(mirrors[0].envelope, this.encryptionSecret);
+    if (!restored) {
+      throw new Error('Existing owner-scoped encrypted OAuth mirror is not decryptable with AUTOMATION_TOKEN_KEY.');
+    }
+    return restored;
   }
 
   public async clearEncryptedOAuthCredentials(): Promise<void> {
-    const token = await this.getAccessToken();
-    const resp = await fetch(this.getDocUrl('astrocade_qa_automation/oauth_credentials'), {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok && resp.status !== 404) {
-      throw new Error(`Firestore OAuth credential deletion failed (${resp.status}).`);
+    await this.deleteJsonDoc('astrocade_qa_automation/oauth_credentials');
+    const mirrors = await this.listEncryptedOAuthCredentialMirrors();
+    for (const mirror of mirrors) {
+      await this.deleteJsonDoc(`astrocade_oauth_credentials/${mirror.id}`);
     }
   }
 
