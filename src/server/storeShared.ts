@@ -57,6 +57,11 @@ export interface OAuthCredentialSnapshot {
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   discoveryState?: OAuthDiscoveryState;
+  // Pending authorization state and PKCE verifier are persisted only inside
+  // the AES-256-GCM encrypted server-side credential envelope.
+  pendingState?: string;
+  codeVerifier?: string;
+  pendingAuthUrl?: string;
 }
 
 export interface DurableLockRecord {
