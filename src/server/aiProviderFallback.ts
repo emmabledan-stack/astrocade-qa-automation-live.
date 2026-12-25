@@ -6,17 +6,17 @@ import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackReques
 export class OpenRouterProviderError extends Error {
   readonly status: number;
   readonly quotaLimited: boolean;
-  readonly modelSpecificRateLimit: boolean;
+  readonly retryableRateLimit: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
     super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'OpenRouterProviderError';
     this.status = status;
-    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required/i.test(message);
-    // Only an explicit per-model limit permits trying another free route.
-    // Generic 429, account/daily quota and payment responses stop immediately.
-    this.modelSpecificRateLimit = status === 429 &&
-      /per[\s-]?model|model[\s-]?specific/i.test(message);
+    this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required|insufficient balance|no resource package/i.test(message);
+    const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/i.test(message);
+    // A generic provider 429 can be model/endpoint-specific. Rotate to another
+    // free model unless the response clearly identifies an account-wide limit.
+    this.retryableRateLimit = status === 429 && !accountWideLimit;
     this.authError = status === 401 || status === 403;
   }
 }
@@ -61,10 +61,9 @@ export async function generateWithOpenRouterFallback<T = string>(
   const timeoutMs = request.timeoutMs ?? 30_000;
   const primaryModel = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
   const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Discover this account key's current model catalogue. Prefer free routes,
-  // then lower prompt-cost text models; paid routes are attempted only when this
-  // account key permits them. Account-wide quota/payment errors stop rotation.
-  const discoveredModels: Array<{ id: string; architecture?: { modality?: string }; pricing?: { prompt?: string | number } }> = [];
+  // Discover this account key's current catalogue, but use free routes only.
+  // Never attempt a paid model. Account-wide quota/payment errors stop rotation.
+  const discoveredModels: Array<{ id: string; architecture?: { modality?: string }; pricing?: { prompt?: string | number; completion?: string | number } }> = [];
   try {
     const catalog = await fetchImpl('https://openrouter.ai/api/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
@@ -74,23 +73,37 @@ export async function generateWithOpenRouterFallback<T = string>(
     if (catalog.ok && Array.isArray(body.data)) {
       for (const item of body.data) {
         if (!item || typeof item !== 'object') continue;
-        const model = item as { id?: unknown; architecture?: { modality?: unknown }; pricing?: { prompt?: unknown } };
+        const model = item as { id?: unknown; architecture?: { modality?: unknown }; pricing?: { prompt?: unknown; completion?: unknown } };
         const id = typeof model.id === 'string' ? model.id.trim() : '';
         const modality = String(model.architecture?.modality ?? '');
-        if (id && (!modality || modality.includes('->text')) && !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
-          discoveredModels.push({ id, architecture: { modality }, pricing: { prompt: model.pricing?.prompt as string | number } });
+        const promptPrice = model.pricing?.prompt as string | number | undefined;
+        const completionPrice = model.pricing?.completion as string | number | undefined;
+        const isFree = id === 'openrouter/free' || /:free$/.test(id) ||
+          (promptPrice !== undefined && promptPrice !== null && completionPrice !== undefined && completionPrice !== null &&
+            Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
+            Number(promptPrice) === 0 && Number(completionPrice) === 0);
+        if (id && isFree && (!modality || modality.includes('->text')) &&
+            !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
+          discoveredModels.push({
+            id,
+            architecture: { modality },
+            pricing: { prompt: promptPrice, completion: completionPrice },
+          });
         }
       }
     }
   } catch (error) {
     console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'unavailable', errorType: error instanceof Error ? error.name : 'UnknownError' }));
   }
-  discoveredModels.sort((a, b) => {
-    const af = /:free$/.test(a.id) ? 0 : 1, bf = /:free$/.test(b.id) ? 0 : 1;
-    if (af !== bf) return af - bf;
-    return Number(a.pricing?.prompt ?? Infinity) - Number(b.pricing?.prompt ?? Infinity);
-  });
-  const models = [...new Set([primaryModel, fallbackModel, 'openrouter/free', ...discoveredModels.map(item => item.id)])].slice(0, 20);
+  discoveredModels.sort((a, b) =>
+    Number(a.pricing?.prompt ?? 0) - Number(b.pricing?.prompt ?? 0) || a.id.localeCompare(b.id)
+  );
+  const freeCatalogIds = new Set(discoveredModels.map(item => item.id));
+  const isAllowedFreeModel = (id: string) =>
+    id === 'openrouter/free' || /:free$/.test(id) || freeCatalogIds.has(id);
+  const models = [...new Set([primaryModel, fallbackModel, 'openrouter/free', ...discoveredModels.map(item => item.id)])]
+    .filter(isAllowedFreeModel)
+    .slice(0, 8);
   console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'ready', textModels: discoveredModels.length, candidates: models.length }));
   let lastError: unknown;
 
@@ -156,7 +169,7 @@ export async function generateWithOpenRouterFallback<T = string>(
           : new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
       lastError = normalized;
       const retryable = normalized.status === 404 || normalized.status >= 500 ||
-        (normalized.status === 429 && normalized.modelSpecificRateLimit) ||
+        (normalized.status === 429 && normalized.retryableRateLimit) ||
         (normalized.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(normalized.message));
       console.info('[openrouter-model-attempt]', JSON.stringify({
         model,

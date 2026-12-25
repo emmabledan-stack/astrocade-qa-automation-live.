@@ -437,9 +437,9 @@ test('OpenRouter is skipped when its API key is not configured', async () => {
 
 test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
   assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
-  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').modelSpecificRateLimit, false);
-  assert.equal(new OpenRouterProviderError(429, 'Per-model rate limit reached for model-a').modelSpecificRateLimit, true);
-  assert.equal(new OpenRouterProviderError(402, 'Insufficient credits').modelSpecificRateLimit, false);
+  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').retryableRateLimit, false);
+  assert.equal(new OpenRouterProviderError(429, 'Per-model rate limit reached for model-a').retryableRateLimit, true);
+  assert.equal(new OpenRouterProviderError(402, 'Insufficient credits').retryableRateLimit, false);
 });
 
 
@@ -619,7 +619,7 @@ test('OpenRouter stops immediately on payment/credit exhaustion without rotating
       }),
       (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited
     );
-    assert.deepEqual(sentModels, ['paid/primary-route']);
+    assert.deepEqual(sentModels, ['google/gemma-4-26b-a4b-it:free']);
   } finally {
     if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
     else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
@@ -647,7 +647,7 @@ test('OpenRouter stops on generic daily HTTP 429 without trying another model', 
         jsonMode: true,
         fetchImpl: fakeFetch,
       }),
-      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited && !error.modelSpecificRateLimit
+      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited && !error.retryableRateLimit
     );
     assert.deepEqual(sentModels, ['model-a:free']);
   } finally {
@@ -656,7 +656,7 @@ test('OpenRouter stops on generic daily HTTP 429 without trying another model', 
   }
 });
 
-test('OpenRouter may continue only when a 429 explicitly identifies a per-model rate limit', async () => {
+test('OpenRouter rotates to another free model after a generic provider 429', async () => {
   const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
   process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
   const sentModels: string[] = [];
@@ -665,7 +665,7 @@ test('OpenRouter may continue only when a 429 explicitly identifies a per-model 
     sentModels.push(body.model);
     if (sentModels.length === 1) {
       return new Response(JSON.stringify({
-        error: { message: 'Per-model rate limit reached for model-a:free.' },
+        error: { message: 'Provider returned error' },
       }), { status: 429 });
     }
     return new Response(JSON.stringify({
@@ -842,5 +842,45 @@ test('OpenRouter skip diagnostics distinguish failed preflight from a missing AP
     if (previousPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
     else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = previousPreflight;
     restoreProviders();
+  }
+});
+
+test('OpenRouter never attempts paid models from configuration or the live catalogue', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'paid/fallback-route';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/models')) {
+      return new Response(JSON.stringify({ data: [
+        { id: 'paid/catalog-model', architecture: { modality: 'text->text' }, pricing: { prompt: '0.01', completion: '0.02' } },
+        { id: 'unknown-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: null, completion: null } },
+        { id: 'free/catalog-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+      ] }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (body.model === 'openrouter/free') {
+      return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'paid/primary-route',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Connectivity regression test.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, ['openrouter/free', 'free/catalog-model:free']);
+    assert.equal(result.model, 'free/catalog-model:free');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
