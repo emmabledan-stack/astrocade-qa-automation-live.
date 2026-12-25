@@ -71,6 +71,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `DURABLE_STORE_BACKEND` | Selects the active shared durable store; use `firestore` for the existing automation backend. | `firestore` |
 | `FIRESTORE_PROJECT_ID` | Existing Google Cloud project used by the automation worker. | `gen-lang-client-0360512290` |
 | `FIRESTORE_DATABASE_ID` | Existing Firestore Native database; do not create or switch databases. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
+| `FIRESTORE_OAUTH_OWNER_UID` | Firebase Authentication UID allowed to supply the browser-encrypted Astrocade OAuth mirror. Required for mirror restore; set as a GitHub Actions repository variable and keep it consistent with the Firebase account used for the handoff. | `your Firebase Auth UID` |
 | `FIRESTORE_WIF_PROVIDER` | Existing Google Workload Identity Provider resource name (or the documented `GCP_WORKLOAD_IDENTITY_PROVIDER` alias). | `projects/…/locations/global/workloadIdentityPools/…/providers/…` |
 | `FIRESTORE_SERVICE_ACCOUNT` | Existing least-privilege service account (or the documented `GCP_SERVICE_ACCOUNT` alias). | `automation-worker@PROJECT_ID.iam.gserviceaccount.com` |
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
@@ -242,3 +243,5 @@ The local encrypted file is stored under `.qa-data/preview-oauth` and uses the e
 Before enabling any dashboard controls, the frontend checks `/api/health`. If the mode cannot be verified, it keeps controls disabled. In authentication-only mode it shows only Firebase sign-in and the encrypted credential sync; disconnect, dashboard-summary sync, dashboard polling, inventory, QA, repair and worker controls are hidden.
 
 This mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false in GitHub Actions and production. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
+
+**Owner binding for browser OAuth mirrors:** The WIF worker does not trust an arbitrary first mirror. Set the repository variable `FIRESTORE_OAUTH_OWNER_UID` to the Firebase Authentication UID of the intended owner. Mirror restore fails closed if that variable is absent or the document ID/`ownerId` does not match. The server-side primary credential document remains usable without this variable; the variable is required only when restoring a browser-authenticated mirror.
