@@ -80,6 +80,7 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
+      # Diagnose whether another existing database holds the project's single free-tier allocation.
       - name: List existing Firestore databases and free-tier eligibility (read-only)
         shell: bash
         env:
