@@ -11,6 +11,8 @@ on:
   push:
     branches:
       - feat/theta-tertiary-fallback
+      - "feat/**"
+      - "test/**"
     paths:
       - "src/server/**"
       - "package.json"
