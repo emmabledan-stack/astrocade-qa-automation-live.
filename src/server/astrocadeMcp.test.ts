@@ -20,6 +20,7 @@ import {
   resolveBrowserSession,
   restorePendingOAuthSession,
   prepareOAuthInitiation,
+  startOAuthFlow,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
   serializeSessionState,
@@ -984,6 +985,32 @@ test('stale denied callback cannot overwrite a newer completed OAuth snapshot', 
   assert.equal(completed.tokens?.access_token, 'new-access-token');
   assert.equal(completed.tokens?.refresh_token, 'new-refresh-token');
   assert.equal(completed.pendingState, undefined);
+  resetOAuthSessionStateForTesting();
+});
+
+test('failed OAuth initiation cannot erase another tab pending flow before generating its own state', async () => {
+  resetOAuthSessionStateForTesting();
+  const stored: OAuthCredentialSnapshot = {
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState: 'other-tab-pending-state',
+    codeVerifier: 'other-tab-pkce-verifier',
+  };
+  let loadCount = 0;
+  let saveCount = 0;
+  let clearCount = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => { loadCount++; return structuredClone(stored); },
+    onSave: async () => { saveCount++; },
+    onClear: async () => { clearCount++; },
+  });
+  const session = getOrCreateSession();
+  await assert.rejects(startOAuthFlow(session), /another Astrocade OAuth authorization is already pending/i);
+  assert.equal(loadCount, 2);
+  assert.equal(saveCount, 0);
+  assert.equal(clearCount, 0);
+  assert.equal(stored.pendingState, 'other-tab-pending-state');
+  assert.equal(stored.codeVerifier, 'other-tab-pkce-verifier');
   resetOAuthSessionStateForTesting();
 });
 

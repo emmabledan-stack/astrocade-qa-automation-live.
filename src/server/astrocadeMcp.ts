@@ -207,7 +207,7 @@ async function persistClearedPendingOAuthState(
   const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
   // A different tab may have replaced the stored pending flow. Never let an
   // older callback erase or overwrite that newer PKCE state.
-  if (expectedPendingState && existingSnapshot?.pendingState !== expectedPendingState) {
+  if (existingSnapshot?.pendingState !== expectedPendingState && (existingSnapshot?.pendingState || expectedPendingState)) {
     return;
   }
   if (session.tokens?.access_token || session.tokens?.refresh_token) {
