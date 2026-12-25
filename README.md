@@ -1,6 +1,6 @@
 # Astrocade Connection Tester
 
-**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting state in Neon PostgreSQL.
+**Astrocade Automatic Gameplay QA and Private-Draft Repair System** — a full-stack React/Vite and Express/TypeScript diagnostic and automated QA application for verifying connectivity with the official Astrocade MCP server (`https://mcp.astrocade.com/mcp`), testing games in headless Chromium via Playwright, repairing confirmed runtime bugs in eligible unpublished private drafts, and persisting durable worker state, reports, locks, and encrypted Astrocade OAuth credentials in the existing Cloud Firestore database through GitHub Actions Workload Identity Federation (WIF).
 
 > **PERMANENT SAFETY RESTRICTIONS — PUBLISHING DISABLED**
 >
@@ -17,11 +17,11 @@
 Astrocade Connection Tester connects to Astrocade's Streamable HTTP Model Context Protocol (MCP) endpoint using OAuth 2.0 + PKCE and executes automated end-to-end gameplay verification against real game bundles in isolated headless Chromium sandboxes.
 
 Core capabilities:
-- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in Neon PostgreSQL.
+- **OAuth 2.0 + PKCE & Dynamic Client Registration:** Server-side credential handling with AES-256-GCM encrypted token persistence in the existing Cloud Firestore database.
 - **Automatic Session & Inventory Restoration:** Sequenced startup and browser-mount initialization restores OAuth, reconnects MCP, and loads the game inventory automatically without manual refresh clicks.
 - **Real Browser Gameplay QA:** Executes games in Playwright headless Chromium (`/qa-sandbox/:sandboxId/*`), discovers controls from source files, tests interactions, and captures screenshots and runtime diagnostics (`console`, `pageerror`, network failures).
 - **Gated Private-Draft Repair & Retest:** Applies minimal validated patches only to verified private drafts with confirmed runtime bugs, saves via `save_draft`, and immediately re-pulls and retests in Chromium.
-- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in Neon PostgreSQL.
+- **Durable QA & Audit Persistence:** Stores worker runs, per-game queue state, audit history, repair audit records, distributed locks, and encrypted OAuth snapshots in the existing Cloud Firestore database.
 
 ---
 
@@ -37,26 +37,23 @@ Core capabilities:
 | `src/server/repairService.ts` | Targeted repair generator (`generateTargetedPrivateDraftRepair`). Uses `@google/genai` (when `GEMINI_API_KEY` is configured) with strict guards against non-private drafts, zero-bug reports, missing files, excessive truncation (`< 50%` original length), and invalid JavaScript syntax. |
 | `src/lib/qaEngine.ts` | Pure QA analysis and state helpers: control discovery (`discoverControlsFromSource`), game categorization, outcome classification (`PASS`, `FAIL`, `NEEDS_REVIEW`, `REPAIRED_RETEST_PASSED`), legacy report reclassification, batch queue progression, and summary metrics. |
 | `src/lib/mcpSafety.ts` | Security and safety enforcement layer. Enforces `ALLOWED_MCP_TOOLS` (`list_my_games`, `pull_game`), `PERMANENTLY_BLOCKED_TOOLS`, `assertQaToolAllowed`, `isPrivateDraftEligible`, `verifyStrictPrivateUnpublishedDraft`, paginated response parsers, and secret/URI redaction (`sanitizeDiagnosticText`). |
-| `src/server/neonStore.ts` | Neon PostgreSQL implementation (`NeonPostgresDurableStore`) backed by `pg.Pool` with SSL and transient cold-start retries. Manages schema creation, atomic distributed worker locks, cross-process control signals, queue/audit persistence, `verifyReadOnlyConnectivity()`, and encrypted OAuth storage (paired with `src/server/storeShared.ts`). |
+| `src/server/durableStore.ts` | Active durable-store selection and Firestore REST adapter. Uses GitHub OIDC → Google STS → service-account impersonation for short-lived WIF access, persists worker state/locks/reports/audits, and encrypts OAuth credentials server-side. |
+| `src/server/neonStore.ts` | Legacy Neon/PostgreSQL adapter retained for compatibility and regression tests. It is not the active backend in the Firestore-configured GitHub Actions workflows. |
 | `src/server/automationWorker.ts` | Unattended sequential QA worker (`AutomationWorker`, `concurrency = 1`). Filters strictly to unpublished private drafts, verifies fresh `sync_token` per draft, enforces `WORKER_MAX_MINUTES_PER_RUN` checkpoints, pauses safely on expired OAuth, and stages `PASS` / `REPAIRED_RETEST_PASSED` drafts in `ready_to_publish_queue` while keeping publishing permanently blocked. |
 
 ---
 
 ## 3. Database and Security
 
-### Neon PostgreSQL Persistence
-When `DATABASE_URL` is configured, `createDefaultDurableStore()` activates `NeonPostgresDurableStore` (`storageBackend: "postgres_neon"`) over TLS (`pg` pool, rejecting unauthorized certificates unless `sslmode=disable` is explicitly set). It persists 8 tables:
-- `automation_state`
-- `automation_runs`
-- `automation_queue_items`
-- `automation_audit_history`
-- `ready_to_publish_queue`
-- `repair_audit_records`
-- `worker_locks`
-- `oauth_credentials`
+### Active Durable Storage: Existing Cloud Firestore Database
+The GitHub Actions infrastructure and QA workflows use the already-provisioned Firestore Native database in project `gen-lang-client-0360512290`, database `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197`, region `europe-west2`. The workflows select Firestore explicitly and authenticate through GitHub OIDC → Google Security Token Service → narrowly scoped service-account impersonation (WIF). No service-account JSON key is required, and the workflow does not create, delete, or recreate a database.
+
+The Firestore durable store persists automation state, worker leases/locks, control signals, queue metadata, Direct Inventory reports, repair-audit records, AI Brain conversations, and the encrypted Astrocade OAuth credential envelope. The principal credential document is `astrocade_qa_automation/oauth_credentials`; related state and lock documents are stored under `astrocade_qa_automation`.
+
+The legacy `src/server/neonStore.ts` adapter and `pg` dependency remain in the repository for compatibility and regression coverage. They are not the active storage path in the Firestore-configured GitHub Actions workflows. Do not add `DATABASE_URL` to those workflows or reactivate a Neon migration as part of the current integration.
 
 ### Encrypted OAuth Credential Storage
-As implemented in `src/server/storeShared.ts` and `src/server/neonStore.ts`:
+As implemented in `src/server/storeShared.ts` and `src/server/durableStore.ts`:
 - OAuth tokens, client registration metadata, redirect URI, and discovery metadata (`OAuthCredentialSnapshot`) are encrypted server-side before storage in `oauth_credentials` using **AES-256-GCM** (`crypto.createCipheriv('aes-256-gcm', key, iv)`).
 - Each encrypted record generates a fresh 12-byte random IV and stores `{ alg: 'aes-256-gcm', iv, tag, ciphertext }`.
 - The 256-bit encryption key is derived via SHA-256 from `AUTOMATION_TOKEN_KEY` (required minimum 16 non-placeholder characters; 64-character hex recommended).
@@ -67,8 +64,12 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 
 | Variable | Purpose | Example Placeholder |
 |---|---|---|
-| `DATABASE_URL` | Neon PostgreSQL connection string (`sslmode=require`) shared by the app server and worker. | `postgresql://USER:PASSWORD@HOST/neondb?sslmode=require` |
-| `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting `oauth_credentials` in Neon. Must match identically across app server and worker environments. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
+| `DURABLE_STORE_BACKEND` | Selects the active shared durable store; use `firestore` for the existing automation backend. | `firestore` |
+| `FIRESTORE_PROJECT_ID` | Existing Google Cloud project used by the automation worker. | `gen-lang-client-0360512290` |
+| `FIRESTORE_DATABASE_ID` | Existing Firestore Native database; do not create or switch databases. | `ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197` |
+| `FIRESTORE_WIF_PROVIDER` | Existing Google Workload Identity Provider resource name (or the documented `GCP_WORKLOAD_IDENTITY_PROVIDER` alias). | `projects/…/locations/global/workloadIdentityPools/…/providers/…` |
+| `FIRESTORE_SERVICE_ACCOUNT` | Existing least-privilege service account (or the documented `GCP_SERVICE_ACCOUNT` alias). | `automation-worker@PROJECT_ID.iam.gserviceaccount.com` |
+| `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
 | `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
 
 Additional variables documented in `.env.example`:
@@ -76,7 +77,7 @@ Additional variables documented in `.env.example`:
 - `APP_URL="MY_APP_URL"` — public base URL used to construct `${APP_URL}/auth/callback`.
 - `WORKER_MAX_MINUTES_PER_RUN="55"` — soft per-run time budget before clean checkpoint pause.
 - `EXTERNAL_SCHEDULER_CONFIGURED="false"` — set to `"true"` once an external schedule (`cron-job.org` -> GitHub Actions) is active.
-- `FIREBASE_PROJECT_ID=""` and `FIRESTORE_DATABASE_ID="(default)"` — optional Google Cloud Firestore fallback settings (unused when `DATABASE_URL` is configured).
+- `FIREBASE_PROJECT_ID` is retained as a compatibility alias; the automation workflows pin `FIRESTORE_PROJECT_ID` and `FIRESTORE_DATABASE_ID` to the existing approved database.
 
 ---
 
@@ -84,7 +85,7 @@ Additional variables documented in `.env.example`:
 
 ### OAuth Authentication & Automatic Startup Restoration
 - Interactive sign-in uses OAuth 2.0 + PKCE (`scope: creator`) via `/api/oauth/start` and `/auth/callback` (and `/auth/callback/`).
-- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Neon into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
+- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest credential snapshot from Firestore into an in-memory `ServerSession` (`oauthStatus: 'authenticated'`, `oauth_auth` check marked `'passed'`).
 - On HTTP requests, a shared `resolveOrRestoreSession(req, res)` helper is used consistently across `/api/status`, `/api/compatibility`, `/api/qa/browser-health`, `/api/mcp/connect`, `/api/mcp/games`, and `/api/mcp/games/:gameId/pull`, ensuring stale or missing browser cookies resolve cleanly without masking an active authenticated session or triggering unnecessary re-logins.
 
 ### Sequenced Frontend Bootstrap & Deduplication
@@ -96,8 +97,8 @@ On mount or browser refresh, `src/App.tsx` runs `runSequencedAppBootstrap()` (`s
 5. **Server-Side Deduplication:** `connectAndDiscoverMcp()` in `src/server/astrocadeMcp.ts` deduplicates concurrent per-session handshakes via `connectInFlightBySessionId` and reuses an already active `mcpClient` instead of tearing down working connections on repeated calls.
 
 ### Reconnecting After Genuine OAuth Expiration
-- `connectAndDiscoverMcp()`, `fetchMyGames()`, and `pullSelectedGame()` distinguish **confirmed OAuth expiration/revocation** (`UnauthorizedError`, `InvalidGrantError`, `InvalidClientError`, `UnauthorizedClientError`, HTTP `401`, `invalid_grant`, `invalid_token`) from **temporary network/outage or database failures** (`ETIMEDOUT`, `ECONNRESET`, `502`/`503`/`504`, `429`, Neon errors).
-- Temporary outages preserve persisted Neon credentials and keep `oauthStatus: 'authenticated'`.
+- `connectAndDiscoverMcp()`, `fetchMyGames()`, and `pullSelectedGame()` distinguish **confirmed OAuth expiration/revocation** (`UnauthorizedError`, `InvalidGrantError`, `InvalidClientError`, `UnauthorizedClientError`, HTTP `401`, `invalid_grant`, `invalid_token`) from **temporary network/outage or database failures** (`ETIMEDOUT`, `ECONNRESET`, `502`/`503`/`504`, `429`, Firestore errors).
+- Temporary outages preserve persisted Firestore credentials and keep `oauthStatus: 'authenticated'`.
 - Only confirmed expiration/revocation clears persisted OAuth tokens, sets `oauthExpired: true`, marks `checks.oauth_auth` as `'failed'`, and surfaces **Session Expired** + **Reconnect to Astrocade** buttons in `StatusCards`, `ErrorPanel`, and `GamesInventoryTable`.
 
 ---
@@ -123,7 +124,7 @@ All automated and interactive QA paths enforce the following non-negotiable rule
    - `NEEDS_REVIEW`: Zero confirmed errors, but gameplay checks were inconclusive (never falsely auto-repaired).
 4. **Private-Draft Repair (`save_draft`):** Only eligible private drafts with `FAIL` + confirmed bugs enter `repairService.ts` -> syntax & non-truncation validation -> MCP `save_draft` with `sync_token`.
 5. **Retesting & Final Status:** Saved drafts are re-pulled (`pull_game`) and re-tested in Chromium. Passing retests become `REPAIRED_RETEST_PASSED`; failing or uncertain retests become `NEEDS_REVIEW`.
-6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Neon (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Neon `worker_locks` lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
+6. **Reporting & Queue Safety:** Structured reports flow through `repairBridge.ts` and persist to Firestore (`repair_audit_records`). Unattended batch runs (`automationWorker.ts`) process strictly one game at a time (`concurrency = 1`), acquire an atomic Firestore worker-lock lease, obey `pause`/`stop` control signals, and checkpoint cleanly when approaching `WORKER_MAX_MINUTES_PER_RUN`.
 
 ---
 
@@ -159,19 +160,21 @@ The feature does not start automatically and does not alter the existing schedul
 ### Prerequisites
 - Node.js 22+
 - Chromium system dependencies for Playwright (`playwright-core`)
-- Neon PostgreSQL database (`DATABASE_URL`) and AES-256-GCM secret (`AUTOMATION_TOKEN_KEY`)
+- The existing Firestore Native database and GitHub Actions WIF configuration
+- `AUTOMATION_TOKEN_KEY` for server-side OAuth credential encryption
+- `SCHEDULER_SECRET` for authenticated worker and health endpoints
 
 ### Setup Steps
 1. **Install dependencies:**
 
 ```bash
-bun install --frozen-lockfile
+npm ci
 ```
 
 2. **Install Playwright Chromium browser binaries** (if not already present in the environment; optionally set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to point to an existing Chromium binary):
 
 ```bash
-bunx playwright-core install --with-deps chromium
+npx playwright-core install --with-deps chromium
 ```
 
 3. **Create a local environment file** from `.env.example` and replace placeholder values in your secrets manager (never commit `.env`):
@@ -183,13 +186,13 @@ cp .env.example .env
 4. **Start the development server** (runs Express + Vite middleware on port `3000`):
 
 ```bash
-bun run dev
+npm run dev
 ```
 
 5. **Build and run in production** (optional):
 
 ```bash
-bun run build
+npm run build
 bun run start
 ```
 
@@ -200,6 +203,6 @@ bun run start
 
 ## Cloudflare Workers AI fallback
 
-The repair provider order remains OpenRouter (primary), Cloudflare Workers AI (`@cf/zai-org/glm-4.7-flash`) as the first fallback, Gemini second, Groq, then enabled Theta. Configure `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as GitHub Actions secrets; the token needs Workers AI Read permission. The model can be overridden with the `CLOUDFLARE_MODEL` repository variable or secret.
+The repair-provider order is Cloudflare Workers AI → Gemini → Groq → enabled Theta → OpenRouter (final fallback). Cloudflare is the primary repair provider; Theta is skipped when its configured health/quota check fails rather than being retried repeatedly. Firecrawl is a separate auxiliary research/search integration, not a repair provider or part of the fallback order. Configure the relevant provider credentials as GitHub Actions secrets; never place secret values in the repository.
 
 Run the existing **Repair Provider Preflight (No Game Access)** workflow to test providers live without accessing Astrocade or changing games. Cloudflare receives its own 120-second repair timeout, and quota/authentication or missing-model failures open a per-batch circuit so a failing provider is not repeatedly called for every game.
