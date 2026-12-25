@@ -39,7 +39,7 @@ jobs:
       - name: TypeScript validation
         run: npm run lint
       - name: Theta fallback unit tests
-        run: npx tsx --test src/server/thetaFallback.test.ts src/server/groqFallback.test.ts
+        run: npx tsx --test src/server/thetaFallback.test.ts src/server/groqFallback.test.ts src/server/aiProviderFallback.test.ts
       - name: OpenRouter free-model rotation regression tests
         run: node --test scripts/openrouter-preflight-utils.node-test.mjs
       - name: Production build
