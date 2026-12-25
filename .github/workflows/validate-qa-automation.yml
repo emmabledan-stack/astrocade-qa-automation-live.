@@ -29,6 +29,9 @@ jobs:
       - name: Lint Firestore security rules
         run: bun run lint:firestore-rules
 
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Build
         run: bun run build
 
