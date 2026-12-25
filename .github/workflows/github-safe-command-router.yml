@@ -29,7 +29,7 @@ jobs:
           grep -Fq '!rf oauth-check' .github/workflows/github-safe-command-router.yml
           grep -Fq '!rf provider-preflight' .github/workflows/github-safe-command-router.yml
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
-          expected_workflows="$(printf '%s\\n' \
+          expected_workflows="$(printf '%s\n' \
             'workflow="check-oauth-key.yml"' \
             'workflow="firestore-wif-preflight.yml"' \
             'workflow="provider-preflight-only.yml"' | sort)"
