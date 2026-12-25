@@ -914,6 +914,8 @@ test('Firestore OAuth credential CAS rejects stale primary and owner-mirror writ
   const documents = new Map<string, any>();
   const transactions = new Map<string, { snapshot: Map<string, any>; readPaths: Set<string> }>();
   let transactionCounter = 0;
+  let commitCalls = 0;
+  let rollbackCalls = 0;
   let mutateBeforeNextCommit: (() => void) | null = null;
 
   const snapshot = (name: string) => ({
@@ -962,11 +964,13 @@ test('Firestore OAuth credential CAS rejects stale primary and owner-mirror writ
       return new Response(JSON.stringify({ transaction: id }), { status: 200 });
     }
     if (url.pathname.endsWith(':rollback')) {
+      rollbackCalls++;
       const body = JSON.parse(String(init?.body ?? '{}')) as { transaction?: string };
       if (body.transaction) transactions.delete(body.transaction);
       return new Response('', { status: 200 });
     }
     if (url.pathname.endsWith(':commit')) {
+      commitCalls++;
       const body = JSON.parse(String(init?.body ?? '{}')) as {
         transaction?: string;
         writes?: Array<{ update?: { name: string; fields: Record<string, unknown> }; delete?: string }>;
@@ -1028,6 +1032,10 @@ test('Firestore OAuth credential CAS rejects stale primary and owner-mirror writ
       databaseId,
       encryptionSecret: secret,
     });
+
+    await store.verifyOAuthCredentialTransactionReadiness();
+    assert.equal(commitCalls, 0, 'readiness probe must not commit writes');
+    assert.equal(rollbackCalls, 1, 'readiness probe must roll back its read-only transaction');
 
     const first = snapshot('first');
     await store.saveEncryptedOAuthCredentialsIfUnchanged(first, null);
