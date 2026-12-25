@@ -4,9 +4,10 @@ on:
   issue_comment:
     types: [created]
 
+# Only dispatch preflight workflows. The result is shown in the Actions run
+# summary; no issue-comment write permission is needed.
 permissions:
   actions: write
-  issues: write
 
 concurrency:
   group: github-safe-command-router-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
@@ -21,7 +22,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT_BODY: ${{ github.event.comment.body }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
         shell: bash
         run: |
           set -euo pipefail
@@ -30,6 +30,7 @@ jobs:
           workflow=""
           label=""
           message=""
+          dispatch_failed=0
 
           case "$command" in
             "!rf help")
@@ -66,7 +67,16 @@ jobs:
               message="Queued: ${label}. This command only starts the allowlisted preflight; it does not access Astrocade inventory, repair games or publish."
             else
               message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
+              dispatch_failed=1
             fi
           fi
 
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" -f body="$message" >/dev/null
+          {
+            echo "## GitHub Safe Command Router"
+            echo
+            printf '%s\n' "$message"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$dispatch_failed" -ne 0 ]]; then
+            exit 1
+          fi
