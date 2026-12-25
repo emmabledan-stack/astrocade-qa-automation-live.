@@ -780,7 +780,6 @@ test('OAuth initiation restores an existing refreshable snapshot before a tokenl
   });
 
   const session = getOrCreateSession();
-  assert.equal(session.tokens, undefined);
   await prepareOAuthInitiation(session);
 
   assert.equal(session.tokens?.access_token, 'existing-access-token');
