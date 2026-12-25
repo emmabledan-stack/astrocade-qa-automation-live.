@@ -288,6 +288,21 @@ export async function restoreStoredOAuthCredentialsIntoSession(
   return snapshot;
 }
 
+export async function prepareOAuthInitiation(
+  session: ServerSession,
+): Promise<OAuthCredentialSnapshot | null> {
+  const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  if (
+    existingSnapshot?.pendingState &&
+    existingSnapshot.pendingState !== session.pendingState &&
+    existingSnapshot.codeVerifier &&
+    Date.now() - Date.parse(existingSnapshot.savedAt) <= 15 * 60 * 1000
+  ) {
+    throw new Error('Another Astrocade OAuth authorization is already pending. Complete it in the original tab before starting another flow.');
+  }
+  return existingSnapshot;
+}
+
 export function exportSessionCredentialSnapshot(
   session: ServerSession
 ): OAuthCredentialSnapshot | null {
@@ -869,15 +884,7 @@ export async function startOAuthFlow(
   try {
     // Read-before-write prevents a fresh/tokenless browser session from
     // replacing an existing refreshable Firestore credential with PKCE-only data.
-    const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
-    if (
-      existingSnapshot?.pendingState &&
-      existingSnapshot.pendingState !== session.pendingState &&
-      existingSnapshot.codeVerifier &&
-      Date.now() - Date.parse(existingSnapshot.savedAt) <= 15 * 60 * 1000
-    ) {
-      throw new Error('Another Astrocade OAuth authorization is already pending. Complete it in the original tab before starting another flow.');
-    }
+    await prepareOAuthInitiation(session);
     session.lastError = null;
     session.oauthExpired = false;
     session.oauthStatus = 'authorizing';
