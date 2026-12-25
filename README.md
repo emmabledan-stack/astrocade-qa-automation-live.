@@ -76,6 +76,7 @@ Configure these in your deployment secrets manager or local `.env` (never commit
 | `AUTOMATION_TOKEN_KEY` | Secret used to derive the AES-256-GCM key for encrypting/decrypting the Firestore `oauth_credentials` document. It must match the key used when the credentials were saved. | `CHANGE_ME_AUTOMATION_TOKEN_KEY` |
 | `SCHEDULER_SECRET` | Shared secret (`x-scheduler-token` or `Authorization: Bearer ...`) required by scheduled worker triggers (`POST /api/automation/scheduler/trigger`) and remote health checks (`GET /api/automation/db-health`). | `CHANGE_ME_SCHEDULER_SECRET` |
 | `VITE_FIREBASE_API_KEY` | Public Firebase Web SDK key for browser sign-in; it is not server-side Firestore authorization. | `CHANGE_ME_FIREBASE_WEB_API_KEY` |
+| `ASTROCADE_PREVIEW_OAUTH_HANDOFF` | Optional, development-only in-memory OAuth bootstrap for AI Studio preview without server Firestore IAM. Requires `NODE_ENV=development`; ignored in production. | `false` |
 
 Additional variables documented in `.env.example`:
 - `GEMINI_API_KEY="MY_GEMINI_API_KEY"` — used by `src/server/repairService.ts` for targeted private-draft repairs.
@@ -229,3 +230,5 @@ The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not com
 The authenticated app server exposes sanitized QA report summaries to the browser. In AI Studio preview, if the server lacks Firestore IAM, it serves its local report snapshot and the browser writes the owner-scoped mirror directly through Firebase Auth. Worker WIF readiness remains separate; a successful browser write alone does not prove worker credential restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
+
+For an AI Studio development preview that cannot access Firestore server-side, `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` is supported only with `NODE_ENV=development`. OAuth state and tokens remain in that single server process's memory until the authenticated browser explicitly writes the encrypted envelope. A process restart invalidates an unfinished sign-in; restart OAuth rather than attempting cross-instance recovery. This flag is ignored in production. All MCP connection, inventory, pull, QA, worker and publishing paths continue to require normal Firestore readiness and saved encrypted credentials.
