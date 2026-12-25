@@ -34,10 +34,8 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   if (status === 402) return false;
   if (status === 429) {
     const text = String(message || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const modelSpecific = /per[\s-]?model|model[\s-]?specific|provider returned error model/.test(text);
-    const accountWideLimit = /insufficient credits|credits exhausted|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/.test(text);
-    if (accountWideLimit) return false;
-    return modelSpecific;
+    const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|free daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/.test(text);
+    return !accountWideLimit;
   }
   if (status === 404 || status >= 500) return true;
   if (status === 400) {
