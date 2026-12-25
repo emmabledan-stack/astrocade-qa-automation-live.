@@ -13,7 +13,7 @@ export class OpenRouterProviderError extends Error {
     this.name = 'OpenRouterProviderError';
     this.status = status;
     this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required|insufficient balance|no resource package/i.test(message);
-    const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*exhausted|daily (?:quota|limit).*exhausted|rate limit exceeded/i.test(message);
+    const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/i.test(message);
     // A generic provider 429 can be model/endpoint-specific. Rotate to another
     // free model unless the response clearly identifies an account-wide limit.
     this.retryableRateLimit = status === 429 && !accountWideLimit;
