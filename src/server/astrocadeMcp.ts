@@ -152,7 +152,11 @@ async function persistSessionSnapshot(
   context: 'oauth_initiation' | 'oauth_callback' | 'token_refresh'
 ): Promise<{ ok: boolean; error?: string }> {
   const snap = exportSessionCredentialSnapshot(session);
-  if (!snap) return { ok: true };
+  if (!snap) {
+    return context === 'oauth_initiation'
+      ? { ok: false, error: 'pending OAuth state and PKCE verifier are missing' }
+      : { ok: true };
+  }
   if (!credentialHooks.onSave) {
     return context === 'oauth_initiation'
       ? { ok: false, error: 'encrypted durable credential persistence is not configured' }
@@ -814,6 +818,11 @@ export async function startOAuthFlow(
 
     if (!session.pendingAuthUrl) {
       throw new Error('OAuth SDK did not yield an Astrocade authorization URL.');
+    }
+
+    // The SDK must have generated and saved the PKCE verifier before redirect.
+    if (!session.pendingState || !session.codeVerifier) {
+      throw new Error('The OAuth SDK did not provide both state and PKCE code_verifier; refusing to redirect.');
     }
 
     // Persist state and PKCE verifier in the encrypted durable credential
