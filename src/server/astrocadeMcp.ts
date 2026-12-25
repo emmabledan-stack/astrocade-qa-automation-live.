@@ -270,7 +270,7 @@ export function createEncryptedOAuthCredentialEnvelope(
     return null;
   }
   const snapshot = exportSessionCredentialSnapshot(session);
-  if (!hasRefreshableOAuthTokens(snapshot?.tokens)) return null;
+  if (!snapshot || !hasRefreshableOAuthTokens(snapshot.tokens)) return null;
   return encryptCredentialSnapshot(snapshot, rawSecret, { strictKeyRequired: true });
 }
 
