@@ -928,6 +928,14 @@ export async function startOAuthFlow(
     session.pendingState = undefined;
     session.pendingAuthUrl = undefined;
     session.codeVerifier = undefined;
+    try {
+      await persistClearedPendingOAuthState(session);
+    } catch (cleanupError) {
+      console.warn(
+        '[OAuthCredentialPersistence] Could not clear transient PKCE state after OAuth initiation failed:',
+        sanitizeDiagnosticText(cleanupError instanceof Error ? cleanupError.message : String(cleanupError))
+      );
+    }
     session.oauthStatus = 'error';
     const diag = recordError(
       session,
