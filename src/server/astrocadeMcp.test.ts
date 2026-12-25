@@ -4,6 +4,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import {
   buildOAuthProvider,
+  completeOAuthCallback,
   connectAndDiscoverMcp,
   fetchMyGames,
   hydrateDownloadedGameFiles,
@@ -755,6 +756,42 @@ test('encrypted pending OAuth state restores the PKCE verifier after a server re
     () => store.loadEncryptedOAuthCredentials(),
   );
   assert.equal(wrongState, null);
+});
+
+test('denied OAuth callback clears encrypted pending PKCE state', async () => {
+  resetOAuthSessionStateForTesting();
+  const store = new NeonPostgresDurableStore({
+    encryptionSecret: TEST_HEX_KEY,
+    queryExecutor: createOAuthTableMockExecutor(),
+    retryBaseDelayMs: 1,
+  });
+  const pendingState = 'denied-callback-state-123456';
+  await store.saveEncryptedOAuthCredentials({
+    savedAt: new Date().toISOString(),
+    redirectUri: 'https://example.run.app/auth/callback',
+    pendingState,
+    codeVerifier: 'denied-callback-pkce-verifier',
+  });
+  setCredentialPersistenceHooks({
+    onSave: (snapshot) => store.saveEncryptedOAuthCredentials(snapshot),
+    onClear: () => store.clearEncryptedOAuthCredentials(),
+  });
+
+  const restored = await restorePendingOAuthSession(
+    pendingState,
+    () => store.loadEncryptedOAuthCredentials(),
+  );
+  assert.ok(restored);
+  await assert.rejects(
+    completeOAuthCallback({
+      session: restored,
+      state: pendingState,
+      error: 'access_denied',
+      errorDescription: 'User cancelled authorization',
+    }),
+    /access_denied/i,
+  );
+  assert.equal(await store.loadEncryptedOAuthCredentials(), null);
 });
 
 test('replacing or expiring an OAuth flow removes its old state lookup', () => {
