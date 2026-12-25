@@ -640,7 +640,7 @@ test('createDefaultDurableStore treats Firebase browser config as non-server con
 
     const store = createDefaultDurableStore();
     assert.ok(store instanceof LocalAtomicDurableStore);
-    assert.equal(store.getStorageStatus().backend, 'local');
+    assert.equal(store.getStorageStatus().backend, 'local_ephemeral_dev_only');
   } finally {
     for (const name of names) {
       const value = previous.get(name);
