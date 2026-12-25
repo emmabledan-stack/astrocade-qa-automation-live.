@@ -17,6 +17,7 @@ import {
   getSessionByOAuthState,
   pullSelectedGame,
   resolveBrowserSession,
+  restorePendingOAuthSession,
   restoreSessionOnStartup,
   runCompatibilityProbe,
   serializeSessionState,
@@ -267,7 +268,20 @@ async function startServer(): Promise<void> {
       typeof req.cookies?.[SESSION_COOKIE_NAME] === 'string'
         ? req.cookies[SESSION_COOKIE_NAME]
         : undefined;
-    const matchedByState = state ? getSessionByOAuthState(state) : undefined;
+    let matchedByState = state ? getSessionByOAuthState(state) : undefined;
+    if (!matchedByState && state) {
+      try {
+        matchedByState =
+          (await restorePendingOAuthSession(state, () =>
+            defaultDurableStore.loadEncryptedOAuthCredentials()
+          )) ?? undefined;
+      } catch (restoreError) {
+        console.warn(
+          '[OAuthCallback] Encrypted pending-state restoration failed:',
+          sanitizeDiagnosticText(restoreError instanceof Error ? restoreError.message : String(restoreError))
+        );
+      }
+    }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
     attachSessionCookie(req, res, session.id);
 
