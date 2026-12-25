@@ -106,10 +106,10 @@ async function checkFirestoreFreeTierReadiness(): Promise<{ ready: boolean; reas
     if (!connectivity.connected) {
       return { ready: false, reason: 'The existing Firestore database is not reachable.' };
     }
-    if (connectivity.freeTier !== true) {
+    if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
       return {
         ready: false,
-        reason: 'The existing Firestore database is not documented as free-tier eligible. Paid database reads/writes and game access remain blocked.',
+        reason: 'The existing Firestore database is neither standard free-tier eligible nor marked free-tier-limited for AI shared quota. Paid database reads/writes and game access remain blocked.',
       };
     }
     if (!isConfiguredEncryptionSecret(process.env.AUTOMATION_TOKEN_KEY)) {
