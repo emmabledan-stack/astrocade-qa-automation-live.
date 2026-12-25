@@ -59,7 +59,7 @@ if (oauthCredentialStatus === 'present') {
 } else if (requireOAuthCredentials) {
   throw new Error('STAGE 2 FAIL: the existing encrypted Astrocade OAuth credential document is missing or unreadable after the guarded migration step. No credential was overwritten.');
 } else {
-  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; the separate guarded migration step will attempt a read-only Neon fallback. No existing credential will be overwritten.');
+  console.log('STAGE 2 PENDING: Firestore OAuth credentials are ' + oauthCredentialStatus + '; complete Astrocade authorization through the existing application OAuth flow. No legacy database is read and no credential is replaced.');
 }
 
 const runTag = String(process.env.GITHUB_RUN_ID || 'manual') + '-' + randomUUID();
