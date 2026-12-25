@@ -359,8 +359,8 @@ test('token refresh persists rotated tokens to Neon and surfaces sanitized save 
   assert.equal(restored.session.lastCredentialSaveError.includes('postgresql://[REDACTED]'), true);
   assert.ok(restored.session.lastError);
   assert.equal(restored.session.lastError.stage, 'OAuth Credential Persistence');
-  assert.match(restored.session.lastError.nextRequirement, /configured durable-store connectivity/i);
-  assert.doesNotMatch(restored.session.lastError.nextRequirement, /Neon|Postgres/i);
+  assert.match(restored.session.lastError.nextRequirement ?? '', /configured durable-store connectivity/i);
+  assert.doesNotMatch(restored.session.lastError.nextRequirement ?? '', /Neon|Postgres/i);
   assert.equal(restored.session.lastError.message.includes('superSecretDbPass'), false);
 });
 
