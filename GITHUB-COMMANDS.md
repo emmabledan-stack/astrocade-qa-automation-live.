@@ -10,7 +10,7 @@ Post one exact command as a new comment:
 - `!rf firestore-preflight` — dispatch `.github/workflows/firestore-wif-preflight.yml`. Checks existing Google WIF and Firestore connectivity, acquires/renews/releases the worker lock, and writes then removes temporary synthetic report/audit documents. It does not read or modify OAuth credentials or access Astrocade game inventory.
 - `!rf oauth-check` — dispatch `.github/workflows/check-oauth-key.yml`. Performs the existing read-only encrypted OAuth credential check through WIF.
 - `!rf provider-preflight` — dispatch `.github/workflows/provider-preflight-only.yml`. Checks configured provider readiness without connecting to Astrocade. Provider APIs may consume quota.
-- `!rf repair-five` — one owner-authorized full QA/repair run. It performs Firestore WIF and encrypted OAuth checks, provider health/fallback, Firecrawl research, real Chromium gameplay tests on up to 40 eligible private unpublished drafts, and evidence-backed repairs. The target is five distinct actionable games when at least five are found; if fewer are found, it repairs all actionable games. A repair counts only after a verified save and passing independent retest. Published games remain untouched and publishing stays blocked.
+- `!rf run` — one owner-authorized full QA/repair run. It performs Firestore WIF and encrypted OAuth checks, provider health/fallback, Firecrawl research, real Chromium gameplay tests on up to 40 eligible private unpublished drafts, and evidence-backed repairs. The target is five distinct actionable games when at least five are found; if fewer are found, it repairs all actionable games. A repair counts only after a verified save and passing independent retest. Published games remain untouched and publishing stays blocked.
 
 ## Access and safety
 
@@ -23,4 +23,4 @@ Post one exact command as a new comment:
 
 ## Operational boundary
 
-The router does not change schedules, alter Firestore/IAM settings, or publish games. The `!rf repair-five` command is the only route that sends fixed one-run approval inputs, and only the exact owner account can invoke it. The scheduled workflow continues to require the persistent owner opt-in.
+The router does not change schedules, alter Firestore/IAM settings, or publish games. The `!rf run` command is the only route that sends fixed one-run approval inputs, and only the exact owner account can invoke it. The scheduled workflow continues to require the persistent owner opt-in.
