@@ -26,7 +26,8 @@ if (!connectivity.connected) {
   }));
   process.exitCode = 1;
 } else {
-  const snapshot = await store.loadEncryptedOAuthCredentials();
+  const encryptedOAuthDocumentExists = await store.hasEncryptedOAuthCredentialDocument();
+  const snapshot = encryptedOAuthDocumentExists ? await store.loadEncryptedOAuthCredentials() : null;
   const accessTokenPresent = typeof snapshot?.tokens?.access_token === 'string' &&
     snapshot.tokens.access_token.length > 0;
   const refreshTokenPresent = typeof snapshot?.tokens?.refresh_token === 'string' &&
@@ -47,7 +48,8 @@ if (!connectivity.connected) {
     noBillingQuotaEligible,
     standardFreeTier: connectivity.freeTier === true,
     aiSharedQuota: connectivity.freeTierLimited === true,
-    encryptedOAuthSnapshotAvailable: snapshot !== null,
+    encryptedOAuthDocumentExists,
+    encryptedOAuthSnapshotDecryptable: snapshot !== null,
     accessTokenPresent,
     refreshTokenPresent,
     pendingOAuthStatePresent: pendingStatePresent,
@@ -58,7 +60,7 @@ if (!connectivity.connected) {
     noAstrocadeApiCallMade: true,
   }, null, 2));
 
-  if (!snapshot || !accessTokenPresent || !refreshTokenPresent) {
+  if (!encryptedOAuthDocumentExists || !snapshot || !accessTokenPresent || !refreshTokenPresent) {
     console.error('No complete decryptable encrypted Astrocade OAuth credential snapshot was found. No writes or Astrocade API calls were attempted.');
     process.exitCode = 2;
   }
