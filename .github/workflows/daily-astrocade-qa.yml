@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   daily-private-draft-qa:
+    # Fail closed during the owner's infrastructure-only hold; this job may run only after explicit resume confirmation.
+    if: ${{ inputs.resume_stopped_queue == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
