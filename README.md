@@ -134,29 +134,30 @@ All automated and interactive QA paths enforce the following non-negotiable rule
 
 ---
 
-## 7. Direct Inventory Test & Repair (Queue-Independent)
+## 7. Astrocade Unified QA & Repair (Queue-Independent)
 
-The dashboard includes a separate **Direct Inventory Test & Repair** action. It refreshes the live Astrocade inventory using `list_my_games` with queue synchronization explicitly disabled, then tests eligible private unpublished drafts directly with `pull_game` and real Playwright/Chromium gameplay.
+The **Astrocade Unified QA & Repair** workflow is the single end-to-end private-draft QA and repair path. One run performs the existing Firestore/WIF and encrypted OAuth checks, provider health/fallback preflight, Firecrawl research, authenticated Astrocade MCP handshake, private-draft inventory selection, real Playwright/Chromium gameplay, evidence-led repairs, `save_draft`, exact re-pull verification, independent gameplay retesting, durable reporting, and artifact upload.
 
 - It does not call `resumePausedQueue`, `startOrResumeBatch`, or mutate the legacy QA batch queue, queue checkpoints, or queue history.
 - Direct-run reports are stored separately in `.qa-data/direct-inventory-reports.json`.
-- Only strict private unpublished drafts are eligible. Published games and ambiguous visibility records are skipped.
-- Repairs require actual gameplay execution, `FAIL`, and concrete bug evidence.
-- After `save_draft`, the service re-pulls the game and compares every persisted file byte-for-byte with the proposed patch. A mismatch prevents retesting and is marked `NEEDS_REVIEW`.
+- Each run is capped at **40** strict eligible private unpublished drafts. Published games, ambiguous visibility records, and prohibited themes are excluded.
+- The target is **five genuinely verified repairs**. A repair counts only when a confirmed defect is evidenced, real gameplay was executed, the patch was saved to Astrocade, the persisted files were re-pulled and matched byte-for-byte, and an independent Chromium retest passed.
+- The effective repair target is capped by the number of distinct games with confirmed actionable defects. If fewer than five actionable defects are found, the report shows the smaller target and verified repair count; healthy games are never changed to manufacture a quota.
 - Only the re-pulled persisted files are used for the post-save Chromium retest.
 - Publishing and all unrelated MCP mutation tools remain blocked.
 
 API:
-- `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 25 }` (default and maximum: 25 private drafts per request; repair target: 10 independently saved, re-pulled, and Chromium-retested drafts).
+- `POST /api/qa/direct-inventory/run` with optional `{ "autoRepair": true, "maxGames": 40 }` (hard maximum: 40 private drafts per request; target: 5 independently saved, re-pulled, and Chromium-retested drafts).
 - `GET /api/qa/direct-inventory/reports` returns the independent report store.
-
-The feature does not start automatically and does not alter the existing scheduler or the separate game-creation/publishing schedule.
 
 ---
 
 ## 8. Scheduling
 
-- `.github/workflows/daily-astrocade-qa.yml` defines the GitHub Actions workflow (`Daily Astrocade Private-Draft QA`) running `scripts/runDailyQaWorker.ts` with `concurrency` capped at 1 (`cancel-in-progress: false`).
+- `.github/workflows/direct-inventory-qa.yml` is the single unified QA & repair workflow. The existing standalone Apps Script dispatcher is configured for **00:00 and 12:00 Europe/London** and already sends `max_games=40`, `enable_game_qa=true`, and `auto_repair=true`; it also prevents duplicate dispatches per London date/slot. Manual workflow dispatch remains available.
+- The owner-only GitHub comment command `!rf run` dispatches the same workflow with fixed 40-game and immediate-repair inputs. It does not expose arbitrary workflow names, game IDs, or publishing actions.
+- Game access requires per-run `enable_game_qa=true`, followed by successful Firestore/WIF and encrypted OAuth checks. Missing authorization or readiness gates fail visibly before inventory access. The existing London schedule is preserved.
+- `.github/workflows/daily-astrocade-qa.yml` is the legacy resumable-queue workflow. Its automatic schedule is disabled; it is not the active unified repair path.
 
 
 ---
