@@ -10,6 +10,11 @@ import {
 } from 'firebase/firestore';
 import type { AutomationDashboardState, GameQaReport } from '../types/astrocade';
 import { db } from '../firebase';
+
+function requireFirestore() {
+  if (!db) throw new Error('Firebase dashboard sync is not configured. Set VITE_FIREBASE_API_KEY in the app environment.');
+  return db;
+}
 import { describeFirestoreError } from './firestoreErrors';
 
 export interface RepairAuditSummaryRecord {
@@ -65,7 +70,7 @@ async function upsertOwnerRecord(
   id: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const ref = doc(db, 'users', uid, collectionName, id);
+  const ref = doc(database, 'users', uid, collectionName, id);
   const existing = await getDoc(ref);
   await setDoc(ref, {
     ownerId: uid,
@@ -77,10 +82,11 @@ async function upsertOwnerRecord(
 
 export async function loadFirestoreSyncCounts(uid: string): Promise<FirestoreSyncSummary> {
   if (!SAFE_ID.test(uid)) throw new Error('The Firebase user ID is not a valid document identifier.');
+  const database = requireFirestore();
   try {
     const count = async (name: string) =>
       (await getCountFromServer(
-        query(collection(db, 'users', uid, name), where('ownerId', '==', uid)),
+        query(collection(database, 'users', uid, name), where('ownerId', '==', uid)),
       )).data().count;
     const [needsReviewCount, directReportsCount, repairAuditCount] = await Promise.all([
       count('needs_review'),
@@ -106,10 +112,11 @@ export async function syncDashboardToFirestore(params: {
 }): Promise<FirestoreSyncSummary> {
   const uid = params.userId;
   if (!SAFE_ID.test(uid)) throw new Error('The Firebase user ID is not a valid document identifier.');
+  const database = requireFirestore();
 
   try {
     if (params.automation) {
-      const stateRef = doc(db, 'users', uid, 'qa_automation', 'state');
+      const stateRef = doc(database, 'users', uid, 'qa_automation', 'state');
       const existing = await getDoc(stateRef);
       const automation = params.automation;
       const status = automation.workerStatus === 'failed' ? 'error' : automation.workerStatus;
