@@ -120,6 +120,7 @@ jobs:
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-oauth-handoff.yml")'
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/qa-code-validation.yml")'
           grep -Fq "github.actor == 'emmabledan-stack'" .github/workflows/github-oauth-handoff.yml
           grep -Fq "github.actor == 'github-actions[bot]' && inputs.owner_router_dispatch == true" .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: "true"' .github/workflows/github-oauth-handoff.yml
