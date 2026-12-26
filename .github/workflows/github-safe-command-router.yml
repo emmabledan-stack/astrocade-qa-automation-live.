@@ -42,7 +42,7 @@ jobs:
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
                 '- `!rf oauth-handoff` — open a temporary email-protected GitHub OAuth session; the server writes encrypted credentials to Firestore through WIF. No inventory or QA.' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
-                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
+                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 30 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
                 '' \
                 'No create, remix, delete, publish, thumbnail, or published-game mutation operation is available.')"
               ;;
@@ -79,11 +79,15 @@ jobs:
           if [[ -n "$workflow" ]]; then
             if [[ -n "$dispatch_payload" ]]; then
               if printf '%s' "$dispatch_payload" | gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" --input - >/dev/null; then
+ feat/github-centred-email-protected-oauth-handoff-20261226
                 if [[ "$command" == "!rf oauth-handoff" ]]; then
                   message="Queued: ${label}. This starts a temporary email-protected OAuth-only server on the GitHub runner, persists the encrypted Astrocade credential snapshot to the existing Firestore database through WIF, independently verifies restoration, then closes the tunnel. It does not access game inventory or run QA."
                 else
                   message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 30 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
                 fi
+=======
+                message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 30 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
+ main
               else
                 message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
                 dispatch_failed=1
