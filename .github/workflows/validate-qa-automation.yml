@@ -185,7 +185,7 @@ jobs:
           const maskAt = oauth.indexOf('echo "::add-mask::$owner_uid"');
           const persistAt = oauth.indexOf('>> "$GITHUB_ENV"');
           if (maskAt < 0 || persistAt < maskAt) throw new Error('Firebase owner UID must be masked before being persisted to the later-step environment.');
-          const jobEnv = oauth.match(/  oauth-handoff:[\\s\\S]*?    env:\\n([\\s\\S]*?)    steps:/)?.[1] ?? '';
+          const jobEnv = oauth.match(/  oauth-handoff:[\s\S]*?    env:\n([\s\S]*?)    steps:/)?.[1] ?? '';
           if (jobEnv.includes('FIRESTORE_OAUTH_OWNER_UID')) throw new Error('Firebase owner UID must not be injected into the job environment where runner diagnostics can expose it before masking.');
           NODE
           grep -Fq 'normalize_value()' .github/workflows/github-oauth-handoff.yml
