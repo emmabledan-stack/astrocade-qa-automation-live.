@@ -51,32 +51,51 @@ jobs:
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
+          failures=0
           echo "::add-mask::$FIRESTORE_OAUTH_OWNER_UID"
-          [[ "$FIRESTORE_OAUTH_OWNER_UID" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || {
-            echo "::error::FIRESTORE_OAUTH_OWNER_UID is missing or malformed."
+          if [[ "$FIRESTORE_OAUTH_OWNER_UID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+            echo "FIRESTORE_OAUTH_OWNER_UID_CONFIGURED=true"
+          else
+            echo "FIRESTORE_OAUTH_OWNER_UID_CONFIGURED=false"
+            failures=$((failures + 1))
+          fi
+          provider="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          service_account="$(printf '%s' "$GCP_SERVICE_ACCOUNT" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ "$provider" == "projects/413450145428/locations/global/workloadIdentityPools/github-actions/providers/github" ]]; then
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER_VALID=true"
+          else
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER_VALID=false"
+            failures=$((failures + 1))
+          fi
+          if [[ "$service_account" == "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ]]; then
+            echo "GCP_SERVICE_ACCOUNT_VALID=true"
+          else
+            echo "GCP_SERVICE_ACCOUNT_VALID=false"
+            failures=$((failures + 1))
+          fi
+          if [ "${#AUTOMATION_TOKEN_KEY}" -ge 32 ]; then
+            echo "AUTOMATION_TOKEN_KEY_LENGTH_OK=true"
+          else
+            echo "AUTOMATION_TOKEN_KEY_LENGTH_OK=false"
+            failures=$((failures + 1))
+          fi
+          if [ "${#SCHEDULER_SECRET}" -ge 16 ]; then
+            echo "SCHEDULER_SECRET_CONFIGURED=true"
+          else
+            echo "SCHEDULER_SECRET_CONFIGURED=false"
+            failures=$((failures + 1))
+          fi
+          if [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+            echo "ASTROCADE_OAUTH_ALLOWED_EMAIL_CONFIGURED=true"
+          else
+            echo "ASTROCADE_OAUTH_ALLOWED_EMAIL_CONFIGURED=false"
+            failures=$((failures + 1))
+          fi
+          if [ "$failures" -ne 0 ]; then
+            echo "::error::One or more owner-only OAuth handoff configuration requirements are missing or invalid. Values remain hidden."
             exit 1
-          }
-          [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == "projects/413450145428/locations/global/workloadIdentityPools/github-actions/providers/github" ]] || {
-            echo "::error::The existing GitHub WIF provider variable is missing or incorrect."
-            exit 1
-          }
-          [[ "$GCP_SERVICE_ACCOUNT" == "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ]] || {
-            echo "::error::The existing Firestore service-account variable is missing or incorrect."
-            exit 1
-          }
-          [ "${#AUTOMATION_TOKEN_KEY}" -ge 32 ] || {
-            echo "::error::AUTOMATION_TOKEN_KEY is missing or shorter than the handoff minimum."
-            exit 1
-          }
-          [ "${#SCHEDULER_SECRET}" -ge 16 ] || {
-            echo "::error::SCHEDULER_SECRET is missing or too short."
-            exit 1
-          }
-          [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
-            echo "::error::ASTROCADE_OAUTH_ALLOWED_EMAIL repository secret is missing or malformed."
-            exit 1
-          }
-          echo "GitHub WIF, Firebase owner binding, encryption, scheduler and email-gate configuration are present. Values remain hidden."
+          fi
+          echo "All GitHub-centred OAuth handoff configuration requirements are present. Values remain hidden."
       - name: Ensure OAuth initiation restores existing credentials before creating PKCE state
         run: |
           node --input-type=module <<'NODE'
