@@ -121,6 +121,8 @@ jobs:
         run: |
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-oauth-handoff.yml")'
           grep -Fq "github.actor == 'emmabledan-stack'" .github/workflows/github-oauth-handoff.yml
+          grep -Fq "github.actor == 'github-actions[bot]' && inputs.owner_router_dispatch == true" .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: "true"' .github/workflows/github-oauth-handoff.yml
           grep -Fq "inputs.confirm_oauth_handoff == true" .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"' .github/workflows/github-oauth-handoff.yml
           grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
@@ -163,7 +165,7 @@ jobs:
           const handoffEncoded = router.match(/oauth_handoff_payload='([^']+)'/)?.[1];
           if (!handoffEncoded) throw new Error('Owner-only OAuth handoff command must have a fixed workflow_dispatch payload');
           const handoffPayload = JSON.parse(handoffEncoded);
-          if (handoffPayload.ref !== 'main' || handoffPayload.inputs?.confirm_oauth_handoff !== 'true' || Object.keys(handoffPayload.inputs || {}).length !== 1) {
+          if (handoffPayload.ref !== 'main' || handoffPayload.inputs?.confirm_oauth_handoff !== 'true' || handoffPayload.inputs?.owner_router_dispatch !== 'true' || Object.keys(handoffPayload.inputs || {}).length !== 2) {
             throw new Error('OAuth handoff command must dispatch only the owner-confirmed main-branch handoff input');
           }
           NODE
