@@ -187,6 +187,7 @@ jobs:
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
+          ASTROCADE_OAUTH_ALLOWED_EMAIL="$(printf '%s' "$ASTROCADE_OAUTH_ALLOWED_EMAIL" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
           nohup /tmp/cloudflared tunnel \
             --url http://127.0.0.1:3000 \
