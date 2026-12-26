@@ -125,6 +125,8 @@ jobs:
           grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"' .github/workflows/github-oauth-handoff.yml
           grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'scripts/check-firestore-oauth.ts' .github/workflows/github-oauth-handoff.yml
+grep -Fq 'if (authenticationOnlyHandoffEnabled && (!state || !matchedByState))' server.ts
+grep -Fq 'if (!authenticationOnlyHandoffEnabled)' server.ts
           ! grep -Eq 'list_my_games|/api/mcp/games|direct-inventory-qa.yml' .github/workflows/github-oauth-handoff.yml
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
