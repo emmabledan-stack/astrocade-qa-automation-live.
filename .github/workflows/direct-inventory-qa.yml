@@ -373,6 +373,7 @@ jobs:
             echo "::notice::Requested batch size $MAX_GAMES exceeds the hard cap; safely clamping this run to 30 eligible private drafts."
             MAX_GAMES=30
           fi
+          export MAX_GAMES
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true'}))")"
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
