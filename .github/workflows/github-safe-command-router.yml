@@ -40,7 +40,7 @@ jobs:
                 '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
-                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
+                '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 30 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
                 '' \
                 'No create, remix, delete, publish, thumbnail, or published-game mutation operation is available.')"
               ;;
@@ -72,7 +72,7 @@ jobs:
           if [[ -n "$workflow" ]]; then
             if [[ -n "$dispatch_payload" ]]; then
               if printf '%s' "$dispatch_payload" | gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" --input - >/dev/null; then
-                message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 40 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
+                message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 30 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
               else
                 message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
                 dispatch_failed=1
