@@ -58,8 +58,8 @@ jobs:
         shell: bash
         env:
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
-          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
@@ -106,8 +106,8 @@ jobs:
         id: wif
         shell: bash
         env:
-          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           provider="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
