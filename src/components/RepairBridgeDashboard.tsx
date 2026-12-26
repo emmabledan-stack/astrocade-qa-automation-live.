@@ -227,7 +227,7 @@ export function RepairBridgeDashboard({ authenticationOnlyPreview = false, serve
         className="rounded-lg border border-amber-200 bg-white p-4 sm:p-6"
       >
         <h2 id="repair-bridge-heading" className="text-base font-semibold text-slate-900">
-          Authentication-only preview
+          {serverSideOAuthHandoff ? 'GitHub-centred OAuth handoff' : 'Authentication-only preview'}
         </h2>
         <p className="mt-1 text-sm text-slate-600">
           Game inventory, QA, repairs, worker controls and dashboard-summary syncing are disabled here.
