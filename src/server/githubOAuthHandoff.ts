@@ -7,6 +7,7 @@ export interface GitHubOAuthHandoffEnvironment {
   GITHUB_REF?: string;
   GITHUB_WORKFLOW_REF?: string;
   ASTROCADE_GITHUB_OAUTH_HANDOFF?: string;
+  ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED?: string;
   NODE_ENV?: string;
   APP_URL?: string;
   DURABLE_STORE_BACKEND?: string;
@@ -26,9 +27,15 @@ const OWNER_UID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 export function isGitHubOAuthHandoffEnabled(
   env: GitHubOAuthHandoffEnvironment = process.env,
 ): boolean {
+  // Direct owner dispatches retain the exact actor check. When the owner-only
+  // issue-comment router dispatches with GITHUB_TOKEN, GitHub records the
+  // workflow actor as github-actions[bot]; only the guarded workflow may set
+  // this marker after its owner-router input condition passes.
+  const ownerAuthorized = env.GITHUB_ACTOR === 'emmabledan-stack' ||
+    (env.GITHUB_ACTOR === 'github-actions[bot]' && env.ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED === 'true');
   if (
     env.GITHUB_ACTIONS !== 'true' ||
-    env.GITHUB_ACTOR !== 'emmabledan-stack' ||
+    !ownerAuthorized ||
     env.GITHUB_REPOSITORY !== APPROVED_REPOSITORY ||
     env.GITHUB_REF !== 'refs/heads/main' ||
     !env.GITHUB_WORKFLOW_REF?.endsWith(APPROVED_WORKFLOW_SUFFIX) ||
