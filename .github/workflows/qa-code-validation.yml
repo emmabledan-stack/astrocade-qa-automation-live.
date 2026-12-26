@@ -30,7 +30,15 @@ jobs:
           import { readFileSync } from 'node:fs';
           const direct = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
-          const ownerBinding = ['FIRESTORE_OAUTH_OWNER_UID: 
+          const expression = '$' + String.fromCharCode(123, 123) + ' vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID ' + String.fromCharCode(125, 125);
+          const ownerBinding = 'FIRESTORE_OAUTH_OWNER_UID: ' + expression;
+          const ownerBindingCount = direct.split(ownerBinding).length - 1;
+          if (ownerBindingCount !== 2) throw new Error('The exact owner UID binding must reach preflight and app server; found ' + ownerBindingCount);
+          if (!direct.includes('MAX_GAMES=30') || !direct.includes('safely clamping this run to 30')) throw new Error('Direct Inventory must enforce the 30-candidate cap.');
+          if (!router.includes('up to 30 private unpublished drafts') || !router.includes('up to 30 eligible private unpublished drafts') || !router.includes('"max_games":"40"')) throw new Error('Router must describe the 30 effective cap and retain the legacy 40 input which the workflow clamps.');
+          console.log('OAuth owner binding reaches both workflow processes; legacy router input is clamped and described as a 30-candidate run.');
+          NODE
+
       - name: Check OpenRouter credential presence (never print values)
         shell: bash
         env:
