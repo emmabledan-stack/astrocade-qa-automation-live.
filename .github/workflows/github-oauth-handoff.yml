@@ -19,23 +19,23 @@ concurrency:
 
 jobs:
   owner-hold:
-    if: \${{ github.ref != 'refs/heads/main' || github.actor != 'emmabledan-stack' || inputs.confirm_oauth_handoff != true }}
+    if: ${{ github.ref != 'refs/heads/main' || github.actor != 'emmabledan-stack' || inputs.confirm_oauth_handoff != true }}
     runs-on: ubuntu-latest
     steps:
       - name: Keep the handoff closed
         run: echo "No OAuth tunnel was started. This workflow requires the repository owner, main branch and explicit confirmation."
 
   oauth-handoff:
-    if: \${{ github.ref == 'refs/heads/main' && github.actor == 'emmabledan-stack' && inputs.confirm_oauth_handoff == true }}
+    if: ${{ github.ref == 'refs/heads/main' && github.actor == 'emmabledan-stack' && inputs.confirm_oauth_handoff == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
       FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
       DURABLE_STORE_BACKEND: firestore
-      FIRESTORE_OAUTH_OWNER_UID: \${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
-      AUTOMATION_TOKEN_KEY: \${{ secrets.AUTOMATION_TOKEN_KEY }}
-      SCHEDULER_SECRET: \${{ secrets.SCHEDULER_SECRET }}
+      FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
+      AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+      SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
       AUTOMATION_PREFLIGHT_READ_ONLY: "false"
       AUTOMATION_SCHEDULER_ENABLED: "false"
       EXTERNAL_SCHEDULER_CONFIGURED: "false"
@@ -45,16 +45,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "\${FIRESTORE_OAUTH_OWNER_UID:-}" ]; then
+          if [ -n "${FIRESTORE_OAUTH_OWNER_UID:-}" ]; then
             echo "::add-mask::$FIRESTORE_OAUTH_OWNER_UID"
           fi
 
       - name: Validate owner-only handoff configuration
         shell: bash
         env:
-          ASTROCADE_OAUTH_ALLOWED_EMAIL: \${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
-          GCP_WORKLOAD_IDENTITY_PROVIDER: \${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: \${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
@@ -66,11 +66,11 @@ jobs:
             echo "::error::FIRESTORE_OAUTH_OWNER_UID is missing; owner-scoped credential lookup cannot be verified."
             exit 1
           }
-          [ "\${#AUTOMATION_TOKEN_KEY}" -ge 32 ] || {
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 32 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
             exit 1
           }
-          [ "\${#SCHEDULER_SECRET}" -ge 16 ] || {
+          [ "${#SCHEDULER_SECRET}" -ge 16 ] || {
             echo "::error::SCHEDULER_SECRET is missing or too short."
             exit 1
           }
@@ -105,8 +105,8 @@ jobs:
         id: wif
         shell: bash
         env:
-          GCP_WORKLOAD_IDENTITY_PROVIDER: \${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: \${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           provider="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -121,17 +121,17 @@ jobs:
         uses: google-github-actions/auth@v3
         with:
           project_id: gen-lang-client-0360512290
-          workload_identity_provider: \${{ steps.wif.outputs.provider }}
-          service_account: \${{ steps.wif.outputs.service_account }}
+          workload_identity_provider: ${{ steps.wif.outputs.provider }}
+          service_account: ${{ steps.wif.outputs.service_account }}
           token_format: access_token
           create_credentials_file: false
 
       - name: Verify existing Firestore WIF and safe persistence
         shell: bash
         env:
-          FIRESTORE_WIF_PROVIDER: \${{ steps.wif.outputs.provider }}
-          FIRESTORE_SERVICE_ACCOUNT: \${{ steps.wif.outputs.service_account }}
-          GOOGLE_OAUTH_ACCESS_TOKEN: \${{ steps.google_auth.outputs.access_token }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           REQUIRE_FIRESTORE_OAUTH: "false"
         run: npx tsx scripts/firestore-preflight.ts
 
@@ -139,7 +139,7 @@ jobs:
         id: oauth_check
         shell: bash
         env:
-          GOOGLE_OAUTH_ACCESS_TOKEN: \${{ steps.google_auth.outputs.access_token }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           REQUIRE_FIRESTORE_OAUTH: "false"
         run: |
           set -euo pipefail
@@ -157,7 +157,7 @@ jobs:
           fi
 
       - name: Download and verify pinned Cloudflare Quick Tunnel binary
-        if: \${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -171,10 +171,10 @@ jobs:
 
       - name: Start temporary email-protected Quick Tunnel
         id: tunnel
-        if: \${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         shell: bash
         env:
-          ASTROCADE_OAUTH_ALLOWED_EMAIL: \${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
@@ -206,17 +206,17 @@ jobs:
           echo "url=$tunnel_url" >> "$GITHUB_OUTPUT"
 
       - name: Start the GitHub-centred OAuth-only app
-        if: \${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         shell: bash
         env:
-          APP_URL: \${{ steps.tunnel.outputs.url }}
+          APP_URL: ${{ steps.tunnel.outputs.url }}
           ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"
           NODE_ENV: production
           HOST: 127.0.0.1
           PORT: "3000"
-          FIRESTORE_WIF_PROVIDER: \${{ steps.wif.outputs.provider }}
-          FIRESTORE_SERVICE_ACCOUNT: \${{ steps.wif.outputs.service_account }}
-          GOOGLE_OAUTH_ACCESS_TOKEN: \${{ steps.google_auth.outputs.access_token }}
+          FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
         run: |
           set -euo pipefail
           nohup npx tsx server.ts > /tmp/astrocade-oauth-server.log 2>&1 &
@@ -242,17 +242,17 @@ jobs:
           echo "## Temporary Astrocade OAuth handoff" >> "$GITHUB_STEP_SUMMARY"
           echo "Open the email-protected URL below, complete the Cloudflare email PIN check, then select **Connect to Astrocade** and approve the creator OAuth request." >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "\${{ steps.tunnel.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.tunnel.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Only health, status and Astrocade OAuth start/callback routes are exposed. Game inventory, MCP, QA, repairs, worker recovery and publishing are blocked." >> "$GITHUB_STEP_SUMMARY"
           echo "The GitHub runner will independently verify encrypted Firestore restoration and then stop the tunnel."
 
       - name: Wait for encrypted credential persistence and independently verify restore
-        if: \${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         shell: bash
         env:
-          EXPECTED_APP_URL: \${{ steps.tunnel.outputs.url }}
-          GOOGLE_OAUTH_ACCESS_TOKEN: \${{ steps.google_auth.outputs.access_token }}
+          EXPECTED_APP_URL: ${{ steps.tunnel.outputs.url }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           REQUIRE_FIRESTORE_OAUTH: "false"
         run: |
           set -euo pipefail
@@ -268,10 +268,10 @@ jobs:
           exit 1
 
       - name: Final independent Firestore OAuth verification
-        if: \${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         env:
-          EXPECTED_APP_URL: \${{ steps.tunnel.outputs.url }}
-          GOOGLE_OAUTH_ACCESS_TOKEN: \${{ steps.google_auth.outputs.access_token }}
+          EXPECTED_APP_URL: ${{ steps.tunnel.outputs.url }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
           REQUIRE_FIRESTORE_OAUTH: "true"
         run: npx tsx scripts/check-firestore-oauth.ts
 
