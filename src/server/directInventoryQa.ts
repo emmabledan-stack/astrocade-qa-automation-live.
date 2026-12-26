@@ -541,8 +541,8 @@ export async function withDirectInventoryWorkerLease<T>(
   }
 }
 
-/** Repairs are evidence-driven; the batch has no minimum repair quota. */
-export const DIRECT_INVENTORY_REPAIR_TARGET = 0;
+/** Aim for five distinct games with confirmed actionable defects; never count unverified repairs. */
+export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
 /** The effective target is capped by the number of games with confirmed actionable defects. */
 export function calculateDirectInventoryRepairTarget(actionableRepairGameCount: number): {

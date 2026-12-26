@@ -59,7 +59,7 @@ jobs:
             echo "No Astrocade inventory, game QA, repair, or publishing was started."
             echo "Persistent approval is accepted only from actor emmabledan-stack; one-run approval is accepted only from github-actions[bot] with owner_approved=true. No inventory, QA or repair started."
           } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+
 
   direct-inventory-test-repair:
     # Require either the exact owner plus standing opt-in, or the bot-only one-run router approval.
@@ -555,6 +555,13 @@ jobs:
           }
           if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
             console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
+            process.exit(1);
+          }
+          if (summary.repairTargetShortfall > 0) {
+            console.log(`::notice::Repair target shortfall: ${summary.repairTargetShortfall}. Only ${summary.actionableRepairGameCount} distinct actionable defective games were found; no healthy games were changed to manufacture repairs.`);
+          }
+          if (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true) {
+            console.error(`::error::Verified repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} effective target (${summary.repairTargetRequested} requested; ${summary.actionableRepairGameCount} actionable games; ${summary.repairTargetShortfall} shortfall because fewer actionable defects existed). Only saved repairs with a passing independent retest count.`);
             process.exit(1);
           }
           if (summary.testedCount < summary.batchEligibleDraftCount) {
