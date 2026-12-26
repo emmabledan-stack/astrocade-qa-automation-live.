@@ -12,6 +12,7 @@ const enabledEnv = {
   GITHUB_REF: 'refs/heads/main',
   GITHUB_WORKFLOW_REF: 'emmabledan-stack/astrocade-qa-automation-live./.github/workflows/github-oauth-handoff.yml@refs/heads/main',
   ASTROCADE_GITHUB_OAUTH_HANDOFF: 'true',
+  ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: 'true',
   NODE_ENV: 'production',
   APP_URL: 'https://quiet-marble-otter.trycloudflare.com',
   DURABLE_STORE_BACKEND: 'firestore',
@@ -28,6 +29,8 @@ test('GitHub OAuth handoff enables only in the exact owner-controlled main-branc
   assert.equal(isGitHubOAuthHandoffEnabled(enabledEnv), true);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTIONS: 'false' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'collaborator' }), false);
+  assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'github-actions[bot]' }), true);
+  assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'github-actions[bot]', ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: 'false' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_REPOSITORY: 'someone/else' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_REF: 'refs/heads/feature' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_WORKFLOW_REF: 'other.yml@refs/heads/main' }), false);
