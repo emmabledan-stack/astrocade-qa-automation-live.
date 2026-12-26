@@ -40,7 +40,6 @@ jobs:
       DURABLE_STORE_BACKEND: firestore
       FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
       AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-      SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
       AUTOMATION_PREFLIGHT_READ_ONLY: "false"
       AUTOMATION_SCHEDULER_ENABLED: "false"
       EXTERNAL_SCHEDULER_CONFIGURED: "false"
@@ -74,10 +73,6 @@ jobs:
           }
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 32 ] || {
             echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
-            exit 1
-          }
-          [ "${#SCHEDULER_SECRET}" -ge 16 ] || {
-            echo "::error::SCHEDULER_SECRET is missing or too short."
             exit 1
           }
           [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
