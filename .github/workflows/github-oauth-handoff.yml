@@ -62,6 +62,15 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
+          # GitHub secrets copied from Windows terminals can contain trailing CR/LF.
+          # Normalize non-secret identifiers before validating; never alter the encryption key.
+          normalize_value() {
+            printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+          }
+          echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
+          ASTROCADE_OAUTH_ALLOWED_EMAIL="$(normalize_value "$ASTROCADE_OAUTH_ALLOWED_EMAIL")"
+          GCP_WORKLOAD_IDENTITY_PROVIDER="$(normalize_value "$GCP_WORKLOAD_IDENTITY_PROVIDER")"
+          GCP_SERVICE_ACCOUNT="$(normalize_value "$GCP_SERVICE_ACCOUNT")"
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
           [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
             echo "::error::Add the protected visitor email as the ASTROCADE_OAUTH_ALLOWED_EMAIL repository variable or secret."
@@ -76,11 +85,11 @@ jobs:
             exit 1
           }
           [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
-            echo "::error::The existing Google Workload Identity Provider variable is missing."
+            echo "::error::The existing Google Workload Identity Provider variable is missing or malformed."
             exit 1
           }
-          [[ "$GCP_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || {
-            echo "::error::The existing Google service-account variable is missing."
+          [ "$GCP_SERVICE_ACCOUNT" = "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ] || {
+            echo "::error::The existing Google service-account value does not match the approved service account."
             exit 1
           }
           echo "Owner, existing Firestore target, encryption and email-gate configuration are present. Values remain hidden."
@@ -178,6 +187,7 @@ jobs:
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
+          ASTROCADE_OAUTH_ALLOWED_EMAIL="$(printf '%s' "$ASTROCADE_OAUTH_ALLOWED_EMAIL" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
           nohup /tmp/cloudflared tunnel \
             --url http://127.0.0.1:3000 \
