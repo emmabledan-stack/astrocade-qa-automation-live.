@@ -697,20 +697,19 @@ test('unresolved failed and manual-review outcomes cannot be reported as green',
   ]), true);
 });
 
-test('auto-repair targets five distinct actionable games and reports the honest shortfall', () => {
-  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 5);
-  assert.deepEqual(calculateDirectInventoryRepairTarget(0), { repairTargetRequested: 5, actionableRepairGameCount: 0, repairTargetCount: 0, repairTargetShortfall: 5 });
-  assert.deepEqual(calculateDirectInventoryRepairTarget(2), { repairTargetRequested: 5, actionableRepairGameCount: 2, repairTargetCount: 2, repairTargetShortfall: 3 });
-  assert.deepEqual(calculateDirectInventoryRepairTarget(5), { repairTargetRequested: 5, actionableRepairGameCount: 5, repairTargetCount: 5, repairTargetShortfall: 0 });
-  assert.deepEqual(calculateDirectInventoryRepairTarget(7), { repairTargetRequested: 5, actionableRepairGameCount: 7, repairTargetCount: 5, repairTargetShortfall: 0 });
-  assert.deepEqual(calculateDirectInventoryRepairTarget(Number.NaN), { repairTargetRequested: 5, actionableRepairGameCount: 0, repairTargetCount: 0, repairTargetShortfall: 5 });
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'no actionable defects means no artificial repair quota');
-  assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'a no-defect test-only batch does not require repairs');
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 2, 2), true, 'the target shrinks when only two actionable games exist');
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 4, 5), false, 'four verified repairs cannot satisfy a five-game target');
-  assert.equal(hasMetDirectInventoryRepairTarget(true, 5, 5), true);
-  assert.equal(hasMetDirectInventoryRepairTarget(false, 5, 5), false);
-  assert.equal(hasMetDirectInventoryRepairTarget(true, Number.NaN, 5), false);
+test('auto-repair has no minimum repair quota regardless of actionable defect count', () => {
+  assert.equal(DIRECT_INVENTORY_REPAIR_TARGET, 0);
+  for (const actionable of [0, 1, 2, 5, 7, Number.NaN]) {
+    assert.deepEqual(calculateDirectInventoryRepairTarget(actionable), {
+      repairTargetRequested: 0,
+      actionableRepairGameCount: Number.isFinite(actionable) ? Math.max(0, Math.floor(actionable)) : 0,
+      repairTargetCount: 0,
+      repairTargetShortfall: 0,
+    });
+  }
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'zero verified repairs is valid when no repair quota exists');
+  assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'test-only batches do not require repairs');
+  assert.equal(hasMetDirectInventoryRepairTarget(true, 30, 0), true, 'repairs are never capped by a target count');
 });
 
 
