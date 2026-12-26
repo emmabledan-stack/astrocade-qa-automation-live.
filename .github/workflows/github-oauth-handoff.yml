@@ -253,6 +253,8 @@ jobs:
             echo "::error::The app did not enter GitHub OAuth-only mode. No public handoff URL is being advertised."
             exit 1
           }
+          printf '::notice title=Temporary email-protected Astrocade OAuth handoff::%s\n' "$APP_URL"
+          echo "The email-protected OAuth URL is also printed above in this live job log."
           echo "## Temporary Astrocade OAuth handoff" >> "$GITHUB_STEP_SUMMARY"
           echo "Open the email-protected URL below, complete the Cloudflare email PIN check, then select **Connect to Astrocade** and approve the creator OAuth request." >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
