@@ -119,6 +119,13 @@ jobs:
 
       - name: Validate GitHub safe command router YAML and fixed workflow allowlist
         run: |
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-oauth-handoff.yml")'
+          grep -Fq "github.actor == 'emmabledan-stack'" .github/workflows/github-oauth-handoff.yml
+          grep -Fq "inputs.confirm_oauth_handoff == true" .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"' .github/workflows/github-oauth-handoff.yml
+          grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'scripts/check-firestore-oauth.ts' .github/workflows/github-oauth-handoff.yml
+          ! grep -Eq 'list_my_games|/api/mcp/games|direct-inventory-qa.yml' .github/workflows/github-oauth-handoff.yml
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'issues: write' .github/workflows/github-safe-command-router.yml
@@ -127,17 +134,20 @@ jobs:
           grep -Fq "github.event.comment.user.login == 'emmabledan-stack'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.author_association == 'OWNER'" .github/workflows/github-safe-command-router.yml
           grep -Fq "github.event.comment.body == '!rf repair-five'" .github/workflows/github-safe-command-router.yml
+          grep -Fq "github.event.comment.body == '!rf oauth-handoff'" .github/workflows/github-safe-command-router.yml
+          grep -Fq 'workflow="github-oauth-handoff.yml"' .github/workflows/github-safe-command-router.yml
+          grep -Fq 'oauth_handoff_payload=' .github/workflows/github-safe-command-router.yml
           grep -Fq 'GITHUB_STEP_SUMMARY' .github/workflows/github-safe-command-router.yml
           ! grep -Fq 'ISSUE_NUMBER' .github/workflows/github-safe-command-router.yml
           grep -Fq 'ref=main' .github/workflows/github-safe-command-router.yml
           ! grep -Eq 'workflow="daily-astrocade-qa\.yml"' .github/workflows/github-safe-command-router.yml
-          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml; do
+          for expected in check-oauth-key.yml firestore-wif-preflight.yml provider-preflight-only.yml direct-inventory-qa.yml github-oauth-handoff.yml; do
             grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
           done
           grep -Fq '"!rf repair-five")' .github/workflows/github-safe-command-router.yml
           grep -Fq '"max_games":"40"' .github/workflows/github-safe-command-router.yml
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
-          test "$workflow_count" -eq 4
+          test "$workflow_count" -eq 5
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
@@ -150,6 +160,12 @@ jobs:
             throw new Error('repair-five must dispatch only the fixed main/40-game/repair-enabled owner-authorized input set');
           }
           console.log('Owner-only repair-five workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs.');
+          const handoffEncoded = router.match(/oauth_handoff_payload='([^']+)'/)?.[1];
+          if (!handoffEncoded) throw new Error('Owner-only OAuth handoff command must have a fixed workflow_dispatch payload');
+          const handoffPayload = JSON.parse(handoffEncoded);
+          if (handoffPayload.ref !== 'main' || handoffPayload.inputs?.confirm_oauth_handoff !== 'true' || Object.keys(handoffPayload.inputs || {}).length !== 1) {
+            throw new Error('OAuth handoff command must dispatch only the owner-confirmed main-branch handoff input');
+          }
           NODE
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   route:
-    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '!rf help' || github.event.comment.body == '!rf firestore-preflight' || github.event.comment.body == '!rf oauth-check' || github.event.comment.body == '!rf provider-preflight' || github.event.comment.body == '!rf repair-five') }}
+    if: ${{ github.event_name == 'issue_comment' && github.event.comment.user.login == 'emmabledan-stack' && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '!rf help' || github.event.comment.body == '!rf firestore-preflight' || github.event.comment.body == '!rf oauth-check' || github.event.comment.body == '!rf provider-preflight' || github.event.comment.body == '!rf repair-five' || github.event.comment.body == '!rf oauth-handoff') }}
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch allowlisted preflights or the full QA run
@@ -31,6 +31,7 @@ jobs:
           label=""
           message=""
           dispatch_payload=""
+          oauth_handoff_payload='{"ref":"main","inputs":{"confirm_oauth_handoff":"true"}}'
           dispatch_failed=0
 
           case "$command" in
@@ -39,6 +40,7 @@ jobs:
                 'Available safe GitHub commands:' \
                 '- `!rf firestore-preflight` — run Firestore WIF connectivity, worker-lock and synthetic report/audit probes; temporary synthetic documents are removed. No Astrocade inventory.' \
                 '- `!rf oauth-check` — check for existing encrypted OAuth credentials through WIF (read-only).' \
+                '- `!rf oauth-handoff` — open a temporary email-protected GitHub OAuth session; the server writes encrypted credentials to Firestore through WIF. No inventory or QA.' \
                 '- `!rf provider-preflight` — test configured repair-provider readiness (no Astrocade inventory; provider APIs may consume quota).' \
                 '- `!rf repair-five` — one full run: Firestore WIF + encrypted OAuth + provider preflight, Firecrawl research, up to 40 private unpublished drafts tested in Chromium, and a target of five distinct actionable repairs saved and independently retested (or all actionable games when fewer than five exist). Owner-only; publishing remains blocked.' \
                 '' \
@@ -61,6 +63,11 @@ jobs:
               label="Full Astrocade QA and five-repair run"
               dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true","owner_approved":"true"}}'
               ;;
+            "!rf oauth-handoff")
+              workflow="github-oauth-handoff.yml"
+              label="Owner-only email-protected Astrocade OAuth handoff"
+              dispatch_payload="$oauth_handoff_payload"
+              ;;
             "!rf"*)
               message="Unknown safe command. Comment `!rf help` for the allowlisted commands."
               ;;
@@ -72,7 +79,11 @@ jobs:
           if [[ -n "$workflow" ]]; then
             if [[ -n "$dispatch_payload" ]]; then
               if printf '%s' "$dispatch_payload" | gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" --input - >/dev/null; then
-                message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 40 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
+                if [[ "$command" == "!rf oauth-handoff" ]]; then
+                  message="Queued: ${label}. This starts a temporary email-protected OAuth-only server on the GitHub runner, persists the encrypted Astrocade credential snapshot to the existing Firestore database through WIF, independently verifies restoration, then closes the tunnel. It does not access game inventory or run QA."
+                else
+                  message="Queued: ${label}. One workflow performs Firestore WIF and encrypted OAuth checks, provider readiness, Firecrawl research, Chromium gameplay on up to 40 eligible private unpublished drafts, repairs, verified saves, independent retests and durable reporting. The target is five distinct actionable games when at least five are found; otherwise all actionable games are targeted. Only saved fixes with passing independent retests count. Publishing remains blocked."
+                fi
               else
                 message="Could not dispatch ${label}. No game workflow was started. Check the repository Actions permissions and workflow availability."
                 dispatch_failed=1

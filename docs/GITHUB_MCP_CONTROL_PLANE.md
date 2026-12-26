@@ -159,3 +159,25 @@ Until then, treat the application as a specialised service, not as the GitHub co
 Every report must separate code changes committed, CI/tests actually passed or failed, live infrastructure checks actually performed, OAuth/Firestore checks still pending, and actions requiring owner approval.
 
 A workflow file being present is not evidence it ran. A passing unit test is not evidence of a live OAuth callback. A browser-side Firebase write is not evidence that WIF can restore encrypted credentials. A workflow rerun request is not evidence that the rerun passed.
+
+
+## GitHub-centred, owner-only Astrocade OAuth handoff
+
+The old Google AI Studio GitHub connection is not used. GitHub Actions is the control plane; Astrocade authorization is a separate OAuth 2.0 + PKCE flow.
+
+The owner-only `github-oauth-handoff.yml` workflow uses the existing GitHub OIDC/WIF service account to read and write the existing Firestore database. It first checks for an already-restorable encrypted OAuth snapshot. If none exists, it starts the existing app in a dedicated `github_oauth_handoff` mode on the GitHub runner. That mode restores/persists OAuth credentials through the Firestore durable store and deliberately skips worker recovery and background provider discovery.
+
+The app is exposed only through a temporary Cloudflare Quick Tunnel protected by an email one-time PIN. The workflow requires the repository secret `ASTROCADE_OAUTH_ALLOWED_EMAIL`; the visitor must verify that email before reaching the app. The Cloudflare tunnel is closed when credential restoration succeeds or the workflow times out. Quick Tunnels are temporary and do not require a Cloudflare account or domain; see [Cloudflare Quick Tunnel documentation](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+The temporary app mode is default-deny. It permits only `GET /api/health`, `GET /api/status`, `POST /api/oauth/start` and `GET /auth/callback`. MCP, game inventory, QA, repair, worker, scheduler, browser credential-mirror and publishing routes remain blocked. The callback stores the encrypted credential snapshot directly in Firestore through WIF; raw access tokens, refresh tokens and the encryption key never enter the browser.
+
+After OAuth returns, `scripts/check-firestore-oauth.ts` independently decrypts the Firestore snapshot through WIF and verifies a refreshable access/refresh-token pair, DCR client information, a valid HTTPS callback URI matching the temporary origin, and cleared PKCE state. Only then does the workflow report success and stop the tunnel.
+
+Required existing configuration:
+- `FIRESTORE_OAUTH_OWNER_UID` repository variable (or secret), used for owner-scoped mirror lookup.
+- Existing `AUTOMATION_TOKEN_KEY`, `SCHEDULER_SECRET`, WIF provider and service-account configuration.
+- New `ASTROCADE_OAUTH_ALLOWED_EMAIL` repository secret, used only to protect the temporary tunnel with a one-time email PIN.
+
+This route does not require the Firebase browser API key, a Cloud Run service, a new Firestore database, an enabled Cloud Run API, a paid service, or any Google AI Studio/GitHub reconnection. The existing optional Firebase browser dashboard mirror is preserved but is not used as the credential source for this handoff.
+
+The handoff workflow never runs Astrocade inventory or game QA. Publishing remains blocked. After the encrypted snapshot is independently verified, the separate OAuth-check workflow can be run; only a later owner-authorized QA run may access eligible private drafts.
