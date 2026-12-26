@@ -1,4 +1,4 @@
-name: Astrocade One-Run QA & Repair
+name: Direct Inventory Test & Repair
 
 # Independent of the legacy resumable queue. Google Apps Script dispatches this
 # workflow on its externally configured Europe/London schedule. This workflow never
@@ -64,7 +64,7 @@ jobs:
   direct-inventory-test-repair:
     # Require either the exact owner plus standing opt-in, or the bot-only one-run router approval.
     if: ${{ inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
-    name: Astrocade One-Run QA & Repair (maximum 30 candidates)
+    name: Direct Inventory Test & Repair (maximum 30 candidates)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
