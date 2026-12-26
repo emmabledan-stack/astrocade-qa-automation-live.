@@ -374,7 +374,7 @@ async function startServer(): Promise<void> {
         : isPreviewOAuthHandoffRouteAllowed(req.method, req.path))
     ) {
       res.status(423).json({
-        error: 'This preview server is in authentication-only OAuth handoff mode. Only OAuth authorization, encrypted credential handoff and safe read-only status endpoints are available; game and worker operations remain disabled until GitHub WIF verifies credential restoration.',
+        error: 'This temporary GitHub-centred OAuth handoff server is authentication-only. Only owner-authorized OAuth start/callback and safe read-only status endpoints are available; game inventory, MCP, QA, repairs, worker recovery, scheduler and publishing routes remain blocked.',
         gameAccessStarted: false,
         publishingBlocked: true,
         oauthBootstrapMode: githubOAuthHandoffEnabled ? 'github_oauth_handoff' : 'authentication_only_encrypted_preview',
@@ -472,7 +472,7 @@ async function startServer(): Promise<void> {
         `${req.protocol}://${req.get('host')}`,
       )
     ) {
-      res.status(403).json({ error: 'Preview OAuth initiation must originate from this application origin.' });
+      res.status(403).json({ error: 'OAuth initiation must originate from this temporary handoff's application origin.' });
       return;
     }
     if (!(await guardOAuthAuthorization(res))) return;
