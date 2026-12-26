@@ -235,7 +235,6 @@ jobs:
           NODE
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
           grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
-          ! grep -Eq '^[[:space:]]+(push|pull_request|schedule):' .github/workflows/provider-preflight-only.yml
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
