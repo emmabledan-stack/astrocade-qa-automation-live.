@@ -8,7 +8,7 @@ function parseRedirectUri(value: unknown): URL | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   try {
     const parsed = new URL(value);
-    if (parsed.protocol !== 'https:' || !parsed.pathname.endsWith('/auth/callback')) return null;
+    if (parsed.protocol !== 'https:' || parsed.pathname !== '/auth/callback') return null;
     return parsed;
   } catch {
     return null;
@@ -58,6 +58,12 @@ async function main(): Promise<void> {
       typeof snapshot.clientInformation.client_id === 'string' &&
       snapshot.clientInformation.client_id.trim()
     );
+    const clientRedirectRegistered = Boolean(
+      snapshot?.clientInformation &&
+      Array.isArray(snapshot.clientInformation.redirect_uris) &&
+      typeof snapshot.redirectUri === 'string' &&
+      snapshot.clientInformation.redirect_uris.includes(snapshot.redirectUri)
+    );
     const pendingPkceCleared = Boolean(
       snapshot &&
       !snapshot.pendingState &&
@@ -70,6 +76,7 @@ async function main(): Promise<void> {
       redirectUri &&
       redirectOriginMatches &&
       clientRegistered &&
+      clientRedirectRegistered &&
       pendingPkceCleared
     );
     const pending = Boolean(snapshot?.pendingState || snapshot?.codeVerifier || snapshot?.pendingAuthUrl);
@@ -78,6 +85,7 @@ async function main(): Promise<void> {
     console.log(`FIRESTORE_OAUTH_SNAPSHOT_FOUND=${Boolean(snapshot)}`);
     console.log(`FIRESTORE_OAUTH_REFRESHABLE_TOKEN_PAIR=${refreshableTokens}`);
     console.log(`FIRESTORE_OAUTH_CLIENT_REGISTERED=${clientRegistered}`);
+    console.log(`FIRESTORE_OAUTH_CLIENT_REDIRECT_REGISTERED=${clientRedirectRegistered}`);
     console.log(`FIRESTORE_OAUTH_REDIRECT_URI_VALID=${Boolean(redirectUri) && redirectOriginMatches}`);
     console.log(`FIRESTORE_OAUTH_PKCE_STATE_CLEARED=${pendingPkceCleared}`);
     console.log(`FIRESTORE_OAUTH_PENDING=${pending}`);

@@ -521,7 +521,7 @@ async function startServer(): Promise<void> {
       }
     }
     if (authenticationOnlyHandoffEnabled && (!state || !matchedByState)) {
-      res.status(400).send('This preview OAuth attempt could not be matched to its encrypted local PKCE state. Start a new connection from this preview.');
+      res.status(400).send('This Astrocade OAuth attempt could not be matched to its encrypted PKCE state. Start a new connection from this temporary handoff.');
       return;
     }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
