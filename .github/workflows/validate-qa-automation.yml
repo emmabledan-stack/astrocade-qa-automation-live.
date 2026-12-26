@@ -47,7 +47,7 @@ jobs:
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
           failures=0
@@ -87,7 +87,7 @@ jobs:
             echo "::error::One or more owner-only OAuth handoff configuration requirements are missing or invalid. Values remain hidden."
             exit 1
           fi
-          echo "Required GitHub/WIF/Firestore/encryption configuration is present. The protected-tunnel email secret is checked at handoff runtime."
+          echo "Required GitHub/WIF/Firestore/encryption configuration is present. The protected-tunnel email variable or secret is checked at handoff runtime."
       - name: Ensure OAuth initiation restores existing credentials before creating PKCE state
         run: |
           node --input-type=module <<'NODE'
