@@ -82,6 +82,9 @@ jobs:
           if (!source.startsWith('name: Astrocade One-Run QA & Repair')) {
             throw new Error('The unified workflow must retain its Astrocade One-Run QA & Repair identity');
           }
+          if (!source.includes('REQUESTED_MAX_GAMES') || !source.includes('MAX_GAMES=30') || !source.includes('safely clamping this run to 30')) {
+            throw new Error('The one-run workflow must safely clamp legacy scheduler requests above 30 instead of failing the dispatch');
+          }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
           if (!implementation.includes('export function calculateDirectInventoryRepairTarget')) throw new Error('Direct Inventory must expose the requested/effective/shortfall target calculation');
