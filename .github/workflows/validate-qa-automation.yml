@@ -234,7 +234,7 @@ jobs:
           }
           NODE
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/provider-preflight-only.yml")'
-          grep -Fq 'workflow_dispatch:' .github/workflows/provider-preflight-only.yml
+          node -e "const s=require('fs').readFileSync('.github/workflows/provider-preflight-only.yml','utf8'); if (!s.includes('workflow_dispatch:')) process.exit(1)"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
