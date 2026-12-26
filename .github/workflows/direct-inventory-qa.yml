@@ -360,6 +360,7 @@ jobs:
         id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
+          # Legacy Apps Script may still request 40; clamp it safely below to the current 30-game maximum.
           REQUESTED_MAX_GAMES: ${{ inputs.max_games || 30 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
