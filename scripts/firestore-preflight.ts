@@ -48,7 +48,8 @@ if (!connectivity.connected) {
 if (connectivity.freeTier !== true && connectivity.freeTierLimited !== true) {
   throw new Error('STAGE 1 FAIL: the selected Firestore database is neither standard free-tier nor AI shared-quota eligible. No Firestore writes, worker locks, OAuth migration, or game access were attempted.');
 }
-console.log('STAGE 1 PASS: Firestore read-only connectivity verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
+await store.verifyOAuthCredentialTransactionReadiness();
+console.log('STAGE 1 PASS: Firestore read-only connectivity and transactional OAuth credential reads verified; location=' + connectivity.locationId + ', type=' + connectivity.databaseType + ', edition=' + connectivity.databaseEdition + ', dataAccess=' + connectivity.firestoreDataAccessMode + ', freeTier=' + String(connectivity.freeTier) + ', freeTierLimited=' + String(connectivity.freeTierLimited) + '.');
 
 const requireOAuthCredentials = process.env.REQUIRE_FIRESTORE_OAUTH === 'true';
 const oauthOwnerUidConfigured = Boolean(process.env.FIRESTORE_OAUTH_OWNER_UID?.trim());

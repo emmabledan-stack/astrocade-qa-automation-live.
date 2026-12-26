@@ -23,6 +23,7 @@ import {
   startOAuthFlow,
   exportSessionCredentialSnapshot,
   restoreSessionOnStartup,
+  restoreStoredOAuthCredentialsIntoSession,
   serializeSessionState,
   setCredentialPersistenceHooks,
   withMcpOperationTimeout,
@@ -568,15 +569,9 @@ test('hydrateDownloadedGameFiles rejects untrusted download hosts', async () => 
   );
 });
 
-test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials and sets reconnect state', async () => {
+test('genuine OAuth expiration (401 / invalid_grant) clears only the exact stored credential snapshot and sets reconnect state', async () => {
   resetOAuthSessionStateForTesting();
-  const store = new NeonPostgresDurableStore({
-    encryptionSecret: TEST_HEX_KEY,
-    queryExecutor: createOAuthTableMockExecutor(),
-    retryBaseDelayMs: 1,
-  });
-
-  await store.saveEncryptedOAuthCredentials({
+  const original: OAuthCredentialSnapshot = {
     savedAt: '2026-11-20T17:33:35.328Z',
     redirectUri: 'https://example.run.app/auth/callback',
     clientInformation: { client_id: 'client-expired-1' },
@@ -585,18 +580,25 @@ test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials a
       refresh_token: 'revoked-refresh-token',
       token_type: 'bearer',
     },
-  });
-
+  };
+  let persisted: OAuthCredentialSnapshot | null = original;
   let clearCount = 0;
+  const sameSnapshot = (a: OAuthCredentialSnapshot | null, b: OAuthCredentialSnapshot | null) =>
+    JSON.stringify(a) === JSON.stringify(b);
   setCredentialPersistenceHooks({
-    onSave: (snap) => store.saveEncryptedOAuthCredentials(snap),
-    onClear: async () => {
+    onLoad: async () => persisted,
+    onSave: async (snapshot, expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Snapshot changed before test save.');
+      persisted = snapshot;
+    },
+    onClearIfUnchanged: async (expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Snapshot changed before test clear.');
       clearCount++;
-      await store.clearEncryptedOAuthCredentials();
+      persisted = null;
     },
   });
 
-  const restored = await restoreSessionOnStartup(() => store.loadEncryptedOAuthCredentials());
+  const restored = await restoreSessionOnStartup(async () => persisted);
   assert.ok(restored.session);
 
   await assert.rejects(
@@ -611,6 +613,7 @@ test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials a
   );
 
   assert.equal(clearCount, 1);
+  assert.equal(persisted, null);
   assert.equal(restored.session.oauthStatus, 'unauthenticated');
   assert.equal(restored.session.oauthExpired, true);
   assert.equal(restored.session.mcpStatus, 'disconnected');
@@ -619,12 +622,103 @@ test('genuine OAuth expiration (401 / invalid_grant) clears stored credentials a
   assert.equal(restored.session.lastError?.stage, 'OAuth Session Expired');
   assert.match(restored.session.lastError?.nextRequirement ?? '', /Connect to Astrocade/i);
 
-  const persistedAfter = await store.loadEncryptedOAuthCredentials();
-  assert.equal(persistedAfter, null);
-
   const serialized = serializeSessionState(restored.session);
   assert.equal(serialized.oauthExpired, true);
   assert.equal(serialized.oauthStatus, 'unauthenticated');
+  assert.equal('persistedCredentialSnapshot' in serialized, false, 'the internal expected snapshot must never be exposed in the browser session payload');
+});
+
+test('stale OAuth provider invalidation cannot clear a newer encrypted credential snapshot', async () => {
+  resetOAuthSessionStateForTesting();
+  const original: OAuthCredentialSnapshot = {
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-stale-session' },
+    tokens: { access_token: 'old-access', refresh_token: 'old-refresh', token_type: 'bearer' },
+  };
+  const newer: OAuthCredentialSnapshot = {
+    savedAt: '2026-11-20T17:40:00.000Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-new-session' },
+    tokens: { access_token: 'new-access', refresh_token: 'new-refresh', token_type: 'bearer' },
+  };
+  let persisted: OAuthCredentialSnapshot | null = original;
+  const sameSnapshot = (a: OAuthCredentialSnapshot | null, b: OAuthCredentialSnapshot | null) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  setCredentialPersistenceHooks({
+    onLoad: async () => persisted,
+    onSave: async (snapshot, expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Snapshot changed before test save.');
+      persisted = snapshot;
+    },
+    onClearIfUnchanged: async (expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Newer credential snapshot must be preserved.');
+      persisted = null;
+    },
+  });
+
+  const restored = await restoreSessionOnStartup(async () => persisted);
+  assert.ok(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
+  persisted = newer;
+  await restoreStoredOAuthCredentialsIntoSession(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
+
+  await buildOAuthProvider(restored.session).invalidateCredentials?.('tokens');
+
+  assert.equal(restored.session.oauthExpired, true);
+  assert.deepEqual(persisted, newer);
+});
+
+test('stale confirmed OAuth expiration cannot clear a newer encrypted credential snapshot', async () => {
+  resetOAuthSessionStateForTesting();
+  const original: OAuthCredentialSnapshot = {
+    savedAt: '2026-11-20T17:33:35.328Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-stale-expiration' },
+    tokens: { access_token: 'old-access', refresh_token: 'old-refresh', token_type: 'bearer' },
+  };
+  const newer: OAuthCredentialSnapshot = {
+    savedAt: '2026-11-20T17:40:00.000Z',
+    redirectUri: 'https://example.run.app/auth/callback',
+    clientInformation: { client_id: 'client-new-expiration' },
+    tokens: { access_token: 'new-access', refresh_token: 'new-refresh', token_type: 'bearer' },
+  };
+  let persisted: OAuthCredentialSnapshot | null = original;
+  const sameSnapshot = (a: OAuthCredentialSnapshot | null, b: OAuthCredentialSnapshot | null) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  setCredentialPersistenceHooks({
+    onLoad: async () => persisted,
+    onSave: async (snapshot, expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Snapshot changed before test save.');
+      persisted = snapshot;
+    },
+    onClearIfUnchanged: async (expected) => {
+      if (!sameSnapshot(persisted, expected)) throw new Error('Newer credential snapshot must be preserved.');
+      persisted = null;
+    },
+  });
+
+  const restored = await restoreSessionOnStartup(async () => persisted);
+  assert.ok(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
+  persisted = newer;
+  await restoreStoredOAuthCredentialsIntoSession(restored.session);
+  assert.deepEqual(restored.session.persistedCredentialSnapshot, original);
+
+  await assert.rejects(
+    async () => {
+      await connectAndDiscoverMcp(restored.session!, {
+        connectTransport: async () => {
+          throw new UnauthorizedError('HTTP 401 invalid_grant: stale session expired');
+        },
+      });
+    },
+    /401|invalid_grant|unauthorized/i
+  );
+
+  assert.equal(restored.session.oauthExpired, true);
+  assert.deepEqual(persisted, newer);
 });
 
 test('temporary network and Astrocade outage errors preserve valid persisted OAuth credentials', async () => {
@@ -1178,6 +1272,13 @@ test('denied OAuth callback clears encrypted pending PKCE state', async () => {
     onLoad: () => store.loadEncryptedOAuthCredentials(),
     onSave: (snapshot) => store.saveEncryptedOAuthCredentials(snapshot),
     onClear: () => store.clearEncryptedOAuthCredentials(),
+    onClearIfUnchanged: async (expectedSnapshot) => {
+      const currentSnapshot = await store.loadEncryptedOAuthCredentials();
+      if (JSON.stringify(currentSnapshot) !== JSON.stringify(expectedSnapshot)) {
+        throw new Error('Test OAuth snapshot changed before conditional clear.');
+      }
+      await store.clearEncryptedOAuthCredentials();
+    },
   });
 
   const restored = await restorePendingOAuthSession(

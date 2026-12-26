@@ -297,11 +297,20 @@ async function startServer(): Promise<void> {
   const oauthCredentialStore = getOAuthCredentialStore();
   setCredentialPersistenceHooks({
     onLoad: async () => oauthCredentialStore.loadEncryptedOAuthCredentials(),
-    onSave: async (snapshot) => {
-      await oauthCredentialStore.saveEncryptedOAuthCredentials(snapshot);
+    onSave: async (snapshot, expectedSnapshot) => {
+      if (!oauthCredentialStore.saveEncryptedOAuthCredentialsIfUnchanged) {
+        throw new Error('The configured durable store does not support atomic OAuth credential compare-and-set; refusing to save.');
+      }
+      await oauthCredentialStore.saveEncryptedOAuthCredentialsIfUnchanged(snapshot, expectedSnapshot);
     },
     onClear: async () => {
       await oauthCredentialStore.clearEncryptedOAuthCredentials();
+    },
+    onClearIfUnchanged: async (expectedSnapshot) => {
+      if (!oauthCredentialStore.clearEncryptedOAuthCredentialsIfUnchanged) {
+        throw new Error('The configured durable store does not support atomic OAuth credential compare-and-set; refusing to clear.');
+      }
+      await oauthCredentialStore.clearEncryptedOAuthCredentialsIfUnchanged(expectedSnapshot);
     },
   });
 
