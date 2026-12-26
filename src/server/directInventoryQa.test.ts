@@ -964,7 +964,7 @@ test('test-only Direct Inventory defaults to the full catalogue for a non-finite
   assert.equal(result.reports.length, testedCount);
 });
 
-test('forced auto-repair respects the hard 30-game maximum', async () => {
+test('auto-repair respects the hard 30-game maximum without a repair quota', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
   const games = Array.from({ length: 35 }, (_, index) => ({
     id: `repair-cap-${String(index).padStart(2, '0')}`,
@@ -1002,10 +1002,10 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
   assert.equal(result.batchEligibleDraftCount, 30);
   assert.equal(result.remainingEligibleDraftCount, 5);
   assert.equal(result.repairedCount, 0);
-  assert.equal(result.repairTargetRequested, 5);
+  assert.equal(result.repairTargetRequested, 0);
   assert.equal(result.actionableRepairGameCount, 0);
   assert.equal(result.repairTargetCount, 0);
-  assert.equal(result.repairTargetShortfall, 5);
+  assert.equal(result.repairTargetShortfall, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
@@ -1073,9 +1073,9 @@ test('auto-repair continues through the full candidate window after ten verified
   assert.equal(calls, 12);
   assert.equal(result.testedCount, 12);
   assert.equal(result.repairedCount, 12);
-  assert.equal(result.repairTargetRequested, 5);
+  assert.equal(result.repairTargetRequested, 0);
   assert.equal(result.actionableRepairGameCount, 12);
-  assert.equal(result.repairTargetCount, 5);
+  assert.equal(result.repairTargetCount, 0);
   assert.equal(result.repairTargetShortfall, 0);
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
