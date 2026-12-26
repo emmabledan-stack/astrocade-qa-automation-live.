@@ -185,7 +185,7 @@ After OAuth returns, `scripts/check-firestore-oauth.ts` independently decrypts t
 
 Required existing configuration:
 - `FIRESTORE_OAUTH_OWNER_UID` repository variable (or secret), used for owner-scoped mirror lookup.
-- Existing `AUTOMATION_TOKEN_KEY`, `SCHEDULER_SECRET`, WIF provider and service-account configuration.
+- Existing `AUTOMATION_TOKEN_KEY`, WIF provider and service-account configuration. The handoff does not need the scheduler secret because scheduler routes remain blocked.
 - New `ASTROCADE_OAUTH_ALLOWED_EMAIL` repository secret, used only to protect the temporary tunnel with a one-time email PIN.
 
 This route does not require the Firebase browser API key, a Cloud Run service, a new Firestore database, an enabled Cloud Run API, a paid service, or any Google AI Studio/GitHub reconnection. The existing optional Firebase browser dashboard mirror is preserved but is not used as the credential source for this handoff.
