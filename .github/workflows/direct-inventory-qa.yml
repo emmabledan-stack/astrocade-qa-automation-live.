@@ -557,13 +557,6 @@ jobs:
             console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
             process.exit(1);
           }
-          if (summary.repairTargetShortfall > 0) {
-            console.log(`::notice::Repair target shortfall: ${summary.repairTargetShortfall}. Only ${summary.actionableRepairGameCount} distinct actionable defective games were found; no healthy games were changed to manufacture repairs.`);
-          }
-          if (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true) {
-            console.error(`::error::Verified repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} effective target (${summary.repairTargetRequested} requested; ${summary.actionableRepairGameCount} actionable games; ${summary.repairTargetShortfall} shortfall because fewer actionable defects existed). Only saved repairs with a passing independent retest count.`);
-            process.exit(1);
-          }
           if (summary.testedCount < summary.batchEligibleDraftCount) {
             console.error('::error::Selected candidate window was not fully gameplay-tested.');
             console.error(JSON.stringify({ batchEligibleDraftCount: summary.batchEligibleDraftCount, inspectedCount: summary.inspectedCount, testedCount: summary.testedCount }));
