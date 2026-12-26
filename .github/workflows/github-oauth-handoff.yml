@@ -62,8 +62,11 @@ jobs:
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
-          [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
+          allowed_email="$(printf '%s' "${ASTROCADE_OAUTH_ALLOWED_EMAIL:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          wif_provider="$(printf '%s' "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          service_account="$(printf '%s' "${GCP_SERVICE_ACCOUNT:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          echo "::add-mask::$allowed_email"
+          [[ "$allowed_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
             echo "::error::Add the protected visitor email as the ASTROCADE_OAUTH_ALLOWED_EMAIL repository variable or secret."
             exit 1
           }
@@ -75,12 +78,12 @@ jobs:
             echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
             exit 1
           }
-          [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
+          [[ "$wif_provider" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
             echo "::error::The existing Google Workload Identity Provider variable is missing."
             exit 1
           }
-          [[ "$GCP_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || {
-            echo "::error::The existing Google service-account variable is missing."
+          [[ "$service_account" =~ ^[^[:space:]@]+@[^[:space:]@]+\.iam\.gserviceaccount\.com$ ]] || {
+            echo "::error::The existing Google service-account variable is missing or malformed."
             exit 1
           }
           echo "Owner, existing Firestore target, encryption and email-gate configuration are present. Values remain hidden."
@@ -178,10 +181,11 @@ jobs:
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
-          echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
+          allowed_email="$(printf '%s' "${ASTROCADE_OAUTH_ALLOWED_EMAIL:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          echo "::add-mask::$allowed_email"
           nohup /tmp/cloudflared tunnel \
             --url http://127.0.0.1:3000 \
-            --allowed-mail "$ASTROCADE_OAUTH_ALLOWED_EMAIL" \
+            --allowed-mail "$allowed_email" \
             --no-autoupdate \
             > /tmp/cloudflared.log 2>&1 &
           echo "$!" > /tmp/cloudflared.pid
