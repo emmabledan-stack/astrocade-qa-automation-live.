@@ -75,6 +75,10 @@ jobs:
             echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
             exit 1
           }
+          # Repository variables may contain a trailing CRLF from copy/paste.
+          # Normalize both existing WIF values before validating their shape.
+          GCP_WORKLOAD_IDENTITY_PROVIDER="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          GCP_SERVICE_ACCOUNT="$(printf '%s' "$GCP_SERVICE_ACCOUNT" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
             echo "::error::The existing Google Workload Identity Provider variable is missing."
             exit 1
