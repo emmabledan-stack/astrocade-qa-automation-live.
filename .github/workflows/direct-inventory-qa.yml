@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum strict eligible private unpublished drafts to inspect in this run (hard cap: 30)"
+        description: "Maximum strict eligible private unpublished drafts to inspect in this run (values above 30 are safely capped at 30)"
         required: true
         type: number
         default: 30
@@ -360,13 +360,18 @@ jobs:
         id: direct_inventory
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
-          MAX_GAMES: ${{ inputs.max_games || 30 }}
+          REQUESTED_MAX_GAMES: ${{ inputs.max_games || 30 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
         run: |
           set -euo pipefail
-          if ! [[ "$MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$MAX_GAMES" -lt 1 ] || [ "$MAX_GAMES" -gt 30 ]; then
-            echo "::error::max_games must be an integer between 1 and 30."
+          if ! [[ "$REQUESTED_MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$REQUESTED_MAX_GAMES" -lt 1 ]; then
+            echo "::error::max_games must be a positive integer."
             exit 1
+          fi
+          MAX_GAMES="$REQUESTED_MAX_GAMES"
+          if [ "$MAX_GAMES" -gt 30 ]; then
+            echo "::notice::Requested batch size $MAX_GAMES exceeds the hard cap; safely clamping this run to 30 eligible private drafts."
+            MAX_GAMES=30
           fi
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true'}))")"
