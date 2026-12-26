@@ -47,7 +47,6 @@ jobs:
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
-          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
@@ -76,12 +75,6 @@ jobs:
             echo "AUTOMATION_TOKEN_KEY_LENGTH_OK=true"
           else
             echo "AUTOMATION_TOKEN_KEY_LENGTH_OK=false"
-            failures=$((failures + 1))
-          fi
-          if [ "${#SCHEDULER_SECRET}" -ge 16 ]; then
-            echo "SCHEDULER_SECRET_CONFIGURED=true"
-          else
-            echo "SCHEDULER_SECRET_CONFIGURED=false"
             failures=$((failures + 1))
           fi
           if [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
