@@ -41,6 +41,7 @@ import {
 import { FirestoreDurableStore, LocalAtomicDurableStore } from './src/server/durableStore.ts';
 import { hasRefreshableOAuthTokens, isConfiguredEncryptionSecret } from './src/server/storeShared.ts';
 import { isBackgroundAiDiscoveryAllowed, isPreviewOAuthHandoffEnabled, isPreviewOAuthHandoffProtectedPath, isPreviewOAuthHandoffRouteAllowed, isSameOriginOAuthStartRequest } from './src/server/previewOAuthHandoff.ts';
+import { isGitHubOAuthHandoffEnabled, isGitHubOAuthHandoffRouteAllowed } from './src/server/githubOAuthHandoff.ts';
 import { qaManager } from './src/server/qaManager.ts';
 import {
   getDirectInventoryReports,
@@ -83,6 +84,8 @@ const SESSION_COOKIE_NAME = 'astrocade_mcp_sid';
 // the preview server cannot access Firestore IAM. It stores OAuth/PKCE material
 // locally with the existing encryption key, but never enables worker/game access.
 const previewOAuthHandoffEnabled = isPreviewOAuthHandoffEnabled();
+const githubOAuthHandoffEnabled = isGitHubOAuthHandoffEnabled();
+const authenticationOnlyHandoffEnabled = previewOAuthHandoffEnabled || githubOAuthHandoffEnabled;
 const previewOAuthCredentialStore = previewOAuthHandoffEnabled
   ? new LocalAtomicDurableStore({
       dir: path.resolve(process.cwd(), '.qa-data', 'preview-oauth'),
@@ -294,6 +297,9 @@ function resolveServerHost(): string {
 }
 
 async function startServer(): Promise<void> {
+  if (process.env.ASTROCADE_GITHUB_OAUTH_HANDOFF === 'true' && !githubOAuthHandoffEnabled) {
+    throw new Error('GitHub OAuth handoff was requested but its owner/repository/WIF/firestore/HTTPS safety gate did not pass. Refusing to start in normal mode.');
+  }
   const oauthCredentialStore = getOAuthCredentialStore();
   setCredentialPersistenceHooks({
     onLoad: async () => oauthCredentialStore.loadEncryptedOAuthCredentials(),
@@ -316,7 +322,10 @@ async function startServer(): Promise<void> {
 
   const preflightReadOnly = process.env.AUTOMATION_PREFLIGHT_READ_ONLY === 'true';
   if (!preflightReadOnly) {
-    if (previewOAuthHandoffEnabled && previewOAuthCredentialStore) {
+    if (githubOAuthHandoffEnabled) {
+      await restoreSessionOnStartup(() => defaultDurableStore.loadEncryptedOAuthCredentials());
+      console.log('[Startup] GitHub-centred OAuth handoff mode is active. Encrypted Firestore/WIF persistence is enabled; worker recovery, game access and publishing remain blocked.');
+    } else if (previewOAuthHandoffEnabled && previewOAuthCredentialStore) {
       // Preview-only OAuth bootstrap: restore the local encrypted snapshot, but
       // never recover/start the worker or access game inventory in this mode.
       await restoreSessionOnStartup(() => previewOAuthCredentialStore.loadEncryptedOAuthCredentials());
@@ -358,15 +367,17 @@ async function startServer(): Promise<void> {
   // OAuth and explicitly sync the encrypted credential envelope.
   app.use((req, res, next) => {
     if (
-      previewOAuthHandoffEnabled &&
+      authenticationOnlyHandoffEnabled &&
       isPreviewOAuthHandoffProtectedPath(req.path) &&
-      !isPreviewOAuthHandoffRouteAllowed(req.method, req.path)
+      !(githubOAuthHandoffEnabled
+        ? isGitHubOAuthHandoffRouteAllowed(req.method, req.path)
+        : isPreviewOAuthHandoffRouteAllowed(req.method, req.path))
     ) {
       res.status(423).json({
-        error: 'This preview server is in authentication-only OAuth handoff mode. Only OAuth authorization, encrypted credential handoff and safe read-only status endpoints are available; game and worker operations remain disabled until GitHub WIF verifies credential restoration.',
+        error: 'This temporary GitHub-centred OAuth handoff server is authentication-only. Only owner-authorized OAuth start/callback and safe read-only status endpoints are available; game inventory, MCP, QA, repairs, worker recovery, scheduler and publishing routes remain blocked.',
         gameAccessStarted: false,
         publishingBlocked: true,
-        oauthBootstrapMode: 'authentication_only_encrypted_preview',
+        oauthBootstrapMode: githubOAuthHandoffEnabled ? 'github_oauth_handoff' : 'authentication_only_encrypted_preview',
       });
       return;
     }
@@ -378,9 +389,9 @@ async function startServer(): Promise<void> {
     const authenticatedSession = findLatestAuthenticatedSession();
     res.json({
       ok: true,
-      readOnlyEnforced: previewOAuthHandoffEnabled,
+      readOnlyEnforced: authenticationOnlyHandoffEnabled,
       publishingBlocked: true,
-      oauthBootstrapMode: previewOAuthHandoffEnabled ? 'authentication_only_encrypted_preview' : 'durable',
+      oauthBootstrapMode: githubOAuthHandoffEnabled ? 'github_oauth_handoff' : previewOAuthHandoffEnabled ? 'authentication_only_encrypted_preview' : 'durable',
       oauthStatus: authenticatedSession?.oauthStatus ?? 'unauthenticated',
       oauthExpired: authenticatedSession?.oauthExpired === true,
       storageBackend: defaultDurableStore.getStorageStatus().backend,
@@ -454,14 +465,14 @@ async function startServer(): Promise<void> {
 
   app.post('/api/oauth/start', async (req, res) => {
     if (
-      previewOAuthHandoffEnabled &&
+      authenticationOnlyHandoffEnabled &&
       !isSameOriginOAuthStartRequest(
         req.get('origin'),
         process.env.APP_URL,
         `${req.protocol}://${req.get('host')}`,
       )
     ) {
-      res.status(403).json({ error: 'Preview OAuth initiation must originate from this application origin.' });
+      res.status(403).json({ error: 'OAuth initiation must originate from this temporary handoff application origin.' });
       return;
     }
     if (!(await guardOAuthAuthorization(res))) return;
@@ -509,8 +520,8 @@ async function startServer(): Promise<void> {
         );
       }
     }
-    if (previewOAuthHandoffEnabled && (!state || !matchedByState)) {
-      res.status(400).send('This preview OAuth attempt could not be matched to its encrypted local PKCE state. Start a new connection from this preview.');
+    if (authenticationOnlyHandoffEnabled && (!state || !matchedByState)) {
+      res.status(400).send('This Astrocade OAuth attempt could not be matched to its encrypted PKCE state. Start a new connection from this temporary handoff.');
       return;
     }
     const session = matchedByState ?? getOrCreateSession(cookieSid);
@@ -524,7 +535,7 @@ async function startServer(): Promise<void> {
         error,
         errorDescription,
       });
-      if (!previewOAuthHandoffEnabled) {
+      if (!authenticationOnlyHandoffEnabled) {
         await automationWorker.notifyOAuthReconnected();
       }
 
@@ -1918,7 +1929,7 @@ async function startServer(): Promise<void> {
 
   httpServer.listen(port, host, () => {
     console.log(`Astrocade Connection Tester listening on http://${host}:${port}`);
-    if (isBackgroundAiDiscoveryAllowed(previewOAuthHandoffEnabled)) {
+    if (isBackgroundAiDiscoveryAllowed(authenticationOnlyHandoffEnabled)) {
       // Normal dashboard mode may discover providers in the background. The
       // authentication-only OAuth preview must not make provider API calls.
       void aiBrainService

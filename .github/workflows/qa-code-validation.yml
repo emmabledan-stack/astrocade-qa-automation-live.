@@ -39,56 +39,10 @@ jobs:
           console.log('OAuth owner binding reaches both workflow processes; legacy router input is clamped and described as a 30-candidate run.');
           NODE
 
-      - name: Check OpenRouter credential presence (never print values)
-        shell: bash
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
-          THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
-          THETA_ENABLE_FALLBACK: 'true' # Keep the final fallback enabled in validation too
-        run: |
-          set -euo pipefail
-          if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
-          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
-          if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
-          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "THETA_ENABLE_FALLBACK=false"; fi
-          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
-          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "::warning::THETA_MODEL_CONFIGURED=false"; fi
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
-            echo "THETA_FALLBACK_CONFIGURED=true"
-          else
-            echo "::warning::THETA_FALLBACK_CONFIGURED=false (explicit enable flag, key, and model alias are all required)"
-          fi
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: TypeScript validation
-        run: bun run lint
-
-      - name: Lint Firestore security rules
-        run: bun run lint:firestore-rules
-
-      - name: Audit production npm dependencies
-        run: npm audit --omit=dev --audit-level=high
-
-      - name: Unit and regression tests (no live Astrocade connection)
-        run: bunx tsx --test src/lib/*.test.ts src/server/*.test.ts
-, '{{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}'].join('');
-          const ownerBindingCount = direct.split(ownerBinding).length - 1;
-          if (ownerBindingCount !== 2) throw new Error('The exact owner UID binding must reach preflight and app server; found ' + ownerBindingCount);
-          if (!direct.includes('MAX_GAMES=30') || !direct.includes('safely clamping this run to 30')) throw new Error('Direct Inventory must enforce the 30-candidate cap.');
-          if (!router.includes('up to 30 private unpublished drafts') || !router.includes('up to 30 eligible private unpublished drafts') || !router.includes('"max_games":"40"')) throw new Error('Router must describe the 30 effective cap and retain the legacy 40 input which the workflow clamps.');
-          console.log('OAuth owner binding reaches both workflow processes; legacy router input is clamped and described as a 30-candidate run.');
-          NODE
-      - name: Setup Bun
+      - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Check OpenRouter credential presence (never print values)
+      - name: Check provider credential presence (never print values or call providers)
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -97,20 +51,20 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
-          THETA_ENABLE_FALLBACK: 'true' # Keep the final fallback enabled in validation too
+          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || 'false' }}
         run: |
           set -euo pipefail
-          if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
-          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "::warning::OPENROUTER_API_KEY_PRESENT=false"; fi
+          if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "GEMINI_API_KEY_PRESENT=false"; fi
+          if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "OPENROUTER_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
-          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "::warning::GROQ_API_KEY_PRESENT=false"; fi
+          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "GROQ_API_KEY_PRESENT=false"; fi
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "THETA_ENABLE_FALLBACK=false"; fi
-          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
-          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "::warning::THETA_MODEL_CONFIGURED=false"; fi
+          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "THETA_API_KEY_PRESENT=false"; fi
+          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "THETA_MODEL_CONFIGURED=false"; fi
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
             echo "THETA_FALLBACK_CONFIGURED=true"
           else
-            echo "::warning::THETA_FALLBACK_CONFIGURED=false (explicit enable flag, key, and model alias are all required)"
+            echo "THETA_FALLBACK_CONFIGURED=false (no provider call is made by this validation)"
           fi
 
       - name: Install dependencies

@@ -100,7 +100,7 @@ Additional variables documented in `.env.example`:
 
 ### OAuth Authentication & Automatic Startup Restoration
 - Interactive sign-in uses OAuth 2.0 + PKCE (`scope: creator`) via `/api/oauth/start` and `/auth/callback` (and `/auth/callback/`).
-- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest available credential snapshot into an in-memory `ServerSession`. In AI Studio preview, if server IAM is unavailable, the authenticated browser can explicitly hand off only an AES-256-GCM ciphertext envelope to the existing Firestore database; the GitHub worker restores it through WIF.
+- On server startup (`server.ts`), `restoreSessionOnStartup()` loads and decrypts the latest available credential snapshot into an in-memory `ServerSession`. In the legacy AI Studio preview mode (retained for historical compatibility only), if server IAM is unavailable, the authenticated browser can explicitly hand off only an AES-256-GCM ciphertext envelope to the existing Firestore database; the GitHub worker restores it through WIF.
 - On HTTP requests, a shared `resolveOrRestoreSession(req, res)` helper is used consistently across `/api/status`, `/api/compatibility`, `/api/qa/browser-health`, `/api/mcp/connect`, `/api/mcp/games`, and `/api/mcp/games/:gameId/pull`, ensuring stale or missing browser cookies resolve cleanly without masking an active authenticated session or triggering unnecessary re-logins.
 
 ### Sequenced Frontend Bootstrap & Deduplication
@@ -237,23 +237,25 @@ OAuth credential handoff is separate and write-only:
 
 The Firebase web API key is supplied through `VITE_FIREBASE_API_KEY`; do not commit it or any OAuth secrets. `firebase.json` and `.firebaserc` point only to the existing project and database. CI does not deploy Firestore rules. Review the currently deployed rules before deploying `firestore.rules`.
 
-The authenticated app server exposes sanitized QA report summaries to the browser. In AI Studio preview, if the server lacks Firestore IAM, it serves its local report snapshot and the browser writes the owner-scoped mirror directly through Firebase Auth. Worker WIF readiness remains separate; a successful browser write alone does not prove worker credential restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
+The authenticated app server exposes sanitized QA report summaries to the browser. In the legacy AI Studio preview mode (not used by the current architecture), if the server lacks Firestore IAM, it serves its local report snapshot and the browser writes the owner-scoped mirror directly through Firebase Auth. Worker WIF readiness remains separate; a successful browser write alone does not prove worker credential restoration. The readiness gate accepts either the standard Firestore free tier or the documented Google AI Studio AI shared quota (`freeTierLimited=true`), which has daily caps and does not require a Cloud Billing account.
 
 The encrypted OAuth handoff is explicit and user-initiated. It does not start game QA or publish games.
 
 
-## AI Studio preview OAuth handoff without server Firestore IAM
+## Legacy AI Studio preview OAuth handoff (not used by the current workflow)
+
+> Historical compatibility documentation only. The active architecture is GitHub-centred: GitHub is disconnected from Google AI Studio. Do not reconnect it or enable `ASTROCADE_PREVIEW_OAUTH_HANDOFF`. Use the GitHub-centred handoff documented in `docs/GITHUB_MCP_CONTROL_PLANE.md` instead.
 
 The AI Studio preview may not have permission to access the existing Firestore database directly. In that environment only, set `ASTROCADE_PREVIEW_OAUTH_HANDOFF=true` alongside the existing `AUTOMATION_TOKEN_KEY`. This explicit mode stores only the pending PKCE/OAuth snapshot in a local encrypted preview file so the user can complete Astrocade authorization and request the encrypted handoff envelope.
 
 After OAuth succeeds, return to the dashboard and use **Sync encrypted credentials**. The browser uploads only the AES-256-GCM ciphertext envelope to the existing owner-scoped Firestore mirror. GitHub Actions then restores and decrypts it through the existing WIF identity.
 
-Latest read-only OAuth verification on 25 December 2026 (run `51832552424`) again passed Google OIDC/WIF and Firestore connectivity, but found no encrypted OAuth snapshot and an empty `FIRESTORE_OAUTH_OWNER_UID`. The first one-run workflow invocation (run `51832955763`) passed setup/build but stopped at that same gate before provider calls or game inventory. It failed closed before app startup or Astrocade access; no credentials were overwritten and no game inventory was accessed.
+Historical status (25 December 2026): read-only run `51832552424` passed Google OIDC/WIF and Firestore connectivity but found no encrypted OAuth snapshot and an empty `FIRESTORE_OAUTH_OWNER_UID`. Owner binding was subsequently added by PR `#342`, which is now merged; the current owner UID variable has since been confirmed present. The first one-run workflow invocation (run `51832955763`) stopped before provider calls or game inventory. No encrypted OAuth snapshot has yet been independently verified. The active GitHub-centred OAuth handoff is tracked in PR `#343` and remains unmerged pending owner approval.
 
 The local encrypted file is stored under `.qa-data/preview-oauth` and uses the existing `AUTOMATION_TOKEN_KEY`; on POSIX systems the directory and files are restricted to `0700` and `0600`. A restart on the same preview workspace can restore this encrypted snapshot, but a different preview instance or lost workspace storage may not share it. If PKCE state cannot be restored and matched, the callback fails closed and OAuth must be restarted. The browser never receives plaintext access tokens, refresh tokens, PKCE verifiers or the encryption key.
 
 Before enabling any dashboard controls, the frontend checks `/api/health`. If the mode cannot be verified, it keeps controls disabled. In authentication-only mode it shows only Firebase sign-in and the encrypted credential sync; disconnect, dashboard-summary sync, dashboard polling, inventory, QA, repair and worker controls are hidden.
 
-This mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false in GitHub Actions and production. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
+This legacy mode never starts worker recovery, does not call `notifyOAuthReconnected`, and does not relax the Firestore gate on MCP, game inventory, QA, repair, or publishing routes. Keep the flag false; it is not part of the active GitHub-centred workflow. The normal GitHub worker continues to use the existing Firestore database through WIF; its OAuth preflight must pass before game access is enabled.
 
 **Owner binding for browser OAuth mirrors:** The WIF worker does not trust an arbitrary first mirror. Set the repository variable `FIRESTORE_OAUTH_OWNER_UID` to the Firebase Authentication UID of the intended owner. Mirror restore fails closed if that variable is absent or the document ID/`ownerId` does not match. The server-side primary credential document remains usable without this variable; the variable is required only when restoring a browser-authenticated mirror.

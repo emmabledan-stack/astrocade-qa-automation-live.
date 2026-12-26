@@ -1,0 +1,287 @@
+name: GitHub-Centred Astrocade OAuth Handoff
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_oauth_handoff:
+        description: "Start a temporary email-protected Astrocade OAuth session. No game inventory or QA."
+        required: true
+        type: boolean
+        default: false
+      owner_router_dispatch:
+        description: "Internal owner-only router attestation; leave false for manual owner dispatch."
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: astrocade-github-oauth-handoff
+  cancel-in-progress: false
+
+jobs:
+  owner-hold:
+    if: ${{ github.ref != 'refs/heads/main' || inputs.confirm_oauth_handoff != true || (github.actor != 'emmabledan-stack' && !(github.actor == 'github-actions[bot]' && inputs.owner_router_dispatch == true)) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep the handoff closed
+        run: echo "No OAuth tunnel was started. This workflow requires the repository owner, main branch and explicit confirmation."
+
+  oauth-handoff:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm_oauth_handoff == true && (github.actor == 'emmabledan-stack' || (github.actor == 'github-actions[bot]' && inputs.owner_router_dispatch == true)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
+      FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
+      DURABLE_STORE_BACKEND: firestore
+      FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
+      AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
+      AUTOMATION_PREFLIGHT_READ_ONLY: "false"
+      AUTOMATION_SCHEDULER_ENABLED: "false"
+      EXTERNAL_SCHEDULER_CONFIGURED: "false"
+      AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
+      ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: "true"
+    steps:
+      - name: Mask the Firebase owner identifier in subsequent logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${FIRESTORE_OAUTH_OWNER_UID:-}" ]; then
+            echo "::add-mask::$FIRESTORE_OAUTH_OWNER_UID"
+          fi
+
+      - name: Validate owner-only handoff configuration
+        shell: bash
+        env:
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
+          [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
+            echo "::error::Add the protected visitor email as the ASTROCADE_OAUTH_ALLOWED_EMAIL repository variable or secret."
+            exit 1
+          }
+          [ -n "$FIRESTORE_OAUTH_OWNER_UID" ] || {
+            echo "::error::FIRESTORE_OAUTH_OWNER_UID is missing; owner-scoped credential lookup cannot be verified."
+            exit 1
+          }
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 32 ] || {
+            echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
+            exit 1
+          }
+          [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
+            echo "::error::The existing Google Workload Identity Provider variable is missing."
+            exit 1
+          }
+          [[ "$GCP_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || {
+            echo "::error::The existing Google service-account variable is missing."
+            exit 1
+          }
+          echo "Owner, existing Firestore target, encryption and email-gate configuration are present. Values remain hidden."
+
+      - name: Checkout existing repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install existing locked dependencies
+        run: npm ci
+
+      - name: Build the authentication-only app
+        env:
+          VITE_ENABLE_STARTUP_ASTROCADE_ACCESS: "false"
+        run: npm run build
+
+      - name: Normalize existing Google WIF settings
+        id: wif
+        shell: bash
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          provider="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          service_account="$(printf '%s' "$GCP_SERVICE_ACCOUNT" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          [[ "$provider" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]]
+          [ "$service_account" = "astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com" ]
+          echo "provider=$provider" >> "$GITHUB_OUTPUT"
+          echo "service_account=$service_account" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to the existing Firestore project with GitHub OIDC/WIF
+        id: google_auth
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: gen-lang-client-0360512290
+          workload_identity_provider: ${{ steps.wif.outputs.provider }}
+          service_account: ${{ steps.wif.outputs.service_account }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Verify existing Firestore WIF and safe persistence
+        shell: bash
+        env:
+          FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          REQUIRE_FIRESTORE_OAUTH: "false"
+        run: npx tsx scripts/firestore-preflight.ts
+
+      - name: Check whether an encrypted Astrocade OAuth snapshot already exists
+        id: oauth_check
+        shell: bash
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          REQUIRE_FIRESTORE_OAUTH: "false"
+        run: |
+          set -euo pipefail
+          npx tsx scripts/check-firestore-oauth.ts | tee /tmp/astrocade-oauth-before.log
+          if grep -q '^FIRESTORE_OAUTH_PENDING=true$' /tmp/astrocade-oauth-before.log; then
+            echo "::error::An incomplete OAuth/PKCE authorization is already stored. It was not overwritten; finish or safely resolve that existing authorization first."
+            exit 1
+          fi
+          if grep -q '^FIRESTORE_OAUTH_READY=true$' /tmp/astrocade-oauth-before.log; then
+            echo "handoff_needed=false" >> "$GITHUB_OUTPUT"
+            echo "A refreshable encrypted Astrocade OAuth snapshot already exists. No tunnel or new authorization is needed."
+          else
+            echo "handoff_needed=true" >> "$GITHUB_OUTPUT"
+            echo "No complete encrypted OAuth snapshot exists. The owner-only temporary handoff will be opened."
+          fi
+
+      - name: Download and verify pinned Cloudflare Quick Tunnel binary
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /tmp/cloudflared" | sha256sum --check -
+          chmod 0755 /tmp/cloudflared
+          /tmp/cloudflared --version
+          /tmp/cloudflared tunnel --help | grep -Fq -- '--allowed-mail'
+
+      - name: Start temporary email-protected Quick Tunnel
+        id: tunnel
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        shell: bash
+        env:
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
+          nohup /tmp/cloudflared tunnel \
+            --url http://127.0.0.1:3000 \
+            --allowed-mail "$ASTROCADE_OAUTH_ALLOWED_EMAIL" \
+            --no-autoupdate \
+            > /tmp/cloudflared.log 2>&1 &
+          echo "$!" > /tmp/cloudflared.pid
+          tunnel_url=""
+          for attempt in $(seq 1 60); do
+            tunnel_url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)"
+            if [ -n "$tunnel_url" ]; then
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/cloudflared.pid)" 2>/dev/null; then
+              tail -n 40 /tmp/cloudflared.log || true
+              echo "::error::Cloudflare Quick Tunnel did not start."
+              exit 1
+            fi
+            sleep 2
+          done
+          [[ "$tunnel_url" == https://*.trycloudflare.com ]] || {
+            tail -n 40 /tmp/cloudflared.log || true
+            echo "::error::No protected Quick Tunnel URL was created."
+            exit 1
+          }
+          echo "url=$tunnel_url" >> "$GITHUB_OUTPUT"
+
+      - name: Start the GitHub-centred OAuth-only app
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        shell: bash
+        env:
+          APP_URL: ${{ steps.tunnel.outputs.url }}
+          ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"
+          NODE_ENV: production
+          HOST: 127.0.0.1
+          PORT: "3000"
+          FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          nohup npx tsx server.ts > /tmp/astrocade-oauth-server.log 2>&1 &
+          echo "$!" > /tmp/astrocade-oauth-server.pid
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/health -o /tmp/astrocade-oauth-health.json; then
+              ready="$(node -e "const x=require('/tmp/astrocade-oauth-health.json'); process.stdout.write(String(x.ok===true && x.oauthBootstrapMode==='github_oauth_handoff' && x.readOnlyEnforced===true && x.publishingBlocked===true && x.storageBackend==='firestore'))")"
+              if [ "$ready" = "true" ]; then break; fi
+            fi
+            if ! kill -0 "$(cat /tmp/astrocade-oauth-server.pid)" 2>/dev/null; then
+              tail -n 60 /tmp/astrocade-oauth-server.log || true
+              echo "::error::The OAuth-only app server exited before readiness."
+              exit 1
+            fi
+            sleep 2
+          done
+          [ "$ready" = "true" ] || {
+            tail -n 60 /tmp/astrocade-oauth-server.log || true
+            echo "::error::The app did not enter GitHub OAuth-only mode. No public handoff URL is being advertised."
+            exit 1
+          }
+          echo "## Temporary Astrocade OAuth handoff" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open the email-protected URL below, complete the Cloudflare email PIN check, then select **Connect to Astrocade** and approve the creator OAuth request." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.tunnel.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Only health, status and Astrocade OAuth start/callback routes are exposed. Game inventory, MCP, QA, repairs, worker recovery and publishing are blocked." >> "$GITHUB_STEP_SUMMARY"
+          echo "The GitHub runner will independently verify encrypted Firestore restoration and then stop the tunnel."
+
+      - name: Wait for encrypted credential persistence and independently verify restore
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        shell: bash
+        env:
+          EXPECTED_APP_URL: ${{ steps.tunnel.outputs.url }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          REQUIRE_FIRESTORE_OAUTH: "false"
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 90); do
+            npx tsx scripts/check-firestore-oauth.ts | tee /tmp/astrocade-oauth-after.log
+            if grep -q '^FIRESTORE_OAUTH_READY=true$' /tmp/astrocade-oauth-after.log; then
+              echo "The encrypted OAuth snapshot is saved and independently restorable through Firestore WIF."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Timed out waiting for the owner to complete Astrocade OAuth. The tunnel will be closed; no game inventory was accessed."
+          exit 1
+
+      - name: Final independent Firestore OAuth verification
+        if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
+        env:
+          EXPECTED_APP_URL: ${{ steps.tunnel.outputs.url }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          REQUIRE_FIRESTORE_OAUTH: "true"
+        run: npx tsx scripts/check-firestore-oauth.ts
+
+      - name: Stop the temporary OAuth server and tunnel
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/astrocade-oauth-server.pid ]; then
+            kill "$(cat /tmp/astrocade-oauth-server.pid)" 2>/dev/null || true
+          fi
+          if [ -f /tmp/cloudflared.pid ]; then
+            kill "$(cat /tmp/cloudflared.pid)" 2>/dev/null || true
+          fi
