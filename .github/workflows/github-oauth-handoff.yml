@@ -75,12 +75,16 @@ jobs:
             echo "::error::AUTOMATION_TOKEN_KEY is missing or too short."
             exit 1
           }
-          [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
-            echo "::error::The existing Google Workload Identity Provider variable is missing."
+          # GitHub repository variables can retain CRLF/trailing whitespace from
+          # pasted values. Normalize before validating, matching the later WIF step.
+          gcp_workload_identity_provider="$(printf '%s' "$GCP_WORKLOAD_IDENTITY_PROVIDER" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          gcp_service_account="$(printf '%s' "$GCP_SERVICE_ACCOUNT" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          [[ "$gcp_workload_identity_provider" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || {
+            echo "::error::The existing Google Workload Identity Provider variable is missing or invalid."
             exit 1
           }
-          [[ "$GCP_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || {
-            echo "::error::The existing Google service-account variable is missing."
+          [[ "$gcp_service_account" == *@*.iam.gserviceaccount.com ]] || {
+            echo "::error::The existing Google service-account variable is missing or invalid."
             exit 1
           }
           echo "Owner, existing Firestore target, encryption and email-gate configuration are present. Values remain hidden."
