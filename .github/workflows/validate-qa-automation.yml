@@ -187,7 +187,8 @@ jobs:
           const maskAt = oauth.indexOf('echo "::add-mask::$owner_uid"');
           const persistAt = oauth.indexOf('>> "$GITHUB_ENV"');
           if (maskAt < 0 || persistAt < maskAt) throw new Error('Firebase owner UID must be masked before persistence.');
-          if (!/printf 'FIRESTORE_OAUTH_OWNER_UID=%s\\n' "\\$owner_uid"/.test(oauth)) throw new Error('GITHUB_ENV owner UID assignment must use a real newline.');
+          const expectedPrintf = "printf 'FIRESTORE_OAUTH_OWNER_UID=%s\\n' \"$owner_uid\"";
+          if (!oauth.includes(expectedPrintf)) throw new Error('GITHUB_ENV owner UID assignment must use a real newline.');
           const jobEnv = oauth.split('  oauth-handoff:')[1]?.split('    steps:')[0] ?? '';
           if (jobEnv.includes('FIRESTORE_OAUTH_OWNER_UID')) throw new Error('Firebase owner UID must not be injected at job scope.');
           console.log('Owner UID secret-first/variable-fallback, mask-before-persist and newline persistence verified.');
