@@ -520,7 +520,7 @@ async function startServer(): Promise<void> {
         );
       }
     }
-    if (previewOAuthHandoffEnabled && (!state || !matchedByState)) {
+    if (authenticationOnlyHandoffEnabled && (!state || !matchedByState)) {
       res.status(400).send('This preview OAuth attempt could not be matched to its encrypted local PKCE state. Start a new connection from this preview.');
       return;
     }
@@ -535,7 +535,7 @@ async function startServer(): Promise<void> {
         error,
         errorDescription,
       });
-      if (!previewOAuthHandoffEnabled) {
+      if (!authenticationOnlyHandoffEnabled) {
         await automationWorker.notifyOAuthReconnected();
       }
 
