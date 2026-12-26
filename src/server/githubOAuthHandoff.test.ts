@@ -29,6 +29,7 @@ test('GitHub OAuth handoff enables only in the exact owner-controlled main-branc
   assert.equal(isGitHubOAuthHandoffEnabled(enabledEnv), true);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTIONS: 'false' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'collaborator' }), false);
+  assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'github-actions[bot]', ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: undefined }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'github-actions[bot]' }), true);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_ACTOR: 'github-actions[bot]', ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: 'false' }), false);
   assert.equal(isGitHubOAuthHandoffEnabled({ ...enabledEnv, GITHUB_REPOSITORY: 'someone/else' }), false);
