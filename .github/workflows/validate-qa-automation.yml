@@ -147,7 +147,7 @@ jobs:
             grep -Fq "workflow=\"$expected\"" .github/workflows/github-safe-command-router.yml
           done
           grep -Fq '"!rf repair-five")' .github/workflows/github-safe-command-router.yml
-          grep -Fq '"max_games":"30"' .github/workflows/github-safe-command-router.yml
+          grep -Fq '"max_games":"40"' .github/workflows/github-safe-command-router.yml
           workflow_count="$(grep -Ec 'workflow="[A-Za-z0-9._-]+"' .github/workflows/github-safe-command-router.yml)"
           test "$workflow_count" -eq 5
           node --input-type=module <<'NODE'
@@ -157,9 +157,9 @@ jobs:
           if (!encoded) throw new Error('Owner-only repair-five command must have a fixed workflow_dispatch payload');
           const payload = JSON.parse(encoded);
           const inputs = payload.inputs || {};
-          if (payload.ref !== 'main' || inputs.max_games !== '30' || inputs.auto_repair !== 'true' ||
+          if (payload.ref !== 'main' || inputs.max_games !== '40' || inputs.auto_repair !== 'true' ||
               inputs.allow_smaller_batch !== 'true' || inputs.enable_game_qa !== 'true' || inputs.owner_approved !== 'true' || Object.keys(inputs).length !== 5) {
-            throw new Error('repair-five must dispatch only the fixed main/30-game/repair-enabled owner-authorized input set');
+            throw new Error('repair-five must dispatch only the fixed main/40-input/repair-enabled owner-authorized input set');
           }
           console.log('Owner-only repair-five workflow_dispatch payload is valid JSON and contains only the fixed bounded inputs.');
           const handoffEncoded = router.match(/oauth_handoff_payload='([^']+)'/)?.[1];

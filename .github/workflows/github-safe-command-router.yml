@@ -61,7 +61,7 @@ jobs:
             "!rf repair-five")
               workflow="direct-inventory-qa.yml"
               label="Full Astrocade QA and five-repair run"
-              dispatch_payload='{"ref":"main","inputs":{"max_games":"30","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true","owner_approved":"true"}}'
+              dispatch_payload='{"ref":"main","inputs":{"max_games":"40","allow_smaller_batch":"true","auto_repair":"true","enable_game_qa":"true","owner_approved":"true"}}'
               ;;
             "!rf oauth-handoff")
               workflow="github-oauth-handoff.yml"
