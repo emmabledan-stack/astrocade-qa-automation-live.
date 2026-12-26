@@ -15,8 +15,8 @@ const LONDON_ROTATION_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
-// Every Direct Inventory dispatch is capped at 40 strict eligible private unpublished drafts.
-export const DIRECT_INVENTORY_MAX_GAMES = 40;
+// Every Direct Inventory dispatch is capped at 30 strict eligible private unpublished drafts.
+export const DIRECT_INVENTORY_MAX_GAMES = 30;
 
 export interface DirectInventoryBridge {
   pullGameForQa(gameId: string): Promise<PulledGameDetails>;
