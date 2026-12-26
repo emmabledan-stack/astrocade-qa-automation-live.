@@ -175,6 +175,19 @@ jobs:
           grep -Fq "inputs.confirm_oauth_handoff == true" .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"' .github/workflows/github-oauth-handoff.yml
           grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'actions: read' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'repos/${GITHUB_REPOSITORY}/actions/variables/FIRESTORE_OAUTH_OWNER_UID' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'echo "::add-mask::$owner_uid"' .github/workflows/github-oauth-handoff.yml
+          ! grep -Eq '^[[:space:]]+FIRESTORE_OAUTH_OWNER_UID:.*\$\{\{[[:space:]]*vars\.' .github/workflows/github-oauth-handoff.yml
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const oauth = readFileSync('.github/workflows/github-oauth-handoff.yml', 'utf8');
+          const maskAt = oauth.indexOf('echo "::add-mask::$owner_uid"');
+          const persistAt = oauth.indexOf('>> "$GITHUB_ENV"');
+          if (maskAt < 0 || persistAt < maskAt) throw new Error('Firebase owner UID must be masked before being persisted to the later-step environment.');
+          const jobEnv = oauth.match(/  oauth-handoff:[\\s\\S]*?    env:\\n([\\s\\S]*?)    steps:/)?.[1] ?? '';
+          if (jobEnv.includes('FIRESTORE_OAUTH_OWNER_UID')) throw new Error('Firebase owner UID must not be injected into the job environment where runner diagnostics can expose it before masking.');
+          NODE
           grep -Fq 'normalize_value()' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'GCP_SERVICE_ACCOUNT="$(normalize_value "$GCP_SERVICE_ACCOUNT")"' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com' .github/workflows/github-oauth-handoff.yml
