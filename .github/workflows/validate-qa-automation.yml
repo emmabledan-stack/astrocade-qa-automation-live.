@@ -7,6 +7,7 @@ on:
     branches: [main, "fix/worker-lock-shutdown-safety", "safe-qa-scheduler-staging"]
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -15,6 +16,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Verify owner UID variable read access without logging its value
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner_uid="$(gh api "repos/${GITHUB_REPOSITORY}/actions/variables/FIRESTORE_OAUTH_OWNER_UID" --jq '.value' 2>/dev/null)" || {
+            echo "::error::The workflow token cannot read the configured Firebase owner UID variable."
+            exit 1
+          }
+          echo "::add-mask::$owner_uid"
+          [[ "$owner_uid" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || {
+            echo "::error::The configured Firebase owner UID variable is malformed."
+            exit 1
+          }
+          echo "Firebase owner UID variable is readable and format-valid; value remains hidden."
+
       - name: Check out source
         uses: actions/checkout@v7
 
