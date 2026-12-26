@@ -182,7 +182,6 @@ jobs:
             --url http://127.0.0.1:3000 \
             --allowed-mail "$ASTROCADE_OAUTH_ALLOWED_EMAIL" \
             --no-autoupdate \
-            --output json \
             > /tmp/cloudflared.log 2>&1 &
           echo "$!" > /tmp/cloudflared.pid
           tunnel_url=""
