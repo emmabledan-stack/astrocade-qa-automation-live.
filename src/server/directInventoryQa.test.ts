@@ -1001,7 +1001,7 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
   assert.equal(result.testedCount, 30);
   assert.equal(result.eligibleDraftCount, 42);
   assert.equal(result.batchEligibleDraftCount, 30);
-  assert.equal(result.remainingEligibleDraftCount, 2);
+  assert.equal(result.remainingEligibleDraftCount, 12);
   assert.equal(result.repairedCount, 0);
   assert.equal(result.repairTargetRequested, 5);
   assert.equal(result.actionableRepairGameCount, 0);
@@ -1010,7 +1010,7 @@ test('forced auto-repair respects the hard 30-game maximum', async () => {
   assert.equal(result.repairTargetMet, true);
   assert.equal(result.status, 'completed');
   assert.equal(result.errors.length, 0);
-  assert.equal(result.skippedCount, 2);
+  assert.equal(result.skippedCount, 12);
   assert.ok(result.skippedGames.every((item: { reason: string }) => /bounded rotating candidate window/i.test(item.reason)));
 });
 
