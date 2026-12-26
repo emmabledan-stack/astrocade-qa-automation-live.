@@ -73,6 +73,15 @@ jobs:
           if (!source.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))")) {
             throw new Error('Direct Inventory hold must be the exact inverse of the owner-only and bot-only authorization paths');
           }
+          const holdStart = source.indexOf('  direct-inventory-not-authorized:');
+          const workerStart = source.indexOf('  direct-inventory-test-repair:', holdStart);
+          const holdJob = holdStart >= 0 && workerStart > holdStart ? source.slice(holdStart, workerStart) : '';
+          if (!holdJob || holdJob.includes('exit 1') || holdJob.includes('exit 2')) {
+            throw new Error('An unauthorized no-op hold must finish successfully; it must not make a safe skipped run look like a failed workflow');
+          }
+          if (!source.startsWith('name: Astrocade One-Run QA & Repair')) {
+            throw new Error('The unified workflow must retain its Astrocade One-Run QA & Repair identity');
+          }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
           if (!implementation.includes('export function calculateDirectInventoryRepairTarget')) throw new Error('Direct Inventory must expose the requested/effective/shortfall target calculation');
