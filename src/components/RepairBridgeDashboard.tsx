@@ -80,7 +80,7 @@ function getWorkerBadgeStyle(status: AutomationDashboardState['workerStatus']): 
   }
 }
 
-export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { authenticationOnlyPreview?: boolean }) {
+export function RepairBridgeDashboard({ authenticationOnlyPreview = false, serverSideOAuthHandoff = false }: { authenticationOnlyPreview?: boolean; serverSideOAuthHandoff?: boolean }) {
   const [store, setStore] = useState<RepairAuditStore | null>(null);
   const [automation, setAutomation] = useState<AutomationDashboardState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -227,16 +227,24 @@ export function RepairBridgeDashboard({ authenticationOnlyPreview = false }: { a
         className="rounded-lg border border-amber-200 bg-white p-4 sm:p-6"
       >
         <h2 id="repair-bridge-heading" className="text-base font-semibold text-slate-900">
-          Authentication-only preview
+          {serverSideOAuthHandoff ? 'GitHub-centred OAuth handoff' : 'Authentication-only preview'}
         </h2>
         <p className="mt-1 text-sm text-slate-600">
           Game inventory, QA, repairs, worker controls and dashboard-summary syncing are disabled here.
-          Complete Firebase sign-in, then use the encrypted OAuth credential handoff below.
-          GitHub WIF must verify credential restoration before game access can resume.
+          {serverSideOAuthHandoff
+            ? ' Complete Astrocade sign-in using the button above. The GitHub runner stores the encrypted OAuth snapshot directly in the existing Firestore database through WIF; browser Firebase sign-in is not required.'
+            : ' Complete Firebase sign-in, then use the encrypted OAuth credential handoff below. GitHub WIF must verify credential restoration before game access can resume.'}
         </p>
-        <div className="mt-4">
-          <FirestoreSyncCard authenticationOnlyPreview automation={null} repairAuditRecords={[]} />
-        </div>
+        {serverSideOAuthHandoff ? (
+          <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+            <strong>Server-side encrypted credential persistence is active.</strong>
+            <p className="mt-1">Only the Astrocade OAuth start and callback routes are exposed through the temporary email-protected tunnel. Tokens and encryption keys never enter the browser. The workflow independently verifies the saved credential snapshot through Firestore WIF before it closes the tunnel.</p>
+          </div>
+        ) : (
+          <div className="mt-4">
+            <FirestoreSyncCard authenticationOnlyPreview automation={null} repairAuditRecords={[]} />
+          </div>
+        )}
       </section>
     );
   }

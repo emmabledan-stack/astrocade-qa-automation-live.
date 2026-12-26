@@ -120,6 +120,7 @@ export default function App() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [oauthBootstrapNotice, setOauthBootstrapNotice] = useState<string | null>(null);
   const [authenticationOnlyPreview, setAuthenticationOnlyPreview] = useState<boolean | null>(null);
+  const [serverSideOAuthHandoff, setServerSideOAuthHandoff] = useState<boolean>(false);
   const [pendingAuthUrlFallback, setPendingAuthUrlFallback] = useState<string | null>(null);
   const [directInventoryBusy, setDirectInventoryBusy] = useState<boolean>(false);
   const [directInventoryAutoRepair, setDirectInventoryAutoRepair] = useState<boolean>(true);
@@ -211,6 +212,7 @@ export default function App() {
 
     const runNormalBootstrap = () => {
       setAuthenticationOnlyPreview(false);
+      setServerSideOAuthHandoff(false);
       void runSequencedAppBootstrap({
         // Keep startup read-only until infrastructure/OAuth checks are verified and this flag is deliberately enabled.
         allowAutomaticMcpAccess: import.meta.env.VITE_ENABLE_STARTUP_ASTROCADE_ACCESS === 'true',
@@ -255,8 +257,10 @@ export default function App() {
     // browser-runner, MCP or inventory checks.
     void apiFetch('/api/health').then((health) => {
       if (isCancelled()) return;
-      if (health?.oauthBootstrapMode === 'authentication_only_encrypted_preview') {
+      if (health?.oauthBootstrapMode === 'authentication_only_encrypted_preview' || health?.oauthBootstrapMode === 'github_oauth_handoff') {
+        const githubHandoff = health?.oauthBootstrapMode === 'github_oauth_handoff';
         setAuthenticationOnlyPreview(true);
+        setServerSideOAuthHandoff(githubHandoff);
         setCompatibility(null);
         setCompatibilityLoading(false);
         setBrowserCheckLoading(false);
@@ -610,15 +614,15 @@ export default function App() {
           <section id="overview" className="space-y-3">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Astrocade OAuth handoff</h1>
             <p className="max-w-3xl text-sm text-slate-600">
-              This preview is temporarily limited to authentication and encrypted credential transfer.
-              Game inventory, MCP, QA, repairs, worker controls and publishing are unavailable until
-              GitHub verifies the saved credentials through the existing Firestore database.
+              {serverSideOAuthHandoff
+                ? 'This temporary GitHub Actions session is limited to Astrocade OAuth. The callback writes the encrypted credential snapshot directly to the existing Firestore database through WIF. Game inventory, MCP, QA, repairs, worker controls and publishing are unavailable.'
+                : 'This preview is temporarily limited to authentication and encrypted credential transfer. Game inventory, MCP, QA, repairs, worker controls and publishing are unavailable until GitHub verifies the saved credentials through the existing Firestore database.'}
             </p>
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
               Publishing blocked · Game access blocked · Encrypted credential handoff only
             </div>
           </section>
-          <RepairBridgeDashboard authenticationOnlyPreview />
+          <RepairBridgeDashboard authenticationOnlyPreview serverSideOAuthHandoff={serverSideOAuthHandoff} />
         </main>
       ) : (
         <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
