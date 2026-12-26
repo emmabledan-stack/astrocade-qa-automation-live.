@@ -30,7 +30,7 @@ jobs:
           import { readFileSync } from 'node:fs';
           const direct = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
-          const expression = '$' + String.fromCharCode(123, 123) + ' vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID ' + String.fromCharCode(125, 125);
+          const expression = String.fromCharCode(36, 123, 123) + ' secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID ' + String.fromCharCode(125, 125);
           const ownerBinding = 'FIRESTORE_OAUTH_OWNER_UID: ' + expression;
           const ownerBindingCount = direct.split(ownerBinding).length - 1;
           if (ownerBindingCount !== 2) throw new Error('The exact owner UID binding must reach preflight and app server; found ' + ownerBindingCount);
