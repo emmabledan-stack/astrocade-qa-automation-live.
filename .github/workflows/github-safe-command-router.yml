@@ -31,7 +31,7 @@ jobs:
           label=""
           message=""
           dispatch_payload=""
-          oauth_handoff_payload='{"ref":"main","inputs":{"confirm_oauth_handoff":"true"}}'
+          oauth_handoff_payload='{"ref":"main","inputs":{"confirm_oauth_handoff":"true","owner_router_dispatch":"true"}}'
           dispatch_failed=0
 
           case "$command" in
