@@ -472,7 +472,7 @@ async function startServer(): Promise<void> {
         `${req.protocol}://${req.get('host')}`,
       )
     ) {
-      res.status(403).json({ error: 'OAuth initiation must originate from this temporary handoff's application origin.' });
+      res.status(403).json({ error: 'OAuth initiation must originate from this temporary handoff application origin.' });
       return;
     }
     if (!(await guardOAuthAuthorization(res))) return;
