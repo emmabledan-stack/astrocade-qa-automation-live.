@@ -57,14 +57,14 @@ jobs:
       - name: Validate owner-only handoff configuration
         shell: bash
         env:
-          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
           [[ "$ASTROCADE_OAUTH_ALLOWED_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || {
-            echo "::error::Add the protected visitor email as the ASTROCADE_OAUTH_ALLOWED_EMAIL repository secret."
+            echo "::error::Add the protected visitor email as the ASTROCADE_OAUTH_ALLOWED_EMAIL repository variable or secret."
             exit 1
           }
           [ -n "$FIRESTORE_OAUTH_OWNER_UID" ] || {
@@ -175,7 +175,7 @@ jobs:
         if: ${{ steps.oauth_check.outputs.handoff_needed == 'true' }}
         shell: bash
         env:
-          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
+          ASTROCADE_OAUTH_ALLOWED_EMAIL: ${{ vars.ASTROCADE_OAUTH_ALLOWED_EMAIL || secrets.ASTROCADE_OAUTH_ALLOWED_EMAIL }}
         run: |
           set -euo pipefail
           echo "::add-mask::$ASTROCADE_OAUTH_ALLOWED_EMAIL"
