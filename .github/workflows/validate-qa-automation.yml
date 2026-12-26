@@ -175,14 +175,15 @@ jobs:
           grep -Fq "inputs.confirm_oauth_handoff == true" .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"' .github/workflows/github-oauth-handoff.yml
           grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
-          grep -Fq 'FIRESTORE_OAUTH_OWNER_UID_SECRET: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID }}' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'FIRESTORE_OAUTH_OWNER_UID_SECRET:' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'repos/${GITHUB_REPOSITORY}/actions/variables/FIRESTORE_OAUTH_OWNER_UID' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'actions: read' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'echo "::add-mask::$owner_uid"' .github/workflows/github-oauth-handoff.yml
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const oauth = readFileSync('.github/workflows/github-oauth-handoff.yml', 'utf8');
-          if (!oauth.includes('FIRESTORE_OAUTH_OWNER_UID_SECRET: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID }}')) throw new Error('The owner UID secret must be preferred when configured.');
+          const secretBinding = 'FIRESTORE_OAUTH_OWNER_UID_SECRET: ' + String.fromCharCode(36, 123, 123) + ' secrets.FIRESTORE_OAUTH_OWNER_UID ' + String.fromCharCode(125, 125);
+          if (!oauth.includes(secretBinding)) throw new Error('The owner UID secret must be preferred when configured.');
           if (!oauth.includes('repos/${GITHUB_REPOSITORY}/actions/variables/FIRESTORE_OAUTH_OWNER_UID')) throw new Error('The existing owner UID repository variable must remain a supported fallback.');
           if (!oauth.includes('actions: read')) throw new Error('The handoff job needs actions:read to retrieve the repository variable fallback.');
           const expectedPrintf = "printf 'FIRESTORE_OAUTH_OWNER_UID=%s\\n' \"$owner_uid\"";
