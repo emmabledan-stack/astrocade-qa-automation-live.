@@ -34,6 +34,10 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && inputs.confirm_oauth_handoff == true && (github.actor == 'emmabledan-stack' || (github.actor == 'github-actions[bot]' && inputs.owner_router_dispatch == true)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     env:
       FIRESTORE_PROJECT_ID: gen-lang-client-0360512290
       FIRESTORE_DATABASE_ID: ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197
@@ -48,16 +52,23 @@ jobs:
       - name: Load and mask the Firebase owner identifier without logging it
         shell: bash
         env:
-          FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID }}
+          FIRESTORE_OAUTH_OWNER_UID_SECRET: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          owner_uid="$FIRESTORE_OAUTH_OWNER_UID"
+          owner_uid="${FIRESTORE_OAUTH_OWNER_UID_SECRET:-}"
+          if [ -z "$owner_uid" ]; then
+            owner_uid="$(gh api "repos/${GITHUB_REPOSITORY}/actions/variables/FIRESTORE_OAUTH_OWNER_UID" --jq '.value' 2>/dev/null)" || {
+              echo "::error::FIRESTORE_OAUTH_OWNER_UID secret or repository variable could not be read. No OAuth handoff was started."
+              exit 1
+            }
+          fi
           [[ "$owner_uid" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || {
-            echo "::error::FIRESTORE_OAUTH_OWNER_UID secret is missing or malformed. No OAuth handoff was started."
+            echo "::error::FIRESTORE_OAUTH_OWNER_UID is missing or malformed. No OAuth handoff was started."
             exit 1
           }
           echo "::add-mask::$owner_uid"
-          printf 'FIRESTORE_OAUTH_OWNER_UID=%s\\n' "$owner_uid" >> "$GITHUB_ENV"
+          printf 'FIRESTORE_OAUTH_OWNER_UID=%s\n' "$owner_uid" >> "$GITHUB_ENV"
           unset owner_uid
           echo "Firebase owner identifier loaded and masked; value remains hidden."
 
