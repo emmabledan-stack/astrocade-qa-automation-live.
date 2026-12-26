@@ -177,6 +177,7 @@ jobs:
           grep -Fq -- '--allowed-mail' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'normalize_value()' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'GCP_SERVICE_ACCOUNT="$(normalize_value "$GCP_SERVICE_ACCOUNT")"' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_OAUTH_ALLOWED_EMAIL="$(printf' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'scripts/check-firestore-oauth.ts' .github/workflows/github-oauth-handoff.yml
           ! grep -Eq 'list_my_games|/api/mcp/games|direct-inventory-qa.yml' .github/workflows/github-oauth-handoff.yml
