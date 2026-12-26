@@ -43,7 +43,7 @@ jobs:
       - name: Verify GitHub-centred OAuth handoff configuration without exposing values
         shell: bash
         env:
-          FIRESTORE_OAUTH_OWNER_UID: ${{ vars.FIRESTORE_OAUTH_OWNER_UID || secrets.FIRESTORE_OAUTH_OWNER_UID }}
+          FIRESTORE_OAUTH_OWNER_UID_CONFIGURED: ${{ vars.FIRESTORE_OAUTH_OWNER_UID != '' || secrets.FIRESTORE_OAUTH_OWNER_UID != '' }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.FIRESTORE_WIF_PROVIDER || secrets.FIRESTORE_WIF_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT || vars.FIRESTORE_SERVICE_ACCOUNT || secrets.FIRESTORE_SERVICE_ACCOUNT }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
@@ -52,8 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           failures=0
-          echo "::add-mask::$FIRESTORE_OAUTH_OWNER_UID"
-          if [[ "$FIRESTORE_OAUTH_OWNER_UID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+          if [[ "$FIRESTORE_OAUTH_OWNER_UID_CONFIGURED" == "true" ]]; then
             echo "FIRESTORE_OAUTH_OWNER_UID_CONFIGURED=true"
           else
             echo "FIRESTORE_OAUTH_OWNER_UID_CONFIGURED=false"
