@@ -388,6 +388,14 @@ export default function App() {
     setIsSimulated(false);
     setSimulatedPulledGame(null);
 
+    // Open synchronously inside the click gesture. Browsers commonly block
+    // window.open() after an awaited fetch because the user activation expires.
+    const authPopup = window.open(
+      'about:blank',
+      'astrocade_oauth_popup',
+      'width=560,height=720,resizable=yes,scrollbars=yes'
+    );
+
     try {
       const data = await apiFetch('/api/oauth/start', { method: 'POST' });
       const authorizationUrl: string = data?.authorizationUrl ?? '';
@@ -395,18 +403,16 @@ export default function App() {
       if (!authorizationUrl) {
         // A missing popup URL can mean an existing authenticated session. Refresh
         // status only; never turn the Connect action into an implicit inventory read.
+        authPopup?.close();
         setAuthBusy(false);
         await apiFetch('/api/status');
         return;
       }
 
-      const authPopup = window.open(
-        authorizationUrl,
-        'astrocade_oauth_popup',
-        'width=560,height=720,resizable=yes,scrollbars=yes'
-      );
-
-      if (!authPopup) {
+      if (authPopup) {
+        authPopup.location.href = authorizationUrl;
+        authPopup.focus();
+      } else {
         setAuthBusy(false);
         setPendingAuthUrlFallback(authorizationUrl);
         setLocalError(
@@ -414,6 +420,7 @@ export default function App() {
         );
       }
     } catch (err) {
+      authPopup?.close();
       setAuthBusy(false);
       setLocalError(err instanceof Error ? err.message : String(err));
     }
