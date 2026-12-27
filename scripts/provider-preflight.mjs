@@ -260,7 +260,7 @@ async function gemini(){
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
  }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
-async function groq(){
+async function groqSingleKey(){
  const k=process.env.GROQ_API_KEY?.trim();
  if(!k)return record('groq',false,'missing_key');
  try{
@@ -301,6 +301,31 @@ async function groq(){
   record('groq',false,'all_candidate_models_failed; '+attempts.join(' | '),candidates[0]);
  }catch(e){record('groq',false,e?.name==='TimeoutError'?'timeout':'network_or_provider_error');}
 }
+
+async function groq(){
+ const original=process.env.GROQ_API_KEY;
+ const keys=[...new Set([original,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
+ if(!keys.length)return record('groq',false,'missing_key');
+ const failures=[];
+ for(let index=0;index<keys.length;index++){
+  process.env.GROQ_API_KEY=keys[index];
+  const before=results.length;
+  await groqSingleKey();
+  const outcome=results[results.length-1];
+  if(outcome?.p==='groq'&&outcome.ok){
+   console.log('GROQ_KEY_ROTATION selected_key_slot='+(index+1)+' configured_key_slots='+keys.length);
+   process.env.GROQ_API_KEY=original;
+   return;
+  }
+  if(outcome?.p==='groq'){
+   failures.push('key_slot_'+(index+1)+':'+outcome.detail);
+   results.splice(before);
+  }
+ }
+ process.env.GROQ_API_KEY=original;
+ record('groq',false,'all_configured_keys_failed; '+failures.join(' | '));
+}
+
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
  if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
