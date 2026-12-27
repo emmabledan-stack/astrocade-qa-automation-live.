@@ -200,6 +200,10 @@ jobs:
           grep -Fq 'astrocade-qa-github@gen-lang-client-0360512290.iam.gserviceaccount.com' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'ASTROCADE_OAUTH_ALLOWED_EMAIL="$(printf' .github/workflows/github-oauth-handoff.yml
           grep -Fq 'scripts/check-firestore-oauth.ts' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'FIRESTORE_OAUTH_PENDING_FRESH' scripts/check-firestore-oauth.ts
+          grep -Fq 'FIRESTORE_OAUTH_PENDING_FRESH=true' .github/workflows/github-oauth-handoff.yml
+          grep -Fq 'pendingAgeMs > 15 * 60 * 1000' src/server/astrocadeMcp.ts
+          grep -Fq 'session.restoredRedirectUri = undefined' src/server/astrocadeMcp.ts
           ! grep -Eq 'list_my_games|/api/mcp/games|direct-inventory-qa.yml' .github/workflows/github-oauth-handoff.yml
           ruby -e 'require "yaml"; YAML.load_file(".github/workflows/github-safe-command-router.yml")'
           grep -Fq 'actions: write' .github/workflows/github-safe-command-router.yml
