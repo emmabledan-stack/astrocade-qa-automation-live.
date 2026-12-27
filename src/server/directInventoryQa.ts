@@ -966,6 +966,7 @@ async function testOne(params: {
       gameId: game.id,
       detail: sanitizeDiagnosticText(persistedSnapshot.detail),
     }));
+    let retrySaveError: string | undefined;
     try {
       await bridge.saveDraftForQa({
         game,
@@ -974,12 +975,25 @@ async function testOne(params: {
         syncToken: repulled.syncToken,
         confirmedBugEvidence,
       });
+    } catch (retryError) {
+      retrySaveError = sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError));
+    }
+    // A timed-out save may have landed remotely; always make one final pull
+    // before deciding that the patch was not persisted.
+    try {
       repulled = await bridge.pullGameForQa(game.id);
       persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
-    } catch (retryError) {
+    } catch (repullRetryError) {
+      console.error('[DirectInventory] repair_save_retry_unverified', JSON.stringify({
+        gameId: game.id,
+        saveError: retrySaveError,
+        repullError: sanitizeDiagnosticText(repullRetryError instanceof Error ? repullRetryError.message : String(repullRetryError)),
+      }));
+    }
+    if (retrySaveError && !persistedSnapshot.verified) {
       console.error('[DirectInventory] repair_save_retry_failed', JSON.stringify({
         gameId: game.id,
-        error: sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError)),
+        error: retrySaveError,
       }));
     }
   }
