@@ -884,3 +884,38 @@ test('OpenRouter never attempts paid models from configuration or the live catal
     else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
+
+
+test('Groq fallback rotates through configured keys after quota or authentication failures', async () => {
+  const original = {
+    key1: process.env.GROQ_API_KEY,
+    key2: process.env.GROQ_API_KEY2,
+    key3: process.env.GROQ_API_KEY3,
+  };
+  process.env.GROQ_API_KEY = 'primary-test-key';
+  process.env.GROQ_API_KEY2 = 'secondary-test-key';
+  process.env.GROQ_API_KEY3 = 'tertiary-test-key';
+  const attempted: string[] = [];
+  try {
+    const result = await generateWithAiFallback<string>(
+      { systemInstruction: 'Return JSON.', contents: 'Test rotation.' },
+      {
+        groq: async (request) => {
+          attempted.push(String(request.apiKey));
+          if (request.apiKey !== 'tertiary-test-key') throw new GroqProviderError(429, 'Rate limit reached');
+          return { model: 'test-model', result: '{"ok":true}' };
+        },
+        theta: async () => { throw new Error('Theta should not be called'); },
+        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+      },
+      { skipCloudflare: true, skipOpenRouter: true },
+    );
+    assert.deepEqual(attempted, ['primary-test-key', 'secondary-test-key', 'tertiary-test-key']);
+    assert.equal(result.provider, 'groq');
+    assert.equal(result.result, '{"ok":true}');
+  } finally {
+    if (original.key1 === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.key1;
+    if (original.key2 === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.key2;
+    if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
+  }
+});
