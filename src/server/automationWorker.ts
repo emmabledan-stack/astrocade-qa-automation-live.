@@ -1677,18 +1677,60 @@ export class AutomationWorker {
 
         // Re-pull the exact draft before counting the repair as saved. A successful
         // save_draft response alone is not proof that every patched file persisted.
-        const repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
+        let repulled = await this.withTransientRetry(`repull:${queueItem.gameId}`, () =>
           withWorkerOperationTimeout(
             bridge.pullGameForQa(queueItem.gameId),
             `repull ${queueItem.gameId}`,
             WORKER_PULL_TIMEOUT_MS
           )
         );
-        const repullEligibility = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, repulled);
-        const persistedPatchCheck = verifyPersistedRepairFiles(
+        let repullEligibility = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, repulled);
+        let persistedPatchCheck = verifyPersistedRepairFiles(
           proposal.patchedFilesMap,
           repulled.id === queueItem.gameId ? repulled.filesMap : undefined
         );
+
+        // A save acknowledgement can precede a stale/unchanged read. If the
+        // exact same private draft is still eligible and the fresh pull supplies
+        // a new sync token, retry the write once; never blindly repeat a save.
+        if (
+          (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) &&
+          repulled.id === queueItem.gameId &&
+          repullEligibility.eligible &&
+          Boolean(repulled.syncToken)
+        ) {
+          this.appendAudit({
+            runId: run.runId,
+            gameId: queueItem.gameId,
+            gameTitle: queueItem.title,
+            action: 'repair_save_retry',
+            status: 'IN_PROGRESS',
+            detail: 'First post-save pull did not contain the exact repair; retrying once with the fresh sync token.',
+            syncTokenGameId: repulled.id,
+            repairSummary: proposal.summary,
+          });
+          await this.withTransientRetry(`save_draft_retry:${queueItem.gameId}`, () =>
+            withWorkerOperationTimeout(bridge.saveDraftForQa({
+              game: preSaveInventoryItem,
+              filesMap: proposal.patchedFilesMap,
+              summary: proposal.summary.slice(0, 190) + ' (retry)',
+              syncToken: repulled.syncToken,
+              confirmedBugEvidence,
+            }), `save_draft retry ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
+          );
+          repulled = await this.withTransientRetry(`repull_retry:${queueItem.gameId}`, () =>
+            withWorkerOperationTimeout(
+              bridge.pullGameForQa(queueItem.gameId),
+              `repull retry ${queueItem.gameId}`,
+              WORKER_PULL_TIMEOUT_MS
+            )
+          );
+          repullEligibility = verifyStrictPrivateUnpublishedDraft(preSaveInventoryItem, repulled);
+          persistedPatchCheck = verifyPersistedRepairFiles(
+            proposal.patchedFilesMap,
+            repulled.id === queueItem.gameId ? repulled.filesMap : undefined
+          );
+        }
         if (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) {
           const mismatchDetails = [
             !repullEligibility.eligible ? repullEligibility.reason : '',
