@@ -959,7 +959,30 @@ async function testOne(params: {
   }
 
   const persistedFiles = repulled.filesMap ?? {};
-  const persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
+  let persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
+  if (!persistedSnapshot.verified && repulled.id === game.id &&
+      verifyStrictPrivateUnpublishedDraft(game, repulled).eligible && repulled.syncToken) {
+    console.warn('[DirectInventory] save_acknowledged_but_patch_missing; retrying once with fresh sync token', JSON.stringify({
+      gameId: game.id,
+      detail: sanitizeDiagnosticText(persistedSnapshot.detail),
+    }));
+    try {
+      await bridge.saveDraftForQa({
+        game,
+        filesMap: proposal.patchedFilesMap,
+        summary: proposal.summary.slice(0, 190) + ' (retry)',
+        syncToken: repulled.syncToken,
+        confirmedBugEvidence,
+      });
+      repulled = await bridge.pullGameForQa(game.id);
+      persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
+    } catch (retryError) {
+      console.error('[DirectInventory] repair_save_retry_failed', JSON.stringify({
+        gameId: game.id,
+        error: sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError)),
+      }));
+    }
+  }
   if (!persistedSnapshot.verified) {
     console.error('[DirectInventory] stage_failed', JSON.stringify({
       gameId: game.id,
