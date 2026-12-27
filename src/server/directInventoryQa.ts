@@ -961,7 +961,8 @@ async function testOne(params: {
   const persistedFiles = repulled.filesMap ?? {};
   let persistedSnapshot = verifyDirectInventorySnapshot(game, repulled, proposal.patchedFilesMap);
   if (!persistedSnapshot.verified && repulled.id === game.id &&
-      verifyStrictPrivateUnpublishedDraft(game, repulled).eligible && repulled.syncToken) {
+      verifyStrictPrivateUnpublishedDraft(game, repulled).eligible && repulled.syncToken &&
+      repulled.syncToken !== pulled.syncToken) {
     console.warn('[DirectInventory] save_acknowledged_but_patch_missing; retrying once with fresh sync token', JSON.stringify({
       gameId: game.id,
       detail: sanitizeDiagnosticText(persistedSnapshot.detail),
