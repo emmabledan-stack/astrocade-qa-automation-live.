@@ -393,7 +393,8 @@ class QaManager {
       let filesExactlyMatch = identityAndEligibilityConfirmed &&
         qaRepairFilesExactlyMatch(proposal.patchedFilesMap, repulled.filesMap ?? {});
 
-      if (identityAndEligibilityConfirmed && !filesExactlyMatch && repulled.syncToken) {
+      if (identityAndEligibilityConfirmed && !filesExactlyMatch && repulled.syncToken &&
+          repulled.syncToken !== syncToken) {
         console.warn('[QaManager] save_acknowledged_but_patch_missing; retrying once with fresh sync token', JSON.stringify({
           gameId: game.id,
           sourceFileCount: Object.keys(proposal.patchedFilesMap).length,
