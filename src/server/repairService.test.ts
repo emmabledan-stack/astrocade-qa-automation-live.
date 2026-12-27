@@ -330,3 +330,20 @@ test('Firecrawl targeted repair research fails over keys and returns only public
     });
   }
 });
+
+
+test('Firecrawl fallback research targets provider recovery without exposing game-specific data', () => {
+  const query = buildFirecrawlRepairQuery(['runtime_error', 'broken_controls'], 'provider_fallback');
+  assert.match(query, /structured JSON output and schema compatibility/);
+  assert.match(query, /HTTP 422/);
+  assert.match(query, /HTTP 5xx\/503/);
+  assert.match(query, /bounded retries/);
+  assert.match(query, /Do not search for game source, game titles, IDs, credentials/);
+  assert.doesNotMatch(query, /runtime_error|broken_controls/);
+});
+
+test('Firecrawl defect research remains category-scoped by default', () => {
+  const query = buildFirecrawlRepairQuery(['broken_controls']);
+  assert.match(query, /keyboard input, pointer events, touch controls/);
+  assert.doesNotMatch(query, /HTTP 422/);
+});
