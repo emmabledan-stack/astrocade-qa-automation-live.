@@ -176,7 +176,18 @@ jobs:
         run: |
           set -euo pipefail
           npx tsx scripts/check-firestore-oauth.ts | tee /tmp/astrocade-oauth-before.log
-          if grep -q '^FIRESTORE_OAUTH_PENDING=true          if grep -q '^FIRESTORE_OAUTH_READY=true$' /tmp/astrocade-oauth-before.log; then
+          if grep -q '^FIRESTORE_OAUTH_PENDING=true$' /tmp/astrocade-oauth-before.log; then
+            if grep -q '^FIRESTORE_OAUTH_PENDING_FRESH=true$' /tmp/astrocade-oauth-before.log; then
+              echo "::error::A live OAuth/PKCE authorization is still within its 15-minute validity window. It was not overwritten."
+              exit 1
+            fi
+            if grep -q '^FIRESTORE_OAUTH_REFRESHABLE_TOKEN_PAIR=true$' /tmp/astrocade-oauth-before.log; then
+              echo "::error::An expired PKCE attempt coexists with refreshable OAuth tokens. No existing token pair will be replaced."
+              exit 1
+            fi
+            echo "::notice::The stored PKCE attempt is older than the server's 15-minute expiry and has no refreshable token pair. The OAuth server will replace it using its existing conditional Firestore save, while registering a client for the new tunnel redirect."
+          fi
+          if grep -q '^FIRESTORE_OAUTH_READY=true$' /tmp/astrocade-oauth-before.log; then
             echo "handoff_needed=false" >> "$GITHUB_OUTPUT"
             echo "A refreshable encrypted Astrocade OAuth snapshot already exists. No tunnel or new authorization is needed."
           else
