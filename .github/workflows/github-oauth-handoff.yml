@@ -316,10 +316,53 @@ jobs:
           REQUIRE_FIRESTORE_OAUTH: "true"
         run: npx tsx scripts/check-firestore-oauth.ts
 
+      - name: Independently restart the app and verify authenticated Firestore restore
+        shell: bash
+        env:
+          APP_URL: "https://restore-check.trycloudflare.com"
+          ASTROCADE_GITHUB_OAUTH_HANDOFF: "true"
+          ASTROCADE_GITHUB_OAUTH_HANDOFF_OWNER_APPROVED: "true"
+          NODE_ENV: production
+          HOST: 127.0.0.1
+          PORT: "3001"
+          FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
+          FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          AUTOMATION_PREFLIGHT_READ_ONLY: "false"
+          AUTOMATION_SCHEDULER_ENABLED: "false"
+          EXTERNAL_SCHEDULER_CONFIGURED: "false"
+          AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
+        run: |
+          set -euo pipefail
+          # This second, loopback-only process has no public tunnel. It proves that
+          # a fresh app startup can decrypt and restore the saved owner session.
+          nohup npx tsx server.ts > /tmp/astrocade-restore-server.log 2>&1 &
+          echo "$!" > /tmp/astrocade-restore-server.pid
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3001/api/health -o /tmp/astrocade-restore-health.json; then
+              ready="$(node -e "const x=require('/tmp/astrocade-restore-health.json'); process.stdout.write(String(x.ok===true && x.oauthStatus==='authenticated' && x.oauthExpired===false && x.readOnlyEnforced===true && x.publishingBlocked===true && x.oauthBootstrapMode==='github_oauth_handoff' && x.storageBackend==='firestore'))")"
+              if [ "$ready" = "true" ]; then break; fi
+            fi
+            if ! kill -0 "$(cat /tmp/astrocade-restore-server.pid)" 2>/dev/null; then
+              echo "::error::The independent restore server exited before authenticated health was confirmed."
+              exit 1
+            fi
+            sleep 2
+          done
+          [ "$ready" = "true" ] || {
+            echo "::error::A fresh app process did not restore an authenticated Firestore session. Publishing remains blocked."
+            exit 1
+          }
+          echo "Independent app restart restored an authenticated Astrocade session from encrypted Firestore credentials. Read-only mode and publishing block are confirmed."
+
       - name: Stop the temporary OAuth server and tunnel
         if: always()
         shell: bash
         run: |
+          if [ -f /tmp/astrocade-restore-server.pid ]; then
+            kill "$(cat /tmp/astrocade-restore-server.pid)" 2>/dev/null || true
+          fi
           if [ -f /tmp/astrocade-oauth-server.pid ]; then
             kill "$(cat /tmp/astrocade-oauth-server.pid)" 2>/dev/null || true
           fi
