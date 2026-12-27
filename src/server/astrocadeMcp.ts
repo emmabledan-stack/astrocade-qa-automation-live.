@@ -359,13 +359,59 @@ export async function prepareOAuthInitiation(
   session: ServerSession,
 ): Promise<OAuthCredentialSnapshot | null> {
   const existingSnapshot = await restoreStoredOAuthCredentialsIntoSession(session);
+  const savedAtMs = existingSnapshot ? Date.parse(existingSnapshot.savedAt) : Number.NaN;
+  const pendingAgeMs = Number.isFinite(savedAtMs) ? Date.now() - savedAtMs : Number.NaN;
+  const hasPendingAuthorization = Boolean(
+    existingSnapshot?.pendingState ||
+    existingSnapshot?.codeVerifier ||
+    existingSnapshot?.pendingAuthUrl
+  );
   if (
     existingSnapshot?.pendingState &&
     existingSnapshot.pendingState !== session.pendingState &&
     existingSnapshot.codeVerifier &&
-    Date.now() - Date.parse(existingSnapshot.savedAt) <= 15 * 60 * 1000
+    pendingAgeMs <= 15 * 60 * 1000
   ) {
     throw new Error('Another Astrocade OAuth authorization is already pending. Complete it in the original tab before starting another flow.');
+  }
+
+  // A timed-out handoff leaves encrypted PKCE state behind after its 15-minute
+  // validity window. Reuse is unsafe because its callback URL belongs to the
+  // closed tunnel. For a tokenless expired attempt, retain the snapshot as the
+  // expected CAS version but discard its old redirect/client registration in
+  // memory so the next flow registers against the new temporary tunnel URL.
+  // The subsequent save is still conditional on the exact snapshot read above.
+  if (
+    existingSnapshot &&
+    hasPendingAuthorization &&
+    Number.isFinite(pendingAgeMs) &&
+    pendingAgeMs > 15 * 60 * 1000 &&
+    !hasRefreshableOAuthTokens(existingSnapshot.tokens)
+  ) {
+    if (
+      existingSnapshot.pendingState &&
+      stateToSessionId.get(existingSnapshot.pendingState) === session.id
+    ) {
+      stateToSessionId.delete(existingSnapshot.pendingState);
+    }
+    if (session.restoredRedirectUri === existingSnapshot.redirectUri) {
+      session.restoredRedirectUri = undefined;
+    }
+    if (
+      JSON.stringify(session.clientInformation ?? null) ===
+      JSON.stringify(existingSnapshot.clientInformation ?? null)
+    ) {
+      session.clientInformation = undefined;
+    }
+    if (
+      JSON.stringify(session.tokens ?? null) ===
+      JSON.stringify(existingSnapshot.tokens ?? null)
+    ) {
+      session.tokens = undefined;
+    }
+    session.pendingState = undefined;
+    session.codeVerifier = undefined;
+    session.pendingAuthUrl = undefined;
   }
   return existingSnapshot;
 }

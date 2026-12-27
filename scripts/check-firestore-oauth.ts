@@ -73,6 +73,14 @@ async function main(): Promise<void> {
       pendingPkceCleared
     );
     const pending = Boolean(snapshot?.pendingState || snapshot?.codeVerifier || snapshot?.pendingAuthUrl);
+    const savedAtMs = snapshot ? Date.parse(snapshot.savedAt) : Number.NaN;
+    const pendingAgeMs = Number.isFinite(savedAtMs) ? Date.now() - savedAtMs : Number.NaN;
+    // Match the OAuth server's 15-minute PKCE expiry. Invalid/future timestamps fail closed.
+    const pendingFresh = pending && (
+      !Number.isFinite(pendingAgeMs) ||
+      savedAtMs > Date.now() + 60_000 ||
+      pendingAgeMs <= 15 * 60 * 1000
+    );
 
     console.log('FIRESTORE_OAUTH_CONFIGURATION_VALID=true');
     console.log(`FIRESTORE_OAUTH_SNAPSHOT_FOUND=${Boolean(snapshot)}`);
@@ -81,6 +89,7 @@ async function main(): Promise<void> {
     console.log(`FIRESTORE_OAUTH_REDIRECT_URI_VALID=${Boolean(redirectUri) && redirectOriginMatches}`);
     console.log(`FIRESTORE_OAUTH_PKCE_STATE_CLEARED=${pendingPkceCleared}`);
     console.log(`FIRESTORE_OAUTH_PENDING=${pending}`);
+    console.log(`FIRESTORE_OAUTH_PENDING_FRESH=${pendingFresh}`);
     console.log(`FIRESTORE_OAUTH_READY=${ready}`);
 
     if (process.env.REQUIRE_FIRESTORE_OAUTH === 'true' && !ready) {
