@@ -227,7 +227,7 @@ export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE'
 function recordProviderAttempt(
   provider: 'openrouter' | 'cloudflare' | 'groq' | 'theta',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
-  details: { model?: string; status?: number; errorType?: string } = {},
+  details: { model?: string; status?: number; errorType?: string; keySlotsConfigured?: number; keySlot?: number; keyRotation?: 'next_key' | 'stop' } = {},
 ): void {
   // Structured, secret-free evidence is written to the GitHub Actions server log.
   console.info('[ai-provider-attempt]', JSON.stringify({ provider, outcome, ...details }));
