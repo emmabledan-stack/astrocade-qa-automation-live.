@@ -900,10 +900,10 @@ test('Groq fallback rotates through configured keys after quota or authenticatio
     const result = await generateWithAiFallback<string>(
       { systemInstruction: 'Return JSON.', contents: 'Test rotation.' },
       {
-        groq: async (request) => {
+        groq: async <T = string>(request: GroqFallbackRequest) => {
           attempted.push(String(request.apiKey));
           if (request.apiKey !== 'tertiary-test-key') throw new GroqProviderError(429, 'Rate limit reached');
-          return { model: 'test-model', result: '{"ok":true}' };
+          return { model: 'test-model', result: '{"ok":true}' as T };
         },
         theta: async () => { throw new Error('Theta should not be called'); },
         openrouter: async () => { throw new Error('OpenRouter should not be called'); },
