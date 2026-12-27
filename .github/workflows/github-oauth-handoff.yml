@@ -164,6 +164,7 @@ jobs:
           FIRESTORE_WIF_PROVIDER: ${{ steps.wif.outputs.provider }}
           FIRESTORE_SERVICE_ACCOUNT: ${{ steps.wif.outputs.service_account }}
           GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.google_auth.outputs.access_token }}
+          FIRESTORE_PREFLIGHT_READ_ONLY: "true"
           REQUIRE_FIRESTORE_OAUTH: "false"
         run: npx tsx scripts/firestore-preflight.ts
 
