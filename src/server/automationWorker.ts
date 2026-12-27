@@ -1693,11 +1693,12 @@ export class AutomationWorker {
         // A save acknowledgement can precede a stale/unchanged read. If the
         // exact same private draft is still eligible and the fresh pull supplies
         // a new sync token, retry the write once; never blindly repeat a save.
+        const retrySyncToken = repulled.syncToken;
         if (
           (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) &&
           repulled.id === queueItem.gameId &&
           repullEligibility.eligible &&
-          Boolean(repulled.syncToken)
+          Boolean(retrySyncToken)
         ) {
           this.appendAudit({
             runId: run.runId,
@@ -1714,7 +1715,7 @@ export class AutomationWorker {
               game: preSaveInventoryItem,
               filesMap: proposal.patchedFilesMap,
               summary: proposal.summary.slice(0, 190) + ' (retry)',
-              syncToken: repulled.syncToken,
+              syncToken: retrySyncToken,
               confirmedBugEvidence,
             }), `save_draft retry ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
           );
