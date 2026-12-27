@@ -3,6 +3,7 @@ import test from 'node:test';
 import { isProviderPreflightHealthy } from './aiProviderFallback.ts';
 import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
+import type { GroqFallbackRequest } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
 import { generateWithOpenRouterFallback, OpenRouterProviderError } from './aiProviderFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
