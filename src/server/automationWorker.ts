@@ -1710,15 +1710,22 @@ export class AutomationWorker {
             syncTokenGameId: repulled.id,
             repairSummary: proposal.summary,
           });
-          await this.withTransientRetry(`save_draft_retry:${queueItem.gameId}`, () =>
-            withWorkerOperationTimeout(bridge.saveDraftForQa({
-              game: preSaveInventoryItem,
-              filesMap: proposal.patchedFilesMap,
-              summary: proposal.summary.slice(0, 190) + ' (retry)',
-              syncToken: retrySyncToken,
-              confirmedBugEvidence,
-            }), `save_draft retry ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
-          );
+          let retrySaveError: string | undefined;
+          try {
+            await this.withTransientRetry(`save_draft_retry:${queueItem.gameId}`, () =>
+              withWorkerOperationTimeout(bridge.saveDraftForQa({
+                game: preSaveInventoryItem,
+                filesMap: proposal.patchedFilesMap,
+                summary: proposal.summary.slice(0, 190) + ' (retry)',
+                syncToken: retrySyncToken,
+                confirmedBugEvidence,
+              }), `save_draft retry ${queueItem.gameId}`, WORKER_SAVE_TIMEOUT_MS)
+            );
+          } catch (retryError) {
+            retrySaveError = sanitizeDiagnosticText(retryError instanceof Error ? retryError.message : String(retryError));
+          }
+          // Even if the retry timed out or returned an error, inspect the draft
+          // once more: the remote write may have completed before the response failed.
           repulled = await this.withTransientRetry(`repull_retry:${queueItem.gameId}`, () =>
             withWorkerOperationTimeout(
               bridge.pullGameForQa(queueItem.gameId),
@@ -1731,6 +1738,12 @@ export class AutomationWorker {
             proposal.patchedFilesMap,
             repulled.id === queueItem.gameId ? repulled.filesMap : undefined
           );
+          if (retrySaveError && !persistedPatchCheck.verified) {
+            console.warn('[AutomationWorker] repair save retry was not confirmed', JSON.stringify({
+              gameId: queueItem.gameId,
+              error: retrySaveError,
+            }));
+          }
         }
         if (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) {
           const mismatchDetails = [
