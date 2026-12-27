@@ -295,15 +295,39 @@ export async function generateWithAiFallback<T = string>(
     });
   }
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
+  const groqKeys = [...new Set([
+    process.env.GROQ_API_KEY,
+    process.env.GROQ_API_KEY2,
+    process.env.GROQ_API_KEY3,
+  ].map((key) => key?.trim()).filter((key): key is string => Boolean(key)))];
   if (options.circuitState?.groqUnavailable === true) {
     recordProviderAttempt('groq', 'skipped', {
       status: options.circuitState.groqStatus,
       errorType: 'batch_provider_circuit_open',
     });
-  } else if (isProviderPreflightHealthy('GROQ') && process.env.GROQ_API_KEY?.trim() && groqWithinTokenBudget) {
-    recordProviderAttempt('groq', 'started');
+  } else if (isProviderPreflightHealthy('GROQ') && groqKeys.length > 0 && groqWithinTokenBudget) {
+    recordProviderAttempt('groq', 'started', { keySlotsConfigured: groqKeys.length });
     try {
-      const result = await adapters.groq<T>(request);
+      let result: GroqFallbackResult<T> | undefined;
+      let lastKeyError: unknown;
+      for (let index = 0; index < groqKeys.length; index++) {
+        try {
+          result = await adapters.groq<T>({ ...request, apiKey: groqKeys[index] });
+          break;
+        } catch (keyError) {
+          lastKeyError = keyError;
+          const providerError = keyError instanceof GroqProviderError ? keyError : null;
+          const canRotateKey = providerError && (providerError.quotaLimited || providerError.authError);
+          recordProviderAttempt('groq', 'failed', {
+            status: providerError?.status,
+            errorType: keyError instanceof Error ? keyError.name : 'UnknownError',
+            keySlot: index + 1,
+            keyRotation: canRotateKey && index < groqKeys.length - 1 ? 'next_key' : 'stop',
+          });
+          if (!canRotateKey || index === groqKeys.length - 1) throw keyError;
+        }
+      }
+      if (!result) throw lastKeyError instanceof Error ? lastKeyError : new GroqProviderError(502, 'All configured Groq keys failed.');
       request.validateResult?.(result.result);
       recordProviderAttempt('groq', 'succeeded', { model: result.model });
       return { provider: 'groq', ...result };
@@ -315,15 +339,11 @@ export async function generateWithAiFallback<T = string>(
         options.circuitState.groqStatus = providerError.status;
         options.circuitState.groqReason = providerError.message;
       }
-      recordProviderAttempt('groq', 'failed', {
-        ...(status === undefined ? {} : { status }),
-        errorType: error instanceof Error ? error.name : 'UnknownError',
-      });
       failures.push({ provider: 'groq', error });
     }
   } else {
     recordProviderAttempt('groq', 'skipped', {
-      errorType: !isProviderPreflightHealthy('GROQ') ? 'provider_preflight_failed' : !process.env.GROQ_API_KEY?.trim() ? 'missing_api_key' : 'prompt_exceeds_groq_tpm_budget',
+      errorType: !isProviderPreflightHealthy('GROQ') ? 'provider_preflight_failed' : groqKeys.length === 0 ? 'missing_api_keys' : 'prompt_exceeds_groq_tpm_budget',
     });
   }
 
