@@ -44,7 +44,7 @@ jobs:
             exit 1
           }
           echo "::add-mask::$owner_uid"
-          printf 'FIRESTORE_OAUTH_OWNER_UID=%s\\n' "$owner_uid" >> "$GITHUB_ENV"
+          printf 'FIRESTORE_OAUTH_OWNER_UID=%s\n' "$owner_uid" >> "$GITHUB_ENV"
           unset owner_uid
           echo "Firebase owner identifier loaded and masked; value remains hidden."
 
