@@ -1698,7 +1698,7 @@ export class AutomationWorker {
           (!repulled.filesMap || !repullEligibility.eligible || !persistedPatchCheck.verified) &&
           repulled.id === queueItem.gameId &&
           repullEligibility.eligible &&
-          Boolean(retrySyncToken)
+          typeof retrySyncToken === 'string' && retrySyncToken.length > 0
         ) {
           this.appendAudit({
             runId: run.runId,
