@@ -941,6 +941,48 @@ test('OAuth initiation refuses to replace another active PKCE flow', async () =>
   );
 });
 
+test('OAuth initiation replaces expired tokenless PKCE state using the current tunnel redirect and a fresh client registration', async () => {
+  resetOAuthSessionStateForTesting();
+  const previousAppUrl = process.env.APP_URL;
+  process.env.APP_URL = 'https://fresh-handoff.trycloudflare.com';
+  const stored = {
+    savedAt: new Date(Date.now() - 16 * 60 * 1000).toISOString(),
+    redirectUri: 'https://closed-handoff.trycloudflare.com/auth/callback',
+    clientInformation: { client_id: 'stale-tunnel-client' },
+    pendingState: 'expired-pending-state',
+    codeVerifier: 'expired-pkce-verifier',
+    pendingAuthUrl: 'https://www.astrocade.com/oauth/authorize?state=expired',
+  };
+  let clearCalls = 0;
+  setCredentialPersistenceHooks({
+    onLoad: async () => structuredClone(stored),
+    onSave: async () => {},
+    onClear: async () => { clearCalls += 1; },
+    onClearIfUnchanged: async () => { clearCalls += 1; },
+  });
+
+  try {
+    const session = getOrCreateSession();
+    await prepareOAuthInitiation(session);
+
+    assert.equal(session.restoredRedirectUri, undefined);
+    assert.equal(session.clientInformation, undefined);
+    assert.equal(session.tokens, undefined);
+    assert.equal(session.pendingState, undefined);
+    assert.equal(session.codeVerifier, undefined);
+    assert.equal(session.pendingAuthUrl, undefined);
+
+    const provider = buildOAuthProvider(session);
+    assert.equal(provider.redirectUrl, 'https://fresh-handoff.trycloudflare.com/auth/callback');
+    assert.equal(provider.clientInformation?.(), undefined);
+    assert.equal(clearCalls, 0, 'expired PKCE recovery must not delete the stored snapshot');
+  } finally {
+    if (previousAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = previousAppUrl;
+    resetOAuthSessionStateForTesting();
+  }
+});
+
 test('OAuth initiation fails closed when the existing credential snapshot cannot be read', async () => {
   resetOAuthSessionStateForTesting();
   let saveCalls = 0;
