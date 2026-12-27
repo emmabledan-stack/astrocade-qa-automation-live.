@@ -337,7 +337,6 @@ class QaManager {
     }
 
     // Save targeted repair to Astrocade private draft via MCP save_draft
-    let savedToAstrocade = false;
     try {
       await bridge.saveDraftForQa({
         game,
@@ -349,7 +348,6 @@ class QaManager {
           ...(originalReport.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}`),
         ].filter((evidence) => evidence.trim().length > 0),
       });
-      savedToAstrocade = true;
     } catch (err) {
       const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
       aiBrainService.recordRepairAttempt(
@@ -403,7 +401,7 @@ class QaManager {
         await bridge.saveDraftForQa({
           game,
           filesMap: proposal.patchedFilesMap,
-          summary: proposal.summary + ' (persistence retry)',
+          summary: proposal.summary.slice(0, 190) + ' (retry)',
           syncToken: repulled.syncToken,
           confirmedBugEvidence,
         });
