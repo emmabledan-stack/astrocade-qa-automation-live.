@@ -378,22 +378,51 @@ class QaManager {
       };
     }
 
-    // Re-pull repaired draft and run real gameplay retest in Chromium
+    // A save acknowledgement is not proof that Astrocade persisted the patch.
+    // Re-pull the exact draft; if the write was acknowledged but the files are
+    // not present, retry once using the fresh sync token from that re-pull.
     let retestFiles = proposal.patchedFilesMap;
     let persistedDraftVerified = false;
+    let repulled: PulledGameDetails | undefined;
+    const confirmedBugEvidence = [
+      ...(originalReport.bugsDiscovered ?? []).map((bug) => `${bug.category}: ${bug.message}. Evidence: ${bug.evidence}`),
+      ...(originalReport.featuresTested ?? []).filter((step) => step.status === 'failed').map((step) => `${step.id}: ${step.detail}`),
+    ].filter((evidence) => evidence.trim().length > 0);
     try {
-      const repulled = await bridge.pullGameForQa(game.id);
-      const repulledEligibility = verifyStrictPrivateUnpublishedDraft(game, repulled);
-      const filesExactlyMatch = qaRepairFilesExactlyMatch(
-        proposal.patchedFilesMap,
-        repulled.filesMap ?? {}
-      );
-      if (repulled.id === game.id && repulledEligibility.eligible && filesExactlyMatch) {
+      repulled = await bridge.pullGameForQa(game.id);
+      let identityAndEligibilityConfirmed =
+        repulled.id === game.id && verifyStrictPrivateUnpublishedDraft(game, repulled).eligible;
+      let filesExactlyMatch = identityAndEligibilityConfirmed &&
+        qaRepairFilesExactlyMatch(proposal.patchedFilesMap, repulled.filesMap ?? {});
+
+      if (identityAndEligibilityConfirmed && !filesExactlyMatch && repulled.syncToken) {
+        console.warn('[QaManager] save_acknowledged_but_patch_missing; retrying once with fresh sync token', JSON.stringify({
+          gameId: game.id,
+          sourceFileCount: Object.keys(proposal.patchedFilesMap).length,
+        }));
+        await bridge.saveDraftForQa({
+          game,
+          filesMap: proposal.patchedFilesMap,
+          summary: proposal.summary + ' (persistence retry)',
+          syncToken: repulled.syncToken,
+          confirmedBugEvidence,
+        });
+        repulled = await bridge.pullGameForQa(game.id);
+        identityAndEligibilityConfirmed =
+          repulled.id === game.id && verifyStrictPrivateUnpublishedDraft(game, repulled).eligible;
+        filesExactlyMatch = identityAndEligibilityConfirmed &&
+          qaRepairFilesExactlyMatch(proposal.patchedFilesMap, repulled.filesMap ?? {});
+      }
+
+      if (identityAndEligibilityConfirmed && filesExactlyMatch) {
         retestFiles = repulled.filesMap ?? {};
         persistedDraftVerified = true;
       }
-    } catch {
-      // A local candidate retest may still run, but cannot verify the saved Astrocade copy.
+    } catch (error) {
+      console.warn('[QaManager] exact persisted repair verification failed', JSON.stringify({
+        gameId: game.id,
+        error: sanitizeDiagnosticText(error instanceof Error ? error.message : String(error)),
+      }));
     }
 
     const retestRun = await runRealGameplayTest({
@@ -408,7 +437,7 @@ class QaManager {
     aiBrainService.recordRepairAttempt(
       game.id,
       game.title,
-      savedToAstrocade && retestPassed,
+      persistedDraftVerified && retestPassed,
       retestPassed
         ? proposal.summary
         : `Retest after repair still observed ${retestRun.bugsDiscovered.length} issue(s); flagged for review.`,
@@ -418,12 +447,13 @@ class QaManager {
     const repairRecord: DraftRepairRecord = {
       attempted: true,
       eligiblePrivateDraft: true,
-      applied: true,
-      savedToAstrocade,
+      applied: persistedDraftVerified,
+      savedToAstrocade: persistedDraftVerified,
       method: proposal.method,
       rootCause: proposal.rootCause,
-      summary: proposal.summary,
+      summary: persistedDraftVerified ? proposal.summary : 'Repair patch was generated but could not be confirmed in the saved Astrocade draft after one persistence retry.',
       patchedFiles: proposal.patchedFileRecords,
+      reasonIfSkipped: persistedDraftVerified ? undefined : 'Exact post-save pull did not match the proposed files; repair is not counted as saved.',
       timestamp,
     };
 
