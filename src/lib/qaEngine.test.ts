@@ -19,6 +19,7 @@ import {
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isOwnerOnlyDraftPreviewAuthGate,
+  sourceDeclaresContinuousAnimationLoop,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
@@ -282,6 +283,22 @@ test('source discovery probes numeric selection keys used by canvas tile games',
   }
 });
 
+test('source discovery extracts only declared digits from string.includes(event.key) handlers', () => {
+  const source = {
+    'game.js': "window.addEventListener('keydown', e => { if ('1234567'.includes(e.key)) choose(Number(e.key) - 1); });",
+  };
+  const discovered = discoverControlsFromSource('Honeycomb Heist', source);
+  assert.deepEqual(
+    discovered.actionKeys.filter((key) => /^Digit[1-9]$/.test(key)),
+    ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7']
+  );
+  const plan = buildAdaptiveTestPlan('Honeycomb Heist', source);
+  assert.deepEqual(
+    plan.gameplayInputs.filter((action) => action.type === 'key' && /^Digit[1-9]$/.test(action.key || '')).map((action) => action.key),
+    ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7']
+  );
+});
+
 test('source discovery recognises explicit 1-9 tile instructions in canvas text', () => {
   const source = {
     'game.js': "ctx.fillText('Tap / click a tile or use 1-9 keys', 10, 20);",
@@ -365,11 +382,31 @@ test('score progression retains intermediate gains even when the final capture r
   assert.equal(hasObservedScoreIncrease(4, [4, 3, 4]), false);
 });
 
+test('event-driven canvas puzzles do not require passive animation frames', () => {
+  assert.equal(sourceDeclaresContinuousAnimationLoop({
+    'game.js': "function draw() { renderBoard(); } canvas.addEventListener('pointerdown', choose);",
+  }), false);
+  assert.equal(sourceDeclaresContinuousAnimationLoop({
+    'game.js': 'function frame() { draw(); requestAnimationFrame(frame); }',
+  }), true);
+  assert.equal(sourceDeclaresContinuousAnimationLoop({
+    'game.js': 'setInterval(updateTimer, 1000);',
+  }), true);
+  assert.equal(sourceDeclaresContinuousAnimationLoop({
+    'styles.css': '@keyframes pulse { from { opacity: 0; } to { opacity: 1; } }',
+  }), false);
+});
+
 test('owner-only preview sign-in gates are non-blocking only for isolated CI source-bundle testing', () => {
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(401, ''), true);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(403, 'Sign in to play'), true);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'Please sign in required to play'), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'Access denied by Cloudflare Access'), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'You are not authorized to view this private draft'), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, '', 'https://www.astrocade.com/login?next=%2Fgames%2Fprivate'), true);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(404, '404 not found'), false);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(404, 'Access denied'), false);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'Access denied'), false);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'The game is ready'), false);
 });
 

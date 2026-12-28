@@ -10,6 +10,7 @@ import {
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isOwnerOnlyDraftPreviewAuthGate,
+  sourceDeclaresContinuousAnimationLoop,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
 } from '../lib/qaEngine.ts';
@@ -1046,7 +1047,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         await page.waitForTimeout(1500);
         const bodyText = await page.evaluate(() => (document.body?.innerText || '').toLowerCase());
         const statusOk = resp ? resp.status() < 400 : true;
-        privateDraftPreviewAuthRequired = isOwnerOnlyDraftPreviewAuthGate(resp?.status(), bodyText);
+        privateDraftPreviewAuthRequired = isOwnerOnlyDraftPreviewAuthGate(resp?.status(), bodyText, page.url());
         const looksBlocked =
           privateDraftPreviewAuthRequired ||
           bodyText.includes('404') ||
@@ -1062,6 +1063,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           }
         }
       } catch {
+        const bodyText = await page.evaluate(() => (document.body?.innerText || '').toLowerCase()).catch(() => '');
+        privateDraftPreviewAuthRequired = isOwnerOnlyDraftPreviewAuthGate(null, bodyText, page.url());
         // Do not substitute the published URL; use the pulled source bundle only as a limited fallback.
       }
     }
@@ -1348,20 +1351,25 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           loadStep.detail = 'The initial canvas was blank before start, but a rendered game surface was verified after the start interaction.';
         }
       }
+      const watchPhaseActive = postStartWatching || /WATCH THE GLOWING PANES/i.test(motionState.probe.canvasText);
+      const motionLoopExpected = sourceDeclaresContinuousAnimationLoop(filesMap) || watchPhaseActive;
+      const motionNotApplicable = !initialProbe.hasCanvas || !motionLoopExpected;
       steps.push({
         id: 'motion_animation',
         name: plan.isSeasideSandcastle ? 'Moving sand block animation' : 'Active game loop / animation',
-        passed: motionObserved || !initialProbe.hasCanvas,
-        status: !initialProbe.hasCanvas
+        passed: motionObserved || motionNotApplicable,
+        status: motionNotApplicable
           ? 'not_applicable'
           : motionObserved
             ? 'passed'
             : 'inconclusive',
         detail: !initialProbe.hasCanvas
-          ? 'DOM/turn-based game without continuous canvas animation loop.'
-          : motionObserved
-            ? 'Repeated screenshot/canvas captures verified active rendering changes over time.'
-            : 'No passive frame change detected across repeated captures prior to input (may wait on title screen or specific gesture).',
+          ? 'DOM/turn-based game without a canvas animation loop.'
+          : !motionLoopExpected
+            ? 'No continuous animation loop or watch phase is declared; passive frame-change testing is not applicable to this event-driven game.'
+            : motionObserved
+              ? 'Repeated screenshot/canvas captures verified active rendering changes over time.'
+              : 'No passive frame change detected across repeated captures prior to input (may wait on title screen or specific gesture).',
         durationMs: Date.now() - tMotion,
       });
 
@@ -1381,8 +1389,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       let keyboardDispatched = 0;
       let lastState = motionState;
 
-      const watchPhaseActive =
-        postStartWatching || /WATCH THE GLOWING PANES/i.test(lastState.probe.canvasText);
       const targetPoint = lastState.probe.canvasCenter ?? { x: 640, y: 360 };
       const tInputs = Date.now();
 
