@@ -205,7 +205,9 @@ export function createSourceDiagnosticReport(
     ],
     repairRecord: null,
     retestReport: null,
-    finalStatus: 'NEEDS_REVIEW',
+    // Deterministic syntax/entrypoint/JSON failures are confirmed source bugs, not inconclusive gameplay.
+    // Mark FAIL so the existing private-draft repair pipeline diagnoses and fixes them.
+    finalStatus: 'FAIL',
     testedAt,
     durationMs: Math.max(0, pullDurationMs) + Math.max(0, durationMs),
   };
