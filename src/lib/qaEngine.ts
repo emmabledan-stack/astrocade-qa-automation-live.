@@ -95,9 +95,23 @@ export function discoverControlsFromSource(
   if (numericSelectionDeclared) {
     for (let digit = 1; digit <= 9; digit++) sourceKeys.add(`Digit${digit}`);
   }
+  // Utility shortcuts are tested in their dedicated pause/restart/audio
+  // checks; never dispatch them as gameplay actions. Doing so can pause or
+  // restart a game before its actual movement/action keys are exercised.
+  const utilityKeys = new Set<string>();
+  if (/pause/i.test(lower)) {
+    if (sourceKeys.has('KeyP')) utilityKeys.add('KeyP');
+    if (sourceKeys.has('Escape')) utilityKeys.add('Escape');
+  }
+  if (/(restart|play again|retry|reset)/i.test(lower) && sourceKeys.has('KeyR')) {
+    utilityKeys.add('KeyR');
+  }
+  if (/(mute|sound|audio)/i.test(lower) && sourceKeys.has('KeyM')) {
+    utilityKeys.add('KeyM');
+  }
   const orderedActionKeys = [
-    ...Array.from(sourceKeys).filter((key) => /^Digit[1-9]$/.test(key)),
-    ...Array.from(sourceKeys).filter((key) => !/^Digit[1-9]$/.test(key)),
+    ...Array.from(sourceKeys).filter((key) => !utilityKeys.has(key) && /^Digit[1-9]$/.test(key)),
+    ...Array.from(sourceKeys).filter((key) => !utilityKeys.has(key) && !/^Digit[1-9]$/.test(key)),
   ];
   actionKeys.push(...orderedActionKeys.slice(0, 9));
 
@@ -564,6 +578,21 @@ export function hasObservedScoreIncrease(
   const validScores = observedScores.filter((score) => Number.isFinite(score));
   if (initialScore !== null) return validScores.some((score) => score > initialScore);
   return validScores.some((score) => score > 0);
+}
+
+/**
+ * An owner-only draft preview can legitimately reject an isolated CI browser
+ * that has no creator login. A sign-in gate is not a game defect when the
+ * exact pulled private-draft bundle is subsequently tested in Chromium.
+ */
+export function isOwnerOnlyDraftPreviewAuthGate(
+  status: number | null | undefined,
+  bodyText: string
+): boolean {
+  const text = String(bodyText || '').toLowerCase();
+  if (text.includes('404') || text.includes('black hole')) return false;
+  return status === 401 || status === 403 ||
+    text.includes('sign in to play') || text.includes('sign in required');
 }
 
 export interface ConfirmedControlFailure {
