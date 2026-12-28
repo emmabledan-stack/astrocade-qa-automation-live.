@@ -57,7 +57,14 @@ jobs:
           GROQ_API_KEY3: ${{ secrets.GROQ_API_KEY3 }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
-          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || 'false' }}
+          THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN1: ${{ secrets.CLOUDFLARE_API_TOKEN1 }}
+          CLOUDFLARE_API_TOKEN2: ${{ secrets.CLOUDFLARE_API_TOKEN2 }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
+          FIRECRAWL_API_KEY2: ${{ secrets.FIRECRAWL_API_KEY2 }}
         run: |
           set -euo pipefail
           if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "GEMINI_API_KEY_PRESENT=false"; fi
@@ -77,6 +84,18 @@ jobs:
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "THETA_ENABLE_FALLBACK=false"; fi
           if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "THETA_API_KEY_PRESENT=false"; fi
           if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "THETA_MODEL_CONFIGURED=false"; fi
+          CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_API_TOKEN1 CLOUDFLARE_API_TOKEN2; do
+            if [ -n "${!name:-}" ]; then CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=$((CLOUDFLARE_CONFIGURED_TOKEN_SLOTS + 1)); fi
+          done
+          echo "CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=$CLOUDFLARE_CONFIGURED_TOKEN_SLOTS"
+          if [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then echo "CLOUDFLARE_ACCOUNT_ID_PRESENT=true"; else echo "CLOUDFLARE_ACCOUNT_ID_PRESENT=false"; fi
+          FIRECRAWL_CONFIGURED_KEY_SLOTS=0
+          for name in FIRECRAWL_API_KEY FIRECRAWL_API_KEY1 FIRECRAWL_API_KEY2; do
+            if [ -n "${!name:-}" ]; then FIRECRAWL_CONFIGURED_KEY_SLOTS=$((FIRECRAWL_CONFIGURED_KEY_SLOTS + 1)); fi
+          done
+          echo "FIRECRAWL_CONFIGURED_KEY_SLOTS=$FIRECRAWL_CONFIGURED_KEY_SLOTS"
+          if [ "$FIRECRAWL_CONFIGURED_KEY_SLOTS" -gt 0 ]; then echo "FIRECRAWL_KEYS_PRESENT=true"; else echo "FIRECRAWL_KEYS_PRESENT=false"; fi
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
             echo "THETA_FALLBACK_CONFIGURED=true"
           else
