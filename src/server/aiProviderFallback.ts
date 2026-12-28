@@ -317,7 +317,10 @@ export async function generateWithAiFallback<T = string>(
         } catch (keyError) {
           lastKeyError = keyError;
           const providerError = keyError instanceof GroqProviderError ? keyError : null;
-          const canRotateKey = providerError && (providerError.quotaLimited || providerError.authError);
+          const canRotateKey = providerError && (
+            providerError.quotaLimited || providerError.authError ||
+            providerError.status >= 500 || providerError.status === 408
+          );
           recordProviderAttempt('groq', 'failed', {
             status: providerError?.status,
             errorType: keyError instanceof Error ? keyError.name : 'UnknownError',
