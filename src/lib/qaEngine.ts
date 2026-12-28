@@ -11,6 +11,8 @@ import type {
   QaSummaryMetrics,
 } from '../types/astrocade.ts';
 
+export const CANVAS_START_LABEL_PATTERN = /^(?:PLAY|START|START\s*\/\s*RESTART|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START|TAP TO BEGIN|CLICK TO BEGIN|PRESS TO BEGIN|TAP TO CONTINUE|CLICK TO CONTINUE|PRESS TO CONTINUE|START GAME|BEGIN GAME)$/i;
+
 export interface AdaptiveInputAction {
   type: 'tap' | 'click' | 'key' | 'wait' | 'drag';
   key?: string;
@@ -87,11 +89,11 @@ export function discoverControlsFromSource(
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
   // Canvas puzzle games often encode numeric selection as a regex rather than
   // literal key comparisons, e.g. /^[1-9]$/.test(event.key), or expose a visible
-  // instruction such as “use 1-9 keys”. Probe the complete declared range.
+  // instruction such as "use 1-9 keys". Probe the complete declared range.
   const numericSelectionDeclared =
     /\[\s*\^?\s*1\s*-\s*9\s*\]\s*\$?\s*\/\s*\.test\s*\(/i.test(combined) ||
-    /\b(?:use|press|tap|select|choose)\s+1\s*[-–]\s*9\s+(?:keys?|digits?)\b/i.test(combined) ||
-    /\b(?:keys?|digits?)\s+1\s*[-–]\s*9\b/i.test(combined);
+    /\b(?:use|press|tap|select|choose)\s+1\s*[-\u2013]\s*9\s+(?:keys?|digits?)\b/i.test(combined) ||
+    /\b(?:keys?|digits?)\s+1\s*[-\u2013]\s*9\b/i.test(combined);
   if (numericSelectionDeclared) {
     for (let digit = 1; digit <= 9; digit++) sourceKeys.add(`Digit${digit}`);
   }
@@ -545,7 +547,7 @@ export function extractNumericMetricsFromText(text: string): {
 
 /**
  * Read the score-specific DOM probe as a score field, even when the HUD
- * intentionally renders only a value such as "★ 0/20" without a text label.
+ * intentionally renders only a value such as "\u2605 0/20" without a text label.
  * scoreText is collected only from score-related DOM selectors by browserRunner.
  */
 export function extractNumericMetricsFromProbeText(
@@ -555,10 +557,10 @@ export function extractNumericMetricsFromProbeText(
 ): ReturnType<typeof extractNumericMetricsFromText> {
   const hudScoreValue = scoreText.match(/-?\d[\d,]*(?:\.\d+)?/);
   // Many Astrocade games render progress as a star counter (for example,
-  // "★ 3/12") with no literal SCORE label. Canvas instrumentation records
+  // "\u2605 3/12") with no literal SCORE label. Canvas instrumentation records
   // each drawText call separately, so allow a short separator between the
   // star glyph and the numeric fraction.
-  const canvasStarScore = canvasText.match(/[★⭐☆][^\d]{0,24}(-?\d[\d,]*)\s*\/\s*\d+/);
+  const canvasStarScore = canvasText.match(/[\u2605\u2B50\u2606][^\d]{0,24}(-?\d[\d,]*)\s*\/\s*\d+/);
   const labelledScoreText = hudScoreValue
     ? `SCORE: ${hudScoreValue[0]}`
     : canvasStarScore
@@ -925,7 +927,7 @@ export function reclassifyLegacyQaReport(report: GameQaReport): {
     report.loadingResult === 'loaded' &&
     report.finalStatus === 'FAIL'
   ) {
-    // Reclassify unsupported failures strictly to NEEDS_REVIEW — never PASS!
+    // Reclassify unsupported failures strictly to NEEDS_REVIEW - never PASS!
     nextStatus = 'NEEDS_REVIEW';
     if (extractedReviewReasons.size === 0) {
       extractedReviewReasons.add(
@@ -1073,7 +1075,7 @@ export function formatQaStatusLabel(status: QaFinalStatus): string {
     case 'FAIL':
       return 'FAIL';
     case 'REPAIRED_RETEST_PASSED':
-      return 'REPAIRED — RETEST PASSED';
+      return 'REPAIRED \u2014 RETEST PASSED';
     case 'NEEDS_REVIEW':
       return 'NEEDS REVIEW';
     default:
