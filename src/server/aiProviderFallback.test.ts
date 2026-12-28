@@ -33,6 +33,19 @@ function configureProviders() {
   process.env.THETA_MODEL = 'test-service-alias';
 }
 
+function withOpenRouterTextCatalog(fetchImpl: typeof fetch, modelIds: string[]): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/models')) {
+      return new Response(JSON.stringify({ data: modelIds.map((id) => ({
+        id,
+        architecture: { modality: 'text->text' },
+        pricing: { prompt: '0', completion: '0' },
+      })) }), { status: 200 });
+    }
+    return fetchImpl(input, init);
+  }) as typeof fetch;
+}
+
 function restoreProviders() {
   if (originalEnv.groq === undefined) delete process.env.GROQ_API_KEY;
   else process.env.GROQ_API_KEY = originalEnv.groq;
@@ -545,7 +558,7 @@ test('OpenRouter retries a reasoning-only primary model using the configured tex
       systemInstruction: 'Return valid JSON only.',
       contents: 'Analyse confirmed QA evidence.',
       jsonMode: true,
-      fetchImpl: fakeFetch,
+      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free']),
     });
     assert.deepEqual(sentModels, [
       'nvidia/nemotron-3.5-lightning:free',
@@ -583,7 +596,7 @@ test('OpenRouter retries a compatible fallback model when primary model rejects 
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
-      fetchImpl: fakeFetch,
+      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['unsupported/json-mode-model:free', 'google/gemma-4-26b-a4b-it:free']),
     });
     assert.deepEqual(sentModels, [
       'unsupported/json-mode-model:free',
@@ -616,7 +629,7 @@ test('OpenRouter stops immediately on payment/credit exhaustion without rotating
         systemInstruction: 'Return valid JSON only.',
         contents: 'Connectivity regression test.',
         jsonMode: true,
-        fetchImpl: fakeFetch,
+        fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['google/gemma-4-26b-a4b-it:free']),
       }),
       (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited
     );
@@ -646,7 +659,7 @@ test('OpenRouter stops on generic daily HTTP 429 without trying another model', 
         systemInstruction: 'Return valid JSON only.',
         contents: 'Connectivity regression test.',
         jsonMode: true,
-        fetchImpl: fakeFetch,
+        fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']),
       }),
       (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited && !error.retryableRateLimit
     );
@@ -681,7 +694,7 @@ test('OpenRouter rotates to another free model after a generic provider 429', as
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
-      fetchImpl: fakeFetch,
+      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']),
     });
     assert.deepEqual(sentModels, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']);
     assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
@@ -791,7 +804,7 @@ test('OpenRouter falls through to the free-model router after pinned free routes
       systemInstruction: 'Return strict repair JSON.',
       contents: 'Analyse the confirmed QA failure.',
       jsonMode: true,
-      fetchImpl: fakeFetch,
+      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free']),
     });
     assert.deepEqual(sentModels, [
       'nvidia/nemotron-3.5-lightning:free',
@@ -955,5 +968,46 @@ test('Groq rotates to the next configured key after a transient provider failure
     if (original.key1 === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.key1;
     if (original.key2 === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.key2;
     if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
+  }
+});
+
+
+test('OpenRouter excludes free models with missing or non-text modality metadata', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'lyria/lyria-2:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/models')) {
+      return new Response(JSON.stringify({ data: [
+        { id: 'lyria/lyria-2:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'audio/voice-model:free', architecture: { modality: 'text->audio' }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'unknown/modality-model:free', architecture: {}, pricing: { prompt: '0', completion: '0' } },
+        { id: 'text/good-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+      ] }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (body.model === 'openrouter/free') {
+      return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'lyria/lyria-2:free',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Text-only repair request.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, ['openrouter/free', 'text/good-model:free']);
+    assert.equal(result.model, 'text/good-model:free');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
   }
 });

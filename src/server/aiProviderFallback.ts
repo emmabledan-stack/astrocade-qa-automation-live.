@@ -82,7 +82,7 @@ export async function generateWithOpenRouterFallback<T = string>(
           (promptPrice !== undefined && promptPrice !== null && completionPrice !== undefined && completionPrice !== null &&
             Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
             Number(promptPrice) === 0 && Number(completionPrice) === 0);
-        if (id && isFree && (!modality || modality.includes('->text')) &&
+        if (id && isFree && modality.includes('->text') &&
             !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
           discoveredModels.push({
             id,
@@ -99,8 +99,12 @@ export async function generateWithOpenRouterFallback<T = string>(
     Number(a.pricing?.prompt ?? 0) - Number(b.pricing?.prompt ?? 0) || a.id.localeCompare(b.id)
   );
   const freeCatalogIds = new Set(discoveredModels.map(item => item.id));
+  // Fail closed: only the dynamic text router or catalogue-confirmed free
+  // text-generation models are eligible. A :free suffix alone is not enough:
+  // multimodal/audio routes (or incomplete catalogue entries) can otherwise
+  // leak into a text-only repair request.
   const isAllowedFreeModel = (id: string) =>
-    id === 'openrouter/free' || /:free$/.test(id) || freeCatalogIds.has(id);
+    id === 'openrouter/free' || freeCatalogIds.has(id);
   const models = [...new Set([primaryModel, fallbackModel, 'openrouter/free', ...discoveredModels.map(item => item.id)])]
     .filter(isAllowedFreeModel)
     .slice(0, 8);
