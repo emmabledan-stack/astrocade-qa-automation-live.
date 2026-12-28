@@ -34,7 +34,7 @@ export class GroqProviderError extends Error {
   /** Retry another configured API key when a model-level compatibility failure may be account-specific. */
   public get retryableForKeyRotation(): boolean {
     const retryableModelCompatibilityError = this.status === 400 &&
-      /(model|terms acceptance|requires terms|max_tokens|context_window|context.?length|reduce (?:the )?length|maximum context|input too long|too many tokens|prompt.{0,30}too long|failed_generation|response.?format|json)/i.test(this.message);
+      /(model|terms acceptance|requires terms|max_tokens|context_window|context.?length|reduce (?:the )?length|maximum context|input too long|too many tokens|prompt.{0,30}too long|failed_generation|response.?format)/i.test(this.message);
     return this.quotaLimited || this.authError || this.status >= 500 || this.status === 408 ||
       this.status === 404 || this.modelSpecificRateLimit || retryableModelCompatibilityError;
   }
@@ -220,7 +220,7 @@ async function generateWithGroqUsingKey<T = string>(
         lastError = normalized;
         const retryable = normalized.status === 404 || normalized.status >= 500 ||
           (normalized.status === 429 && normalized.modelSpecificRateLimit) ||
-          (normalized.status === 400 && /model|terms acceptance|requires terms|max_tokens|context_window|context.?length|reduce (?:the )?length|maximum context|input too long|too many tokens|prompt.{0,30}too long|failed_generation|response.?format|json/i.test(normalized.message));
+          (normalized.status === 400 && /model|terms acceptance|requires terms|max_tokens|context_window|context.?length|reduce (?:the )?length|maximum context|input too long|too many tokens|prompt.{0,30}too long|failed_generation|response.?format/i.test(normalized.message));
         console.info('[groq-model-attempt]', JSON.stringify({
           model,
           outcome: 'failed',
