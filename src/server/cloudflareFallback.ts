@@ -24,7 +24,11 @@ function collectText(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
   if (typeof record.text === 'string') return record.text;
+  if (typeof record.content === 'string') return record.content;
+  if (typeof record.value === 'string') return record.value;
   if (Array.isArray(record.parts)) return record.parts.map(collectText).filter(Boolean).join('\n');
+  if (Array.isArray(record.content)) return record.content.map(collectText).filter(Boolean).join('\n');
+  if (record.text && typeof record.text === 'object') return collectText(record.text);
   return '';
 }
 
