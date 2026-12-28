@@ -1747,7 +1747,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 5: Pause & Resume test â ONLY if a pause control exists in DOM, canvas, or source
+      // Step 5: Pause & Resume test Ã¢ÂÂ ONLY if a pause control exists in DOM, canvas, or source
       const tPause = Date.now();
       const pauseBtn = await tryClickFirstSelector(gameFrame, plan.pauseSelectors);
       const canvasPausePt = !pauseBtn ? await findCanvasLabelPoint(gameFrame, /^PAUSE$/i) : null;
@@ -1824,7 +1824,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 6: Restart test â ONLY if a restart control exists in DOM, canvas, or source
+      // Step 6: Restart test Ã¢ÂÂ ONLY if a restart control exists in DOM, canvas, or source
       const tRestart = Date.now();
       const preRestartState = await captureSurfaceState(page, gameFrame);
       const restartBtn = await tryClickFirstSelector(gameFrame, plan.restartSelectors);
@@ -1999,7 +1999,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 const width = metrics.width;
                 const align = context.textAlign || 'start';
                 const left = align === 'center' ? x - width / 2 : align === 'right' || align === 'end' ? x - width : x;
-                const fontSize = Number.parseFloat(context.font.match(/(\\d+(?:\\.\\d+)?)px/)?.[1] || '16');
+                const fontSize = Number.parseFloat(context.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '16');
                 const ascent = metrics.actualBoundingBoxAscent || fontSize * 0.8;
                 const descent = metrics.actualBoundingBoxDescent || fontSize * 0.2;
                 const key = Math.round(x / 8) + ':' + Math.round(y / 8) + ':' + value;
