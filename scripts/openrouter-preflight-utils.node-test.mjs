@@ -4,6 +4,7 @@ import {
   buildOpenRouterPreflightModels,
   isValidOpenRouterRepairPayload,
   shouldContinueOpenRouterPreflight,
+  shouldRotateOpenRouterAccount,
 } from './openrouter-preflight-utils.mjs';
 
 test('OpenRouter preflight mirrors runtime primary, configured/default fallback, and free-router order', () => {
@@ -109,4 +110,17 @@ test('catalog selection excludes paid routes and retains zero-priced text models
     ]),
     ['openrouter/free', 'free/model:free', 'zero-price/model'],
   );
+});
+
+
+test('OpenRouter account rotation is limited to auth and account-wide billing/quota failures', () => {
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_401; error=Invalid API key'), true);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_403; error=Key is forbidden'), true);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_402; error=Payment required'), true);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Insufficient credits for this account'), true);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Free daily quota exhausted'), true);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Per-model rate limit reached'), false);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Model-specific quota exhausted'), false);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_404; error=Model not found'), false);
+  assert.equal(shouldRotateOpenRouterAccount('HTTP_503; error=Service unavailable'), false);
 });
