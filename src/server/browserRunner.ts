@@ -1983,7 +1983,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           });
           // Use a plain script string so the bundler cannot inject helper references
           // (such as __name) into Playwright's serialized init script.
-          await mobileContext.addInitScript(String.raw\`(() => {
+          await mobileContext.addInitScript(String.raw`(() => {
             const win = window;
             const textMap = new Map();
             win.__qaCanvasTexts = textMap;
@@ -1996,7 +1996,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 const width = metrics.width;
                 const align = context.textAlign || 'start';
                 const left = align === 'center' ? x - width / 2 : align === 'right' || align === 'end' ? x - width : x;
-                const fontSize = Number.parseFloat(context.font.match(/(\\d+(?:\\.\\d+)?)px/)?.[1] || '16');
+                const fontSize = Number.parseFloat(context.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '16');
                 const ascent = metrics.actualBoundingBoxAscent || fontSize * 0.8;
                 const descent = metrics.actualBoundingBoxDescent || fontSize * 0.2;
                 const key = Math.round(x / 8) + ':' + Math.round(y / 8) + ':' + value;
@@ -2018,7 +2018,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               };
               proto.__qaCanvasTextProbePatched = true;
             }
-          })();\`);
+          })();`);
 
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
