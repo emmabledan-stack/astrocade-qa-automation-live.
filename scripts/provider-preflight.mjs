@@ -69,7 +69,7 @@ const openRouterFailureDetails = (response, payload) => {
  for(const [label,name] of headers){ const value=response.headers.get(name); if(value) details.push(label+'='+value.slice(0,80)); }
  return details.join(';');
 };
-async function openrouter(){
+async function openrouterSingleKey(){
  const k=process.env.OPENROUTER_API_KEY?.trim();
  let availableModels=[];
  try {
@@ -146,6 +146,28 @@ async function openrouter(){
  console.log('OPENROUTER_FINAL_FALLBACK_PROOF=FAIL');
  return record('openrouter',false,attempts.join(' | ')||'all_model_routes_failed',lastModel);
 }
+async function openrouter(){
+ const original=process.env.OPENROUTER_API_KEY;
+ const keys=[...new Set([original,process.env.OPENROUTER_API_KEY1,process.env.OPENROUTER_API_KEY2,process.env.OPENROUTER_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
+ if(!keys.length)return record('openrouter',false,'missing_key');
+ const failures=[];
+ for(let index=0;index<keys.length;index++){
+  process.env.OPENROUTER_API_KEY=keys[index];
+  const before=results.length;
+  await openrouterSingleKey();
+  const outcome=results[results.length-1];
+  if(outcome?.p==='openrouter'&&outcome.ok){
+   console.log('OPENROUTER_KEY_ROTATION selected_key_slot='+(index+1)+' configured_key_slots='+keys.length);
+   process.env.OPENROUTER_API_KEY=original;
+   return;
+  }
+  if(outcome?.p==='openrouter'){failures.push('key_slot_'+(index+1)+':'+outcome.detail);results.splice(before);}
+ }
+ process.env.OPENROUTER_API_KEY=original;
+ put('openrouter_healthy','false');put('openrouter_proof','FAIL');
+ record('openrouter',false,'all_configured_keys_failed; '+failures.join(' | '));
+}
+
 async function cloudflare(){
  const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim();
  const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
