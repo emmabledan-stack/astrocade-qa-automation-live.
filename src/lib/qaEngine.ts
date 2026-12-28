@@ -633,7 +633,8 @@ export function isOwnerOnlyDraftPreviewAuthGate(
     /(?:access denied|not authorized|unauthorized|you do not have access|you don't have access)/i.test(text) &&
     /(?:private|owner|sign in|log in|login|authentication|cloudflare|draft)/i.test(text);
   const loginRedirect = /\/(?:login|log-in|sign-in|auth\/login|access\/login)(?:[/?#]|$)/i.test(url);
-  
+  return status === 401 || status === 403 || explicitAuthGate || accessDeniedWithPrivateContext || loginRedirect;
+}
 
 export interface ConfirmedControlFailure {
   controlName: string;
