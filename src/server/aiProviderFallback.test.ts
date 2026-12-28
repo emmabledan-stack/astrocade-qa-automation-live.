@@ -977,12 +977,13 @@ test('Groq rotates to the next configured key after a transient provider failure
 
 test('OpenRouter excludes free models with missing or non-text modality metadata', async () => {
   const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'lyria/lyria-2:free';
+  process.env.OPENROUTER_FALLBACK_MODEL = 'google/lyria-3-clip-preview';
   const sentModels: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes('/models')) {
       return new Response(JSON.stringify({ data: [
         { id: 'lyria/lyria-2:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'google/lyria-3-clip-preview', architecture: { modality: 'text+audio->text' }, pricing: { prompt: '0', completion: '0' } },
         { id: 'audio/voice-model:free', architecture: { modality: 'text->audio' }, pricing: { prompt: '0', completion: '0' } },
         { id: 'unknown/modality-model:free', architecture: {}, pricing: { prompt: '0', completion: '0' } },
         { id: 'text/good-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
@@ -1001,7 +1002,7 @@ test('OpenRouter excludes free models with missing or non-text modality metadata
   try {
     const result = await generateWithOpenRouterFallback<string>({
       apiKey: 'test-openrouter-key',
-      model: 'lyria/lyria-2:free',
+      model: 'google/lyria-3-clip-preview',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Text-only repair request.',
       jsonMode: true,
