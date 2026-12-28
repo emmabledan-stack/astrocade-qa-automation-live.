@@ -920,3 +920,40 @@ test('Groq fallback rotates through configured keys after quota or authenticatio
     if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
   }
 });
+
+
+test('Groq rotates to the next configured key after a transient provider failure', async () => {
+  const original = {
+    key1: process.env.GROQ_API_KEY,
+    key2: process.env.GROQ_API_KEY2,
+    key3: process.env.GROQ_API_KEY3,
+  };
+  process.env.GROQ_API_KEY = 'transient-primary-test-key';
+  process.env.GROQ_API_KEY2 = 'transient-secondary-test-key';
+  process.env.GROQ_API_KEY3 = 'transient-tertiary-test-key';
+  const attempted: string[] = [];
+  try {
+    const result = await generateWithAiFallback<string>(
+      { systemInstruction: 'Return JSON.', contents: 'Test transient rotation.' },
+      {
+        groq: async <T = string>(request: GroqFallbackRequest) => {
+          attempted.push(String(request.apiKey));
+          if (request.apiKey === 'transient-primary-test-key') {
+            throw new GroqProviderError(502, 'Temporary upstream unavailable.');
+          }
+          return { model: 'test-model', result: '{"ok":true}' as T };
+        },
+        theta: async () => { throw new Error('Theta should not be called'); },
+        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+      },
+      { skipCloudflare: true, skipOpenRouter: true },
+    );
+    assert.deepEqual(attempted, ['transient-primary-test-key', 'transient-secondary-test-key']);
+    assert.equal(result.provider, 'groq');
+    assert.equal(result.result, '{"ok":true}');
+  } finally {
+    if (original.key1 === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.key1;
+    if (original.key2 === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.key2;
+    if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
+  }
+});
