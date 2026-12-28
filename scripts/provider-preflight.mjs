@@ -304,7 +304,7 @@ async function groqSingleKey(){
 
 async function groq(){
  const original=process.env.GROQ_API_KEY;
- const keys=[...new Set([original,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3,process.env.GROQ_API_KEY4].map(value=>String(value||'').trim()).filter(Boolean))];
+ const keys=[...new Set([original,process.env.GROQ_API_KEY1,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
  if(!keys.length)return record('groq',false,'missing_key');
  const failures=[];
  for(let index=0;index<keys.length;index++){
