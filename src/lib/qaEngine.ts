@@ -580,6 +580,21 @@ export function hasObservedScoreIncrease(
   return validScores.some((score) => score > 0);
 }
 
+/**
+ * An owner-only draft preview can legitimately reject an isolated CI browser
+ * that has no creator login. A sign-in gate is not a game defect when the
+ * exact pulled private-draft bundle is subsequently tested in Chromium.
+ */
+export function isOwnerOnlyDraftPreviewAuthGate(
+  status: number | null | undefined,
+  bodyText: string
+): boolean {
+  const text = String(bodyText || '').toLowerCase();
+  if (text.includes('404') || text.includes('black hole')) return false;
+  return status === 401 || status === 403 ||
+    text.includes('sign in to play') || text.includes('sign in required');
+}
+
 export interface ConfirmedControlFailure {
   controlName: string;
   reason: string;
