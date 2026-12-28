@@ -49,6 +49,9 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEY1: ${{ secrets.GROQ_API_KEY1 }}
+          GROQ_API_KEY2: ${{ secrets.GROQ_API_KEY2 }}
+          GROQ_API_KEY3: ${{ secrets.GROQ_API_KEY3 }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || 'false' }}
@@ -57,7 +60,12 @@ jobs:
           if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "GEMINI_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then echo "OPENROUTER_API_KEY_PRESENT=true"; else echo "OPENROUTER_API_KEY_PRESENT=false"; fi
           if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
-          if [ -n "${GROQ_API_KEY:-}" ]; then echo "GROQ_API_KEY_PRESENT=true"; else echo "GROQ_API_KEY_PRESENT=false"; fi
+          GROQ_CONFIGURED_KEY_SLOTS=0
+          for name in GROQ_API_KEY GROQ_API_KEY1 GROQ_API_KEY2 GROQ_API_KEY3; do
+            if [ -n "${!name:-}" ]; then GROQ_CONFIGURED_KEY_SLOTS=$((GROQ_CONFIGURED_KEY_SLOTS + 1)); fi
+          done
+          echo "GROQ_CONFIGURED_KEY_SLOTS=$GROQ_CONFIGURED_KEY_SLOTS"
+          if [ "$GROQ_CONFIGURED_KEY_SLOTS" -gt 0 ]; then echo "GROQ_KEYS_PRESENT=true"; else echo "GROQ_KEYS_PRESENT=false"; fi
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "THETA_ENABLE_FALLBACK=false"; fi
           if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "THETA_API_KEY_PRESENT=false"; fi
           if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "THETA_MODEL_CONFIGURED=false"; fi
