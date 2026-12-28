@@ -344,26 +344,34 @@ async function groq(){
  const original=process.env.GROQ_API_KEY;
  const keys=[...new Set([original,process.env.GROQ_API_KEY1,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
  if(!keys.length)return record('groq',false,'missing_key');
- const failures=[];
+ const outcomes=[];
  for(let index=0;index<keys.length;index++){
   process.env.GROQ_API_KEY=keys[index];
   const before=results.length;
   await groqSingleKey();
   const outcome=results[results.length-1];
-  if(outcome?.p==='groq'&&outcome.ok){
-   console.log('GROQ_KEY_ROTATION selected_key_slot='+(index+1)+' configured_key_slots='+keys.length+'; all configured slots are available to runtime rotation');
-   process.env.GROQ_API_KEY=original;
-   return;
-  }
   if(outcome?.p==='groq'){
-   failures.push('key_slot_'+(index+1)+':'+outcome.detail);
+   outcomes.push({slot:index+1,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
    results.splice(before);
+   console.log('GROQ_KEY_PROBE key_slot='+String(index+1)+' outcome='+(outcome.ok?'healthy':'unavailable')+' configured_key_slots='+String(keys.length));
+  }else{
+   outcomes.push({slot:index+1,ok:false,detail:'probe_result_missing'});
+   results.splice(before);
+   console.log('GROQ_KEY_PROBE key_slot='+String(index+1)+' outcome=unavailable configured_key_slots='+String(keys.length)+' reason=probe_result_missing');
   }
  }
  process.env.GROQ_API_KEY=original;
- record('groq',false,'all_configured_keys_failed; '+failures.join(' | '));
+ const healthy=outcomes.filter(item=>item.ok);
+ const failed=outcomes.filter(item=>!item.ok);
+ console.log('GROQ_KEY_PROBE_SUMMARY configured_key_slots='+String(keys.length)+' healthy_key_slots='+String(healthy.length)+' unavailable_key_slots='+String(failed.length));
+ if(healthy.length){
+  const selected=healthy[0];
+  put('validated_groq_model',selected.model||'');
+  record('groq',true,'individually_probed_key_slots='+String(keys.length)+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),selected.model);
+ }else{
+  record('groq',false,'all_configured_keys_failed; '+failed.map(item=>'key_slot_'+String(item.slot)+':'+String(item.detail||'unavailable')).join(' | '));
+ }
 }
-
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
  if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
