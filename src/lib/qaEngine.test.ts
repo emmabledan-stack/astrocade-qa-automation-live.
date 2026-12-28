@@ -17,6 +17,7 @@ import {
   extractNumericMetricsFromText,
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
+  isOwnerOnlyDraftPreviewAuthGate,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
   getNextPendingGameIndex,
@@ -361,6 +362,14 @@ test('score progression retains intermediate gains even when the final capture r
   assert.equal(hasObservedScoreIncrease(null, [0]), false);
   assert.equal(hasObservedScoreIncrease(null, [0, 3, 0]), true);
   assert.equal(hasObservedScoreIncrease(4, [4, 3, 4]), false);
+});
+
+test('owner-only preview sign-in gates are non-blocking only for isolated CI source-bundle testing', () => {
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(401, ''), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(403, 'Sign in to play'), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'Please sign in required to play'), true);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(404, '404 not found'), false);
+  assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'The game is ready'), false);
 });
 
 test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {
