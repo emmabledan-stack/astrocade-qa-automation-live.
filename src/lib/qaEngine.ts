@@ -587,9 +587,8 @@ export function hasObservedScoreIncrease(
 }
 
 /**
- * An owner-only draft preview can legitimately reject an isolated CI browser
- * that has no creator login. A sign-in gate is not a game defect when the
- * exact pulled private-draft bundle is subsequently tested in Chromium.
+ * Event-driven puzzle games redraw on input and do not require passive frame changes.
+ * Only games with an explicit continuous loop or a detected watch phase need this probe.
  */
 export function sourceDeclaresContinuousAnimationLoop(
   filesMap: Record<string, string> = {}
@@ -601,6 +600,11 @@ export function sourceDeclaresContinuousAnimationLoop(
   return /\brequestAnimationFrame\s*\(/.test(source) || /\bsetInterval\s*\(/.test(source);
 }
 
+/**
+ * An owner-only draft preview can legitimately reject an isolated CI browser
+ * that has no creator login. A sign-in gate is not a game defect when the
+ * exact pulled private-draft bundle is subsequently tested in Chromium.
+ */
 export function isOwnerOnlyDraftPreviewAuthGate(
   status: number | null | undefined,
   bodyText: string,
