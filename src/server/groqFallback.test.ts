@@ -308,15 +308,17 @@ test('Groq stops on an explicitly organization-wide daily quota', () => {
 });
 
 
-test('Groq rotates to the next explicitly configured key after an auth failure', async () => {
+test('Groq direct fallback rotates through all four configured key slots in order', async () => {
   const original = {
     one: process.env.GROQ_API_KEY,
+    oneAlternate: process.env.GROQ_API_KEY1,
     two: process.env.GROQ_API_KEY2,
     three: process.env.GROQ_API_KEY3,
   };
   process.env.GROQ_API_KEY = 'first-test-key';
-  process.env.GROQ_API_KEY2 = 'second-test-key';
-  process.env.GROQ_API_KEY3 = 'third-test-key';
+  process.env.GROQ_API_KEY1 = 'second-test-key';
+  process.env.GROQ_API_KEY2 = 'third-test-key';
+  process.env.GROQ_API_KEY3 = 'fourth-test-key';
   const seen: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const auth = new Headers(init?.headers).get('Authorization') ?? '';
@@ -345,8 +347,10 @@ test('Groq rotates to the next explicitly configured key after an auth failure',
     assert.ok(seen.includes('Bearer first-test-key'));
     assert.ok(seen.includes('Bearer second-test-key'));
     assert.ok(!seen.includes('Bearer third-test-key'));
+    assert.ok(!seen.includes('Bearer fourth-test-key'));
   } finally {
     if (original.one === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.one;
+    if (original.oneAlternate === undefined) delete process.env.GROQ_API_KEY1; else process.env.GROQ_API_KEY1 = original.oneAlternate;
     if (original.two === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.two;
     if (original.three === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.three;
   }
