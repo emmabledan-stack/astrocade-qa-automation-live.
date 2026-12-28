@@ -351,3 +351,39 @@ test('Groq rotates to the next explicitly configured key after an auth failure',
     if (original.three === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.three;
   }
 });
+
+
+test('Groq retries another chat model when a request exceeds one model context limit', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'llama-3.3-70b-versatile', active: true },
+          { id: 'llama-3.1-8b-instant', active: true },
+        ],
+      }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    attemptedModels.push(body.model);
+    if (body.model === 'llama-3.3-70b-versatile') {
+      return new Response(JSON.stringify({
+        error: { message: 'Please reduce the length of the messages or completion.' },
+      }), { status: 400 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":false,"patches":[]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  const result = await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Inspect the confirmed source defect.',
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.deepEqual(attemptedModels, ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+  assert.equal(result.model, 'llama-3.1-8b-instant');
+});
