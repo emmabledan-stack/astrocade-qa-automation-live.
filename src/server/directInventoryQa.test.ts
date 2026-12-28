@@ -1338,7 +1338,7 @@ test('successful retest metrics require a saved Astrocade repair', () => {
   assert.equal(summarizeDirectInventoryReports([report]).successfulRetestCount, 0);
 });
 
-test('fast source diagnostic report identifies syntax faults without claiming browser gameplay ran', () => {
+test('fast source diagnostic report marks confirmed syntax faults as repairable failures without claiming browser gameplay ran', () => {
   const game = {
     id: 'private-draft-1',
     title: 'Broken Source Game',
@@ -1354,12 +1354,13 @@ test('fast source diagnostic report identifies syntax faults without claiming br
     4,
     12
   );
-  assert.equal(report.finalStatus, 'NEEDS_REVIEW');
+  assert.equal(report.finalStatus, 'FAIL');
   assert.equal(report.realGameplayExecuted, false);
   assert.equal(report.featuresTested.find((step) => step.id === 'source_diagnostics')?.status, 'failed');
   assert.equal(report.featuresTested.find((step) => step.id === 'inventory_pull')?.durationMs, 12);
   assert.equal(report.bugsDiscovered.length, 1);
   assert.match(report.reviewReasons?.[0] ?? '', /gameplay was deferred/i);
+  assert.equal(report.bugsDiscovered[0].severity, 'major');
 });
 
 test('fast source diagnostic report preserves all deterministic issues for repair context', () => {
@@ -1373,6 +1374,7 @@ test('fast source diagnostic report preserves all deterministic issues for repai
   };
   const issues = ['Invalid JSON in package.json.', 'Syntax error in main.js.'];
   const report = createSourceDiagnosticReport(game, 'https://example.invalid/play', issues, 7, 15);
+  assert.equal(report.finalStatus, 'FAIL');
   assert.equal(report.bugsDiscovered.length, 2);
   assert.deepEqual(report.bugsDiscovered.map((bug) => bug.message), issues);
   assert.equal(report.playableUrl, 'https://example.invalid/play');
