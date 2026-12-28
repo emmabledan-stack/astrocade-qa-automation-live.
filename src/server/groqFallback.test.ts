@@ -308,6 +308,13 @@ test('Groq stops on an explicitly organization-wide daily quota', () => {
 });
 
 
+test('Groq key rotation classifies retryable model errors without rotating on malformed requests', () => {
+  assert.equal(new GroqProviderError(400, 'Model allam-2-7b failed_generation: unsupported model response format.').retryableForKeyRotation, true);
+  assert.equal(new GroqProviderError(400, 'Malformed JSON request body.').retryableForKeyRotation, false);
+  assert.equal(new GroqProviderError(429, 'Rate limit reached for model openai/gpt-oss-120b.').retryableForKeyRotation, true);
+  assert.equal(new GroqProviderError(401, 'Invalid API key.').retryableForKeyRotation, true);
+});
+
 test('Groq direct fallback includes the first alternate key and stops after success', async () => {
   const original = {
     one: process.env.GROQ_API_KEY,

@@ -938,6 +938,50 @@ test('Groq fallback rotates through configured keys after quota or authenticatio
 });
 
 
+test('Groq rotates through all four keys after retryable model-level 400 failures', async () => {
+  const original = {
+    key1: process.env.GROQ_API_KEY,
+    key1a: process.env.GROQ_API_KEY1,
+    key2: process.env.GROQ_API_KEY2,
+    key3: process.env.GROQ_API_KEY3,
+  };
+  process.env.GROQ_API_KEY = 'model-error-primary-key';
+  process.env.GROQ_API_KEY1 = 'model-error-secondary-key';
+  process.env.GROQ_API_KEY2 = 'model-error-tertiary-key';
+  process.env.GROQ_API_KEY3 = 'model-error-quaternary-key';
+  const attempted: string[] = [];
+  try {
+    const result = await generateWithAiFallback<string>(
+      { systemInstruction: 'Return JSON.', contents: 'Test model-specific retry rotation.' },
+      {
+        groq: async <T = string>(request: GroqFallbackRequest) => {
+          attempted.push(String(request.apiKey));
+          if (request.apiKey !== 'model-error-quaternary-key') {
+            throw new GroqProviderError(400, 'Model allam-2-7b failed_generation: unsupported model response format.');
+          }
+          return { model: 'test-model', result: '{"ok":true}' as T };
+        },
+        theta: async () => { throw new Error('Theta should not be called'); },
+        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+      },
+      { skipCloudflare: true, skipOpenRouter: true },
+    );
+    assert.deepEqual(attempted, [
+      'model-error-primary-key',
+      'model-error-secondary-key',
+      'model-error-tertiary-key',
+      'model-error-quaternary-key',
+    ]);
+    assert.equal(result.provider, 'groq');
+    assert.equal(result.result, '{"ok":true}');
+  } finally {
+    if (original.key1 === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.key1;
+    if (original.key1a === undefined) delete process.env.GROQ_API_KEY1; else process.env.GROQ_API_KEY1 = original.key1a;
+    if (original.key2 === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.key2;
+    if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
+  }
+});
+
 test('Groq rotates to the next configured key after a transient provider failure', async () => {
   const original = {
     key1: process.env.GROQ_API_KEY,
