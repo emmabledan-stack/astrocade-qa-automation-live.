@@ -1747,7 +1747,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 5: Pause & Resume test Ã¢ÂÂ ONLY if a pause control exists in DOM, canvas, or source
+      // Step 5: Pause & Resume test - ONLY if a pause control exists in DOM, canvas, or source
       const tPause = Date.now();
       const pauseBtn = await tryClickFirstSelector(gameFrame, plan.pauseSelectors);
       const canvasPausePt = !pauseBtn ? await findCanvasLabelPoint(gameFrame, /^PAUSE$/i) : null;
@@ -1824,7 +1824,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 6: Restart test Ã¢ÂÂ ONLY if a restart control exists in DOM, canvas, or source
+      // Step 6: Restart test - ONLY if a restart control exists in DOM, canvas, or source
       const tRestart = Date.now();
       const preRestartState = await captureSurfaceState(page, gameFrame);
       const restartBtn = await tryClickFirstSelector(gameFrame, plan.restartSelectors);
