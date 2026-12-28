@@ -344,16 +344,16 @@ test('extractNumericMetricsFromText reads canvas HUD labels and values emitted a
 });
 
 test('score probe reads numeric-only DOM HUD values as the live score', () => {
-  assert.equal(extractNumericMetricsFromProbeText('', '\\u2605 0/20', '').score, 0);
-  assert.equal(extractNumericMetricsFromProbeText('', '\\u2605 7/20', '').score, 7);
-  assert.equal(extractNumericMetricsFromProbeText('Lives: 3', '\\u2605 12/20', '').score, 12);
+  assert.equal(extractNumericMetricsFromProbeText('', '\u2605 0/20', '').score, 0);
+  assert.equal(extractNumericMetricsFromProbeText('', '\u2605 7/20', '').score, 7);
+  assert.equal(extractNumericMetricsFromProbeText('Lives: 3', '\u2605 12/20', '').score, 12);
   assert.equal(extractNumericMetricsFromProbeText('', '', 'SCORE | 9').score, 9);
 });
 
 test('score probe recognizes star-counter progression drawn directly on canvas', () => {
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | \\u2605 | 0/12').score, 0);
-  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | \\u2605 | 5/12').score, 5);
-  assert.equal(extractNumericMetricsFromProbeText('', '', '\\u2605 11/18 | STREAK 2').score, 11);
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | \u2605 | 0/12').score, 0);
+  assert.equal(extractNumericMetricsFromProbeText('', '', 'ROUTE CHALLENGE | \u2605 | 5/12').score, 5);
+  assert.equal(extractNumericMetricsFromProbeText('', '', '\u2605 11/18 | STREAK 2').score, 11);
   assert.equal(extractNumericMetricsFromProbeText('', '', 'STREAK 2 | HIGH SCORE 90').score, null);
 });
 
@@ -624,7 +624,7 @@ test('batch queue skips already-tested games on resume and summarizes statuses i
   assert.equal(batch.itemStatuses.g3, 'needs_review');
   assert.equal(batch.itemStatuses.g4, 'waiting');
   assert.equal(formatQaStatusLabel('NEEDS_REVIEW'), 'NEEDS REVIEW');
-  assert.equal(formatQaStatusLabel('REPAIRED_RETEST_PASSED'), 'REPAIRED \\u2014 RETEST PASSED');
+  assert.equal(formatQaStatusLabel('REPAIRED_RETEST_PASSED'), 'REPAIRED \u2014 RETEST PASSED');
 });
 
 test('generateStructuredQaReportExport produces valid versioned JSON schema with all required fields and local screenshot notes', () => {
