@@ -301,7 +301,6 @@ export async function generateWithAiFallback<T = string>(
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
   const groqKeys = [...new Set([
     process.env.GROQ_API_KEY,
-    process.env.GROQ_API_KEY2,
     process.env.GROQ_API_KEY1,
     process.env.GROQ_API_KEY2,
     process.env.GROQ_API_KEY3,
