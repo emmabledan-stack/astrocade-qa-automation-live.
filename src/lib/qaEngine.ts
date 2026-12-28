@@ -87,6 +87,12 @@ export function discoverControlsFromSource(
     else if (raw.length === 1 && /^[a-z]$/i.test(raw)) sourceKeys.add(`Key${raw.toUpperCase()}`);
   }
   for (const item of candidateKeyMap) if (item.pattern.test(combined)) sourceKeys.add(item.key);
+  // Some canvas puzzles encode their exact numeric controls as a string set,
+  // e.g. "1234567".includes(event.key). Probe only the digits actually declared.
+  const numericStringIncludes = /(['"\x60])([1-9]{2,9})\1\s*\.\s*includes\s*\(\s*(?:[A-Za-z_$][\w$]*\.)?key\s*\)/g;
+  for (const match of combined.matchAll(numericStringIncludes)) {
+    for (const digit of match[2]) sourceKeys.add('Digit' + digit);
+  }
   // Canvas puzzle games often encode numeric selection as a regex rather than
   // literal key comparisons, e.g. /^[1-9]$/.test(event.key), or expose a visible
   // instruction such as "use 1-9 keys". Probe the complete declared range.
@@ -583,19 +589,51 @@ export function hasObservedScoreIncrease(
 }
 
 /**
+ * Event-driven puzzle games redraw on input and do not require passive frame changes.
+ * Only games with an explicit continuous loop or a detected watch phase need this probe.
+ */
+export function sourceDeclaresContinuousAnimationLoop(
+  filesMap: Record<string, string> = {}
+): boolean {
+  const source = Object.entries(filesMap)
+    .filter(([filePath]) => /\.(?:js|mjs|cjs|ts|html)$/i.test(filePath))
+    .map(([, content]) => content)
+    .join('\n');
+  return /\brequestAnimationFrame\s*\(/.test(source) || /\bsetInterval\s*\(/.test(source);
+}
+
+/**
  * An owner-only draft preview can legitimately reject an isolated CI browser
  * that has no creator login. A sign-in gate is not a game defect when the
  * exact pulled private-draft bundle is subsequently tested in Chromium.
  */
 export function isOwnerOnlyDraftPreviewAuthGate(
   status: number | null | undefined,
-  bodyText: string
+  bodyText: string,
+  finalUrl = ''
 ): boolean {
   const text = String(bodyText || '').toLowerCase();
-  if (text.includes('404') || text.includes('black hole')) return false;
-  return status === 401 || status === 403 ||
-    text.includes('sign in to play') || text.includes('sign in required');
-}
+  const url = String(finalUrl || '').toLowerCase();
+  if (status === 404 || text.includes('404') || text.includes('black hole')) return false;
+  const explicitAuthGate = [
+    'sign in to play',
+    'sign in required',
+    'sign in to continue',
+    'sign in to view this draft',
+    'log in to continue',
+    'login required',
+    'authentication required',
+    'cloudflare access',
+    'owner-only preview',
+    'only the creator can view',
+    'only the owner can view',
+    'private draft preview requires sign in',
+  ].some((phrase) => text.includes(phrase));
+  const accessDeniedWithPrivateContext =
+    /(?:access denied|not authorized|unauthorized|you do not have access|you don't have access)/i.test(text) &&
+    /(?:private|owner|sign in|log in|login|authentication|cloudflare|draft)/i.test(text);
+  const loginRedirect = /\/(?:login|log-in|sign-in|auth\/login|access\/login)(?:[/?#]|$)/i.test(url);
+  
 
 export interface ConfirmedControlFailure {
   controlName: string;
