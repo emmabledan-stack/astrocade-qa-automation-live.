@@ -621,19 +621,17 @@ export function isOwnerOnlyDraftPreviewAuthGate(
     'log in to continue',
     'login required',
     'authentication required',
-    'not authorized',
-    'unauthorized',
-    'access denied',
     'cloudflare access',
     'owner-only preview',
     'only the creator can view',
     'only the owner can view',
-    'you do not have access',
-    "you don't have access",
     'private draft preview requires sign in',
   ].some((phrase) => text.includes(phrase));
+  const accessDeniedWithPrivateContext =
+    /(?:access denied|not authorized|unauthorized|you do not have access|you don't have access)/i.test(text) &&
+    /(?:private|owner|sign in|log in|login|authentication|cloudflare|draft)/i.test(text);
   const loginRedirect = /\/(?:login|log-in|sign-in|auth\/login|access\/login)(?:[/?#]|$)/i.test(url);
-  return status === 401 || status === 403 || explicitAuthGate || loginRedirect;
+  return status === 401 || status === 403 || explicitAuthGate || accessDeniedWithPrivateContext || loginRedirect;
 }
 
 export interface ConfirmedControlFailure {
