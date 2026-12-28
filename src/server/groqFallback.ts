@@ -248,7 +248,7 @@ export async function generateWithGroqFallback<T = string>(
 ): Promise<GroqFallbackResult<T>> {
   const configuredKeys = request.apiKey
     ? [request.apiKey.trim()]
-    : [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3]
+    : [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY1, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3]
         .map((key) => key?.trim() ?? '')
         .filter(Boolean);
   const keys = [...new Set(configuredKeys)].filter(Boolean);
