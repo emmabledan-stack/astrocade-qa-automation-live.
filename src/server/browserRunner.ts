@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
 import {
   buildAdaptiveTestPlan,
+  CANVAS_START_LABEL_PATTERN,
   resolveAdaptiveCanvasInputPoint,
   evaluateGameQaOutcome,
   extractNumericMetricsFromProbeText,
@@ -1746,7 +1747,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 5: Pause & Resume test — ONLY if a pause control exists in DOM, canvas, or source
+      // Step 5: Pause & Resume test â ONLY if a pause control exists in DOM, canvas, or source
       const tPause = Date.now();
       const pauseBtn = await tryClickFirstSelector(gameFrame, plan.pauseSelectors);
       const canvasPausePt = !pauseBtn ? await findCanvasLabelPoint(gameFrame, /^PAUSE$/i) : null;
@@ -1823,7 +1824,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         });
       }
 
-      // Step 6: Restart test — ONLY if a restart control exists in DOM, canvas, or source
+      // Step 6: Restart test â ONLY if a restart control exists in DOM, canvas, or source
       const tRestart = Date.now();
       const preRestartState = await captureSurfaceState(page, gameFrame);
       const restartBtn = await tryClickFirstSelector(gameFrame, plan.restartSelectors);
@@ -1980,6 +1981,47 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               proto.__qaContextTrackingPatched = true;
             }
           });
+          await mobileContext.addInitScript(() => {
+            type CanvasTextEntry = { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number };
+            const win = window as unknown as { __qaCanvasTexts?: Map<string, CanvasTextEntry> };
+            const textMap = new Map<string, CanvasTextEntry>();
+            win.__qaCanvasTexts = textMap;
+            const proto = CanvasRenderingContext2D.prototype as unknown as {
+              fillText: (text: string, x: number, y: number, maxWidth?: number) => void;
+              strokeText: (text: string, x: number, y: number, maxWidth?: number) => void;
+              __qaCanvasTextProbePatched?: boolean;
+            };
+            const record = (context: CanvasRenderingContext2D, text: string, x: number, y: number) => {
+              try {
+                const value = String(text ?? '').trim();
+                if (!value) return;
+                const metrics = context.measureText(value);
+                const width = metrics.width;
+                const align = context.textAlign || 'start';
+                const left = align === 'center' ? x - width / 2 : align === 'right' || align === 'end' ? x - width : x;
+                const fontSize = Number.parseFloat(context.font.match(/(\\d+(?:\\.\\d+)?)px/)?.[1] || '16');
+                const ascent = metrics.actualBoundingBoxAscent || fontSize * 0.8;
+                const descent = metrics.actualBoundingBoxDescent || fontSize * 0.2;
+                const key = Math.round(x / 8) + ':' + Math.round(y / 8) + ':' + value;
+                textMap.set(key, { text: value, left, right: left + width, top: y - ascent, bottom: y + descent, y, sizePx: fontSize, canvasW: context.canvas.width, canvasH: context.canvas.height, ts: Date.now() });
+              } catch {}
+            };
+            if (!proto.__qaCanvasTextProbePatched) {
+              const originalFillText = proto.fillText;
+              const originalStrokeText = proto.strokeText;
+              proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+                record(this, text, x, y);
+                if (maxWidth === undefined) return originalFillText.call(this, text, x, y);
+                return originalFillText.call(this, text, x, y, maxWidth);
+              };
+              proto.strokeText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+                record(this, text, x, y);
+                if (maxWidth === undefined) return originalStrokeText.call(this, text, x, y);
+                return originalStrokeText.call(this, text, x, y, maxWidth);
+              };
+              proto.__qaCanvasTextProbePatched = true;
+            }
+          });
           const mobilePage = await mobileContext.newPage();
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
@@ -2018,7 +2060,13 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
           await mobilePage.waitForTimeout(500);
 
           let mobileTarget = await findGameTargetFrame(mobilePage);
-          await tryClickFirstSelector(mobileTarget.frame, plan.startSelectors);
+          const mobileClickedStart = await tryClickFirstSelector(mobileTarget.frame, plan.startSelectors);
+          const mobileCanvasStartPoint = !mobileClickedStart
+            ? await findCanvasLabelPoint(mobileTarget.frame, CANVAS_START_LABEL_PATTERN, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
+            : null;
+          if (!mobileClickedStart && mobileCanvasStartPoint) {
+            await mobilePage.touchscreen.tap(mobileCanvasStartPoint.x, mobileCanvasStartPoint.y);
+          }
           await mobilePage.waitForTimeout(300);
           mobileTarget = await findGameTargetFrame(mobilePage);
           const mobileBaselineState = await captureSurfaceState(mobilePage, mobileTarget.frame);
