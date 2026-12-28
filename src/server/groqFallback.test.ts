@@ -306,3 +306,48 @@ test('Groq stops on an explicitly organization-wide daily quota', () => {
   assert.equal(error.modelSpecificRateLimit, false);
   assert.equal(error.quotaLimited, true);
 });
+
+
+test('Groq rotates to the next explicitly configured key after an auth failure', async () => {
+  const original = {
+    one: process.env.GROQ_API_KEY,
+    two: process.env.GROQ_API_KEY2,
+    three: process.env.GROQ_API_KEY3,
+  };
+  process.env.GROQ_API_KEY = 'first-test-key';
+  process.env.GROQ_API_KEY2 = 'second-test-key';
+  process.env.GROQ_API_KEY3 = 'third-test-key';
+  const seen: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get('Authorization') ?? '';
+    seen.push(auth);
+    if (auth === 'Bearer first-test-key') {
+      return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status: 401 });
+    }
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({ data: [{ id: 'llama-3.3-70b-versatile', active: true }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":true,"patches":[{"fileName":"game.js","updatedContent":"const score = 1;"}]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithGroqFallback<string>({
+      systemInstruction: 'Return strict repair JSON.',
+      contents: 'Repair the confirmed issue.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+      validateResult: (raw) => {
+        if (!String(raw).includes('"canSafelyRepair":true')) throw new Error('invalid repair response');
+      },
+    });
+    assert.equal(result.model, 'llama-3.3-70b-versatile');
+    assert.ok(seen.includes('Bearer first-test-key'));
+    assert.ok(seen.includes('Bearer second-test-key'));
+    assert.ok(!seen.includes('Bearer third-test-key'));
+  } finally {
+    if (original.one === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = original.one;
+    if (original.two === undefined) delete process.env.GROQ_API_KEY2; else process.env.GROQ_API_KEY2 = original.two;
+    if (original.three === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.three;
+  }
+});
