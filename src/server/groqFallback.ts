@@ -107,7 +107,7 @@ async function readJsonResponse(response: Response): Promise<Record<string, unkn
   return parsed as Record<string, unknown>;
 }
 
-export async function generateWithGroqFallback<T = string>(
+async function generateWithGroqUsingKey<T = string>(
   request: GroqFallbackRequest
 ): Promise<GroqFallbackResult<T>> {
   const apiKey = (request.apiKey ?? process.env.GROQ_API_KEY)?.trim();
@@ -235,4 +235,53 @@ export async function generateWithGroqFallback<T = string>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+
+/**
+ * Rotate only across explicitly configured Groq keys belonging to the
+ * operator. Each key is tried at most once; values are never logged.
+ * Model-specific limits are handled inside the per-key model cascade.
+ */
+export async function generateWithGroqFallback<T = string>(
+  request: GroqFallbackRequest
+): Promise<GroqFallbackResult<T>> {
+  const configuredKeys = request.apiKey
+    ? [request.apiKey.trim()]
+    : [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3]
+        .map((key) => key?.trim() ?? '')
+        .filter(Boolean);
+  const keys = [...new Set(configuredKeys)].filter(Boolean);
+  if (keys.length === 0) {
+    throw new GroqProviderError(401, 'No configured Groq API key is available.');
+  }
+
+  let lastError: unknown;
+  for (let index = 0; index < keys.length; index++) {
+    try {
+      const result = await generateWithGroqUsingKey<T>({ ...request, apiKey: keys[index] });
+      console.info('[groq-key-rotation]', JSON.stringify({
+        outcome: 'succeeded',
+        keySlot: index + 1,
+        configuredKeySlots: keys.length,
+      }));
+      return result;
+    } catch (error) {
+      const normalized = error instanceof GroqProviderError
+        ? error
+        : new GroqProviderError(503, error instanceof Error ? error.message : String(error));
+      lastError = normalized;
+      const canRotate = normalized.authError || normalized.quotaLimited ||
+        normalized.status >= 500 || normalized.status === 408;
+      console.info('[groq-key-rotation]', JSON.stringify({
+        outcome: 'failed',
+        keySlot: index + 1,
+        configuredKeySlots: keys.length,
+        status: normalized.status,
+        rotating: canRotate && index < keys.length - 1,
+      }));
+      if (!canRotate || index === keys.length - 1) throw normalized;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new GroqProviderError(503, 'All configured Groq keys failed.');
 }
