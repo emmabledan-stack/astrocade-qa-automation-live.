@@ -308,7 +308,7 @@ test('Groq stops on an explicitly organization-wide daily quota', () => {
 });
 
 
-test('Groq direct fallback rotates through all four configured key slots in order', async () => {
+test('Groq direct fallback includes the first alternate key and stops after success', async () => {
   const original = {
     one: process.env.GROQ_API_KEY,
     oneAlternate: process.env.GROQ_API_KEY1,
