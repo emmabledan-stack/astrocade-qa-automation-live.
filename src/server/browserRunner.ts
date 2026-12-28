@@ -8,6 +8,7 @@ import {
   evaluateGameQaOutcome,
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
+  isOwnerOnlyDraftPreviewAuthGate,
   isNonGameConsoleNoise,
   isNonGameNetworkNoise,
 } from '../lib/qaEngine.ts';
@@ -690,6 +691,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let scoreChanged = false;
   let infrastructureFailure: string | undefined;
   let privateDraftPreviewLoaded = false;
+  let privateDraftPreviewAuthRequired = false;
 
   const hasBundleHtmlOrJs = Object.keys(filesMap).some((f) =>
     /\.(html|htm|js|mjs)$/i.test(f)
@@ -1043,9 +1045,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         await page.waitForTimeout(1500);
         const bodyText = await page.evaluate(() => (document.body?.innerText || '').toLowerCase());
         const statusOk = resp ? resp.status() < 400 : true;
+        privateDraftPreviewAuthRequired = isOwnerOnlyDraftPreviewAuthGate(resp?.status(), bodyText);
         const looksBlocked =
-          bodyText.includes('sign in to play') ||
-          bodyText.includes('sign in required') ||
+          privateDraftPreviewAuthRequired ||
           bodyText.includes('404') ||
           bodyText.includes('black hole');
         if (statusOk && !looksBlocked) {
@@ -2163,13 +2165,24 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   const bugs = evaluated.bugs;
   const reviewReasons = [...evaluated.reviewReasons];
   let finalStatus = evaluated.finalStatus;
-  if (game.isPrivateDraft && !privateDraftPreviewLoaded) {
+  if (game.isPrivateDraft && !privateDraftPreviewLoaded &&
+      !(privateDraftPreviewAuthRequired && executionMode === 'genuine_browser_bundle')) {
     reviewReasons.push(
       draftPlayUrl
         ? 'The owner-only private-draft preview could not be opened; only the pulled source bundle was tested. The published game URL was not used.'
         : 'pull_game did not provide an owner-only draft_play_url; only the pulled source bundle was tested. The published game URL was not used.'
     );
     if (finalStatus === 'PASS') finalStatus = 'NEEDS_REVIEW';
+  } else if (game.isPrivateDraft && !privateDraftPreviewLoaded && privateDraftPreviewAuthRequired &&
+      executionMode === 'genuine_browser_bundle') {
+    steps.push({
+      id: 'private_draft_preview_access',
+      name: 'Owner-only private-draft preview access',
+      passed: true,
+      status: 'not_applicable',
+      detail: 'The owner-only preview requires the creator login, which is not shared with the isolated CI browser. The exact pulled private-draft source bundle was tested in Chromium instead; no published URL was used.',
+      durationMs: 0,
+    });
   }
 
   return {
