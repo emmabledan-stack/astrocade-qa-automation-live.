@@ -1075,7 +1075,7 @@ export function formatQaStatusLabel(status: QaFinalStatus): string {
     case 'FAIL':
       return 'FAIL';
     case 'REPAIRED_RETEST_PASSED':
-      return 'REPAIRED \\u2014 RETEST PASSED';
+      return 'REPAIRED \u2014 RETEST PASSED';
     case 'NEEDS_REVIEW':
       return 'NEEDS REVIEW';
     default:
