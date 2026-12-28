@@ -304,7 +304,7 @@ async function groqSingleKey(){
 
 async function groq(){
  const original=process.env.GROQ_API_KEY;
- const keys=[...new Set([original,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
+ const keys=[...new Set([original,process.env.GROQ_API_KEY1,process.env.GROQ_API_KEY2,process.env.GROQ_API_KEY3].map(value=>String(value||'').trim()).filter(Boolean))];
  if(!keys.length)return record('groq',false,'missing_key');
  const failures=[];
  for(let index=0;index<keys.length;index++){
@@ -313,7 +313,7 @@ async function groq(){
   await groqSingleKey();
   const outcome=results[results.length-1];
   if(outcome?.p==='groq'&&outcome.ok){
-   console.log('GROQ_KEY_ROTATION selected_key_slot='+(index+1)+' configured_key_slots='+keys.length);
+   console.log('GROQ_KEY_ROTATION selected_key_slot='+(index+1)+' configured_key_slots='+keys.length+'; all configured slots are available to runtime rotation');
    process.env.GROQ_API_KEY=original;
    return;
   }
