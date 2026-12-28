@@ -14,6 +14,9 @@ const originalEnv = {
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
   openrouter: process.env.OPENROUTER_API_KEY,
+  openrouter1: process.env.OPENROUTER_API_KEY1,
+  openrouter2: process.env.OPENROUTER_API_KEY2,
+  openrouter3: process.env.OPENROUTER_API_KEY3,
   openrouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
   cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
   cloudflareAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
@@ -24,6 +27,9 @@ const originalEnv = {
 
 function configureProviders() {
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY1;
+  delete process.env.OPENROUTER_API_KEY2;
+  delete process.env.OPENROUTER_API_KEY3;
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
   // Unit tests must never call real providers unless a test explicitly opts in with a mock.
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
@@ -55,8 +61,10 @@ function restoreProviders() {
   else process.env.THETA_API_KEY = originalEnv.thetaKey;
   if (originalEnv.thetaModel === undefined) delete process.env.THETA_MODEL;
   else process.env.THETA_MODEL = originalEnv.thetaModel;
-  if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
-  else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
+  if (originalEnv.openrouter1 === undefined) delete process.env.OPENROUTER_API_KEY1; else process.env.OPENROUTER_API_KEY1 = originalEnv.openrouter1;
+  if (originalEnv.openrouter2 === undefined) delete process.env.OPENROUTER_API_KEY2; else process.env.OPENROUTER_API_KEY2 = originalEnv.openrouter2;
+  if (originalEnv.openrouter3 === undefined) delete process.env.OPENROUTER_API_KEY3; else process.env.OPENROUTER_API_KEY3 = originalEnv.openrouter3;
   if (originalEnv.openrouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = originalEnv.openrouterPreflight;
   if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
   else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
@@ -481,6 +489,38 @@ test('OpenRouter works as the only configured secondary provider', async () => {
 });
 
 
+test('OpenRouter rotates to the next configured account after an authentication failure', async () => {
+  const previousKey = process.env.OPENROUTER_API_KEY;
+  const previousKey1 = process.env.OPENROUTER_API_KEY1;
+  const previousKey2 = process.env.OPENROUTER_API_KEY2;
+  const previousKey3 = process.env.OPENROUTER_API_KEY3;
+  process.env.OPENROUTER_API_KEY = 'invalid-account-key';
+  process.env.OPENROUTER_API_KEY1 = 'healthy-account-key';
+  delete process.env.OPENROUTER_API_KEY2; delete process.env.OPENROUTER_API_KEY3;
+  const seenAuthorization: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const authorization = new Headers(init?.headers).get('Authorization') || '';
+    if (url.endsWith('/models')) {
+      seenAuthorization.push(authorization);
+      return new Response(JSON.stringify({ data: [{ id: 'free/text-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } }] }), { status: 200 });
+    }
+    seenAuthorization.push(authorization);
+    if (authorization === 'Bearer invalid-account-key') return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status: 401 });
+    return new Response(JSON.stringify({ model: 'free/text-model:free', choices: [{ message: { content: 'rotation-ok' } }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({ systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch });
+    assert.equal(result.result, 'rotation-ok');
+    assert.ok(seenAuthorization.includes('Bearer invalid-account-key'));
+    assert.ok(seenAuthorization.includes('Bearer healthy-account-key'));
+  } finally {
+    if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = previousKey;
+    if (previousKey1 === undefined) delete process.env.OPENROUTER_API_KEY1; else process.env.OPENROUTER_API_KEY1 = previousKey1;
+    if (previousKey2 === undefined) delete process.env.OPENROUTER_API_KEY2; else process.env.OPENROUTER_API_KEY2 = previousKey2;
+    if (previousKey3 === undefined) delete process.env.OPENROUTER_API_KEY3; else process.env.OPENROUTER_API_KEY3 = previousKey3;
+  }
+});
 test('OpenRouter adapter sends JSON mode and returns the selected model response', async () => {
   const sentBodies: Array<Record<string, unknown>> = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {

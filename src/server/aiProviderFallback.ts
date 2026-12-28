@@ -52,10 +52,11 @@ function toOpenRouterMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
-export async function generateWithOpenRouterFallback<T = string>(
-  request: GroqFallbackRequest
+async function generateWithOpenRouterForKey<T = string>(
+  request: GroqFallbackRequest,
+  apiKeyOverride?: string,
 ): Promise<GroqFallbackResult<T>> {
-  const apiKey = (request.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
+  const apiKey = (apiKeyOverride ?? request.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
   if (!apiKey) throw new OpenRouterProviderError(401, 'OPENROUTER_API_KEY is not configured.');
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 30_000;
@@ -192,6 +193,27 @@ export async function generateWithOpenRouterFallback<T = string>(
   throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All OpenRouter model attempts failed.');
 }
 
+/** Rotate accounts only for credential or account-wide quota/billing failures. */
+export async function generateWithOpenRouterFallback<T = string>(request: GroqFallbackRequest): Promise<GroqFallbackResult<T>> {
+  const keys = request.apiKey ? [request.apiKey.trim()].filter(Boolean) : [...new Set([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].map(key => key?.trim()).filter((key): key is string => Boolean(key)))];
+  if (!keys.length) throw new OpenRouterProviderError(401, 'No OpenRouter API keys are configured.');
+  let lastError: unknown;
+  for (let index = 0; index < keys.length; index++) {
+    try {
+      const result = await generateWithOpenRouterForKey<T>({ ...request, apiKey: keys[index] }, keys[index]);
+      if (index > 0) console.info('[openrouter-key-rotation]', JSON.stringify({ outcome: 'succeeded', keySlot: index + 1, configuredKeySlots: keys.length }));
+      return result;
+    } catch (error) {
+      lastError = error;
+      const providerError = error instanceof OpenRouterProviderError ? error : null;
+      const rotate = providerError?.authError === true || (providerError?.quotaLimited === true && providerError.retryableRateLimit !== true);
+      console.info('[openrouter-key-rotation]', JSON.stringify({ outcome: 'failed', keySlot: index + 1, configuredKeySlots: keys.length, status: providerError?.status, rotation: rotate && index < keys.length - 1 ? 'next_key' : 'stop' }));
+      if (!rotate || index === keys.length - 1) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All configured OpenRouter keys failed.');
+}
+
 export interface SecondaryProviderCircuitState {
   cloudflareUnavailable?: boolean;
   cloudflareStatus?: number;
@@ -253,7 +275,7 @@ export async function generateWithAiFallback<T = string>(
   options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
