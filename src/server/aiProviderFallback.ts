@@ -303,6 +303,7 @@ export async function generateWithAiFallback<T = string>(
     process.env.GROQ_API_KEY,
     process.env.GROQ_API_KEY2,
     process.env.GROQ_API_KEY3,
+    process.env.GROQ_API_KEY4,
   ].map((key) => key?.trim()).filter((key): key is string => Boolean(key)))];
   if (options.circuitState?.groqUnavailable === true) {
     recordProviderAttempt('groq', 'skipped', {
