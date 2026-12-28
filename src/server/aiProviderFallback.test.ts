@@ -957,3 +957,44 @@ test('Groq rotates to the next configured key after a transient provider failure
     if (original.key3 === undefined) delete process.env.GROQ_API_KEY3; else process.env.GROQ_API_KEY3 = original.key3;
   }
 });
+
+
+test('OpenRouter excludes free models with missing or non-text modality metadata', async () => {
+  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
+  process.env.OPENROUTER_FALLBACK_MODEL = 'lyria/lyria-2:free';
+  const sentModels: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/models')) {
+      return new Response(JSON.stringify({ data: [
+        { id: 'lyria/lyria-2:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'audio/voice-model:free', architecture: { modality: 'text->audio' }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'unknown/modality-model:free', architecture: {}, pricing: { prompt: '0', completion: '0' } },
+        { id: 'text/good-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+      ] }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sentModels.push(body.model);
+    if (body.model === 'openrouter/free') {
+      return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({
+      model: body.model,
+      choices: [{ message: { content: '{"canSafelyRepair":false}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithOpenRouterFallback<string>({
+      apiKey: 'test-openrouter-key',
+      model: 'lyria/lyria-2:free',
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Text-only repair request.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(sentModels, ['openrouter/free', 'text/good-model:free']);
+    assert.equal(result.model, 'text/good-model:free');
+  } finally {
+    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
+    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+  }
+});
