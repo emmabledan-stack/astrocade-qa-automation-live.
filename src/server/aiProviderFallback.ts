@@ -83,6 +83,7 @@ export async function generateWithOpenRouterFallback<T = string>(
             Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
             Number(promptPrice) === 0 && Number(completionPrice) === 0);
         if (id && isFree && modality.includes('->text') &&
+            !/(audio|image|video)/i.test(modality) &&
             !/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(id)) {
           discoveredModels.push({
             id,
