@@ -118,6 +118,33 @@ test('discoverControlsFromSource identifies actual controls without assuming pau
   assert.equal(puzzle.category, 'puzzle_turn');
 });
 
+test('gameplay probes exclude pause, mute, and restart utility shortcuts', () => {
+  const source = {
+    'game.js': `
+      const keys = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'KeyP', 'KeyM', 'KeyR'];
+      window.addEventListener('keydown', event => {
+        if (event.code === 'KeyP') togglePause();
+        if (event.code === 'KeyM') toggleMute();
+        if (event.code === 'KeyR') restartGame();
+        if (event.code === 'ArrowLeft' || event.code === 'ArrowRight' ||
+            event.code === 'KeyA' || event.code === 'KeyD') movePlayer(event.code);
+      });
+      // Pause, mute, and restart controls are separate from gameplay.
+      const labels = 'PAUSE MUTE SOUND RESTART';
+    `,
+  };
+  const discovered = discoverControlsFromSource('Utility Shortcut Test', source);
+  assert.deepEqual(discovered.actionKeys, ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD']);
+  assert.ok(discovered.pauseControls.includes('KeyP'));
+  assert.ok(discovered.restartControls.includes('KeyR'));
+
+  const plan = buildAdaptiveTestPlan('Utility Shortcut Test', source);
+  const gameplayKeys = plan.gameplayInputs.filter((action) => action.type === 'key').map((action) => action.key);
+  assert.deepEqual(gameplayKeys, ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD']);
+  assert.ok(plan.pauseKeys.includes('KeyP'));
+  assert.ok(plan.restartKeys.includes('KeyR'));
+});
+
 test('adaptive plans target source-declared start and DOM gameplay buttons', () => {
   const source = {
     'game.js': `
