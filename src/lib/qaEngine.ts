@@ -95,9 +95,23 @@ export function discoverControlsFromSource(
   if (numericSelectionDeclared) {
     for (let digit = 1; digit <= 9; digit++) sourceKeys.add(`Digit${digit}`);
   }
+  // Utility shortcuts are tested in their dedicated pause/restart/audio
+  // checks; never dispatch them as gameplay actions. Doing so can pause or
+  // restart a game before its actual movement/action keys are exercised.
+  const utilityKeys = new Set<string>();
+  if (/pause/i.test(lower)) {
+    if (sourceKeys.has('KeyP')) utilityKeys.add('KeyP');
+    if (sourceKeys.has('Escape')) utilityKeys.add('Escape');
+  }
+  if (/(restart|play again|retry|reset)/i.test(lower) && sourceKeys.has('KeyR')) {
+    utilityKeys.add('KeyR');
+  }
+  if (/(mute|sound|audio)/i.test(lower) && sourceKeys.has('KeyM')) {
+    utilityKeys.add('KeyM');
+  }
   const orderedActionKeys = [
-    ...Array.from(sourceKeys).filter((key) => /^Digit[1-9]$/.test(key)),
-    ...Array.from(sourceKeys).filter((key) => !/^Digit[1-9]$/.test(key)),
+    ...Array.from(sourceKeys).filter((key) => !utilityKeys.has(key) && /^Digit[1-9]$/.test(key)),
+    ...Array.from(sourceKeys).filter((key) => !utilityKeys.has(key) && !/^Digit[1-9]$/.test(key)),
   ];
   actionKeys.push(...orderedActionKeys.slice(0, 9));
 
