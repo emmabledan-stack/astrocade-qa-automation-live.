@@ -1981,17 +1981,14 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
               proto.__qaContextTrackingPatched = true;
             }
           });
-          await mobileContext.addInitScript(() => {
-            type CanvasTextEntry = { text: string; left: number; right: number; top: number; bottom: number; y: number; sizePx: number; canvasW: number; canvasH: number; ts: number };
-            const win = window as unknown as { __qaCanvasTexts?: Map<string, CanvasTextEntry> };
-            const textMap = new Map<string, CanvasTextEntry>();
+          // Use a plain script string so the bundler cannot inject helper references
+          // (such as __name) into Playwright's serialized init script.
+          await mobileContext.addInitScript(String.raw\`(() => {
+            const win = window;
+            const textMap = new Map();
             win.__qaCanvasTexts = textMap;
-            const proto = CanvasRenderingContext2D.prototype as unknown as {
-              fillText: (text: string, x: number, y: number, maxWidth?: number) => void;
-              strokeText: (text: string, x: number, y: number, maxWidth?: number) => void;
-              __qaCanvasTextProbePatched?: boolean;
-            };
-            const record = (context: CanvasRenderingContext2D, text: string, x: number, y: number) => {
+            const proto = CanvasRenderingContext2D.prototype;
+            const record = (context, text, x, y) => {
               try {
                 const value = String(text ?? '').trim();
                 if (!value) return;
@@ -1999,7 +1996,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
                 const width = metrics.width;
                 const align = context.textAlign || 'start';
                 const left = align === 'center' ? x - width / 2 : align === 'right' || align === 'end' ? x - width : x;
-                const fontSize = Number.parseFloat(context.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '16');
+                const fontSize = Number.parseFloat(context.font.match(/(\\d+(?:\\.\\d+)?)px/)?.[1] || '16');
                 const ascent = metrics.actualBoundingBoxAscent || fontSize * 0.8;
                 const descent = metrics.actualBoundingBoxDescent || fontSize * 0.2;
                 const key = Math.round(x / 8) + ':' + Math.round(y / 8) + ':' + value;
@@ -2009,20 +2006,20 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             if (!proto.__qaCanvasTextProbePatched) {
               const originalFillText = proto.fillText;
               const originalStrokeText = proto.strokeText;
-              proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+              proto.fillText = function(text, x, y, maxWidth) {
                 record(this, text, x, y);
                 if (maxWidth === undefined) return originalFillText.call(this, text, x, y);
                 return originalFillText.call(this, text, x, y, maxWidth);
               };
-              proto.strokeText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+              proto.strokeText = function(text, x, y, maxWidth) {
                 record(this, text, x, y);
                 if (maxWidth === undefined) return originalStrokeText.call(this, text, x, y);
                 return originalStrokeText.call(this, text, x, y, maxWidth);
               };
               proto.__qaCanvasTextProbePatched = true;
             }
-          });
-          const mobilePage = await mobileContext.newPage();
+          })();\`);
+
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
             mobileErrors.push(sanitizeDiagnosticText(err.message || String(err)));
