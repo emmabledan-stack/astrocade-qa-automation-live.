@@ -2020,6 +2020,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
             }
           })();`);
 
+          const mobilePage = await mobileContext.newPage();
           const mobileErrors: string[] = [];
           mobilePage.on('pageerror', (err) => {
             mobileErrors.push(sanitizeDiagnosticText(err.message || String(err)));
