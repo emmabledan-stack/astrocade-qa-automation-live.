@@ -596,7 +596,7 @@ test('OpenRouter retries a compatible fallback model when primary model rejects 
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
-      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['google/gemma-4-26b-a4b-it:free']),
+      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['unsupported/json-mode-model:free', 'google/gemma-4-26b-a4b-it:free']),
     });
     assert.deepEqual(sentModels, [
       'unsupported/json-mode-model:free',
