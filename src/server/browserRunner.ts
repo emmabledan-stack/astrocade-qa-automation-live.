@@ -2221,7 +2221,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   const privatePreviewUnavailableToCi = isPrivateDraftPreviewUnavailableToIsolatedCi(
     Boolean(game.isPrivateDraft),
     privateDraftPreviewLoaded,
-    executionMode
+    executionMode,
+    realGameplayExecuted
   );
   if (game.isPrivateDraft && !privateDraftPreviewLoaded && !privatePreviewUnavailableToCi) {
     reviewReasons.push(
