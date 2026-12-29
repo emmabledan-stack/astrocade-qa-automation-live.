@@ -389,7 +389,7 @@ test('offline deterministic HUD fallback only changes exact score display patter
 });
 
 test('offline deterministic HUD fallback fails closed when diagnostics do not prove an exact supported defect', () => {
-  const files = { 'game.js': "function drawHud(){ text('SCORE '+score, 20, 20); }" };
+  const files = { 'game.js': "function drawHud(){ text('SCORE '+points, 20, 20); }" };
   const unsupported = createDeterministicCanvasHudRepair(files, [{
     id: 'generic-overlap',
     severity: 'major',
