@@ -96,7 +96,7 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || vars.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
           OPENAI_ENABLE_FALLBACK: 'true'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -228,7 +228,7 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || vars.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
           OPENAI_ENABLE_FALLBACK: 'true'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -283,7 +283,7 @@ jobs:
           FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || vars.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
           OPENAI_ENABLE_FALLBACK: 'true'
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
