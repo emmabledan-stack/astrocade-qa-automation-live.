@@ -396,7 +396,7 @@ test('OrcaRouter is the final configured fallback after Groq and enabled Theta f
   const originalInfo = console.info;
   console.info = ((...args: unknown[]) => { providerEvents.push(args.map(String).join(' ')); }) as typeof console.info;
   try {
-    let openRouterCalls = 0;
+    let orcaRouterCalls = 0;
     let groqCalls = 0;
     let thetaCalls = 0;
     const result = await generateWithAiFallback(
@@ -404,11 +404,11 @@ test('OrcaRouter is the final configured fallback after Groq and enabled Theta f
       {
         groq: async () => { groqCalls++; throw new GroqProviderError(429, 'rate limit'); },
         theta: async () => { thetaCalls++; throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-        orcarouter: async () => { openRouterCalls++; return { model: 'orcarouter/free', result: 'orcarouter-first-ok' }; },
+        orcarouter: async () => { orcaRouterCalls++; return { model: 'orcarouter/free', result: 'orcarouter-first-ok' }; },
       }
     );
     assert.deepEqual(result, { provider: 'orcarouter', model: 'orcarouter/free', result: 'orcarouter-first-ok' });
-    assert.equal(openRouterCalls, 1);
+    assert.equal(orcaRouterCalls, 1);
     assert.equal(groqCalls, 1);
     assert.equal(thetaCalls, 1);
     assert.ok(providerEvents.some((event) => event.includes('"provider":"orcarouter"') && event.includes('"outcome":"started"')));
@@ -441,19 +441,19 @@ test('OrcaRouter is skipped when its API key is not configured', async () => {
   configureProviders();
   delete process.env.ORCAROUTER_API_KEY;
   try {
-    let openRouterCalls = 0;
+    let orcaRouterCalls = 0;
     await assert.rejects(
       () => generateWithAiFallback(
         { systemInstruction: 'test', contents: 'test' },
         {
           groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
           theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-          orcarouter: async () => { openRouterCalls++; return { model: 'test', result: 'unexpected' }; },
+          orcarouter: async () => { orcaRouterCalls++; return { model: 'test', result: 'unexpected' }; },
         }
       ),
       AggregateError
     );
-    assert.equal(openRouterCalls, 0);
+    assert.equal(orcaRouterCalls, 0);
   } finally { restoreProviders(); }
 });
 
