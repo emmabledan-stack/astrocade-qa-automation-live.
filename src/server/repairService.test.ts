@@ -2,7 +2,7 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -44,6 +44,13 @@ test('AI repair providers use bounded fast-fail time budgets before cascading', 
   assert.equal(REPAIR_GEMINI_TIMEOUT_MS, 20_000);
   assert.equal(REPAIR_GEMINI_MAX_MODELS, 2);
   assert.equal(REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, 20_000);
+});
+
+test('repair fallback key detection recognizes all numbered Groq and OpenRouter slots', () => {
+  assert.equal(hasConfiguredRepairProviderKey('GROQ_API_KEY', { GROQ_API_KEY3: 'configured' }), true);
+  assert.equal(hasConfiguredRepairProviderKey('OPENROUTER_API_KEY', { OPENROUTER_API_KEY2: 'configured' }), true);
+  assert.equal(hasConfiguredRepairProviderKey('GROQ_API_KEY', { GROQ_API_KEY1: '  ', GROQ_API_KEY2: '' }), false);
+  assert.equal(hasConfiguredRepairProviderKey('OPENROUTER_API_KEY', {}), false);
 });
 
 test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () => {
