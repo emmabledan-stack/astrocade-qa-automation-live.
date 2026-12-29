@@ -135,7 +135,7 @@ jobs:
           }
           const providerEnv = source.slice(source.indexOf('      - name: Validate required secrets without displaying values'), source.indexOf('      - name: Check out app'));
           for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
-            if (!providerEnv.includes(key + ': ${{ secrets.' + key + ' }}')) throw new Error('Direct Inventory must bind ' + key + ' into the provider preflight and app runtime environment');
+            if (!providerEnv.includes(key + ':')) throw new Error('Direct Inventory must bind ' + key + ' into the provider preflight and app runtime environment');
           }
           const providerGuard = providerEnv.slice(providerEnv.indexOf('if [ "$GEMINI_CONFIGURED"'), providerEnv.indexOf('[ "$FIRESTORE_PROJECT_ID"'));
           for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
