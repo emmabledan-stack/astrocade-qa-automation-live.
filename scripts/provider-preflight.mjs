@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight, shouldRotateOpenRouterAccount } from './openrouter-preflight-utils.mjs';
 import { buildGroqPreflightCandidates, isModelSpecificGroqRateLimit } from './groq-preflight-utils.mjs';
+import { buildCloudflareCredentialPairs, shouldRotateCloudflareToken, unpairedCloudflareTokenSlots } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -157,34 +158,41 @@ async function openrouter(){
  const seen=new Set();
  const keys=configured.filter(item=>{if(seen.has(item.value))return false;seen.add(item.value);return true;});
  if(!keys.length)return record('openrouter',false,'missing_key');
- const failures=[];
+ const outcomes=[];
  try{
-  for(let index=0;index<keys.length;index++){
-   const key=keys[index];
+  for(const key of keys){
    process.env.OPENROUTER_API_KEY=key.value;
    const before=results.length;
    await openrouterSingleKey();
    const outcome=results[results.length-1];
-   if(outcome?.p==='openrouter'&&outcome.ok){
-    console.log('OPENROUTER_KEY_ROTATION selected_key_slot='+key.slot+' configured_key_slots='+keys.length);
-    return;
+   if(outcome?.p==='openrouter'){
+    outcomes.push({slot:key.slot,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
+    results.splice(before);
+    console.log('OPENROUTER_KEY_PROBE key_slot='+key.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' account_wide_rotation='+String(shouldRotateOpenRouterAccount(outcome.detail||''))+' configured_key_slots='+keys.length);
+   }else{
+    outcomes.push({slot:key.slot,ok:false,detail:'probe_result_missing'});
+    results.splice(before);
+    console.log('OPENROUTER_KEY_PROBE key_slot='+key.slot+' outcome=unavailable configured_key_slots='+keys.length+' reason=probe_result_missing');
    }
-   if(outcome?.p!=='openrouter')return;
-   failures.push(key.slot+':'+outcome.detail);
-   if(!shouldRotateOpenRouterAccount(outcome.detail)){
-    console.log('OPENROUTER_KEY_ROTATION stopped_after_slot='+key.slot+' reason=non_account_wide_failure');
-    return;
-   }
-   results.splice(before);
   }
  }finally{
   process.env.OPENROUTER_API_KEY=original;
  }
- put('openrouter_healthy','false');put('openrouter_proof','FAIL');
- record('openrouter',false,'all_rotatable_accounts_failed; '+failures.join(' | '));
+ const healthy=outcomes.filter(item=>item.ok);
+ const failed=outcomes.filter(item=>!item.ok);
+ if(healthy.length){
+  put('openrouter_healthy','true');
+  put('openrouter_proof','PASS');
+  put('validated_openrouter_model',healthy[0].model||'');
+  record('openrouter',true,'individually_probed_key_slots='+keys.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model);
+ }else{
+  put('openrouter_healthy','false');
+  put('openrouter_proof','FAIL');
+  record('openrouter',false,'all_configured_keys_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '));
+ }
 }
 
-async function cloudflare(){
+async function cloudflareSingleToken(){
  const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),token=process.env.CLOUDFLARE_API_TOKEN?.trim();
  const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
  if(!account||!token)return record('cloudflare',false,'missing_account_id_or_api_token',configured);
@@ -245,11 +253,59 @@ async function cloudflare(){
     const message=Array.isArray(p.errors)&&typeof p.errors[0]?.message==='string'?p.errors[0].message.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/[\r\n]/g,' ').slice(0,100):'invalid_or_non_actionable_repair_json';
     attempts.push(model+':HTTP_'+r.status+':'+message+'; shape='+repairShape(output));
     console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' detail='+message+' response_shape='+repairShape(output));
+    if([401,403,402,429].includes(r.status))break;
    }catch(e){attempts.push(model+':'+(e?.name||'network_error'));console.log('CLOUDFLARE_MODEL_PROBE model='+model+' status='+(e?.name||'network_error'));}
   }
   put('cloudflare_catalog_models_tested',String(attempts.length));
   record('cloudflare',false,'no_available_text_model_passed_actionable_repair_schema; tested='+attempts.length+'; '+attempts.slice(0,8).join(' | '),configured);
  }catch(e){record('cloudflare',false,e?.name==='TimeoutError'?'timeout':'catalog_or_inference_error',configured);}
+}
+
+async function cloudflare(){
+ const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
+ const originalAccount=process.env.CLOUDFLARE_ACCOUNT_ID;
+ const originalToken=process.env.CLOUDFLARE_API_TOKEN;
+ const pairs=buildCloudflareCredentialPairs(process.env);
+ const unpaired=unpairedCloudflareTokenSlots(process.env);
+ for(const slot of unpaired)console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+slot+' outcome=skipped reason=matching_account_id_missing');
+ if(!pairs.length)return record('cloudflare',false,'missing_matching_account_id_and_token_pair');
+ const outcomes=[];
+ try{
+  for(const pair of pairs){
+   process.env.CLOUDFLARE_ACCOUNT_ID=pair.accountId;
+   process.env.CLOUDFLARE_API_TOKEN=pair.token;
+   const before=results.length;
+   await cloudflareSingleToken();
+   const outcome=results[results.length-1];
+   if(outcome?.p==='cloudflare'){
+    outcomes.push({slot:pair.slot,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
+    results.splice(before);
+    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+pair.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' configured_account_token_pairs='+pairs.length);
+    if(!outcome.ok&&!shouldRotateCloudflareToken(outcome.detail)){
+     console.log('CLOUDFLARE_TOKEN_ROTATION stopped_after_slot='+pair.slot+' reason=non_account_level_http_status');
+     break;
+    }
+   }else{
+    outcomes.push({slot:pair.slot,ok:false,detail:'probe_result_missing'});
+    results.splice(before);
+    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+pair.slot+' outcome=unavailable configured_account_token_pairs='+pairs.length+' reason=probe_result_missing');
+    break;
+   }
+  }
+ }finally{
+  process.env.CLOUDFLARE_ACCOUNT_ID=originalAccount;
+  process.env.CLOUDFLARE_API_TOKEN=originalToken;
+ }
+ const healthy=outcomes.filter(item=>item.ok);
+ const failed=outcomes.filter(item=>!item.ok);
+ if(healthy.length){
+  put('cloudflare_healthy','true');
+  put('validated_cloudflare_model',healthy[0].model||configured);
+  record('cloudflare',true,'probed_account_token_pairs='+outcomes.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model||configured);
+ }else{
+  put('cloudflare_healthy','false');
+  record('cloudflare',false,'all_tested_account_token_pairs_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '),configured);
+ }
 }
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
@@ -374,7 +430,9 @@ async function groq(){
 }
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
- if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
+ if(process.env.THETA_ENABLE_FALLBACK!=='true')return record('theta',false,'disabled_by_config');
+ if(!k)return record('theta',false,'missing_api_key');
+ if(!model)return record('theta',false,'missing_model');
  let client;
  const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label+'_timeout')),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});});
  try{
