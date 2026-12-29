@@ -296,7 +296,8 @@ export interface AiFallbackAdapters {
   cloudflare?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
-  openrouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;\n  openai?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
+  openrouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
+  openai?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
 }
 
 /**
@@ -538,7 +539,8 @@ export async function generateWithAiFallback<T = string>(
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
-      options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',\n      options.circuitState.openaiUnavailable ? `openai HTTP ${options.circuitState.openaiStatus ?? 'unknown'}: ${options.circuitState.openaiReason ?? 'batch circuit open'}` : '',
+      options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',
+      options.circuitState.openaiUnavailable ? `openai HTTP ${options.circuitState.openaiStatus ?? 'unknown'}: ${options.circuitState.openaiReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
   }
