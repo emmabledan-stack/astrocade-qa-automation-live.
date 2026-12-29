@@ -16,7 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+      ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
     steps:
       - name: Validate required OrcaRouter credentials without exposing secrets
         shell: bash
