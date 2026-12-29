@@ -119,6 +119,7 @@ test('OpenRouter account rotation is limited to auth and account-wide billing/qu
   assert.equal(shouldRotateOpenRouterAccount('HTTP_402; error=Payment required'), true);
   assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Insufficient credits for this account'), true);
   assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Free daily quota exhausted'), true);
+  assert.equal(shouldRotateOpenRouterAccount('openrouter/free:HTTP_429;code=429;error=Rate limit exceeded: free-models-per-day'), true);
   assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Per-model rate limit reached'), false);
   assert.equal(shouldRotateOpenRouterAccount('HTTP_429; error=Model-specific quota exhausted'), false);
   assert.equal(shouldRotateOpenRouterAccount('HTTP_404; error=Model not found'), false);
