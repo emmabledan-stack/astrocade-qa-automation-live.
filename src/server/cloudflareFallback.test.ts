@@ -179,7 +179,7 @@ test('Cloudflare serializes structured result.response objects into validated JS
 
 test('Cloudflare rotates to a numbered token after an account-level rate limit', async () => {
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
-  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'primary-account';
   process.env.CLOUDFLARE_API_TOKEN = 'primary-token';
   process.env.CLOUDFLARE_ACCOUNT_ID1 = 'backup-account';
   process.env.CLOUDFLARE_API_TOKEN1 = 'backup-token';
@@ -287,4 +287,11 @@ test('Cloudflare never sends an unpaired numbered token to the base account', as
       else process.env[key] = value;
     }
   }
+});
+
+
+test('Cloudflare schema errors never rotate even when diagnostic text mentions quota', () => {
+  const error = new CloudflareProviderError(422, 'repair schema invalid; quota rate limit wording is incidental');
+  assert.equal(error.quotaLimited, false);
+  assert.equal(error.authError, false);
 });
