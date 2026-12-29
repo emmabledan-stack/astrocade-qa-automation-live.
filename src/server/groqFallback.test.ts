@@ -398,3 +398,29 @@ test('Groq retries another chat model when a request exceeds one model context l
   assert.deepEqual(attemptedModels, ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
   assert.equal(result.model, 'llama-3.1-8b-instant');
 });
+
+
+test('Groq caps requested output tokens at the conservative 4096-token model limit', async () => {
+  let sentBody: Record<string, unknown> | undefined;
+  const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/models')) {
+      return new Response(JSON.stringify({ data: [{ id: 'qwen/qwen3.8-27b', active: true }] }), { status: 200 });
+    }
+    sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"canSafelyRepair":true,"patches":[{"fileName":"game.js","updatedContent":"const score = 1;"}]}' } }],
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  await generateWithGroqFallback<string>({
+    apiKey: 'test-key',
+    model: 'qwen/qwen3.8-27b',
+    systemInstruction: 'Return strict repair JSON only.',
+    contents: 'Repair this small confirmed gameplay defect.',
+    jsonMode: true,
+    maxTokens: 7400,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(sentBody?.max_tokens, 4096);
+});
