@@ -11,6 +11,7 @@ const providerOnly = read('.github/workflows/provider-preflight-only.yml');
 const router = read('.github/workflows/github-safe-command-router.yml');
 const server = read('server.ts');
 const inventory = read('src/server/directInventoryQa.ts');
+const repairService = read('src/server/repairService.ts');
 const cloudflareRuntime = read('src/server/cloudflareFallback.ts');
 const providerPreflight = read('scripts/provider-preflight.mjs');
 
@@ -84,5 +85,5 @@ for (const workflow of [direct, daily, providerOnly]) {
   requireText(workflow.includes('OPENAI_API_KEY:'), 'A QA workflow does not bind OPENAI_API_KEY.');
   requireText(workflow.includes('OPENAI_ENABLE_FALLBACK:'), 'A QA workflow does not bind the opt-in OPENAI_ENABLE_FALLBACK flag.');
 }
-requireText(inventory.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
+requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
 requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
