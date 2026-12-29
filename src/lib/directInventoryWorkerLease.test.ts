@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessDirectInventoryWorkerLease, shouldWaitForExpiredPausedDirectInventoryLease } from './directInventoryWorkerLease.ts';
+import { assessDirectInventoryWorkerLease, shouldWaitForDirectInventoryLeaseExpiry } from './directInventoryWorkerLease.ts';
 
 const safeSnapshot = {
   lockHolderId: null,
@@ -23,8 +23,8 @@ test('Direct Inventory may proceed when the durable lease is free and queued bac
   });
 });
 
-test('a held lease on an explicitly paused, idle worker is eligible for bounded expiry wait', () => {
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({
+test('a held lease is eligible for bounded natural-expiry wait', () => {
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({
     ...safeSnapshot,
     lockHolderId: 'previous-worker-lease',
     workerStatus: 'paused',
@@ -32,21 +32,31 @@ test('a held lease on an explicitly paused, idle worker is eligible for bounded 
   }), true);
 });
 
-test('never wait out a lease when a worker or queue item may still be active', () => {
+test('a held lease on a running or active worker is only waited on, never bypassed', () => {
   const held = {
     ...safeSnapshot,
     lockHolderId: 'worker-lease',
     workerStatus: 'paused',
     activeRun: { runId: 'paused-run', status: 'paused' },
   };
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({ ...held, workerStatus: 'running' }), false);
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({ ...held, activeRun: { runId: 'run-1', status: 'running' } }), false);
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({ ...held, currentGame: { id: 'game-1' } }), false);
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({ ...held, workerStatus: 'running' }), true);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({ ...held, activeRun: { runId: 'run-1', status: 'running' } }), true);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({ ...held, currentGame: { id: 'game-1' } }), true);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({
     ...held,
     remainingQueue: [{ status: 'running' }],
+  }), true);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({ ...held, publishingBlocked: false }), false);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({ ...held, separatePublishingActive: true }), false);
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry(safeSnapshot), false);
+});
+
+test('an incomplete worker snapshot is never eligible for a lease-expiry wait', () => {
+  const { remainingQueue, ...incomplete } = safeSnapshot;
+  assert.equal(shouldWaitForDirectInventoryLeaseExpiry({
+    ...incomplete,
+    lockHolderId: 'worker-lease',
   }), false);
-  assert.equal(shouldWaitForExpiredPausedDirectInventoryLease({ ...held, publishingBlocked: false }), false);
 });
 
 test('a current Neon worker lease blocks Direct Inventory regardless of status fields', () => {
