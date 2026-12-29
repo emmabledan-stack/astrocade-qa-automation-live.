@@ -52,6 +52,15 @@ export function getCloudflareRepairMaxOutputTokens(
     ? REPAIR_CLOUDFLARE_GLM_4_7_FLASH_MAX_OUTPUT_TOKENS
     : REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
 }
+export function hasConfiguredRepairProviderKey(
+  baseName: 'GROQ_API_KEY' | 'OPENROUTER_API_KEY',
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return [baseName, `${baseName}1`, `${baseName}2`, `${baseName}3`].some((name) =>
+    typeof env[name] === 'string' && Boolean(env[name]?.trim())
+  );
+}
+
 export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
@@ -485,7 +494,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const openRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY1, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3].some((key) => key?.trim())) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && [process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some((key) => key?.trim()))) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY'))) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -500,11 +509,11 @@ export async function generateTargetedPrivateDraftRepair(input: {
   try {
     const secondaryProviderConfigured =
       (process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim())) ||
-      (groqPreflightPassed && [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY1, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3].some((key) => Boolean(key?.trim()))) ||
+      (groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) ||
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      (openRouterPreflightPassed && [process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some((key) => Boolean(key?.trim())));
+      (openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY'));
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep OpenRouter and Cloudflare
@@ -807,7 +816,7 @@ Rules:
           phase: 'repair-second-fallback',
           detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
         }));
-        if (!(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) throw geminiError;
+        if (!(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY'))) throw geminiError;
         try {
           const fallback = await generateWithAiFallback<string>({
             systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',

@@ -60,7 +60,7 @@ export function isValidOpenRouterRepairPayload(payload) {
 
 export function shouldRotateOpenRouterAccount(detail = '') {
   const text = String(detail || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const statusMatch = text.match(/(?:^|[;\\s])http_(401|403|402|429)(?=$|[;\\s])/i);
+  const statusMatch = text.match(/(?:^|[;:\\s])http_(401|403|402|429)(?=$|[;\\s])/i);
   if (!statusMatch) return false;
   if (statusMatch[1] === '401' || statusMatch[1] === '403' || statusMatch[1] === '402') return true;
   return /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|free daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/.test(text);

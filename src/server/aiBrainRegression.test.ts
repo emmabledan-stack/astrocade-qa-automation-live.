@@ -14,9 +14,17 @@ import {
   sanitizeDiagnosticText,
 } from '../lib/mcpSafety.ts';
 import type { GameInventoryItem, GameQaReport } from '../types/astrocade.ts';
-import { createAiBrainService } from './aiBrainService.ts';
+import { createAiBrainService, hasConfiguredSecondaryAiProvider } from './aiBrainService.ts';
 import { apiJsonErrorHandler, apiNotFoundHandler } from './apiMiddleware.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
+
+test('secondary provider detection recognizes numbered Groq and OpenRouter account keys', () => {
+  assert.equal(hasConfiguredSecondaryAiProvider({ GROQ_API_KEY2: 'configured' }), true);
+  assert.equal(hasConfiguredSecondaryAiProvider({ OPENROUTER_API_KEY3: 'configured' }), true);
+  assert.equal(hasConfiguredSecondaryAiProvider({ THETA_ENABLE_FALLBACK: 'true', THETA_API_KEY: 'configured', THETA_MODEL: 'glm_5_3_flash' }), true);
+  assert.equal(hasConfiguredSecondaryAiProvider({ THETA_ENABLE_FALLBACK: 'false', THETA_API_KEY: 'configured', THETA_MODEL: 'glm_5_3_flash' }), false);
+  assert.equal(hasConfiguredSecondaryAiProvider({ GROQ_API_KEY1: '  ', OPENROUTER_API_KEY2: '' }), false);
+});
 
 const MOCK_DISCOVERED_MODELS = [
   {
