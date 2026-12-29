@@ -2,8 +2,9 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_ORCAROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_ORCAROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey, generateTargetedPrivateDraftRepair } from './repairService';
 import { hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback';
+import { createDeterministicCanvasHudRepair } from './repairService';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -365,4 +366,76 @@ test('Firecrawl defect research remains category-scoped by default', () => {
   const query = buildFirecrawlRepairQuery(['broken_controls']);
   assert.match(query, /keyboard input, pointer events, touch controls/);
   assert.doesNotMatch(query, /HTTP 422/);
+});
+
+test('offline deterministic HUD fallback only changes exact score display patterns with matching overlap evidence', () => {
+  const files = {
+    'game.js': "function drawHud(){ text('SCORE '+score, 20, 20); text('LEVEL '+level, 20, 50); }",
+    'helpers/score.js': 'function calculateScore(value){ return value * 1.25; }',
+  };
+  const bugs = [{
+    id: 'hud-score-overlap',
+    severity: 'minor' as const,
+    category: 'feature_failure' as const,
+    message: 'Canvas HUD score and level labels overlap.',
+    evidence: 'Observed SCORE 12.345 adjacent to LEVEL 4; fractional score text overlaps the level label.',
+  }];
+  const repair = createDeterministicCanvasHudRepair(files, bugs);
+  assert.ok(repair);
+  assert.equal(repair.method, 'deterministic');
+  assert.match(repair.patchedFilesMap['game.js'] ?? '', /text\('SCORE '\+Math\.round\(score\),/);
+  assert.equal(repair.patchedFilesMap['helpers/score.js'], files['helpers/score.js']);
+  assert.equal(repair.patchedFileRecords.length, 1);
+});
+
+test('offline deterministic HUD fallback fails closed when diagnostics do not prove an exact supported defect', () => {
+  const files = { 'game.js': "function drawHud(){ text('SCORE '+points, 20, 20); }" };
+  const unsupported = createDeterministicCanvasHudRepair(files, [{
+    id: 'generic-overlap',
+    severity: 'major',
+    category: 'feature_failure',
+    message: 'Some interface elements overlap.',
+    evidence: 'A visual overlap was reported but no canvas HUD score/level evidence was captured.',
+  }]);
+  assert.equal(unsupported, null);
+  const noMatchingSource = createDeterministicCanvasHudRepair(files, [{
+    id: 'score-level-overlap',
+    severity: 'minor',
+    category: 'feature_failure',
+    message: 'Canvas score and level overlap.',
+    evidence: 'Canvas HUD shows SCORE 12.345 next to LEVEL 4.',
+  }]);
+  assert.equal(noMatchingSource, null);
+});
+
+
+test('private-draft repair pipeline applies the offline deterministic rule before any provider is needed', async () => {
+  const game = {
+    id: 'private-draft-fixture',
+    title: 'HUD Fixture',
+    publishedStatus: 'unpublished',
+    draftStatus: 'has draft',
+    playCount: 0,
+    isPrivateDraft: true,
+    rawMetadata: { visibility: 'private', unpublished_edits: true, published: false },
+  };
+  const filesMap = {
+    'game.js': "function drawHud(){ text('SCORE '+score, 20, 20); text('LEVEL '+level, 20, 50); }",
+  };
+  const result = await generateTargetedPrivateDraftRepair({
+    game,
+    filesMap,
+    bugs: [{
+      id: 'hud-score-overlap',
+      severity: 'minor',
+      category: 'feature_failure',
+      message: 'Canvas HUD score and level labels overlap.',
+      evidence: 'Observed SCORE 12.345 adjacent to LEVEL 4; fractional score text overlaps the level label.',
+    }],
+    consoleErrors: [],
+    pageErrors: [],
+  });
+  assert.equal(result.canSafelyRepair, true);
+  assert.equal(result.method, 'deterministic');
+  assert.match(result.patchedFilesMap['game.js'] ?? '', /Math\.round\(score\)/);
 });
