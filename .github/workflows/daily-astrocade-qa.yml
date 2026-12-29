@@ -78,9 +78,9 @@ jobs:
           FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ vars.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'true'
+          OPENAI_ENABLE_FALLBACK: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -96,12 +96,12 @@ jobs:
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
-          OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
-          OPENROUTER_API_KEY3: ${{ secrets.OPENROUTER_API_KEY3 }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: 'false'
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
+          ORCAROUTER_REPAIR_PRIMARY: 'false'
         run: |
           set -euo pipefail
           for name in FIREBASE_PROJECT_ID FIRESTORE_DATABASE_ID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
@@ -110,8 +110,8 @@ jobs:
               exit 1
             fi
           done
-          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${OPENROUTER_API_KEY1:-}" ] && [ -z "${OPENROUTER_API_KEY2:-}" ] && [ -z "${OPENROUTER_API_KEY3:-}" ]; } && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OpenRouter."
+          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; } && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
+            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OrcaRouter."
             exit 1
           fi
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
@@ -182,17 +182,17 @@ jobs:
         id: provider_preflight
         shell: bash
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
-          OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
-          OPENROUTER_API_KEY3: ${{ secrets.OPENROUTER_API_KEY3 }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-          OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: 'false'
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
+          ORCAROUTER_FALLBACK_MODEL: ${{ vars.ORCAROUTER_FALLBACK_MODEL || secrets.ORCAROUTER_FALLBACK_MODEL }}
+          ORCAROUTER_REPAIR_PRIMARY: 'false'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ vars.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'true'
+          OPENAI_ENABLE_FALLBACK: 'false'
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -217,7 +217,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Require at least one live repair provider before app startup
-        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
+        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
         shell: bash
         run: |
           echo "::error::No repair provider passed live preflight. No worker lease or Astrocade access will begin."
@@ -227,8 +227,8 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         shell: bash
         run: |
-          echo "Repair order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OpenRouter final fallback."
-          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, OpenAI=${{ steps.provider_preflight.outputs.openai_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}."
+          echo "Repair order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback."
+          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, OpenAI=${{ steps.provider_preflight.outputs.openai_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}."
 
       - name: Build existing dashboard
         if: steps.london-time.outputs.skip == 'false'
@@ -251,11 +251,11 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
-          # Provider order is Cloudflare primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback.
+          # Provider order is Cloudflare primary -> Gemini -> Groq -> enabled Theta -> OrcaRouter final fallback.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ vars.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'true'
+          OPENAI_ENABLE_FALLBACK: 'false'
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -274,14 +274,14 @@ jobs:
           THETA_MODEL: ${{ steps.provider_preflight.outputs.validated_theta_model || vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
-          OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
-          OPENROUTER_API_KEY3: ${{ secrets.OPENROUTER_API_KEY3 }}
-          OPENROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_openrouter_model || vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
-          OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
-          OPENROUTER_REPAIR_PRIMARY: 'false'
-          ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER: ${{ steps.provider_preflight.outputs.openrouter_healthy }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_orcarouter_model || vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
+          ORCAROUTER_FALLBACK_MODEL: ${{ vars.ORCAROUTER_FALLBACK_MODEL || secrets.ORCAROUTER_FALLBACK_MODEL }}
+          ORCAROUTER_REPAIR_PRIMARY: 'false'
+          ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER: ${{ steps.provider_preflight.outputs.orcarouter_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE: ${{ steps.provider_preflight.outputs.cloudflare_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
