@@ -25,14 +25,25 @@ const providerBlock = direct.slice(direct.indexOf('      - name: Validate requir
 for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
   requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
 }
-for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2']) {
-  requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
-  requireText(direct.includes('${' + key + ':-}'), 'Direct Inventory provider gate does not recognize ' + key + '.');
-  requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
-  requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
-  requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not rotate through ' + key + '.');
-  requireText(providerPreflight.includes(key), 'Provider preflight does not rotate through ' + key + '.');
+const cloudflarePairs = [
+  ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'],
+  ['CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_API_TOKEN1'],
+  ['CLOUDFLARE_ACCOUNT_ID2', 'CLOUDFLARE_API_TOKEN2'],
+];
+const cloudflarePreflightUtils = read('scripts/cloudflare-preflight-utils.mjs');
+for (const [accountKey, tokenKey] of cloudflarePairs) {
+  for (const key of [accountKey, tokenKey]) {
+    requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
+    requireText(direct.includes('${' + key + ':-}'), 'Direct Inventory provider gate does not recognize ' + key + '.');
+    requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
+    requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
+    requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not pair ' + key + '.');
+    requireText(cloudflarePreflightUtils.includes(key), 'Cloudflare preflight utility does not recognize ' + key + '.');
+  }
 }
+requireText(providerPreflight.includes('buildCloudflareCredentialPairs') && providerPreflight.includes('shouldRotateCloudflareToken'), 'Provider preflight must use account-pair and status-aware rotation helpers.');
+requireText(cloudflarePreflightUtils.includes('function shouldRotateCloudflareToken'), 'Cloudflare preflight must expose status-aware rotation.');
+
 for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
   requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
   requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
