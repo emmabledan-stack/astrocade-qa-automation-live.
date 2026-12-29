@@ -59,6 +59,8 @@ jobs:
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
+          CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN1: ${{ secrets.CLOUDFLARE_API_TOKEN1 }}
           CLOUDFLARE_API_TOKEN2: ${{ secrets.CLOUDFLARE_API_TOKEN2 }}
@@ -84,12 +86,15 @@ jobs:
           if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "THETA_ENABLE_FALLBACK=false"; fi
           if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "THETA_API_KEY_PRESENT=false"; fi
           if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "THETA_MODEL_CONFIGURED=false"; fi
-          CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=0
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_API_TOKEN1 CLOUDFLARE_API_TOKEN2; do
-            if [ -n "${!name:-}" ]; then CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=$((CLOUDFLARE_CONFIGURED_TOKEN_SLOTS + 1)); fi
+          CLOUDFLARE_CONFIGURED_ACCOUNT_TOKEN_PAIRS=0
+          for pair in CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID1:CLOUDFLARE_API_TOKEN1 CLOUDFLARE_ACCOUNT_ID2:CLOUDFLARE_API_TOKEN2; do
+            account_name="${pair%%:*}"
+            token_name="${pair##*:}"
+            if [ -n "${!account_name:-}" ] && [ -n "${!token_name:-}" ]; then CLOUDFLARE_CONFIGURED_ACCOUNT_TOKEN_PAIRS=$((CLOUDFLARE_CONFIGURED_ACCOUNT_TOKEN_PAIRS + 1)); fi
           done
-          echo "CLOUDFLARE_CONFIGURED_TOKEN_SLOTS=$CLOUDFLARE_CONFIGURED_TOKEN_SLOTS"
-          if [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then echo "CLOUDFLARE_ACCOUNT_ID_PRESENT=true"; else echo "CLOUDFLARE_ACCOUNT_ID_PRESENT=false"; fi
+          echo "CLOUDFLARE_CONFIGURED_ACCOUNT_TOKEN_PAIRS=$CLOUDFLARE_CONFIGURED_ACCOUNT_TOKEN_PAIRS"
+          if [ -n "${CLOUDFLARE_API_TOKEN1:-}" ] && [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ]; then echo "CLOUDFLARE_TOKEN1_SKIPPED_MISSING_ACCOUNT_ID=true"; fi
+          if [ -n "${CLOUDFLARE_API_TOKEN2:-}" ] && [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ]; then echo "CLOUDFLARE_TOKEN2_SKIPPED_MISSING_ACCOUNT_ID=true"; fi
           FIRECRAWL_CONFIGURED_KEY_SLOTS=0
           for name in FIRECRAWL_API_KEY FIRECRAWL_API_KEY1 FIRECRAWL_API_KEY2; do
             if [ -n "${!name:-}" ]; then FIRECRAWL_CONFIGURED_KEY_SLOTS=$((FIRECRAWL_CONFIGURED_KEY_SLOTS + 1)); fi
