@@ -138,7 +138,7 @@ jobs:
             fi
           done
           if [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${OPENROUTER_API_KEY1:-}" ] && [ -z "${OPENROUTER_API_KEY2:-}" ] && [ -z "${OPENROUTER_API_KEY3:-}" ]; then
-            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OpenRouter."
+            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OpenRouter."
             exit 1
           fi
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
@@ -228,6 +228,9 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -250,7 +253,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Continue QA when AI repair providers are unavailable
-        if: ${{ steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
+        if: ${{ steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
         shell: bash
         run: |
           echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
@@ -259,7 +262,7 @@ jobs:
         shell: bash
         run: |
           echo "OpenRouter final-fallback proof: ${{ steps.provider_preflight.outputs.openrouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.openrouter_http_status }})."
-          echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}."
+          echo "Live provider availability: OpenRouter=${{ steps.provider_preflight.outputs.openrouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OpenAI=${{ steps.provider_preflight.outputs.openai_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
       - name: Start app with legacy queue scheduler disabled
@@ -310,6 +313,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_OPENAI: ${{ steps.provider_preflight.outputs.openai_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
