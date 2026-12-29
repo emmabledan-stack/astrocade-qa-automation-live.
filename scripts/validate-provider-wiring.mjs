@@ -79,3 +79,10 @@ requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetR
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
 requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
 console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
+
+for (const workflow of [direct, daily, providerOnly]) {
+  requireText(workflow.includes('OPENAI_API_KEY:'), 'A QA workflow does not bind OPENAI_API_KEY.');
+  requireText(workflow.includes('OPENAI_ENABLE_FALLBACK:'), 'A QA workflow does not bind the opt-in OPENAI_ENABLE_FALLBACK flag.');
+}
+requireText(inventory.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
+requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
