@@ -86,4 +86,6 @@ for (const workflow of [direct, daily, providerOnly]) {
   requireText(workflow.includes('OPENAI_ENABLE_FALLBACK:'), 'A QA workflow does not bind the opt-in OPENAI_ENABLE_FALLBACK flag.');
 }
 requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
+requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
+requireText(daily.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Daily QA runtime does not receive the validated OpenAI model.');
 requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
