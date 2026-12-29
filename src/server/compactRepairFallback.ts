@@ -71,7 +71,16 @@ export function buildCompactRepairContext(
     const sourceScore = terms.reduce((score, term) => score + (sourceLower.includes(term) ? 1 : 0), 0);
     const entrypointScore = /(^|\/)(game\.js|index\.html|game\.html)$/i.test(fileName) ? 3 : 0;
     return { fileName, source, index, score: nameScore + sourceScore + entrypointScore };
-  }).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, maxFiles);
+  }).sort((a, b) => {
+    const rank = (fileName: string): number => {
+      const basename = fileName.split(/[\\\\/]/).pop()?.toLowerCase() ?? fileName.toLowerCase();
+      const preferred = ['game.js', 'index.html', 'game.html', 'game_code.html', 'main.js', 'index.js', 'script.js', 'app.js'];
+      const index = preferred.indexOf(basename);
+      if (index >= 0) return index;
+      return /\\.(?:js|mjs|html?)$/i.test(basename) ? preferred.length : preferred.length + 1;
+    };
+    return rank(a.fileName) - rank(b.fileName) || b.score - a.score || a.index - b.index;
+  }).slice(0, maxFiles);
 
   const includedFiles: string[] = [];
   const omittedFiles = entries.map(([name]) => name);
