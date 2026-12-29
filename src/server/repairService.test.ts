@@ -439,3 +439,24 @@ test('private-draft repair pipeline applies the offline deterministic rule befor
   assert.equal(result.method, 'deterministic');
   assert.match(result.patchedFilesMap['game.js'] ?? '', /Math\.round\(score\)/);
 });
+
+
+test('offline deterministic HUD fallback makes only the exact confirmed terminal overlay opaque', () => {
+  const source = "function drawTerminal(x){ x.fillStyle='#000b';x.fillRect(60,450,600,370); }";
+  const files = {
+    'game.js': source,
+    'helpers/rooms.js': 'const roomName = "Radio Room";',
+  };
+  const repair = createDeterministicCanvasHudRepair(files, [{
+    id: 'terminal-room-label-occlusion',
+    severity: 'minor',
+    category: 'feature_failure',
+    message: 'Canvas HUD terminal overlay collides with the radio room label.',
+    evidence: 'The greenhouse Save the Station modal leaves the Radio Room label occluded behind its translucent overlay.',
+  }]);
+  assert.ok(repair);
+  assert.equal(repair.method, 'deterministic');
+  assert.match(repair.patchedFilesMap['game.js'] ?? '', /x\\.fillStyle='#071321';x\\.fillRect\\(60,450,600,370\\);/);
+  assert.equal(repair.patchedFilesMap['helpers/rooms.js'], files['helpers/rooms.js']);
+  assert.equal(repair.patchedFileRecords.length, 1);
+});
