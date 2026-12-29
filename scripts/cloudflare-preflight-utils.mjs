@@ -11,7 +11,7 @@ export function buildCloudflareCredentialPairs(env = process.env) {
   const seen = new Set();
   return slots.filter(item => {
     if (!item.accountId || !item.token) return false;
-    const pair = item.accountId + '\\0' + item.token;
+    const pair = item.accountId + '\0' + item.token;
     if (seen.has(pair)) return false;
     seen.add(pair);
     return true;
@@ -27,6 +27,6 @@ export function unpairedCloudflareTokenSlots(env = process.env) {
 }
 
 export function shouldRotateCloudflareToken(detail) {
-  const match = String(detail || '').match(/(?:HTTP_|status=)(401|403|402|429)\\b/i);
+  const match = String(detail || '').match(/(?:HTTP_|status=)(401|403|402|429)\b/i);
   return Boolean(match);
 }
