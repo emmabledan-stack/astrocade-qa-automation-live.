@@ -280,7 +280,7 @@ export async function generateWithAiFallback<T = string>(
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
     Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
-    Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) &&
+    [process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_API_TOKEN1, process.env.CLOUDFLARE_API_TOKEN2].some((key) => Boolean(key?.trim())) &&
     Boolean(process.env.CLOUDFLARE_MODEL?.trim());
 
   if (options.circuitState?.cloudflareUnavailable === true) {
