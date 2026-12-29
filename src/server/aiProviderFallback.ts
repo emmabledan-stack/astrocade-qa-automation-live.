@@ -338,7 +338,7 @@ export async function generateWithAiFallback<T = string>(
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai'; error: unknown }> = [];
   const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
-  const openRouterConfigured = isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
+  const orcaRouterConfigured = isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
@@ -501,7 +501,7 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (options.skipOrcaRouter || options.circuitState?.orcarouterUnavailable || !openRouterConfigured) {
+  if (options.skipOrcaRouter || options.circuitState?.orcarouterUnavailable || !orcaRouterConfigured) {
     recordProviderAttempt('orcarouter', 'skipped', {
       ...(options.circuitState?.orcarouterStatus === undefined ? {} : { status: options.circuitState.orcarouterStatus }),
       errorType: options.skipOrcaRouter
@@ -514,7 +514,7 @@ export async function generateWithAiFallback<T = string>(
     });
   }
 
-  if (openRouterConfigured && !options.skipOrcaRouter && !options.circuitState?.orcarouterUnavailable) {
+  if (orcaRouterConfigured && !options.skipOrcaRouter && !options.circuitState?.orcarouterUnavailable) {
     const model = request.model?.trim() || process.env.ORCAROUTER_MODEL?.trim() || 'orcarouter/free';
     recordProviderAttempt('orcarouter', 'started', { model });
     try {
