@@ -64,21 +64,21 @@ export function buildCompactRepairContext(
 ): CompactRepairContext {
   const terms = diagnosticTerms(diagnostics);
   const entries = Object.entries(filesMap);
+  const basename = (name: string) => name.split(/[\\/]/).pop()?.toLowerCase() ?? name.toLowerCase();
   const scored = entries.map(([fileName, source], index) => {
     const lowerName = fileName.toLowerCase();
-    const basename = fileName.split(/[\\\\/]/).pop()?.toLowerCase() ?? lowerName;
     const nameScore = terms.reduce((score, term) => score + (lowerName.includes(term) ? 5 : 0), 0);
     const sourceLower = source.toLowerCase();
     const sourceScore = terms.reduce((score, term) => score + (sourceLower.includes(term) ? 1 : 0), 0);
-    const entrypointScore = /(^|\\/)(game\\.js|index\\.html|game\\.html)$/i.test(fileName) ? 3 : 0;
+    const entrypointScore = ['game.js', 'index.html', 'game.html'].includes(basename(fileName)) ? 3 : 0;
     return { fileName, source, index, score: nameScore + sourceScore + entrypointScore };
   }).sort((a, b) => b.score - a.score || a.index - b.index);
 
   // Reserve slots for the runnable game entrypoint and HTML shell before
   // filling remaining slots by diagnostic relevance. Helper modules must not
   // crowd the actual game out of a compact repair prompt.
-  const gameEntrypoint = scored.find((item) => /(^|\\/)game\\.js$/i.test(item.fileName));
-  const htmlEntrypoint = scored.find((item) => /(^|\\/)(index|game)\\.html$/i.test(item.fileName));
+  const gameEntrypoint = scored.find((item) => basename(item.fileName) === 'game.js');
+  const htmlEntrypoint = scored.find((item) => ['index.html', 'game.html'].includes(basename(item.fileName)));
   const pinned = [gameEntrypoint, htmlEntrypoint]
     .filter((item, index, all): item is NonNullable<typeof item> =>
       Boolean(item) && all.findIndex((candidate) => candidate?.fileName === item?.fileName) === index)
