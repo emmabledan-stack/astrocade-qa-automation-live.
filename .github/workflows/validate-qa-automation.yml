@@ -152,6 +152,11 @@ jobs:
             if (!dailyWorkflow.includes(key + ':')) throw new Error('Daily QA must bind ' + key + ' into provider preflight and runtime');
             if (!providerPreflightWorkflow.includes(key + ':')) throw new Error('Provider-only preflight must bind ' + key);
           }
+          const dailyProviderKeys = ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3'];
+          for (const key of dailyProviderKeys) {
+            if (!dailyWorkflow.includes(key + ':')) throw new Error('Daily QA must bind ' + key + ' into provider preflight and runtime');
+            if (!providerPreflightWorkflow.includes(key + ':')) throw new Error('Provider-only preflight must bind ' + key);
+          }
           const cloudflareRuntime = readFileSync('src/server/cloudflareFallback.ts', 'utf8');
           const providerPreflightScript = readFileSync('scripts/provider-preflight.mjs', 'utf8');
           for (const key of cloudflareKeys) {
