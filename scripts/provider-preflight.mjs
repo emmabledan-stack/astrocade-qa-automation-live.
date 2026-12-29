@@ -418,7 +418,9 @@ async function groq(){
 }
 async function theta(){
  const k=process.env.THETA_API_KEY?.trim(),model=process.env.THETA_MODEL?.trim();
- if(process.env.THETA_ENABLE_FALLBACK!=='true'||!k||!model)return record('theta',false,'not_enabled_or_missing_credentials_or_model');
+ if(process.env.THETA_ENABLE_FALLBACK!=='true')return record('theta',false,'disabled_by_config');
+ if(!k)return record('theta',false,'missing_api_key');
+ if(!model)return record('theta',false,'missing_model');
  let client;
  const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label+'_timeout')),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});});
  try{
