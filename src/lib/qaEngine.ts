@@ -644,9 +644,10 @@ export function isOwnerOnlyDraftPreviewAuthGate(
 export function isPrivateDraftPreviewUnavailableToIsolatedCi(
   isPrivateDraft: boolean,
   previewLoaded: boolean,
-  executionMode: string
+  executionMode: string,
+  sourceBundleGameplayCompleted: boolean
 ): boolean {
-  return isPrivateDraft && !previewLoaded && executionMode === 'genuine_browser_bundle';
+  return isPrivateDraft && !previewLoaded && executionMode === 'genuine_browser_bundle' && sourceBundleGameplayCompleted;
 }
 
 export interface ConfirmedControlFailure {
