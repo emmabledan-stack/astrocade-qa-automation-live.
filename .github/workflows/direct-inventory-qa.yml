@@ -352,10 +352,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A previous runner can be hard-stopped while the legacy worker is safely
-          # paused. Its durable lease remains valid until the 180-second TTL expires.
-          # Wait up to 210 seconds only for a paused run with no current game or
-          # running queue item; never wait through a running/ambiguous worker state.
+          # A runner may be cancelled while the durable Neon lease is still held.
+          # Wait up to 210 seconds for any existing lease to release or expire
+          # naturally. Never clear, renew, or bypass another worker's lease.
+          # A live worker will keep renewing it; timeout remains fail-closed.
           for attempt in $(seq 1 22); do
             CODE="$(curl --silent --show-error --output /tmp/automation-status.json --write-out '%{http_code}' \
               http://127.0.0.1:3000/api/automation/status)"
@@ -372,10 +372,10 @@ jobs:
               exit "$RESULT"
             fi
             if [ "$attempt" -eq 22 ]; then
-              echo "::error::The paused worker lease remained live after 210 seconds. No Direct Inventory batch was started."
+              echo "::error::The durable worker lease remained live after 210 seconds. No Direct Inventory batch was started."
               exit 1
             fi
-            echo "::warning::A paused idle worker lease is still within its TTL; waiting 10 seconds before rechecking without changing queue state."
+            echo "::warning::A durable worker lease is still held; waiting 10 seconds for natural release or TTL expiry without changing queue state."
             sleep 10
           done
 
