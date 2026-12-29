@@ -60,6 +60,14 @@ requireText(direct.split(thetaDisabledByDefault).length - 1 === 3, 'All three Di
 requireText(daily.split(thetaDisabledByDefault).length - 1 === 3, 'All three daily QA stages must keep unfunded Theta disabled by default.');
 requireText(providerOnly.split(thetaDisabledByDefault).length - 1 === 1, 'Provider-only preflight must keep unfunded Theta disabled by default.');
 
+const earlyFirestoreReadOnlyIndex = direct.indexOf("FIRESTORE_PREFLIGHT_READ_ONLY: 'true'");
+const providerPreflightIndex = direct.indexOf('name: Live repair-provider health and JSON-format preflight before game testing');
+const workerLeaseGateIndex = direct.indexOf('name: Verify durable worker lease and queue before Direct Inventory');
+const fullFirestorePersistenceIndex = direct.indexOf('name: Verify durable Firestore persistence after worker lease is clear');
+const firecrawlResearchIndex = direct.indexOf('name: Research repair guidance with Firecrawl before game testing');
+requireText(earlyFirestoreReadOnlyIndex >= 0 && earlyFirestoreReadOnlyIndex < providerPreflightIndex, 'Firestore OAuth credentials must be checked read-only before provider calls.');
+requireText(workerLeaseGateIndex >= 0 && fullFirestorePersistenceIndex > workerLeaseGateIndex && fullFirestorePersistenceIndex < firecrawlResearchIndex, 'Full Firestore persistence probe must run only after the durable worker lease is clear and before game testing.');
+requireText(direct.slice(fullFirestorePersistenceIndex, firecrawlResearchIndex).includes("FIRESTORE_PREFLIGHT_READ_ONLY: 'false'"), 'Post-lease Firestore persistence probe must run in full read/write verification mode.');
 requireText(direct.includes('priority_game_ids:') && direct.includes('PRIORITY_GAME_IDS:'), 'Direct Inventory must accept bounded priority game IDs.');
 requireText(direct.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS'), 'Direct Inventory must pass priority game IDs to the API.');
 requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
