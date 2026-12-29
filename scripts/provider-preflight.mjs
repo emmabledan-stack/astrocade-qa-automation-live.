@@ -253,7 +253,7 @@ async function cloudflareSingleToken(){
 }
 
 const shouldRotateCloudflareToken = detail =>
- /(?:^|[;:\\s])HTTP_(401|403|402|429)(?=$|[;\\s])/i.test(String(detail || '')) ||
+ /(?:^|[;:\s])HTTP_(401|403|402|429)(?=$|[;\s])/i.test(String(detail || '')) ||
  /unauthorized|forbidden|quota|rate.?limit|daily allocation|credits exhausted|payment required/i.test(String(detail || ''));
 
 async function cloudflare(){
