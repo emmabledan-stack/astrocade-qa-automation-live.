@@ -1109,6 +1109,7 @@ test('OpenAI provider returns validated JSON and reports the actual model', asyn
     const body = JSON.parse(String(init?.body));
     assert.equal(body.model, 'gpt-4.1-mini');
     assert.equal(body.response_format.type, 'json_object');
+    assert.equal(body.max_completion_tokens, 4096);
     return new Response(JSON.stringify({
       model: 'gpt-4.1-mini',
       choices: [{ message: { content: JSON.stringify({
