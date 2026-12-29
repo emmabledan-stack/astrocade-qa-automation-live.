@@ -132,7 +132,7 @@ test('compact repair context pins single-file game_code.html ahead of metadata',
 
 test('compact repair completion budget reserves TPM headroom for source-anchor prompts', () => {
   assert.equal(getCompactRepairMaxTokens('short compact prompt'), 1_024);
-  assert.equal(getCompactRepairMaxTokens('x'.repeat(18_000)), 1_024);
+  assert.equal(getCompactRepairMaxTokens('x'.repeat(18_000)), 888);
   assert.ok(getCompactRepairMaxTokens('x'.repeat(21_000)) < 1_024);
   assert.equal(getCompactRepairMaxTokens('x'.repeat(24_000)), 0);
 });
