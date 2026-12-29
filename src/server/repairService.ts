@@ -939,6 +939,7 @@ Rules:
         }
       }
     }
+    if (!parsed) throw new InvalidGeminiResponseError('No AI provider returned a validated repair payload.');
     const providerUsed = getRepairProvider(modelUsed);
     if (providerUsed === 'gemini') {
       aiBrainService.recordExternalGeminiSuccess(modelUsed);
