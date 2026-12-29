@@ -284,6 +284,9 @@ export interface SecondaryProviderCircuitState {
   openrouterUnavailable?: boolean;
   openrouterStatus?: number;
   openrouterReason?: string;
+  openaiUnavailable?: boolean;
+  openaiStatus?: number;
+  openaiReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
