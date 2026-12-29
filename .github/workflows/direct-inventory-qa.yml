@@ -98,7 +98,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'true' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -180,7 +180,7 @@ jobs:
             fi
           done
           echo "Firecrawl secret-name verification only: values are never displayed. Expected names: FIRECRAWL_API_KEY, FIRECRAWL_API_KEY1, FIRECRAWL_API_KEY2."
-          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
+          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OpenRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -230,7 +230,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'true' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -285,7 +285,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'true' }}
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
