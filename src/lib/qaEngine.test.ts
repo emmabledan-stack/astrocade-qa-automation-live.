@@ -19,6 +19,7 @@ import {
   extractNumericMetricsFromProbeText,
   hasObservedScoreIncrease,
   isOwnerOnlyDraftPreviewAuthGate,
+  isPrivateDraftPreviewUnavailableToIsolatedCi,
   sourceDeclaresContinuousAnimationLoop,
   formatQaStatusLabel,
   generateStructuredQaReportExport,
@@ -408,6 +409,14 @@ test('owner-only preview sign-in gates are non-blocking only for isolated CI sou
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(404, 'Access denied'), false);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'Access denied'), false);
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'The game is ready'), false);
+});
+
+test('private preview absence is not applicable only after real gameplay completes on the exact private source bundle', () => {
+  assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, false, 'genuine_browser_bundle', true), true);
+  assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, false, 'genuine_browser_bundle', false), false);
+  assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, true, 'live_preview', true), false);
+  assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, false, 'preview_unavailable', true), false);
+  assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(false, false, 'genuine_browser_bundle', true), false);
 });
 
 test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games as NEEDS_REVIEW, never FAIL', () => {

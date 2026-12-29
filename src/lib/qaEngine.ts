@@ -636,6 +636,20 @@ export function isOwnerOnlyDraftPreviewAuthGate(
   return status === 401 || status === 403 || explicitAuthGate || accessDeniedWithPrivateContext || loginRedirect;
 }
 
+/**
+ * A private preview may be unavailable to isolated CI. If the exact pulled
+ * source bundle was then tested in Chromium, preview access is not a game
+ * defect and should be recorded as not-applicable rather than NEEDS_REVIEW.
+ */
+export function isPrivateDraftPreviewUnavailableToIsolatedCi(
+  isPrivateDraft: boolean,
+  previewLoaded: boolean,
+  executionMode: string,
+  sourceBundleGameplayCompleted: boolean
+): boolean {
+  return isPrivateDraft && !previewLoaded && executionMode === 'genuine_browser_bundle' && sourceBundleGameplayCompleted;
+}
+
 export interface ConfirmedControlFailure {
   controlName: string;
   reason: string;
