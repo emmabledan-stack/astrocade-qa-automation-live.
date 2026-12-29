@@ -148,6 +148,7 @@ async function orcarouterSingleKey(){
  return record('orcarouter',false,attempts.join(' | ')||'all_model_routes_failed',lastModel);
 }
 async function orcarouter(){
+ if(process.env.ORCAROUTER_ENABLED === 'false')return record('orcarouter',false,'disabled_by_config',process.env.ORCAROUTER_MODEL||'orcarouter/free');
  const original=process.env.ORCAROUTER_API_KEY;
  const configured=[
   ['ORCAROUTER_API_KEY',original],
