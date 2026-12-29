@@ -243,7 +243,7 @@ export async function generateWithOpenAIFallback<T = string>(request: GroqFallba
         model,
         messages: toOpenRouterMessages(request.contents, request.systemInstruction),
         temperature: 0.1,
-        max_tokens: Math.min(request.maxTokens ?? 4096, 8192),
+        max_completion_tokens: Math.min(request.maxTokens ?? 4096, 8192),
         ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: controller.signal,
