@@ -1119,9 +1119,9 @@ test('Direct Inventory shares one repair-provider circuit state across candidate
     maxGames: 5,
     runTestOne: async ({ game, providerCircuitState }) => {
       assert.ok(providerCircuitState);
-      observedStates.push(providerCircuitState.openrouterUnavailable === true);
+      observedStates.push(providerCircuitState.orcarouterUnavailable === true);
       stateObjects.push(providerCircuitState);
-      if (game.id === 'provider-circuit-0') providerCircuitState.openrouterUnavailable = true;
+      if (game.id === 'provider-circuit-0') providerCircuitState.orcarouterUnavailable = true;
       return {
         gameId: game.id,
         title: game.title,
@@ -1282,7 +1282,7 @@ test('a saved repair that fails real gameplay gets four further evidence-led att
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
     controlsTested: [], featuresTested: [{ id: 'pointer_controls', name: 'Pointer controls', passed: false, status: 'failed', detail: 'The control still misses the target.', durationMs: 1 }],
     screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [{ id: 'bug-1', severity: 'major', category: 'broken_controls', message: 'Tap misses target', evidence: 'Tap at visible button did not trigger action.' }],
-    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Moved target hitbox.', patchedFiles: [], timestamp: new Date().toISOString() },
+    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'orcarouter', summary: 'Moved target hitbox.', patchedFiles: [], timestamp: new Date().toISOString() },
     retestReport: { ran: true, passed: false, summary: 'Still fails.', testedAt: new Date().toISOString() }, finalStatus: 'NEEDS_REVIEW', testedAt: new Date().toISOString(), durationMs: 1,
   } as unknown as import('../types/astrocade.ts').GameQaReport;
   assert.equal(DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS, 5);
@@ -1305,7 +1305,7 @@ test('direct inventory metrics retain every repair and retest attempt for a game
     ],
     repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'theta', summary: 'Final repair.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
     repairAttempts: [
-      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'First saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'orcarouter', summary: 'First saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
       { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'groq', summary: 'Second saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
       { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'theta', summary: 'Final saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
     ],
@@ -1323,10 +1323,10 @@ test('a successful follow-up gameplay verification is not counted as a new repai
     gameId: 'follow-up-pass', title: 'Follow-up Pass', isPrivateDraft: true, publishedStatus: 'Unpublished', draftStatus: 'Has Draft',
     gameCategory: 'arcade', executionMode: 'genuine_browser_bundle', realGameplayExecuted: true, loadingResult: 'loaded',
     controlsTested: [], featuresTested: [], screenshots: [], consoleErrors: [], pageErrors: [], networkErrors: [], bugsDiscovered: [],
-    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString() },
+    repairRecord: { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'orcarouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString() },
     repairAttempts: [
-      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'openrouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
-      { attempted: false, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false, method: 'none', provider: 'openrouter', summary: 'Fresh independent gameplay verification passed.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
+      { attempted: true, eligiblePrivateDraft: true, applied: true, savedToAstrocade: true, method: 'ai_assisted', provider: 'orcarouter', summary: 'Saved patch.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: false },
+      { attempted: false, eligiblePrivateDraft: true, applied: false, savedToAstrocade: false, method: 'none', provider: 'orcarouter', summary: 'Fresh independent gameplay verification passed.', patchedFiles: [], timestamp: new Date().toISOString(), retestRan: true, retestPassed: true },
     ],
     retestReport: { ran: true, passed: true, summary: 'Fresh gameplay passed.', testedAt: new Date().toISOString() }, finalStatus: 'REPAIRED_RETEST_PASSED', testedAt: new Date().toISOString(), durationMs: 1,
   } as unknown as import('../types/astrocade.ts').GameQaReport;
