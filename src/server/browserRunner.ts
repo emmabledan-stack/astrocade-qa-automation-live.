@@ -690,6 +690,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let loadingResult: GameQaReport['loadingResult'] = 'failed';
   let blankRender = false;
   let realGameplayExecuted = false;
+  let hasExplicitStartControl = false;
   let hadVisualChange = false;
   let scoreChanged = false;
   let infrastructureFailure: string | undefined;
@@ -1196,6 +1197,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)
         ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\s*\/\s*RESTART|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
         : null;
+      hasExplicitStartControl = Boolean(clickedStart || canvasStartPoint);
       if (!clickedStart && canvasStartPoint) {
         await page.mouse.click(canvasStartPoint.x, canvasStartPoint.y);
       } else if (!clickedStart && initialProbe.canvasCenter && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)) {
@@ -2214,6 +2216,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     hadVisualChange,
     scoreChanged,
     confirmedControlFailures,
+    hasExplicitStartControl,
   });
   const bugs = evaluated.bugs;
   const reviewReasons = [...evaluated.reviewReasons];
