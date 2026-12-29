@@ -111,7 +111,7 @@ jobs:
             fi
           done
           if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${OPENROUTER_API_KEY1:-}" ] && [ -z "${OPENROUTER_API_KEY2:-}" ] && [ -z "${OPENROUTER_API_KEY3:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), or OpenRouter."
+            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OpenRouter."
             exit 1
           fi
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
@@ -190,6 +190,9 @@ jobs:
           OPENROUTER_FALLBACK_MODEL: ${{ vars.OPENROUTER_FALLBACK_MODEL || secrets.OPENROUTER_FALLBACK_MODEL }}
           OPENROUTER_REPAIR_PRIMARY: 'false'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -214,7 +217,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Require at least one live repair provider before app startup
-        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' }}
+        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.openrouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
         shell: bash
         run: |
           echo "::error::No repair provider passed live preflight. No worker lease or Astrocade access will begin."
@@ -280,6 +283,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_OPENAI: ${{ steps.provider_preflight.outputs.openai_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
