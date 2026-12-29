@@ -694,7 +694,10 @@ Rules:
       maxOutputTokens: fallbackMaxTokensEffective,
       includedFiles: compactFallbackContext?.includedFiles ?? [],
     }));
-    const cloudflareMaxTokens = getCloudflareRepairMaxTokens(prompt, sourceContext);
+    const cloudflarePrompt = useCompactFallback ? fallbackPrompt : prompt;
+    const cloudflareMaxTokens = useCompactFallback
+      ? fallbackMaxTokensEffective
+      : getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
     // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback.
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
@@ -703,20 +706,37 @@ Rules:
         provider: 'cloudflare', outcome: 'started', model: cfModel, phase: 'repair-primary',
       }));
       try {
+        let cloudflareCompactCandidate: ParsedRepairPayload | undefined;
         const generated = await generateWithCloudflareFallback<string>({
-          systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
-          contents: prompt,
+          systemInstruction: useCompactFallback
+            ? 'You are a careful source-code repair assistant. Return strict compact-edit JSON only. Use only exact source anchors shown in the prompt. Do not add a second animation loop or replace unrelated code.'
+            : 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
+          contents: cloudflarePrompt,
           jsonMode: true,
           maxTokens: cloudflareMaxTokens,
           timeoutMs: REPAIR_CLOUDFLARE_TIMEOUT_MS,
           validateResult: (raw) => {
+            if (useCompactFallback && compactFallbackContext) {
+              let compact: CompactRepairPayload;
+              try { compact = JSON.parse(String(raw)) as CompactRepairPayload; }
+              catch { throw new InvalidGeminiResponseError('Cloudflare compact repair returned malformed JSON.'); }
+              const materialized = materializeCompactRepairPayload(filesMap, compactFallbackContext.includedFiles, compact);
+              cloudflareCompactCandidate = validateRepairPayload(JSON.stringify(materialized));
+              if (cloudflareCompactCandidate.canSafelyRepair && !hasActionableRepairPatch(cloudflareCompactCandidate)) {
+                throw new InvalidGeminiResponseError('Cloudflare compact repair claimed success without an actionable patch.');
+              }
+              return;
+            }
             const candidate = validateRepairPayload(String(raw));
-            if (!candidate.canSafelyRepair || !candidate.patches?.length) {
+            if (candidate.canSafelyRepair && !hasActionableRepairPatch(candidate)) {
               throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');
             }
           },
         });
-        parsed = validateRepairPayload(generated.result);
+        parsed = useCompactFallback
+          ? cloudflareCompactCandidate
+          : validateRepairPayload(generated.result);
+        if (!parsed) throw new InvalidGeminiResponseError('Cloudflare returned no validated repair payload.');
         modelUsed = 'cloudflare:' + generated.model;
         console.info('[ai-provider-attempt]', JSON.stringify({
           provider: 'cloudflare', outcome: 'succeeded', model: generated.model, phase: 'repair-primary',
