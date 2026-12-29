@@ -165,6 +165,7 @@ jobs:
           for (const key of cloudflareKeys) {
             if (!cloudflareRuntime.includes(key)) throw new Error('Cloudflare runtime must rotate through ' + key);
             if (!providerPreflightScript.includes(key)) throw new Error('Provider preflight must rotate through ' + key);
+          }
           if (!source.includes('priority_game_ids:') || !source.includes('PRIORITY_GAME_IDS:') || !source.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS')) {
             throw new Error('Direct Inventory must accept bounded explicit private-draft priority IDs for one-run testing');
           }
