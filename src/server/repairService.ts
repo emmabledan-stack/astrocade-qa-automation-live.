@@ -33,6 +33,12 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+
+/** Conservative output budget for compact source-anchor edits under Groq's TPM ceiling. */
+export function getCompactRepairMaxTokens(prompt: string, maxOutputTokens = 1_024): number {
+  const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - Math.ceil(prompt.length / 3.0) - 512;
+  return availableOutputTokens < 512 ? 0 : Math.min(maxOutputTokens, availableOutputTokens);
+}
 export const REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS = 24_000;
 export const REPAIR_CLOUDFLARE_GLM_4_7_FLASH_CONTEXT_WINDOW_TOKENS = 131_072;
 
@@ -674,12 +680,20 @@ Rules:
     // Previously compaction ran only when the estimated token budget was exactly zero,
     // so Groq/Theta/OrcaRouter still received moderately oversized full-source prompts.
     // Keep the primary Gemini request unchanged; compact only the secondary cascade.
-    const compactFallbackContext = buildCompactRepairContext(filesMap, errorContext, 18_000, 4);
+    const compactFallbackContext = buildCompactRepairContext(filesMap, errorContext, 8_500, 2);
     const fallbackPrompt = compactFallbackContext?.includedFiles.length
       ? compactFallbackContext.prompt
       : prompt;
     const useCompactFallback = Boolean(compactFallbackContext?.includedFiles.length);
-    const fallbackMaxTokensEffective = useCompactFallback ? 2_048 : fallbackMaxTokens;
+    const fallbackMaxTokensEffective = useCompactFallback
+      ? getCompactRepairMaxTokens(fallbackPrompt)
+      : fallbackMaxTokens;
+    console.info('[repair-prompt-budget]', JSON.stringify({
+      mode: useCompactFallback ? 'compact-edits' : 'complete-files',
+      promptChars: fallbackPrompt.length,
+      maxOutputTokens: fallbackMaxTokensEffective,
+      includedFiles: compactFallbackContext?.includedFiles ?? [],
+    }));
     const cloudflareMaxTokens = getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
     // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback.

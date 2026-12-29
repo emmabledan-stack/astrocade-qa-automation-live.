@@ -2,7 +2,8 @@ import test from 'node:test';
 import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry.ts';
 
 import assert from 'node:assert/strict';
-import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_ORCAROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey, generateTargetedPrivateDraftRepair } from './repairService';
+import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCompactRepairMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_ORCAROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey, generateTargetedPrivateDraftRepair } from './repairService';
+import { buildCompactRepairContext } from './compactRepairFallback';
 import { hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback';
 import { createDeterministicCanvasHudRepair } from './repairService';
 
@@ -115,6 +116,26 @@ test('validates executable inline HTML scripts but ignores data and external scr
   assert.equal(validateJavaScriptSyntax('readme.txt', 'not JavaScript'), true);
 });
 
+
+test('compact repair context pins single-file game_code.html ahead of metadata', () => {
+  const context = buildCompactRepairContext({
+    'README.md': '# Fixture\\n' + 'notes '.repeat(100),
+    'asset_map.json': JSON.stringify({ assets: Array.from({ length: 50 }, (_, i) => ({ id: 'asset_' + i })) }),
+    'game_config.json': JSON.stringify({ title: 'Fixture', settings: Array.from({ length: 20 }, (_, i) => i) }),
+    'game_code.html': '<canvas id="game"></canvas>\\n' + Array.from({ length: 80 }, (_, i) => 'function frame' + i + '(){ drawScene(); }').join('\\n'),
+  }, 'ReferenceError: drawScene is not defined in game_code.html', 8_500, 2);
+  assert.ok(context.includedFiles.includes('game_code.html'));
+  assert.ok(context.prompt.includes('function frame'));
+  assert.ok(context.prompt.length < 12_000);
+  assert.ok(context.includedFiles.length <= 2);
+});
+
+test('compact repair completion budget reserves TPM headroom for source-anchor prompts', () => {
+  assert.equal(getCompactRepairMaxTokens('short compact prompt'), 1_024);
+  assert.equal(getCompactRepairMaxTokens('x'.repeat(18_000)), 888);
+  assert.ok(getCompactRepairMaxTokens('x'.repeat(21_000)) < 1_024);
+  assert.equal(getCompactRepairMaxTokens('x'.repeat(24_000)), 0);
+});
 
 test('repair fallback completion budget leaves room under the Groq TPM ceiling', () => {
   for (const prompt of ['short prompt', 'x'.repeat(6_000), 'x'.repeat(18_000)]) {
