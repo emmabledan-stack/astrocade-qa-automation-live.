@@ -219,7 +219,7 @@ export class OpenAIProviderError extends Error {
   readonly quotaLimited: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
-    super(message.replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500));
+    super(message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'OpenAIProviderError';
     this.status = status;
     this.quotaLimited = status === 429 || status === 402 || /insufficient_quota|billing_hard_limit|usage_limit/i.test(message);
