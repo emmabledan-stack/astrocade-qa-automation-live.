@@ -338,7 +338,7 @@ export async function generateWithAiFallback<T = string>(
 ): Promise<AiProviderFallbackResult<T>> {
   const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai'; error: unknown }> = [];
   const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
-  const orcaRouterConfigured = isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
+  const orcaRouterConfigured = process.env.ORCAROUTER_ENABLED !== 'false' && isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
