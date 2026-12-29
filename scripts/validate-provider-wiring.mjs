@@ -43,6 +43,8 @@ for (const [accountKey, tokenKey] of cloudflarePairs) {
   }
 }
 requireText(providerPreflight.includes('buildCloudflareCredentialPairs') && providerPreflight.includes('shouldRotateCloudflareToken'), 'Provider preflight must use account-pair and status-aware rotation helpers.');
+requireText(providerPreflight.includes("ORCAROUTER_ENABLED === 'false'"), 'OrcaRouter preflight must respect the explicit enable/disable setting.');
+requireText(read('src/server/aiProviderFallback.ts').includes("ORCAROUTER_ENABLED !== 'false'"), 'OrcaRouter runtime must respect the explicit enable/disable setting.');
 requireText(cloudflarePreflightUtils.includes('function shouldRotateCloudflareToken'), 'Cloudflare preflight must expose status-aware rotation.');
 
 for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3']) {
