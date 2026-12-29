@@ -10,12 +10,24 @@ export class CloudflareProviderError extends Error {
     super(sanitizeDiagnosticText(message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500)));
     this.name = 'CloudflareProviderError';
     this.status = status;
-    this.quotaLimited =
-      status === 402 ||
-      status === 429 ||
-      /quota|rate.?limit|neurons|daily allocation|credits exhausted|payment required/i.test(message);
+    // Only explicit account-level HTTP statuses may rotate credentials.
+    // A 422 schema failure must never rotate even if its text mentions quota.
+    this.quotaLimited = status === 402 || status === 429;
     this.authError = status === 401 || status === 403;
   }
+}
+
+export function hasConfiguredCloudflareAccountTokenPair(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const pairs: Array<[string, string]> = [
+    ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'],
+    ['CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_API_TOKEN1'],
+    ['CLOUDFLARE_ACCOUNT_ID2', 'CLOUDFLARE_API_TOKEN2'],
+  ];
+  return pairs.some(([accountName, tokenName]) =>
+    Boolean(env[accountName]?.trim()) && Boolean(env[tokenName]?.trim())
+  );
 }
 
 function collectText(value: unknown): string {
@@ -149,10 +161,35 @@ function describeResponseShape(payload: Record<string, unknown>): string {
 export async function generateWithCloudflareFallback<T = string>(
   request: GroqFallbackRequest
 ): Promise<GroqFallbackResult<T>> {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  const configuredAccounts = [
+    { slot: 'CLOUDFLARE_API_TOKEN', accountId: process.env.CLOUDFLARE_ACCOUNT_ID, value: process.env.CLOUDFLARE_API_TOKEN },
+    { slot: 'CLOUDFLARE_API_TOKEN1', accountId: process.env.CLOUDFLARE_ACCOUNT_ID1, value: process.env.CLOUDFLARE_API_TOKEN1 },
+    { slot: 'CLOUDFLARE_API_TOKEN2', accountId: process.env.CLOUDFLARE_ACCOUNT_ID2, value: process.env.CLOUDFLARE_API_TOKEN2 },
+  ].map((item) => ({
+    slot: item.slot,
+    accountId: item.accountId?.trim() ?? '',
+    value: item.value?.trim() ?? '',
+  }));
+  for (const item of configuredAccounts) {
+    if (item.value && !item.accountId) {
+      console.warn('[cloudflare-token-slot-skipped]', JSON.stringify({
+        keySlot: item.slot,
+        reason: 'matching_account_id_missing',
+      }));
+    }
+  }
+  const seenPairs = new Set<string>();
+  const tokens = configuredAccounts.filter((item) => {
+    if (!item.accountId || !item.value) return false;
+    const pair = item.accountId + '\\0' + item.value;
+    if (seenPairs.has(pair)) return false;
+    seenPairs.add(pair);
+    return true;
+  });
   const model = process.env.CLOUDFLARE_MODEL?.trim() || '@cf/zai-org/glm-4.7-flash';
-  if (!accountId || !apiToken) throw new CloudflareProviderError(401, 'Cloudflare account ID or API token is missing.');
+  if (tokens.length === 0) {
+    throw new CloudflareProviderError(401, 'Cloudflare requires a matching account ID and API token pair.');
+  }
   const modelParts = model.split('/');
   if (modelParts.length !== 3 || modelParts[0] !== '@cf' || !/^[A-Za-z0-9._-]+$/.test(modelParts[1]) || !/^[A-Za-z0-9._-]+$/.test(modelParts[2])) {
     throw new CloudflareProviderError(400, 'Cloudflare model ID must use the @cf/vendor/model format.');
@@ -160,60 +197,82 @@ export async function generateWithCloudflareFallback<T = string>(
 
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 120_000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestBody = JSON.stringify({
+    messages: toCloudflareMessages(request.contents, request.systemInstruction),
+    max_completion_tokens: request.maxTokens ?? 6000,
+    reasoning_effort: null,
+    chat_template_kwargs: { enable_thinking: false },
+    temperature: 0,
+    ...(request.jsonMode && supportsCloudflareJsonMode(model)
+      ? { response_format: { type: 'json_object' } }
+      : {}),
+  });
 
-  try {
-    console.info('[cloudflare-model-attempt]', JSON.stringify({ model, outcome: 'started' }));
-    const response = await fetchImpl(
-      'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + model,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + apiToken,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'cf-aig-gateway-id': process.env.CLOUDFLARE_AI_GATEWAY_ID?.trim() || 'default',
-        },
-        body: JSON.stringify({
-          messages: toCloudflareMessages(request.contents, request.systemInstruction),
-          max_completion_tokens: request.maxTokens ?? 6000,
-          reasoning_effort: null,
-          chat_template_kwargs: { enable_thinking: false },
-          temperature: 0,
-          ...(request.jsonMode && supportsCloudflareJsonMode(model)
-            ? { response_format: { type: 'json_object' } }
-            : {}),
-        }),
-        signal: controller.signal,
-      }
-    );
-
-    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-    if (!response.ok || payload.success === false) {
-      const errors = Array.isArray(payload.errors) ? payload.errors as Array<Record<string, unknown>> : [];
-      const message = typeof errors[0]?.message === 'string'
-        ? String(errors[0].message)
-        : 'Cloudflare Workers AI failed (HTTP ' + response.status + ').';
-      throw new CloudflareProviderError(response.status || 502, message);
-    }
-
-    const rawResult = extractResponse(payload);
-    const result = request.jsonMode ? normalizeJsonText(rawResult) : rawResult;
-    if (!result) throw new CloudflareProviderError(502, 'Cloudflare returned no usable response text; response_shape=' + describeResponseShape(payload));
+  for (let index = 0; index < tokens.length; index++) {
+    const { slot, accountId, value: apiToken } = tokens[index];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      request.validateResult?.(result);
-    } catch {
-      throw new CloudflareProviderError(422, 'Cloudflare response failed repair-schema validation.');
-    }
+      console.info('[cloudflare-model-attempt]', JSON.stringify({
+        model, outcome: 'started', keySlot: slot, configuredAccountTokenPairs: tokens.length,
+      }));
+      const response = await fetchImpl(
+        'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + model,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + apiToken,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'cf-aig-gateway-id': process.env.CLOUDFLARE_AI_GATEWAY_ID?.trim() || 'default',
+          },
+          body: requestBody,
+          signal: controller.signal,
+        }
+      );
 
-    console.info('[cloudflare-model-attempt]', JSON.stringify({ model, outcome: 'succeeded' }));
-    return { model, result: result as T };
-  } catch (error) {
-    if (controller.signal.aborted) throw new CloudflareProviderError(504, 'Cloudflare timed out after ' + timeoutMs + 'ms.');
-    if (error instanceof CloudflareProviderError) throw error;
-    throw new CloudflareProviderError(503, error instanceof Error ? error.message : String(error));
-  } finally {
-    clearTimeout(timer);
+      const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+      if (!response.ok || payload.success === false) {
+        const errors = Array.isArray(payload.errors) ? payload.errors as Array<Record<string, unknown>> : [];
+        const message = typeof errors[0]?.message === 'string'
+          ? String(errors[0].message)
+          : 'Cloudflare Workers AI failed (HTTP ' + response.status + ').';
+        throw new CloudflareProviderError(response.status || 502, message);
+      }
+
+      const rawResult = extractResponse(payload);
+      const result = request.jsonMode ? normalizeJsonText(rawResult) : rawResult;
+      if (!result) {
+        throw new CloudflareProviderError(502, 'Cloudflare returned no usable response text; response_shape=' + describeResponseShape(payload));
+      }
+      try {
+        request.validateResult?.(result);
+      } catch {
+        throw new CloudflareProviderError(422, 'Cloudflare response failed repair-schema validation.');
+      }
+
+      console.info('[cloudflare-model-attempt]', JSON.stringify({
+        model, outcome: 'succeeded', keySlot: slot,
+      }));
+      return { model, result: result as T };
+    } catch (error) {
+      const providerError = controller.signal.aborted
+        ? new CloudflareProviderError(504, 'Cloudflare timed out after ' + timeoutMs + 'ms.')
+        : error instanceof CloudflareProviderError
+          ? error
+          : new CloudflareProviderError(503, error instanceof Error ? error.message : String(error));
+      const canRotate = providerError.quotaLimited || providerError.authError;
+      console.info('[cloudflare-token-attempt]', JSON.stringify({
+        keySlot: slot,
+        outcome: 'failed',
+        status: providerError.status,
+        keyRotation: canRotate && index < tokens.length - 1 ? 'next_key' : 'stop',
+      }));
+      if (!canRotate || index === tokens.length - 1) throw providerError;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  throw new CloudflareProviderError(502, 'All configured Cloudflare API tokens failed.');
 }
