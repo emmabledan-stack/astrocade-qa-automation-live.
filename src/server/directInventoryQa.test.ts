@@ -704,6 +704,9 @@ test('auto-repair targets five distinct actionable games and reports the honest 
   assert.deepEqual(calculateDirectInventoryRepairTarget(2), { repairTargetRequested: 5, actionableRepairGameCount: 2, repairTargetCount: 2, repairTargetShortfall: 3 });
   assert.deepEqual(calculateDirectInventoryRepairTarget(5), { repairTargetRequested: 5, actionableRepairGameCount: 5, repairTargetCount: 5, repairTargetShortfall: 0 });
   assert.deepEqual(calculateDirectInventoryRepairTarget(7), { repairTargetRequested: 5, actionableRepairGameCount: 7, repairTargetCount: 5, repairTargetShortfall: 0 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(4, 4), { repairTargetRequested: 4, actionableRepairGameCount: 4, repairTargetCount: 4, repairTargetShortfall: 0 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(3, 4), { repairTargetRequested: 4, actionableRepairGameCount: 3, repairTargetCount: 3, repairTargetShortfall: 1 });
+  assert.deepEqual(calculateDirectInventoryRepairTarget(4, 30), { repairTargetRequested: 5, actionableRepairGameCount: 4, repairTargetCount: 4, repairTargetShortfall: 1 });
   assert.deepEqual(calculateDirectInventoryRepairTarget(Number.NaN), { repairTargetRequested: 5, actionableRepairGameCount: 0, repairTargetCount: 0, repairTargetShortfall: 5 });
   assert.equal(hasMetDirectInventoryRepairTarget(true, 0, 0), true, 'no actionable defects means no artificial repair quota');
   assert.equal(hasMetDirectInventoryRepairTarget(false, 0, 0), true, 'a no-defect test-only batch does not require repairs');
