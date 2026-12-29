@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight, shouldRotateOpenRouterAccount } from './openrouter-preflight-utils.mjs';
+import { buildOrcaRouterPreflightModels, isValidOrcaRouterRepairPayload, shouldContinueOrcaRouterPreflight, shouldRotateOrcaRouterAccount } from './openrouter-preflight-utils.mjs';
 import { buildGroqPreflightCandidates, isModelSpecificGroqRateLimit } from './groq-preflight-utils.mjs';
 import { buildCloudflareCredentialPairs, shouldRotateCloudflareToken, unpairedCloudflareTokenSlots } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
@@ -17,7 +17,7 @@ const openRouterRepairPrompt = [
 ].join('\n');
 const normalizeJson = value => { let t=String(value||'').trim(); if(t.startsWith('```json'))t=t.slice(7).trim(); else if(t.startsWith('```'))t=t.slice(3).trim(); if(t.endsWith('```'))t=t.slice(0,-3).trim(); try{JSON.parse(t);return t;}catch{} const a=t.indexOf('{'),b=t.lastIndexOf('}'); if(a>=0&&b>a){const c=t.slice(a,b+1);try{JSON.parse(c);return c;}catch{}} return ''; };
 const valid = s => { try { const x=JSON.parse(normalizeJson(s)); return x && x.probe==='ok'; } catch { return false; } };
-const validRepair = s => isValidOpenRouterRepairPayload(normalizeJson(s));
+const validRepair = s => isValidOrcaRouterRepairPayload(normalizeJson(s));
 const repairShape = s => {
  const normalized=normalizeJson(s);
  try{
@@ -70,28 +70,28 @@ const openRouterFailureDetails = (response, payload) => {
  for(const [label,name] of headers){ const value=response.headers.get(name); if(value) details.push(label+'='+value.slice(0,80)); }
  return details.join(';');
 };
-async function openrouterSingleKey(){
- const k=process.env.OPENROUTER_API_KEY?.trim();
+async function orcarouterSingleKey(){
+ const k=process.env.ORCAROUTER_API_KEY?.trim();
  let availableModels=[];
  try {
-  const catalogResponse=await fetchT('https://openrouter.ai/api/v1/models',{headers:{Authorization:'Bearer '+(process.env.OPENROUTER_API_KEY?.trim()||'')}});
+  const catalogResponse=await fetchT('https://api.orcarouter.ai/v1/models',{headers:{Authorization:'Bearer '+(process.env.ORCAROUTER_API_KEY?.trim()||'')}});
   const catalogPayload=await catalogResponse.json().catch(()=>({}));
   if(catalogResponse.ok&&Array.isArray(catalogPayload.data)) availableModels=catalogPayload.data;
-  console.log('OPENROUTER_CATALOG_DISCOVERY status=HTTP_'+catalogResponse.status+' text_models='+availableModels.filter(x=>String(x.architecture?.modality||'').includes('->text')&&!/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(String(x.id||''))).length);
- } catch(error) { console.log('OPENROUTER_CATALOG_DISCOVERY status='+(error?.name||'unavailable')); }
- const models=buildOpenRouterPreflightModels(process.env.OPENROUTER_MODEL,process.env.OPENROUTER_FALLBACK_MODEL,availableModels).slice(0,4);
- put('openrouter_http_status','0');
- put('openrouter_actual_model','');
- put('openrouter_request_id','');
- put('validated_openrouter_model','');
- if(!k)return record('openrouter',false,'missing_key',models[0]);
+  console.log('ORCAROUTER_CATALOG_DISCOVERY status=HTTP_'+catalogResponse.status+' text_models='+availableModels.filter(x=>String(x.architecture?.modality||'').includes('->text')&&!/(embedding|moderation|whisper|tts|speech|audio|image|video)/i.test(String(x.id||''))).length);
+ } catch(error) { console.log('ORCAROUTER_CATALOG_DISCOVERY status='+(error?.name||'unavailable')); }
+ const models=buildOrcaRouterPreflightModels(process.env.ORCAROUTER_MODEL,process.env.ORCAROUTER_FALLBACK_MODEL,availableModels).slice(0,4);
+ put('orcarouter_http_status','0');
+ put('orcarouter_actual_model','');
+ put('orcarouter_request_id','');
+ put('validated_orcarouter_model','');
+ if(!k)return record('orcarouter',false,'missing_key',models[0]);
  const attempts=[];
  let lastStatus=0,lastModel=models[0]||'',lastActualModel='',lastRequestId='';
  for(let index=0;index<models.length;index++){
   const model=models[index];
-  console.log('OPENROUTER_MODEL_PROBE model='+model+' outcome=started attempt='+(index+1));
+  console.log('ORCAROUTER_MODEL_PROBE model='+model+' outcome=started attempt='+(index+1));
   try{
-   const r=await fetchT('https://openrouter.ai/api/v1/chat/completions',{
+   const r=await fetchT('https://api.orcarouter.ai/v1/chat/completions',{
     method:'POST',
     headers:{Authorization:'Bearer '+k,'Content-Type':'application/json','HTTP-Referer':'https://github.com/emmabledan-stack/astrocade-qa-automation-live.','X-Title':'Astrocade provider preflight'},
     body:JSON.stringify({
@@ -116,79 +116,79 @@ async function openrouterSingleKey(){
    lastActualModel=safeOutput(actualModel);
    lastRequestId=safeOutput(requestId);
    if(success){
-    put('openrouter_http_status','200');
-    put('openrouter_actual_model',lastActualModel);
-    put('openrouter_request_id',lastRequestId);
-    put('validated_openrouter_model',model);
-    console.log('OPENROUTER_MODEL_PROBE model='+model+' status=PASS actual_model='+lastActualModel+' request_id='+lastRequestId);
-    console.log('OPENROUTER_FINAL_FALLBACK_PROOF=PASS');
-    return record('openrouter',true,'live_actionable_repair_schema_passed; actual_model='+lastActualModel+'; request_id='+lastRequestId,model);
+    put('orcarouter_http_status','200');
+    put('orcarouter_actual_model',lastActualModel);
+    put('orcarouter_request_id',lastRequestId);
+    put('validated_orcarouter_model',model);
+    console.log('ORCAROUTER_MODEL_PROBE model='+model+' status=PASS actual_model='+lastActualModel+' request_id='+lastRequestId);
+    console.log('ORCAROUTER_FINAL_FALLBACK_PROOF=PASS');
+    return record('orcarouter',true,'live_actionable_repair_schema_passed; actual_model='+lastActualModel+'; request_id='+lastRequestId,model);
    }
    const errorMessage=typeof payload?.error?.message==='string'?payload.error.message:'';
    const detail=r.status===200
     ? 'HTTP_200_invalid_repair_json_or_missing_model_or_request_id; shape='+repairShape(chatText(payload))
     : openRouterFailureDetails(r,payload);
    attempts.push(model+':'+detail);
-   console.log('OPENROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
-   if(!shouldContinueOpenRouterPreflight(r.status,errorMessage,success))break;
+   console.log('ORCAROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
+   if(!shouldContinueOrcaRouterPreflight(r.status,errorMessage,success))break;
   }catch(error){
    const status=error?.name==='TimeoutError'?504:503;
    lastStatus=status;
    lastModel=model;
    const detail=error?.name==='TimeoutError'?'TIMEOUT':(error?.name||'NETWORK_OR_PROVIDER_ERROR');
    attempts.push(model+':'+detail);
-   console.log('OPENROUTER_MODEL_PROBE model='+model+' status='+detail);
-   if(!shouldContinueOpenRouterPreflight(status,detail,false))break;
+   console.log('ORCAROUTER_MODEL_PROBE model='+model+' status='+detail);
+   if(!shouldContinueOrcaRouterPreflight(status,detail,false))break;
   }
  }
- put('openrouter_http_status',String(lastStatus));
- put('openrouter_actual_model',lastActualModel);
- put('openrouter_request_id',lastRequestId);
- console.log('OPENROUTER_FINAL_FALLBACK_PROOF=FAIL');
- return record('openrouter',false,attempts.join(' | ')||'all_model_routes_failed',lastModel);
+ put('orcarouter_http_status',String(lastStatus));
+ put('orcarouter_actual_model',lastActualModel);
+ put('orcarouter_request_id',lastRequestId);
+ console.log('ORCAROUTER_FINAL_FALLBACK_PROOF=FAIL');
+ return record('orcarouter',false,attempts.join(' | ')||'all_model_routes_failed',lastModel);
 }
-async function openrouter(){
- const original=process.env.OPENROUTER_API_KEY;
+async function orcarouter(){
+ const original=process.env.ORCAROUTER_API_KEY;
  const configured=[
-  ['OPENROUTER_API_KEY',original],
-  ['OPENROUTER_API_KEY1',process.env.OPENROUTER_API_KEY1],
-  ['OPENROUTER_API_KEY2',process.env.OPENROUTER_API_KEY2],
-  ['OPENROUTER_API_KEY3',process.env.OPENROUTER_API_KEY3]
+  ['ORCAROUTER_API_KEY',original],
+  ['ORCAROUTER_API_KEY1',process.env.ORCAROUTER_API_KEY1],
+  ['ORCAROUTER_API_KEY2',process.env.ORCAROUTER_API_KEY2],
+  ['ORCAROUTER_API_KEY3',process.env.ORCAROUTER_API_KEY3]
  ].map(([slot,value])=>({slot,value:String(value||'').trim()})).filter(item=>item.value);
  const seen=new Set();
  const keys=configured.filter(item=>{if(seen.has(item.value))return false;seen.add(item.value);return true;});
- if(!keys.length)return record('openrouter',false,'missing_key');
+ if(!keys.length)return record('orcarouter',false,'missing_key');
  const outcomes=[];
  try{
   for(const key of keys){
-   process.env.OPENROUTER_API_KEY=key.value;
+   process.env.ORCAROUTER_API_KEY=key.value;
    const before=results.length;
-   await openrouterSingleKey();
+   await orcarouterSingleKey();
    const outcome=results[results.length-1];
-   if(outcome?.p==='openrouter'){
+   if(outcome?.p==='orcarouter'){
     outcomes.push({slot:key.slot,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
     results.splice(before);
-    console.log('OPENROUTER_KEY_PROBE key_slot='+key.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' account_wide_rotation='+String(shouldRotateOpenRouterAccount(outcome.detail||''))+' configured_key_slots='+keys.length);
+    console.log('ORCAROUTER_KEY_PROBE key_slot='+key.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' account_wide_rotation='+String(shouldRotateOrcaRouterAccount(outcome.detail||''))+' configured_key_slots='+keys.length);
    }else{
     outcomes.push({slot:key.slot,ok:false,detail:'probe_result_missing'});
     results.splice(before);
-    console.log('OPENROUTER_KEY_PROBE key_slot='+key.slot+' outcome=unavailable configured_key_slots='+keys.length+' reason=probe_result_missing');
+    console.log('ORCAROUTER_KEY_PROBE key_slot='+key.slot+' outcome=unavailable configured_key_slots='+keys.length+' reason=probe_result_missing');
    }
   }
  }finally{
-  process.env.OPENROUTER_API_KEY=original;
+  process.env.ORCAROUTER_API_KEY=original;
  }
  const healthy=outcomes.filter(item=>item.ok);
  const failed=outcomes.filter(item=>!item.ok);
  if(healthy.length){
-  put('openrouter_healthy','true');
-  put('openrouter_proof','PASS');
-  put('validated_openrouter_model',healthy[0].model||'');
-  record('openrouter',true,'individually_probed_key_slots='+keys.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model);
+  put('orcarouter_healthy','true');
+  put('orcarouter_proof','PASS');
+  put('validated_orcarouter_model',healthy[0].model||'');
+  record('orcarouter',true,'individually_probed_key_slots='+keys.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model);
  }else{
-  put('openrouter_healthy','false');
-  put('openrouter_proof','FAIL');
-  record('openrouter',false,'all_configured_keys_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '));
+  put('orcarouter_healthy','false');
+  put('orcarouter_proof','FAIL');
+  record('orcarouter',false,'all_configured_keys_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '));
  }
 }
 
@@ -538,15 +538,15 @@ async function firecrawlAuxiliary() {
 }
 
 // Sequential live probes prove the approved Cloudflare-first fallback order; Firecrawl is tested separately as auxiliary research.
-await cloudflare(); await gemini(); await openai(); await groq(); await theta(); await openrouter(); await firecrawlAuxiliary();
-for(const p of ['cloudflare','gemini','openai','groq','theta','openrouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['cloudflare','gemini','openai','groq','theta','openrouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
-const openrouterHealthy=results.find(x=>x.p==='openrouter')?.ok===true;
-put('openrouter_proof',openrouterHealthy?'PASS':'FAIL');
-const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OpenRouter final-fallback repair-schema proof: '+(openrouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];
+await cloudflare(); await gemini(); await openai(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
+for(const p of ['cloudflare','gemini','openai','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
+const order=['cloudflare','gemini','openai','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+const orcarouterHealthy=results.find(x=>x.p==='orcarouter')?.ok===true;
+put('orcarouter_proof',orcarouterHealthy?'PASS':'FAIL');
+const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OrcaRouter final-fallback repair-schema proof: '+(orcarouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.warn('::warning::No repair provider passed the actionable repair-schema preflight. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
 console.log('OPENAI_REPAIR_PROVIDER_PROOF='+(results.find(x=>x.p==='openai')?.ok?'PASS':'FAIL'));
-console.log('OPENROUTER_FINAL_FALLBACK_PROOF='+(openrouterHealthy?'PASS':'FAIL'));
+console.log('ORCAROUTER_FINAL_FALLBACK_PROOF='+(orcarouterHealthy?'PASS':'FAIL'));
 console.log('REPAIR_PROVIDER_ORDER='+order.join(' -> '));
 console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+healthy.join(' -> '));
