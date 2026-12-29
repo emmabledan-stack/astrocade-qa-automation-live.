@@ -55,10 +55,7 @@ if (!key) {
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const message = String(payload?.error?.message || 'provider_request_failed')
-        .replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
-        .replace(/(?:api[_-]?key|token)\\s*[:=]\\s*[^\\s,;]+/gi, 'credential=[redacted]')
-        .replace(/\\s+/g, ' ').slice(0, 180);
+      const message = 'provider_request_failed';
       fail('HTTP_' + response.status + (message ? '; ' + message : ''));
     } else {
       const content = payload?.choices?.[0]?.message?.content;
