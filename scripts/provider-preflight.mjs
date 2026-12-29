@@ -364,7 +364,7 @@ async function openai(){
   const response=await fetchT('https://api.openai.com/v1/chat/completions',{
    method:'POST',
    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:1024})
+   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:1024})
   },45000);
   const payload=await response.json().catch(()=>({}));
   const output=chatText(payload);
