@@ -10,10 +10,9 @@ export class CloudflareProviderError extends Error {
     super(sanitizeDiagnosticText(message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500)));
     this.name = 'CloudflareProviderError';
     this.status = status;
-    this.quotaLimited =
-      status === 402 ||
-      status === 429 ||
-      /quota|rate.?limit|neurons|daily allocation|credits exhausted|payment required/i.test(message);
+    // Only explicit account-level HTTP statuses may rotate credentials.
+    // A 422 schema failure must never rotate even if its text mentions quota.
+    this.quotaLimited = status === 402 || status === 429;
     this.authError = status === 401 || status === 403;
   }
 }
