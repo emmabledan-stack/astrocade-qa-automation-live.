@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CloudflareProviderError, generateWithCloudflareFallback, supportsCloudflareJsonMode } from './cloudflareFallback.ts';
 
-const envKeys = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_MODEL', 'CLOUDFLARE_AI_GATEWAY_ID'] as const;
+const envKeys = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2', 'CLOUDFLARE_MODEL', 'CLOUDFLARE_AI_GATEWAY_ID'] as const;
 
 test('Cloudflare Workers AI extracts JSON from the result.choices response shape', async () => {
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
@@ -167,6 +167,83 @@ test('Cloudflare serializes structured result.response objects into validated JS
       },
     });
     assert.equal(result.result, '{"probe":"structured"}');
+  } finally {
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+
+test('Cloudflare rotates to a numbered token after an account-level rate limit', async () => {
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'primary-token';
+  process.env.CLOUDFLARE_API_TOKEN1 = 'backup-token';
+  process.env.CLOUDFLARE_API_TOKEN2 = 'unused-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  const authorizationHeaders: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const authorization = new Headers(init?.headers).get('Authorization') || '';
+    authorizationHeaders.push(authorization);
+    if (authorization === 'Bearer primary-token') {
+      return new Response(JSON.stringify({
+        success: false,
+        errors: [{ message: 'Account rate limit exceeded.' }],
+      }), { status: 429 });
+    }
+    assert.equal(authorization, 'Bearer backup-token');
+    return new Response(JSON.stringify({
+      success: true,
+      result: { choices: [{ message: { content: '{"probe":"backup"}' } }] },
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await generateWithCloudflareFallback<string>({
+      systemInstruction: 'Return valid JSON only.',
+      contents: 'Return {"probe":"backup"}.',
+      jsonMode: true,
+      fetchImpl: fakeFetch,
+      validateResult: (raw) => assert.deepEqual(JSON.parse(String(raw)), { probe: 'backup' }),
+    });
+    assert.equal(result.result, '{"probe":"backup"}');
+    assert.deepEqual(authorizationHeaders, ['Bearer primary-token', 'Bearer backup-token']);
+  } finally {
+    for (const key of envKeys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('Cloudflare does not rotate credentials for a model response that fails repair-schema validation', async () => {
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
+  process.env.CLOUDFLARE_API_TOKEN = 'primary-token';
+  process.env.CLOUDFLARE_API_TOKEN1 = 'backup-token';
+  process.env.CLOUDFLARE_MODEL = '@cf/zai-org/glm-4.7-flash';
+  let calls = 0;
+  try {
+    await assert.rejects(
+      generateWithCloudflareFallback({
+        systemInstruction: 'Return JSON.',
+        contents: 'Return a JSON object.',
+        jsonMode: true,
+        fetchImpl: (async () => {
+          calls++;
+          return new Response(JSON.stringify({
+            success: true,
+            result: { choices: [{ message: { content: '{"safe":false}' } }] },
+          }), { status: 200 });
+        }) as typeof fetch,
+        validateResult: () => { throw new Error('Repair schema rejected.'); },
+      }),
+      (error: unknown) => error instanceof CloudflareProviderError && error.status === 422,
+    );
+    assert.equal(calls, 1, 'a schema failure must not waste another account token');
   } finally {
     for (const key of envKeys) {
       const value = previous[key];
