@@ -41,3 +41,19 @@ test('compact fallback rejects ambiguous, missing, and oversized anchors', () =>
     edits: [{ fileName: 'game.js', find: 'missing anchor string', replace: 'changed' }],
   }), /exactly once/);
 });
+
+
+test('compact fallback always reserves slots for the game entrypoint and HTML shell', () => {
+  const files = {
+    'game.js': 'function startGame(){\\n  running = false;\\n}\\n',
+    'index.html': '<canvas id="game"></canvas>\\n',
+    'helpers/score.js': 'function score(){ return score + 1; }\\n'.repeat(30),
+    'helpers/input.js': 'function handleInput(){ return true; }\\n'.repeat(30),
+    'helpers/diagnostics.js': 'function diagnostics(){ return true; }\\n'.repeat(30),
+  };
+  const context = buildCompactRepairContext(files, 'score update and input handler fail', 4_000, 3);
+  assert.ok(context.includedFiles.includes('game.js'));
+  assert.ok(context.includedFiles.includes('index.html'));
+  assert.ok(context.includedFiles.length <= 3);
+  assert.ok(context.omittedFiles.includes('helpers/diagnostics.js'));
+});
