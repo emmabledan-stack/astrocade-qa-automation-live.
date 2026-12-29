@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { buildOrcaRouterPreflightModels, isValidOrcaRouterRepairPayload, shouldContinueOrcaRouterPreflight, shouldRotateOrcaRouterAccount } from './openrouter-preflight-utils.mjs';
+import { buildOrcaRouterPreflightModels, isValidOrcaRouterRepairPayload, shouldContinueOrcaRouterPreflight, shouldRotateOrcaRouterAccount } from './orcarouter-preflight-utils.mjs';
 import { buildGroqPreflightCandidates, isModelSpecificGroqRateLimit } from './groq-preflight-utils.mjs';
 import { buildCloudflareCredentialPairs, shouldRotateCloudflareToken, unpairedCloudflareTokenSlots } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
@@ -7,7 +7,7 @@ const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
 const record = (p,ok,detail,model='') => { results.push({p,ok,detail,model}); console.log('PROVIDER_PREFLIGHT provider=' + p + ' status=' + (ok?'HEALTHY':'UNAVAILABLE') + ' detail=' + detail + (model?' model='+model:'')); };
 const fetchT = (url,opts={},timeoutMs=12000) => fetch(url,{...opts,signal:AbortSignal.timeout(timeoutMs)});
-const openRouterRepairPrompt = [
+const orcaRouterRepairPrompt = [
   'You are validating the exact Astrocade repair response schema.',
   'The complete source file game.js is exactly: const score = 0;',
   'Return exactly this JSON shape, with no extra wrapper: {"canSafelyRepair":true,"rootCause":"score initialization is incorrect","summary":"Corrected the initial score","patches":[{"fileName":"game.js","updatedContent":"const score = 1;"}]}.',
@@ -48,7 +48,7 @@ const cloudflareText = p => {
  ];
  return candidates.find(value=>typeof value==='string'&&value.trim())?.trim()||'';
 };
-const openRouterFailureDetails = (response, payload) => {
+const orcaRouterFailureDetails = (response, payload) => {
  const error = payload?.error && typeof payload.error === 'object' ? payload.error : {};
  const rawMessage = typeof error.message === 'string' ? error.message : '';
  const message = rawMessage.replace(/Bearer\s+[^\s]+/gi,'Bearer [redacted]').replace(/\s+/g,' ').trim().slice(0,180);
@@ -98,7 +98,7 @@ async function orcarouterSingleKey(){
      model,
      messages:[
       {role:'system',content:'Return strict JSON only, matching the requested complete-source repair schema.'},
-      {role:'user',content:openRouterRepairPrompt}
+      {role:'user',content:orcaRouterRepairPrompt}
      ],
      response_format:{type:'json_object'},
      temperature:0,
@@ -127,7 +127,7 @@ async function orcarouterSingleKey(){
    const errorMessage=typeof payload?.error?.message==='string'?payload.error.message:'';
    const detail=r.status===200
     ? 'HTTP_200_invalid_repair_json_or_missing_model_or_request_id; shape='+repairShape(chatText(payload))
-    : openRouterFailureDetails(r,payload);
+    : orcaRouterFailureDetails(r,payload);
    attempts.push(model+':'+detail);
    console.log('ORCAROUTER_MODEL_PROBE model='+model+' status=HTTP_'+r.status+' valid_repair_json='+String(repairJsonValid)+' actual_model='+(lastActualModel||'missing')+' request_id='+(lastRequestId||'missing'));
    if(!shouldContinueOrcaRouterPreflight(r.status,errorMessage,success))break;
@@ -233,7 +233,7 @@ async function cloudflareSingleToken(){
     const requestBody={
      messages:[
       {role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. If structured JSON mode is unavailable, still return one valid JSON object and no Markdown.'},
-      {role:'user',content:openRouterRepairPrompt}
+      {role:'user',content:orcaRouterRepairPrompt}
      ],
      max_completion_tokens:512,
      reasoning_effort:null,
@@ -324,7 +324,7 @@ async function gemini(){
    let completed=false;
    for(let attempt=1;attempt<=2;attempt++){
     try{
-     const response=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:openRouterRepairPrompt}]}],generationConfig:{responseMimeType:'application/json',responseSchema:{type:'OBJECT',properties:{canSafelyRepair:{type:'BOOLEAN'},rootCause:{type:'STRING'},summary:{type:'STRING'},patches:{type:'ARRAY',items:{type:'OBJECT',properties:{fileName:{type:'STRING'},updatedContent:{type:'STRING'}},required:['fileName','updatedContent']}}},required:['canSafelyRepair','rootCause','summary','patches']},maxOutputTokens:1024,temperature:0}})});
+     const response=await fetchT('https://generativelanguage.googleapis.com/v1beta/'+chosen.name+':generateContent?key='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:orcaRouterRepairPrompt}]}],generationConfig:{responseMimeType:'application/json',responseSchema:{type:'OBJECT',properties:{canSafelyRepair:{type:'BOOLEAN'},rootCause:{type:'STRING'},summary:{type:'STRING'},patches:{type:'ARRAY',items:{type:'OBJECT',properties:{fileName:{type:'STRING'},updatedContent:{type:'STRING'}},required:['fileName','updatedContent']}}},required:['canSafelyRepair','rootCause','summary','patches']},maxOutputTokens:1024,temperature:0}})});
      const payload=await response.json().catch(()=>({}));
      const output=(payload.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
      if(response.ok&&validRepair(output)){
@@ -364,7 +364,7 @@ async function openai(){
   const response=await fetchT('https://api.openai.com/v1/chat/completions',{
    method:'POST',
    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:1024})
+   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:orcaRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:1024})
   },45000);
   const payload=await response.json().catch(()=>({}));
   const output=chatText(payload);
@@ -392,7 +392,7 @@ async function groqSingleKey(){
   for(let index=0;index<candidates.length;index++){
    const model=candidates[index];
    try{
-    const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:openRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})});
+    const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:orcaRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})});
     const p=await r.json().catch(()=>({}));
     const output=chatText(p);
     if(r.ok&&validRepair(output)){
@@ -480,7 +480,7 @@ async function theta(){
    return record('theta',false,'configured_service_not_found_in_live_service_catalog; configured_normalized='+configuredService+'; available_aliases='+catalogAliasesRaw.join(',')+'; catalog_preview='+preview,model);
   }
   const resolvedModel=matchedAlias??model;
-  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:openRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
+  const result=await bounded(client.callTool({name:'infer',arguments:{service:resolvedModel,input:{messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema. Do not include reasoning or markdown.'},{role:'user',content:orcaRouterRepairPrompt}],max_tokens:768,temperature:0},wait:60}}),65000,'inference');
   const responseText=deepText(result?.structuredContent??result?.content??result);
   const output=normalizeJson(responseText);
   if(result?.isError||!validRepair(String(output).trim())){
