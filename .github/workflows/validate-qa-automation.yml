@@ -243,3 +243,6 @@ jobs:
 
       - name: Test Groq provider-preflight quota rotation
         run: node --test scripts/groq-preflight-utils.test.mjs
+
+      - name: Test Cloudflare account pairing and status-aware token rotation
+        run: node --test scripts/cloudflare-preflight-utils.test.mjs
