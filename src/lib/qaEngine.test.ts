@@ -454,6 +454,55 @@ test('evaluateGameQaOutcome classifies unverified/inconclusive zero-error games 
   assert.ok(inconclusive.reviewReasons.length >= 2);
 });
 
+test('auto-start games do not require a separate start transition after gameplay controls are verified', () => {
+  const steps = [
+    { id: 'load', name: 'Game loads', passed: true, status: 'passed', detail: 'Loaded', durationMs: 100 },
+    { id: 'start', name: 'Start interaction', passed: false, status: 'inconclusive', detail: 'No separate start transition was isolated.', durationMs: 100 },
+    { id: 'pointer_controls', name: 'Pointer & touch controls', passed: true, status: 'passed', detail: 'Pointer input changed game state.', durationMs: 100 },
+    { id: 'scoring', name: 'Scoring progression', passed: true, status: 'passed', detail: 'Score increased.', durationMs: 100 },
+  ];
+  const result = evaluateGameQaOutcome({
+    loaded: true,
+    realGameplayExecuted: true,
+    consoleErrors: [],
+    pageErrors: [],
+    networkErrors: [],
+    steps,
+    hadVisualChange: true,
+    scoreChanged: true,
+    hasExplicitStartControl: false,
+  });
+
+  assert.equal(steps.find((step) => step.id === 'start')?.status, 'not_applicable');
+  assert.equal(result.finalStatus, 'PASS');
+  assert.equal(result.bugs.length, 0);
+  assert.equal(result.reviewReasons.length, 0);
+});
+
+test('an explicit or unverified start control remains a review blocker', () => {
+  const base = [
+    { id: 'load', name: 'Game loads', passed: true, status: 'passed', detail: 'Loaded', durationMs: 100 },
+    { id: 'start', name: 'Start interaction', passed: false, status: 'inconclusive', detail: 'Start control did not transition.', durationMs: 100 },
+    { id: 'pointer_controls', name: 'Pointer & touch controls', passed: true, status: 'passed', detail: 'Pointer input changed game state.', durationMs: 100 },
+  ];
+  const explicit = evaluateGameQaOutcome({
+    loaded: true, realGameplayExecuted: true, consoleErrors: [], pageErrors: [], networkErrors: [],
+    steps: base.map((step) => ({ ...step })), hadVisualChange: true, scoreChanged: false,
+    hasExplicitStartControl: true,
+  });
+  assert.equal(explicit.finalStatus, 'NEEDS_REVIEW');
+
+  const noGameplayEvidence = evaluateGameQaOutcome({
+    loaded: true, realGameplayExecuted: true, consoleErrors: [], pageErrors: [], networkErrors: [],
+    steps: [
+      ...base.slice(0, 2).map((step) => ({ ...step })),
+      { id: 'pointer_controls', name: 'Pointer & touch controls', passed: false, status: 'inconclusive', detail: 'No state change.', durationMs: 100 },
+    ],
+    hadVisualChange: false, scoreChanged: false, hasExplicitStartControl: false,
+  });
+  assert.equal(noGameplayEvidence.finalStatus, 'NEEDS_REVIEW');
+});
+
 test('evaluateGameQaOutcome separates runtime_error, asset_failure, broken_controls, frozen_gameplay, and PASS outcomes', () => {
   // Genuine PASS with required checks succeeded (even when optional pause/restart were N/A)
   const working = evaluateGameQaOutcome({
