@@ -66,6 +66,7 @@ export function buildCompactRepairContext(
   const entries = Object.entries(filesMap);
   const scored = entries.map(([fileName, source], index) => {
     const lowerName = fileName.toLowerCase();
+    const basename = fileName.split(/[\\\\/]/).pop()?.toLowerCase() ?? lowerName;
     const nameScore = terms.reduce((score, term) => score + (lowerName.includes(term) ? 5 : 0), 0);
     const sourceLower = source.toLowerCase();
     const sourceScore = terms.reduce((score, term) => score + (sourceLower.includes(term) ? 1 : 0), 0);
