@@ -938,8 +938,10 @@ Rules:
                 if (useCompactFallback) researchedCompactCandidate = candidate;
               },
             }, undefined, { skipCloudflare: true, circuitState: providerCircuitState });
-            parsed = useCompactFallback ? researchedCompactCandidate : validateRepairPayload(researchedRetry.result);
-            if (!hasActionableRepairPatch(parsed)) {
+            parsed = useCompactFallback
+              ? researchedCompactCandidate
+              : validateRepairPayload(researchedRetry.result);
+            if (!parsed || !hasActionableRepairPatch(parsed)) {
               throw new InvalidGeminiResponseError('Firecrawl-informed retry returned no safe actionable patch.');
             }
             modelUsed = researchedRetry.provider + ':' + researchedRetry.model;
