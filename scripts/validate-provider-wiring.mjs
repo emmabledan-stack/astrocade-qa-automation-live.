@@ -39,6 +39,10 @@ for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_K
 }
 requireText(providerOnly.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Provider-only preflight must honor the Theta fallback secret.');
 requireText(daily.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Daily QA must honor the Theta fallback secret.');
+const thetaDisabledExpression = "THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}";
+requireText(direct.split(thetaDisabledExpression).length - 1 === 3, 'All Direct Inventory stages must keep Theta disabled unless explicitly enabled.');
+requireText(daily.split(thetaDisabledExpression).length - 1 === 3, 'All daily QA stages must keep Theta disabled unless explicitly enabled.');
+requireText(providerOnly.includes(thetaDisabledExpression), 'Provider-only preflight must keep Theta disabled unless explicitly enabled.');
 const thetaExpression = String.fromCharCode(36, 123, 123) + " vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' " + String.fromCharCode(125, 125);
 const thetaDisabledByDefault = "THETA_ENABLE_FALLBACK: " + thetaExpression;
 requireText(direct.split(thetaDisabledByDefault).length - 1 === 3, 'All three Direct Inventory stages must keep unfunded Theta disabled by default.');
