@@ -13,6 +13,7 @@ import {
   shouldRetrySavedRepair,
   mergeRetestDiagnostics,
   selectUnresolvedBugPriorityGameIds,
+  mergeDirectInventoryPriorityGameIds,
   summarizeDirectInventoryReports,
   createSourceDiagnosticReport,
   createRepairDiagnosisFailureReport,
@@ -852,6 +853,18 @@ test('unresolved confirmed bug reports are prioritised while recent attempts and
   }, now);
 
   assert.deepEqual(priorityIds, ['runtime-fail', 'old-bug']);
+});
+
+test('explicit game IDs are prioritized before unresolved reports and deduplicated', () => {
+  assert.deepEqual(
+    mergeDirectInventoryPriorityGameIds([' game-a ', 'game-b', 'game-a', '', 42], ['old-bug', 'game-b']),
+    ['game-a', 'game-b', 'old-bug']
+  );
+});
+
+test('explicit game ID priorities are capped to the 30-game safety limit', () => {
+  const ids = Array.from({ length: 40 }, (_, index) => 'game-' + index);
+  assert.equal(mergeDirectInventoryPriorityGameIds(ids, []).length, DIRECT_INVENTORY_MAX_GAMES);
 });
 
 test('unresolved bug priority is bounded and ordered oldest first', () => {
