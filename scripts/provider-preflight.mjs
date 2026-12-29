@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { buildOpenRouterPreflightModels, isValidOpenRouterRepairPayload, shouldContinueOpenRouterPreflight, shouldRotateOpenRouterAccount } from './openrouter-preflight-utils.mjs';
 import { buildGroqPreflightCandidates, isModelSpecificGroqRateLimit } from './groq-preflight-utils.mjs';
+import { buildCloudflareCredentialPairs, shouldRotateCloudflareToken, unpairedCloudflareTokenSlots } from './cloudflare-preflight-utils.mjs';
 const out = process.env.GITHUB_OUTPUT, summary = process.env.GITHUB_STEP_SUMMARY;
 const results = [];
 const put = (k,v) => fs.appendFileSync(out, k + '=' + v + '\n');
@@ -261,49 +262,50 @@ async function cloudflareSingleToken(){
 }
 
 async function cloudflare(){
- const account=process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
- const original=process.env.CLOUDFLARE_API_TOKEN;
- const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
- const configuredTokens=[
-  ['CLOUDFLARE_API_TOKEN',original],
-  ['CLOUDFLARE_API_TOKEN1',process.env.CLOUDFLARE_API_TOKEN1],
-  ['CLOUDFLARE_API_TOKEN2',process.env.CLOUDFLARE_API_TOKEN2]
- ].map(([slot,value])=>({slot,value:String(value||'').trim()})).filter(item=>item.value);
- const seen=new Set();
- const keys=configuredTokens.filter(item=>{if(seen.has(item.value))return false;seen.add(item.value);return true;});
- if(!account||!keys.length)return record('cloudflare',false,'missing_account_id_or_api_token',configured);
+ const originalAccount=process.env.CLOUDFLARE_ACCOUNT_ID;
+ const originalToken=process.env.CLOUDFLARE_API_TOKEN;
+ const pairs=buildCloudflareCredentialPairs(process.env);
+ const unpaired=unpairedCloudflareTokenSlots(process.env);
+ for(const slot of unpaired)console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+slot+' outcome=skipped reason=matching_account_id_missing');
+ if(!pairs.length)return record('cloudflare',false,'missing_matching_account_id_and_token_pair');
  const outcomes=[];
  try{
-  for(const key of keys){
-   process.env.CLOUDFLARE_API_TOKEN=key.value;
+  for(const pair of pairs){
+   process.env.CLOUDFLARE_ACCOUNT_ID=pair.accountId;
+   process.env.CLOUDFLARE_API_TOKEN=pair.token;
    const before=results.length;
    await cloudflareSingleToken();
    const outcome=results[results.length-1];
    if(outcome?.p==='cloudflare'){
-    outcomes.push({slot:key.slot,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
+    outcomes.push({slot:pair.slot,ok:outcome.ok===true,detail:outcome.detail,model:outcome.model});
     results.splice(before);
-    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+key.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' configured_token_slots='+keys.length);
+    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+pair.slot+' outcome='+(outcome.ok?'healthy':'unavailable')+' configured_account_token_pairs='+pairs.length);
+    if(!outcome.ok&&!shouldRotateCloudflareToken(outcome.detail)){
+     console.log('CLOUDFLARE_TOKEN_ROTATION stopped_after_slot='+pair.slot+' reason=non_account_level_http_status');
+     break;
+    }
    }else{
-    outcomes.push({slot:key.slot,ok:false,detail:'probe_result_missing'});
+    outcomes.push({slot:pair.slot,ok:false,detail:'probe_result_missing'});
     results.splice(before);
-    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+key.slot+' outcome=unavailable configured_token_slots='+keys.length+' reason=probe_result_missing');
+    console.log('CLOUDFLARE_TOKEN_PROBE key_slot='+pair.slot+' outcome=unavailable configured_account_token_pairs='+pairs.length+' reason=probe_result_missing');
+    break;
    }
   }
  }finally{
-  process.env.CLOUDFLARE_API_TOKEN=original;
+  process.env.CLOUDFLARE_ACCOUNT_ID=originalAccount;
+  process.env.CLOUDFLARE_API_TOKEN=originalToken;
  }
  const healthy=outcomes.filter(item=>item.ok);
  const failed=outcomes.filter(item=>!item.ok);
  if(healthy.length){
   put('cloudflare_healthy','true');
   put('validated_cloudflare_model',healthy[0].model||configured);
-  record('cloudflare',true,'individually_probed_token_slots='+keys.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model||configured);
+  record('cloudflare',true,'probed_account_token_pairs='+outcomes.length+'; healthy_key_slots='+healthy.map(item=>item.slot).join(',')+'; unavailable_key_slots='+failed.map(item=>item.slot).join(','),healthy[0].model||configured);
  }else{
   put('cloudflare_healthy','false');
-  record('cloudflare',false,'all_configured_tokens_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '),configured);
+  record('cloudflare',false,'all_tested_account_token_pairs_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '),configured);
  }
 }
-
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
  if(!k||k==='MY_GEMINI_API_KEY')return record('gemini',false,'missing_key');
