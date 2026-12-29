@@ -18,12 +18,12 @@ import { createAiBrainService, hasConfiguredSecondaryAiProvider } from './aiBrai
 import { apiJsonErrorHandler, apiNotFoundHandler } from './apiMiddleware.ts';
 import { generateTargetedPrivateDraftRepair } from './repairService.ts';
 
-test('secondary provider detection recognizes numbered Groq and OpenRouter account keys', () => {
+test('secondary provider detection recognizes numbered Groq and OrcaRouter account keys', () => {
   assert.equal(hasConfiguredSecondaryAiProvider({ GROQ_API_KEY2: 'configured' }), true);
-  assert.equal(hasConfiguredSecondaryAiProvider({ OPENROUTER_API_KEY3: 'configured' }), true);
+  assert.equal(hasConfiguredSecondaryAiProvider({ ORCAROUTER_API_KEY3: 'configured' }), true);
   assert.equal(hasConfiguredSecondaryAiProvider({ THETA_ENABLE_FALLBACK: 'true', THETA_API_KEY: 'configured', THETA_MODEL: 'glm_5_3_flash' }), true);
   assert.equal(hasConfiguredSecondaryAiProvider({ THETA_ENABLE_FALLBACK: 'false', THETA_API_KEY: 'configured', THETA_MODEL: 'glm_5_3_flash' }), false);
-  assert.equal(hasConfiguredSecondaryAiProvider({ GROQ_API_KEY1: '  ', OPENROUTER_API_KEY2: '' }), false);
+  assert.equal(hasConfiguredSecondaryAiProvider({ GROQ_API_KEY1: '  ', ORCAROUTER_API_KEY2: '' }), false);
 });
 
 const MOCK_DISCOVERED_MODELS = [
@@ -630,19 +630,19 @@ test('12. Safety verification: all 8 prohibited MCP tools remain permanently blo
 });
 
 
-test('OpenRouter-only credentials are recognised as a configured secondary AI fallback', () => {
+test('OrcaRouter-only credentials are recognised as a configured secondary AI fallback', () => {
   const previous = {
     groq: process.env.GROQ_API_KEY,
     thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
     thetaKey: process.env.THETA_API_KEY,
     thetaModel: process.env.THETA_MODEL,
-    openrouter: process.env.OPENROUTER_API_KEY,
+    orcarouter: process.env.ORCAROUTER_API_KEY,
   };
   delete process.env.GROQ_API_KEY;
   process.env.THETA_ENABLE_FALLBACK = 'false';
   delete process.env.THETA_API_KEY;
   delete process.env.THETA_MODEL;
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   try {
     const brain = createAiBrainService({
       getApiKey: () => undefined,
@@ -662,7 +662,7 @@ test('OpenRouter-only credentials are recognised as a configured secondary AI fa
     else process.env.THETA_API_KEY = previous.thetaKey;
     if (previous.thetaModel === undefined) delete process.env.THETA_MODEL;
     else process.env.THETA_MODEL = previous.thetaModel;
-    if (previous.openrouter === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = previous.openrouter;
+    if (previous.orcarouter === undefined) delete process.env.ORCAROUTER_API_KEY;
+    else process.env.ORCAROUTER_API_KEY = previous.orcarouter;
   }
 });
