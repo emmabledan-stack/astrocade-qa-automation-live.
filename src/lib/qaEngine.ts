@@ -671,6 +671,7 @@ export interface EvaluateGameQaInput {
   frozenEvidenceDetail?: string;
   confirmedControlFailures?: ConfirmedControlFailure[];
   confirmedScoringFailure?: { reason: string; evidence: string } | null;
+  hasExplicitStartControl?: boolean;
 }
 
 export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
@@ -680,6 +681,28 @@ export function evaluateGameQaOutcome(input: EvaluateGameQaInput): {
 } {
   const bugs: GameBugReport[] = [];
   const reviewReasons: string[] = [];
+
+  // Some games auto-start when the play bundle is mounted and have no separate
+  // start button. Do not turn that into NEEDS_REVIEW when later real gameplay
+  // controls prove the game is already interactive.
+  if (input.hasExplicitStartControl === false) {
+    const startStep = input.steps.find((step) => step.id === 'start');
+    const gameplayControlVerified = input.steps.some((step) =>
+      ['pointer_controls', 'keyboard_controls', 'mobile_controls'].includes(step.id) &&
+      (step.status ?? (step.passed ? 'passed' : 'inconclusive')) === 'passed'
+    );
+    if (
+      startStep &&
+      (startStep.status ?? (startStep.passed ? 'passed' : 'inconclusive')) === 'inconclusive' &&
+      input.realGameplayExecuted &&
+      gameplayControlVerified
+    ) {
+      startStep.passed = true;
+      startStep.status = 'not_applicable';
+      startStep.detail =
+        'No separate start control was detected; the game was already interactive on load and subsequent gameplay controls were verified.';
+    }
+  }
 
   if (!input.loaded && !input.infrastructureFailure) {
     bugs.push({
