@@ -1,0 +1,53 @@
+import { readFileSync } from 'node:fs';
+
+const read = (path) => readFileSync(path, 'utf8');
+const requireText = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+
+const direct = read('.github/workflows/direct-inventory-qa.yml');
+const daily = read('.github/workflows/daily-astrocade-qa.yml');
+const providerOnly = read('.github/workflows/provider-preflight-only.yml');
+const router = read('.github/workflows/github-safe-command-router.yml');
+const server = read('server.ts');
+const inventory = read('src/server/directInventoryQa.ts');
+const cloudflareRuntime = read('src/server/cloudflareFallback.ts');
+const providerPreflight = read('scripts/provider-preflight.mjs');
+
+requireText(direct.startsWith('name: Astrocade One-Run QA & Repair'), 'Direct Inventory workflow identity changed.');
+requireText(direct.includes('MAX_GAMES=30') && direct.includes('safely clamping this run to 30'), 'Direct Inventory must clamp runs to 30 candidates.');
+requireText(direct.includes('owner_approved:') && direct.includes('default: false'), 'Owner approval must default to false.');
+requireText(direct.includes('enable_game_qa:') && direct.includes('default: true'), 'Scheduled QA must remain enabled by default.');
+requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))"), 'Direct Inventory owner/bot authorization gate changed.');
+requireText(direct.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))"), 'Direct Inventory hold gate changed.');
+
+const providerBlock = direct.slice(direct.indexOf('      - name: Validate required secrets without displaying values'), direct.indexOf('      - name: Check out app'));
+for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
+  requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
+}
+for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2']) {
+  requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
+  requireText(direct.includes('${' + key + ':-}'), 'Direct Inventory provider gate does not recognize ' + key + '.');
+  requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
+  requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
+  requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not rotate through ' + key + '.');
+  requireText(providerPreflight.includes(key), 'Provider preflight does not rotate through ' + key + '.');
+}
+for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
+  requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
+  requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
+}
+requireText(providerOnly.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Provider-only preflight must honor the Theta fallback secret.');
+requireText(daily.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Daily QA must honor the Theta fallback secret.');
+
+requireText(direct.includes('priority_game_ids:') && direct.includes('PRIORITY_GAME_IDS:'), 'Direct Inventory must accept bounded priority game IDs.');
+requireText(direct.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS'), 'Direct Inventory must pass priority game IDs to the API.');
+requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
+requireText(inventory.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5'), 'Direct Inventory repair target must remain five.');
+requireText(inventory.includes('export function calculateDirectInventoryRepairTarget'), 'Repair target calculation helper is missing.');
+requireText(inventory.includes('Math.min(repairTargetRequested, actionable)'), 'Repair target must shrink only when fewer than five actionable games exist.');
+requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - repairTargetCount)'), 'Repair target shortfall must be reported.');
+
+const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
+requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
+console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
