@@ -3,6 +3,7 @@ import { classifyGeminiError, GeminiFailoverExhaustedError } from './geminiRetry
 
 import assert from 'node:assert/strict';
 import { combineGeminiAndSecondaryProviderErrors, getJavaScriptSyntaxDiagnostic, getRepairFallbackMaxTokens, getCloudflareRepairMaxTokens, getCloudflareRepairContextWindowTokens, getCloudflareRepairMaxOutputTokens, getRepairProvider, hasActionableRepairPatch, REPAIR_FALLBACK_MAX_OUTPUT_TOKENS, REPAIR_FALLBACK_TPM_BUDGET, REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS, REPAIR_PROVIDER_ORDER, REPAIR_SOURCE_CONTEXT_MAX_CHARS, REPAIR_OPENROUTER_TIMEOUT_MS, REPAIR_CLOUDFLARE_TIMEOUT_MS, REPAIR_GEMINI_TIMEOUT_MS, REPAIR_GEMINI_MAX_MODELS, REPAIR_SECONDARY_PROVIDER_TIMEOUT_MS, REPAIR_OVERSIZED_INVALID_JSON_CHARS, findOversizedMalformedJsonFile, selectCompleteRepairSourceFiles, validateJavaScriptSyntax, formatFirecrawlResearchContext, buildFirecrawlRepairQuery, fetchFirecrawlRepairContext, hasConfiguredRepairProviderKey } from './repairService';
+import { hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback';
 
 
 test('failed secondary-provider cascade preserves the exact Gemini quota attempts', () => {
@@ -51,6 +52,16 @@ test('repair fallback key detection recognizes all numbered Groq and OpenRouter 
   assert.equal(hasConfiguredRepairProviderKey('OPENROUTER_API_KEY', { OPENROUTER_API_KEY2: 'configured' }), true);
   assert.equal(hasConfiguredRepairProviderKey('GROQ_API_KEY', { GROQ_API_KEY1: '  ', GROQ_API_KEY2: '' }), false);
   assert.equal(hasConfiguredRepairProviderKey('OPENROUTER_API_KEY', {}), false);
+});
+
+test('Cloudflare readiness requires a matching account ID for every token slot', () => {
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_ACCOUNT_ID1: 'account-1', CLOUDFLARE_API_TOKEN1: 'configured' }), true);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_ACCOUNT_ID2: 'account-2', CLOUDFLARE_API_TOKEN2: 'configured' }), true);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_ACCOUNT_ID: 'base-account', CLOUDFLARE_API_TOKEN: 'base-token' }), true);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_ACCOUNT_ID: 'base-account', CLOUDFLARE_API_TOKEN1: 'unpaired-token' }), false);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_API_TOKEN1: 'configured' }), false);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({ CLOUDFLARE_ACCOUNT_ID1: 'account-1' }), false);
+  assert.equal(hasConfiguredCloudflareAccountTokenPair({}), false);
 });
 
 test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () => {
