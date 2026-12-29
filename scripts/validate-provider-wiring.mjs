@@ -23,7 +23,7 @@ requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 
 requireText(direct.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))"), 'Direct Inventory hold gate changed.');
 
 const providerBlock = direct.slice(direct.indexOf('      - name: Validate required secrets without displaying values'), direct.indexOf('      - name: Check out app'));
-for (const key of ['ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
+for (const key of ['ORCAROUTER_ENABLED', 'ORCAROUTER_MODEL', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
   requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
 }
 const cloudflarePairs = [
@@ -50,6 +50,11 @@ for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_K
   requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
 }
 requireText(providerOnly.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Provider-only preflight must honor the Theta fallback secret.');
+  for (const workflow of [daily, direct, providerOnly]) {
+    requireText(workflow.includes('secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY'), 'OrcaRouter API key must check Secrets first and Variables as fallback.');
+    requireText(workflow.includes('secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED'), 'OrcaRouter enabled flag must check Secrets first and Variables as fallback.');
+    requireText(workflow.includes('secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL'), 'OrcaRouter model must check Secrets first and Variables as fallback.');
+  }
 requireText(daily.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Daily QA must honor the Theta fallback secret.');
 const thetaDisabledExpression = "THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}";
 requireText(direct.split(thetaDisabledExpression).length - 1 === 3, 'All Direct Inventory stages must keep Theta disabled unless explicitly enabled.');
