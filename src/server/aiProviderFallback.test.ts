@@ -13,6 +13,7 @@ const originalEnv = {
   thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
+  orcarouterEnabled: process.env.ORCAROUTER_ENABLED,
   orcarouter: process.env.ORCAROUTER_API_KEY,
   orcarouter1: process.env.ORCAROUTER_API_KEY1,
   orcarouter2: process.env.ORCAROUTER_API_KEY2,
@@ -61,6 +62,7 @@ function restoreProviders() {
   else process.env.THETA_API_KEY = originalEnv.thetaKey;
   if (originalEnv.thetaModel === undefined) delete process.env.THETA_MODEL;
   else process.env.THETA_MODEL = originalEnv.thetaModel;
+  if (originalEnv.orcarouterEnabled === undefined) delete process.env.ORCAROUTER_ENABLED; else process.env.ORCAROUTER_ENABLED = originalEnv.orcarouterEnabled;
   if (originalEnv.orcarouter === undefined) delete process.env.ORCAROUTER_API_KEY; else process.env.ORCAROUTER_API_KEY = originalEnv.orcarouter;
   if (originalEnv.orcarouter1 === undefined) delete process.env.ORCAROUTER_API_KEY1; else process.env.ORCAROUTER_API_KEY1 = originalEnv.orcarouter1;
   if (originalEnv.orcarouter2 === undefined) delete process.env.ORCAROUTER_API_KEY2; else process.env.ORCAROUTER_API_KEY2 = originalEnv.orcarouter2;
@@ -1137,5 +1139,29 @@ test('OpenAI provider returns validated JSON and reports the actual model', asyn
   } finally {
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
+  }
+});
+
+
+test('OrcaRouter is not called when the explicit enabled flag is false', async () => {
+  configureProviders();
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
+  process.env.ORCAROUTER_ENABLED = 'false';
+  try {
+    let orcarouterCalls = 0;
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
+          theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+          orcarouter: async () => { orcarouterCalls++; return { model: 'unexpected', result: 'unexpected' }; },
+        },
+      ),
+      AggregateError,
+    );
+    assert.equal(orcarouterCalls, 0);
+  } finally {
+    restoreProviders();
   }
 });
