@@ -27,7 +27,7 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter';
+  providerUsed?: 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'openrouter';
 }
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
@@ -61,7 +61,7 @@ export function hasConfiguredRepairProviderKey(
   );
 }
 
-export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter'] as const;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'openrouter'] as const;
 export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
@@ -361,11 +361,12 @@ export function getCloudflareRepairMaxTokens(
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'openrouter' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'openrouter' {
   if (modelUsed.startsWith('firecrawl:')) {
     throw new Error('Firecrawl is an auxiliary research service, not an AI repair provider.');
   }
   if (modelUsed.startsWith('cloudflare:')) return 'cloudflare';
+  if (modelUsed.startsWith('openai:')) return 'openai';
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
   if (modelUsed.startsWith('openrouter:')) return 'openrouter';
@@ -670,7 +671,7 @@ Rules:
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt, sourceContext.length);
     const cloudflareMaxTokens = getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
-    // Cloudflare Workers AI is primary, followed by Gemini, Groq, enabled Theta, and OpenRouter last.
+    // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OpenRouter final fallback.
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
       const cfModel = process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]', JSON.stringify({
