@@ -18,6 +18,19 @@ export class CloudflareProviderError extends Error {
   }
 }
 
+export function hasConfiguredCloudflareAccountTokenPair(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const pairs: Array<[string, string]> = [
+    ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'],
+    ['CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_API_TOKEN1'],
+    ['CLOUDFLARE_ACCOUNT_ID2', 'CLOUDFLARE_API_TOKEN2'],
+  ];
+  return pairs.some(([accountName, tokenName]) =>
+    Boolean(env[accountName]?.trim()) && Boolean(env[tokenName]?.trim())
+  );
+}
+
 function collectText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.map(collectText).filter(Boolean).join('\n');
@@ -149,21 +162,34 @@ function describeResponseShape(payload: Record<string, unknown>): string {
 export async function generateWithCloudflareFallback<T = string>(
   request: GroqFallbackRequest
 ): Promise<GroqFallbackResult<T>> {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const configuredTokens = [
-    { slot: 'CLOUDFLARE_API_TOKEN', value: process.env.CLOUDFLARE_API_TOKEN },
-    { slot: 'CLOUDFLARE_API_TOKEN1', value: process.env.CLOUDFLARE_API_TOKEN1 },
-    { slot: 'CLOUDFLARE_API_TOKEN2', value: process.env.CLOUDFLARE_API_TOKEN2 },
-  ].map((item) => ({ slot: item.slot, value: item.value?.trim() ?? '' })).filter((item) => item.value);
-  const seenTokens = new Set<string>();
-  const tokens = configuredTokens.filter((item) => {
-    if (seenTokens.has(item.value)) return false;
-    seenTokens.add(item.value);
+  const configuredAccounts = [
+    { slot: 'CLOUDFLARE_API_TOKEN', accountId: process.env.CLOUDFLARE_ACCOUNT_ID, value: process.env.CLOUDFLARE_API_TOKEN },
+    { slot: 'CLOUDFLARE_API_TOKEN1', accountId: process.env.CLOUDFLARE_ACCOUNT_ID1, value: process.env.CLOUDFLARE_API_TOKEN1 },
+    { slot: 'CLOUDFLARE_API_TOKEN2', accountId: process.env.CLOUDFLARE_ACCOUNT_ID2, value: process.env.CLOUDFLARE_API_TOKEN2 },
+  ].map((item) => ({
+    slot: item.slot,
+    accountId: item.accountId?.trim() ?? '',
+    value: item.value?.trim() ?? '',
+  }));
+  for (const item of configuredAccounts) {
+    if (item.value && !item.accountId) {
+      console.warn('[cloudflare-token-slot-skipped]', JSON.stringify({
+        keySlot: item.slot,
+        reason: 'matching_account_id_missing',
+      }));
+    }
+  }
+  const seenPairs = new Set<string>();
+  const tokens = configuredAccounts.filter((item) => {
+    if (!item.accountId || !item.value) return false;
+    const pair = item.accountId + '\\0' + item.value;
+    if (seenPairs.has(pair)) return false;
+    seenPairs.add(pair);
     return true;
   });
   const model = process.env.CLOUDFLARE_MODEL?.trim() || '@cf/zai-org/glm-4.7-flash';
-  if (!accountId || tokens.length === 0) {
-    throw new CloudflareProviderError(401, 'Cloudflare account ID or API token is missing.');
+  if (tokens.length === 0) {
+    throw new CloudflareProviderError(401, 'Cloudflare requires a matching account ID and API token pair.');
   }
   const modelParts = model.split('/');
   if (modelParts.length !== 3 || modelParts[0] !== '@cf' || !/^[A-Za-z0-9._-]+$/.test(modelParts[1]) || !/^[A-Za-z0-9._-]+$/.test(modelParts[2])) {
@@ -184,12 +210,12 @@ export async function generateWithCloudflareFallback<T = string>(
   });
 
   for (let index = 0; index < tokens.length; index++) {
-    const { slot, value: apiToken } = tokens[index];
+    const { slot, accountId, value: apiToken } = tokens[index];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       console.info('[cloudflare-model-attempt]', JSON.stringify({
-        model, outcome: 'started', keySlot: slot, configuredKeySlots: tokens.length,
+        model, outcome: 'started', keySlot: slot, configuredAccountTokenPairs: tokens.length,
       }));
       const response = await fetchImpl(
         'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(accountId) + '/ai/run/' + model,
