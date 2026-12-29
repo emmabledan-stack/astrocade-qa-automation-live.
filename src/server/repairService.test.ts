@@ -68,8 +68,8 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
   assert.equal(getRepairProvider('cloudflare:@cf/zai-org/glm-4.7-flash'), 'cloudflare');
 });
 
-test('repair provider order is Cloudflare primary, then Gemini, Groq, Theta and OpenRouter last', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'groq', 'theta', 'openrouter']);
+test('repair provider order is Cloudflare primary, then Gemini, OpenAI, Groq, Theta and OpenRouter last', () => {
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'openrouter']);
 });
 
 test('Firecrawl cannot be attributed as a repair provider', () => {
@@ -154,6 +154,7 @@ test('Cloudflare repair budgets use GLM-4.7-Flash context and bounded completion
 });
 
 test('repair reports attribute the actual model provider', () => {
+  assert.equal(getRepairProvider('openai:gpt-4.1-mini'), 'openai');
   assert.equal(getRepairProvider('groq:llama-3.3-70b-versatile'), 'groq');
   assert.equal(getRepairProvider('theta:GLM-5.3-Flash'), 'theta');
   assert.equal(getRepairProvider('gemini-2.5-flash'), 'gemini');
