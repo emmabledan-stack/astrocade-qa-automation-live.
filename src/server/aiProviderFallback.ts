@@ -214,6 +214,63 @@ export async function generateWithOpenRouterFallback<T = string>(request: GroqFa
   throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All configured OpenRouter keys failed.');
 }
 
+export class OpenAIProviderError extends Error {
+  readonly status: number;
+  readonly quotaLimited: boolean;
+  readonly authError: boolean;
+  constructor(status: number, message: string) {
+    super(message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
+    this.name = 'OpenAIProviderError';
+    this.status = status;
+    this.quotaLimited = status === 429 || status === 402 || /insufficient_quota|billing_hard_limit|usage_limit/i.test(message);
+    this.authError = status === 401 || status === 403;
+  }
+}
+
+export async function generateWithOpenAIFallback<T = string>(request: GroqFallbackRequest): Promise<GroqFallbackResult<T>> {
+  const apiKey = (request.apiKey ?? process.env.OPENAI_API_KEY)?.trim();
+  if (!apiKey) throw new OpenAIProviderError(401, 'OPENAI_API_KEY is not configured.');
+  const fetchImpl = request.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = request.timeoutMs ?? 60_000;
+  const model = request.model?.trim() || process.env.OPENAI_MODEL?.trim() || 'gpt-4.1-mini';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+        temperature: 0.1,
+        max_completion_tokens: Math.min(request.maxTokens ?? 4096, 8192),
+        ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      }),
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let payload: Record<string, unknown>;
+    try { payload = JSON.parse(raw) as Record<string, unknown>; }
+    catch { throw new OpenAIProviderError(502, 'OpenAI returned a non-JSON response.'); }
+    if (!response.ok) {
+      const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
+      throw new OpenAIProviderError(response.status, typeof err.message === 'string' ? err.message : `OpenAI request failed (HTTP ${response.status}).`);
+    }
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
+    const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
+    const content = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!content) throw new OpenAIProviderError(502, 'OpenAI returned an empty chat-completions response.');
+    request.validateResult?.(content);
+    return { model: typeof payload.model === 'string' ? payload.model : model, result: content as T };
+  } catch (error) {
+    if (error instanceof OpenAIProviderError) throw error;
+    throw new OpenAIProviderError(error instanceof Error && error.name === 'AbortError' ? 408 : 502, error instanceof Error ? error.message : 'OpenAI request failed.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface SecondaryProviderCircuitState {
   cloudflareUnavailable?: boolean;
   cloudflareStatus?: number;
@@ -227,10 +284,13 @@ export interface SecondaryProviderCircuitState {
   openrouterUnavailable?: boolean;
   openrouterStatus?: number;
   openrouterReason?: string;
+  openaiUnavailable?: boolean;
+  openaiStatus?: number;
+  openaiReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter';
+  provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'openai';
   model: string;
   result: T;
 }
@@ -240,6 +300,7 @@ export interface AiFallbackAdapters {
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
   openrouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
+  openai?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
 }
 
 /**
@@ -247,12 +308,12 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA'): boolean {
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
 function recordProviderAttempt(
-  provider: 'openrouter' | 'cloudflare' | 'groq' | 'theta',
+  provider: 'openrouter' | 'cloudflare' | 'groq' | 'theta' | 'openai',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
   details: { model?: string; status?: number; errorType?: string; keySlotsConfigured?: number; keySlot?: number; keyRotation?: 'next_key' | 'stop' } = {},
 ): void {
@@ -271,10 +332,12 @@ export async function generateWithAiFallback<T = string>(
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
     openrouter: generateWithOpenRouterFallback,
+    openai: generateWithOpenAIFallback,
   },
   options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
+  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'openai'; error: unknown }> = [];
+  const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
   const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
@@ -320,6 +383,27 @@ export async function generateWithAiFallback<T = string>(
           : 'missing_credentials_or_model',
     });
   }
+  if (options.circuitState?.openaiUnavailable || !openAIConfigured) {
+    recordProviderAttempt('openai', 'skipped', { errorType: options.circuitState?.openaiUnavailable ? 'batch_provider_circuit_open' : !isProviderPreflightHealthy('OPENAI') ? 'provider_preflight_failed' : process.env.OPENAI_ENABLE_FALLBACK !== 'true' ? 'disabled_by_config' : 'missing_api_key' });
+  } else {
+    recordProviderAttempt('openai', 'started', { model: process.env.OPENAI_MODEL || 'gpt-4.1-mini' });
+    try {
+      const result = await (adapters.openai ?? generateWithOpenAIFallback)({ ...request, maxTokens: Math.max(request.maxTokens ?? 0, 512) });
+      request.validateResult?.(result.result);
+      recordProviderAttempt('openai', 'succeeded', { model: result.model });
+      return { provider: 'openai', model: result.model, result: result.result as T };
+    } catch (error) {
+      const providerError = error instanceof OpenAIProviderError ? error : null;
+      if (providerError && (providerError.quotaLimited || providerError.authError) && options.circuitState) {
+        options.circuitState.openaiUnavailable = true;
+        options.circuitState.openaiStatus = providerError.status;
+        options.circuitState.openaiReason = providerError.message;
+      }
+      recordProviderAttempt('openai', 'failed', { status: providerError?.status, errorType: error instanceof Error ? error.name : 'UnknownError' });
+      failures.push({ provider: 'openai', error });
+    }
+  }
+
   const groqWithinTokenBudget = request.maxTokens === undefined || request.maxTokens >= 512;
   const groqKeys = [...new Set([
     process.env.GROQ_API_KEY,
@@ -455,12 +539,13 @@ export async function generateWithAiFallback<T = string>(
     }
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.openrouterUnavailable)) {
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.openrouterUnavailable || options.circuitState?.openaiUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
       options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',
+      options.circuitState.openaiUnavailable ? `openai HTTP ${options.circuitState.openaiStatus ?? 'unknown'}: ${options.circuitState.openaiReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
   }

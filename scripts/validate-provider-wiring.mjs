@@ -11,6 +11,7 @@ const providerOnly = read('.github/workflows/provider-preflight-only.yml');
 const router = read('.github/workflows/github-safe-command-router.yml');
 const server = read('server.ts');
 const inventory = read('src/server/directInventoryQa.ts');
+const repairService = read('src/server/repairService.ts');
 const cloudflareRuntime = read('src/server/cloudflareFallback.ts');
 const providerPreflight = read('scripts/provider-preflight.mjs');
 
@@ -79,3 +80,12 @@ requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetR
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
 requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
 console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
+
+for (const workflow of [direct, daily, providerOnly]) {
+  requireText(workflow.includes('OPENAI_API_KEY:'), 'A QA workflow does not bind OPENAI_API_KEY.');
+  requireText(workflow.includes('OPENAI_ENABLE_FALLBACK:'), 'A QA workflow does not bind the opt-in OPENAI_ENABLE_FALLBACK flag.');
+}
+requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
+requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
+requireText(daily.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Daily QA runtime does not receive the validated OpenAI model.');
+requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
