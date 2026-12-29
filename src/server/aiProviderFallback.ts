@@ -1,4 +1,4 @@
-import { generateWithCloudflareFallback, CloudflareProviderError } from './cloudflareFallback.ts';
+import { generateWithCloudflareFallback, CloudflareProviderError, hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback.ts';
 import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
@@ -279,8 +279,7 @@ export async function generateWithAiFallback<T = string>(
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
-    Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) &&
-    [process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_API_TOKEN1, process.env.CLOUDFLARE_API_TOKEN2].some((key) => Boolean(key?.trim())) &&
+    hasConfiguredCloudflareAccountTokenPair() &&
     Boolean(process.env.CLOUDFLARE_MODEL?.trim());
 
   if (options.circuitState?.cloudflareUnavailable === true) {
