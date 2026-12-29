@@ -20,17 +20,20 @@ jobs:
       ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
       ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
     steps:
+      - name: Report missing OrcaRouter key without exposing values
+        if: ${{ env.ORCAROUTER_API_KEY == '' }}
+        shell: bash
+        run: echo "::warning::Live OrcaRouter test skipped: add ORCAROUTER_API_KEY as a repository Secret or Variable."
+
       - name: Validate required OrcaRouter credentials without exposing secrets
+        if: ${{ env.ORCAROUTER_API_KEY != '' }}
         shell: bash
         run: |
           if [ "$ORCAROUTER_ENABLED" != "true" ]; then echo "::error::ORCAROUTER_ENABLED secret or variable must be true."; exit 1; fi
-          if [ -z "$ORCAROUTER_API_KEY" ]; then
-            echo "::error::ORCAROUTER_API_KEY secret is missing or empty."
-            exit 1
-          fi
           echo "ORCAROUTER_API_KEY is present."
 
       - name: Require a live OrcaRouter free-router repair-JSON response
+        if: ${{ env.ORCAROUTER_API_KEY != '' && env.ORCAROUTER_ENABLED == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
