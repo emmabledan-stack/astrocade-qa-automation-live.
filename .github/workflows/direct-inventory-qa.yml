@@ -12,6 +12,11 @@ on:
         required: true
         type: number
         default: 30
+      priority_game_ids:
+        description: "Optional comma-separated game IDs to prioritize; only eligible private unpublished drafts can be selected"
+        required: false
+        type: string
+        default: ""
       allow_smaller_batch:
         description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
@@ -396,6 +401,7 @@ jobs:
           # Legacy Apps Script may still request 40; clamp it safely below to the current 30-game maximum.
           REQUESTED_MAX_GAMES: ${{ inputs.max_games || 30 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
+          PRIORITY_GAME_IDS: ${{ inputs.priority_game_ids || '' }}
         run: |
           set -euo pipefail
           if ! [[ "$REQUESTED_MAX_GAMES" =~ ^[0-9]+$ ]] || [ "$REQUESTED_MAX_GAMES" -lt 1 ]; then
@@ -409,7 +415,7 @@ jobs:
           fi
           export MAX_GAMES
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
-          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true'}))")"
+          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true',priorityGameIds:process.env.PRIORITY_GAME_IDS.split(',').map((id)=>id.trim()).filter(Boolean).slice(0,30)}))")"
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
           curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
             -X POST \

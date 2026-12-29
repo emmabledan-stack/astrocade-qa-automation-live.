@@ -47,6 +47,7 @@ import {
   getDirectInventoryReports,
   runDirectInventoryTestAndRepair,
   selectUnresolvedBugPriorityGameIds,
+  mergeDirectInventoryPriorityGameIds,
   withDirectInventoryWorkerLease,
 } from './src/server/directInventoryQa.ts';
 import { readScreenshotBuffer } from './src/server/qaStore.ts';
@@ -750,7 +751,8 @@ async function startServer(): Promise<void> {
       const leaseResult = await withDirectInventoryWorkerLease(durableStore, leaseHolderId, async (assertLease) => {
         assertLease();
         const previousReports = await durableStore.loadDirectInventoryQaReports!();
-        const priorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
+        const unresolvedPriorityGameIds = selectUnresolvedBugPriorityGameIds(previousReports, Date.now(), games.length);
+        const priorityGameIds = mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds, unresolvedPriorityGameIds, games.length);
         const result = await runDirectInventoryTestAndRepair({
           games,
           bridge: createQaBridge(session),
