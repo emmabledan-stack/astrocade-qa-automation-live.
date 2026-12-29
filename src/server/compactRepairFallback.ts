@@ -69,15 +69,28 @@ export function buildCompactRepairContext(
     const nameScore = terms.reduce((score, term) => score + (lowerName.includes(term) ? 5 : 0), 0);
     const sourceLower = source.toLowerCase();
     const sourceScore = terms.reduce((score, term) => score + (sourceLower.includes(term) ? 1 : 0), 0);
-    const entrypointScore = /(^|\/)(game\.js|index\.html|game\.html)$/i.test(fileName) ? 3 : 0;
+    const entrypointScore = /(^|\\/)(game\\.js|index\\.html|game\\.html)$/i.test(fileName) ? 3 : 0;
     return { fileName, source, index, score: nameScore + sourceScore + entrypointScore };
-  }).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, maxFiles);
+  }).sort((a, b) => b.score - a.score || a.index - b.index);
+
+  // Reserve slots for the runnable game entrypoint and HTML shell before
+  // filling remaining slots by diagnostic relevance. Helper modules must not
+  // crowd the actual game out of a compact repair prompt.
+  const gameEntrypoint = scored.find((item) => /(^|\\/)game\\.js$/i.test(item.fileName));
+  const htmlEntrypoint = scored.find((item) => /(^|\\/)(index|game)\\.html$/i.test(item.fileName));
+  const pinned = [gameEntrypoint, htmlEntrypoint]
+    .filter((item, index, all): item is NonNullable<typeof item> =>
+      Boolean(item) && all.findIndex((candidate) => candidate?.fileName === item?.fileName) === index)
+    .slice(0, Math.max(0, maxFiles));
+  const pinnedNames = new Set(pinned.map((item) => item.fileName));
+  const selected = [...pinned, ...scored.filter((item) => !pinnedNames.has(item.fileName))]
+    .slice(0, Math.max(0, maxFiles));
 
   const includedFiles: string[] = [];
   const omittedFiles = entries.map(([name]) => name);
   const blocks: string[] = [];
   let used = 0;
-  for (const item of scored) {
+  for (const item of selected) {
     const remaining = maxChars - used - item.fileName.length - 80;
     if (remaining < 500) continue;
     const excerpt = chooseWindows(item.source, terms, Math.min(remaining, 6_000));
