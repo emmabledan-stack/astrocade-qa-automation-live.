@@ -148,6 +148,9 @@ jobs:
           }
           const dailyWorkflow = readFileSync('.github/workflows/daily-astrocade-qa.yml', 'utf8');
           const providerPreflightWorkflow = readFileSync('.github/workflows/provider-preflight-only.yml', 'utf8');
+          for (const workflow of [dailyWorkflow, providerPreflightWorkflow]) {
+            if (!workflow.includes('vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK')) throw new Error('Provider preflight must honor the configured Theta fallback toggle secret');
+          }
           for (const key of cloudflareKeys) {
             if (!dailyWorkflow.includes(key + ':')) throw new Error('Daily QA must bind ' + key + ' into provider preflight and runtime');
             if (!providerPreflightWorkflow.includes(key + ':')) throw new Error('Provider-only preflight must bind ' + key);
