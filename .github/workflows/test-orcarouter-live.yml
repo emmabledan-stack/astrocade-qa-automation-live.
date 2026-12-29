@@ -40,7 +40,7 @@ jobs:
           const started = Date.now();
           // This proof workflow must exercise the dynamic free router itself.
           // Do not let a successful pinned model hide a broken/unavailable free route.
-          const models = ['orcarouter/free'];
+          const models = [process.env.ORCAROUTER_MODEL || 'orcarouter/free'];
           const apiKey = process.env.ORCAROUTER_API_KEY;
           const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity preflight, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OrcaRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
           const extractText = value => {
