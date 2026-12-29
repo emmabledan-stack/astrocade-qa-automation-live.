@@ -670,9 +670,11 @@ Rules:
     let modelUsed = '';
     let parsed: ParsedRepairPayload | undefined;
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt, sourceContext.length);
-    const compactFallbackContext = fallbackMaxTokens === 0
-      ? buildCompactRepairContext(filesMap, errorContext, 18_000, 4)
-      : null;
+    // Always bound secondary-provider prompts to diagnostic-focused source windows.
+    // Previously compaction ran only when the estimated token budget was exactly zero,
+    // so Groq/Theta/OrcaRouter still received moderately oversized full-source prompts.
+    // Keep the primary Gemini request unchanged; compact only the secondary cascade.
+    const compactFallbackContext = buildCompactRepairContext(filesMap, errorContext, 18_000, 4);
     const fallbackPrompt = compactFallbackContext?.includedFiles.length
       ? compactFallbackContext.prompt
       : prompt;
