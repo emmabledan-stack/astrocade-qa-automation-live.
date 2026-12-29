@@ -479,6 +479,7 @@ async function firecrawlAuxiliary() {
   return record('firecrawl', false, 'no_auxiliary_credentials_configured');
  }
  const attempts = [];
+ const healthySlots = [];
  for (const [keyName, keyValue] of keys) {
   try {
    const response = await fetchT('https://api.firecrawl.dev/v2/search', {
@@ -496,19 +497,24 @@ async function firecrawlAuxiliary() {
    const payload = await response.json().catch(() => ({}));
    const results = Array.isArray(payload?.data?.web) ? payload.data.web : [];
    if (response.ok && payload.success !== false && results.length > 0) {
-    put('firecrawl_healthy', 'true');
-    put('firecrawl_validated_key_name', keyName);
+    healthySlots.push(keyName);
     console.log('FIRECRAWL_AUXILIARY_PROBE status=PASS key=' + keyName + ' references=' + results.length);
-    return record('firecrawl', true, 'live_auxiliary_search_passed; references=' + results.length);
+   } else {
+    const detail = 'HTTP_' + response.status + (results.length ? '' : '_no_results');
+    attempts.push(keyName + ':' + detail);
+    console.log('FIRECRAWL_AUXILIARY_PROBE key=' + keyName + ' status=' + detail);
    }
-   const detail = 'HTTP_' + response.status + (results.length ? '' : '_no_results');
-   attempts.push(keyName + ':' + detail);
-   console.log('FIRECRAWL_AUXILIARY_PROBE key=' + keyName + ' status=' + detail);
   } catch (error) {
    const detail = error?.name === 'TimeoutError' ? 'TIMEOUT' : (error?.name || 'request_failed');
    attempts.push(keyName + ':' + detail);
    console.log('FIRECRAWL_AUXILIARY_PROBE key=' + keyName + ' status=' + detail);
   }
+ }
+ if (healthySlots.length) {
+  put('firecrawl_healthy', 'true');
+  put('firecrawl_validated_key_name', healthySlots[0]);
+  console.log('FIRECRAWL_KEY_PROBE_SUMMARY configured_key_slots=' + keys.length + ' healthy_key_slots=' + healthySlots.length + ' unavailable_key_slots=' + attempts.length);
+  return record('firecrawl', true, 'live_auxiliary_search_passed; healthy_key_slots=' + healthySlots.join(',') + '; unavailable=' + attempts.join(' | '));
  }
  put('firecrawl_healthy', 'false');
  return record('firecrawl', false, 'all_auxiliary_search_keys_unavailable; ' + attempts.join(' | '));
