@@ -485,7 +485,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const openRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER !== 'false';
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && process.env.GROQ_API_KEY?.trim()) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && process.env.OPENROUTER_API_KEY?.trim())) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_API_TOKEN?.trim() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY1, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3].some((key) => key?.trim())) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && [process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some((key) => key?.trim()))) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -500,11 +500,11 @@ export async function generateTargetedPrivateDraftRepair(input: {
   try {
     const secondaryProviderConfigured =
       (process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false' && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) && Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim()) && Boolean(process.env.CLOUDFLARE_MODEL?.trim())) ||
-      (groqPreflightPassed && Boolean(process.env.GROQ_API_KEY?.trim())) ||
+      (groqPreflightPassed && [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY1, process.env.GROQ_API_KEY2, process.env.GROQ_API_KEY3].some((key) => Boolean(key?.trim()))) ||
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      (openRouterPreflightPassed && Boolean(process.env.OPENROUTER_API_KEY?.trim()));
+      (openRouterPreflightPassed && [process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some((key) => Boolean(key?.trim())));
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep OpenRouter and Cloudflare
