@@ -115,12 +115,13 @@ jobs:
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }} # Enable Theta as the penultimate fallback; OrcaRouter is last
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
-          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
-          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
-          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
-          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
-          ORCAROUTER_MODEL: ${{ vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
-          ORCAROUTER_FALLBACK_MODEL: ${{ vars.ORCAROUTER_FALLBACK_MODEL || secrets.ORCAROUTER_FALLBACK_MODEL }}
+          ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 || vars.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 || vars.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 || vars.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
+          ORCAROUTER_FALLBACK_MODEL: ${{ secrets.ORCAROUTER_FALLBACK_MODEL || vars.ORCAROUTER_FALLBACK_MODEL || 'orcarouter/free' }}
           ORCAROUTER_REPAIR_PRIMARY: "false"
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           FIRECRAWL_API_KEY1: ${{ secrets.FIRECRAWL_API_KEY1 }}
@@ -221,12 +222,13 @@ jobs:
         id: provider_preflight
         shell: bash
         env:
-          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
-          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
-          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
-          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
-          ORCAROUTER_MODEL: ${{ vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
-          ORCAROUTER_FALLBACK_MODEL: ${{ vars.ORCAROUTER_FALLBACK_MODEL || secrets.ORCAROUTER_FALLBACK_MODEL }}
+          ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 || vars.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 || vars.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 || vars.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
+          ORCAROUTER_FALLBACK_MODEL: ${{ secrets.ORCAROUTER_FALLBACK_MODEL || vars.ORCAROUTER_FALLBACK_MODEL || 'orcarouter/free' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -304,12 +306,13 @@ jobs:
           THETA_MODEL: ${{ steps.provider_preflight.outputs.validated_theta_model || vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }} # Enable Theta before the OrcaRouter final fallback; key and model are required
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
-          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
-          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
-          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
-          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
-          ORCAROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_orcarouter_model || vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
-          ORCAROUTER_FALLBACK_MODEL: ${{ vars.ORCAROUTER_FALLBACK_MODEL || secrets.ORCAROUTER_FALLBACK_MODEL }}
+          ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 || vars.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 || vars.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 || vars.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ steps.provider_preflight.outputs.validated_orcarouter_model || secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
+          ORCAROUTER_FALLBACK_MODEL: ${{ secrets.ORCAROUTER_FALLBACK_MODEL || vars.ORCAROUTER_FALLBACK_MODEL || 'orcarouter/free' }}
           ORCAROUTER_REPAIR_PRIMARY: "false"
           ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER: ${{ steps.provider_preflight.outputs.orcarouter_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE: ${{ steps.provider_preflight.outputs.cloudflare_healthy }}
