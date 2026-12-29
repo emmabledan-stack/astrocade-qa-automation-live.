@@ -305,7 +305,7 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA'): boolean {
+export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
@@ -328,12 +328,14 @@ export async function generateWithAiFallback<T = string>(
   adapters: AiFallbackAdapters = {
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
-    openrouter: generateWithOpenRouterFallback,\n    openai: generateWithOpenAIFallback,
+    openrouter: generateWithOpenRouterFallback,
+    openai: generateWithOpenAIFallback,
   },
   options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter'; error: unknown }> = [];
-  const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());\n  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some(key => key?.trim()));
+  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'openai'; error: unknown }> = [];
+  const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
+  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
