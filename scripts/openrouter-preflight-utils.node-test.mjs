@@ -5,7 +5,7 @@ import {
   isValidOrcaRouterRepairPayload,
   shouldContinueOrcaRouterPreflight,
   shouldRotateOrcaRouterAccount,
-} from './openrouter-preflight-utils.mjs';
+} from './orcarouter-preflight-utils.mjs';
 
 test('OrcaRouter preflight mirrors runtime primary, configured/default fallback, and free-router order', () => {
   assert.deepEqual(
@@ -14,7 +14,7 @@ test('OrcaRouter preflight mirrors runtime primary, configured/default fallback,
   );
   assert.deepEqual(
     buildOrcaRouterPreflightModels('', ''),
-    ['orcarouter/free', 'orcarouter/free']
+    ['orcarouter/free']
   );
   assert.deepEqual(
     buildOrcaRouterPreflightModels('orcarouter/free', 'orcarouter/free'),
