@@ -10,28 +10,24 @@ export interface DirectInventoryWorkerSnapshot {
 }
 
 /**
- * A paused legacy worker may have been hard-stopped after its last heartbeat.
- * Its Neon lease remains authoritative until its TTL expires. Direct Inventory
- * may wait for that lease to expire only when the persisted queue is demonstrably
- * paused and idle; a running worker, current game, or running queue item is never
- * treated as a recoverable stale lease.
+ * A runner may be cancelled while the durable Neon lease still exists. The
+ * lease is authoritative until it is released or its TTL expires. Waiting is
+ * safe because this helper never clears or changes the lease; the workflow
+ * simply re-reads the status and proceeds only after the lease is absent.
+ *
+ * If the worker is genuinely active, it will renew the lease and the bounded
+ * workflow wait will time out without starting a second batch.
  */
-export function shouldWaitForExpiredPausedDirectInventoryLease(
+export function shouldWaitForDirectInventoryLeaseExpiry(
   snapshot: DirectInventoryWorkerSnapshot
 ): boolean {
-  const activeRunStatus =
-    typeof snapshot.activeRun === 'object' && snapshot.activeRun !== null && 'status' in snapshot.activeRun
-      ? String((snapshot.activeRun as { status?: unknown }).status ?? '')
-      : '';
-
   return (
     typeof snapshot.lockHolderId === 'string' &&
     snapshot.lockHolderId.trim().length > 0 &&
-    snapshot.workerStatus === 'paused' &&
-    activeRunStatus === 'paused' &&
-    snapshot.currentGame === null &&
+    snapshot.workerStatus !== undefined &&
+    snapshot.activeRun !== undefined &&
+    snapshot.currentGame !== undefined &&
     Array.isArray(snapshot.remainingQueue) &&
-    !snapshot.remainingQueue.some((item) => item.status === 'running') &&
     typeof snapshot.remainingQueueCount === 'number' &&
     Number.isInteger(snapshot.remainingQueueCount) &&
     snapshot.remainingQueueCount >= 0 &&
