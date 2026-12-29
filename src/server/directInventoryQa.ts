@@ -571,7 +571,10 @@ export async function withDirectInventoryWorkerLease<T>(
 export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
 /** The effective target is capped by the number of games with confirmed actionable defects. */
-export function calculateDirectInventoryRepairTarget(actionableRepairGameCount: number): {
+export function calculateDirectInventoryRepairTarget(
+  actionableRepairGameCount: number,
+  batchCapacity?: number
+): {
   repairTargetRequested: number;
   actionableRepairGameCount: number;
   repairTargetCount: number;
@@ -580,7 +583,12 @@ export function calculateDirectInventoryRepairTarget(actionableRepairGameCount: 
   const actionable = Number.isFinite(actionableRepairGameCount)
     ? Math.max(0, Math.floor(actionableRepairGameCount))
     : 0;
-  const repairTargetRequested = DIRECT_INVENTORY_REPAIR_TARGET;
+  const capacity = Number.isFinite(batchCapacity)
+    ? Math.max(0, Math.floor(batchCapacity as number))
+    : DIRECT_INVENTORY_REPAIR_TARGET;
+  // Keep the normal five-game goal, but never demand more repairs than this
+  // explicitly bounded batch can contain.
+  const repairTargetRequested = Math.min(DIRECT_INVENTORY_REPAIR_TARGET, capacity);
   const repairTargetCount = Math.min(repairTargetRequested, actionable);
   return {
     repairTargetRequested,
@@ -1373,7 +1381,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       (report.bugsDiscovered?.length ?? 0) > 0 ||
       (report.featuresTested ?? []).some((step) => step.status === 'failed')
     ).length;
-    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount);
+    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount, selected.length);
     const repairTargetCount = repairTarget.repairTargetCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount, repairTargetCount);
     if (!repairTargetMet) {
