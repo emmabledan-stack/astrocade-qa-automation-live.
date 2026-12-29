@@ -598,7 +598,7 @@ test('OrcaRouter retries a reasoning-only primary model using the configured tex
       systemInstruction: 'Return valid JSON only.',
       contents: 'Analyse confirmed QA evidence.',
       jsonMode: true,
-      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free', 'z-ai/glm-5.3-free']),
     });
     assert.deepEqual(sentModels, [
       'nvidia/nemotron-3.5-lightning-free',
@@ -849,7 +849,7 @@ test('OrcaRouter falls through to the free-model router after pinned free routes
     assert.deepEqual(sentModels, [
       'nvidia/nemotron-3.5-lightning-free',
       'orcarouter/free',
-      'orcarouter/free',
+      'z-ai/glm-5.3-free',
     ]);
     assert.equal(result.model, 'z-ai/glm-5.3-free');
     assert.match(result.result, /"canSafelyRepair":false/);
