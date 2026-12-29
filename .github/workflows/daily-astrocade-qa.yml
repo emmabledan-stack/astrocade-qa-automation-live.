@@ -253,6 +253,9 @@ jobs:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           # Provider order is Cloudflare primary -> Gemini -> Groq -> enabled Theta -> OpenRouter final fallback.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
+          OPENAI_ENABLE_FALLBACK: ${{ vars.OPENAI_ENABLE_FALLBACK || secrets.OPENAI_ENABLE_FALLBACK || 'false' }}
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
