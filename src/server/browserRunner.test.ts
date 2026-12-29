@@ -666,7 +666,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(bundleOnlyPrivateDraft.executionMode, 'genuine_browser_bundle');
     assert.equal(bundleOnlyPrivateDraft.finalStatus, 'PASS');
-    assert.equal(bundleOnlyPrivateDraft.reviewReasons.length, 0);
+    assert.equal((bundleOnlyPrivateDraft.reviewReasons || []).length, 0);
     assert.equal(
       bundleOnlyPrivateDraft.featuresTested.find((step) => step.id === 'private_draft_preview_access')?.status,
       'not_applicable'
