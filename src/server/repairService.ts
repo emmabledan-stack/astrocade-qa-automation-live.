@@ -17,7 +17,7 @@ import {
 import { GroqProviderError } from './groqFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback, hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithAiFallback, OpenRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
+import { generateWithAiFallback, OrcaRouterProviderError, type SecondaryProviderCircuitState } from './aiProviderFallback.ts';
 
 export interface ProposedDraftRepair {
   canSafelyRepair: boolean;
@@ -27,7 +27,7 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'openrouter';
+  providerUsed?: 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter';
 }
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
@@ -53,7 +53,7 @@ export function getCloudflareRepairMaxOutputTokens(
     : REPAIR_FALLBACK_MAX_OUTPUT_TOKENS;
 }
 export function hasConfiguredRepairProviderKey(
-  baseName: 'GROQ_API_KEY' | 'OPENROUTER_API_KEY',
+  baseName: 'GROQ_API_KEY' | 'ORCAROUTER_API_KEY',
   env: Record<string, string | undefined> = process.env
 ): boolean {
   return [baseName, `${baseName}1`, `${baseName}2`, `${baseName}3`].some((name) =>
@@ -61,8 +61,8 @@ export function hasConfiguredRepairProviderKey(
   );
 }
 
-export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'openrouter'] as const;
-export const REPAIR_OPENROUTER_TIMEOUT_MS = 120_000;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'orcarouter'] as const;
+export const REPAIR_ORCAROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
 export const REPAIR_GEMINI_MAX_MODELS = 2;
@@ -361,7 +361,7 @@ export function getCloudflareRepairMaxTokens(
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'openrouter' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter' {
   if (modelUsed.startsWith('firecrawl:')) {
     throw new Error('Firecrawl is an auxiliary research service, not an AI repair provider.');
   }
@@ -369,7 +369,7 @@ export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 
   if (modelUsed.startsWith('openai:')) return 'openai';
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
-  if (modelUsed.startsWith('openrouter:')) return 'openrouter';
+  if (modelUsed.startsWith('orcarouter:')) return 'orcarouter';
   return 'gemini';
 }
 
@@ -493,11 +493,11 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const cloudflarePreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false';
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
-  const openRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER !== 'false';
+  const orcaRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER !== 'false';
   const openAIPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENAI !== 'false';
   const openAIConfigured = openAIPreflightPassed && process.env.OPENAI_ENABLE_FALLBACK === 'true' && Boolean(process.env.OPENAI_API_KEY?.trim());
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY')) && !openAIConfigured) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -516,11 +516,11 @@ export async function generateTargetedPrivateDraftRepair(input: {
       (thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' &&
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
-      (openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY')) ||
+      (orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) ||
       openAIConfigured;
 
     // Gemini model discovery can itself fail (for example, a temporary API
-    // outage or invalid Gemini credential). Keep OpenRouter and Cloudflare
+    // outage or invalid Gemini credential). Keep OrcaRouter and Cloudflare
     // available instead of returning early before the approved fallback chain.
     let candidateModels: string[] = [];
     if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
@@ -671,7 +671,7 @@ Rules:
     const fallbackMaxTokens = getRepairFallbackMaxTokens(prompt, sourceContext.length);
     const cloudflareMaxTokens = getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
-    // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OpenRouter final fallback.
+    // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback.
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
       const cfModel = process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]', JSON.stringify({
@@ -820,7 +820,7 @@ Rules:
           phase: 'repair-second-fallback',
           detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
         }));
-        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(openRouterPreflightPassed && hasConfiguredRepairProviderKey('OPENROUTER_API_KEY')) && !openAIConfigured) throw geminiError;
+        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured) throw geminiError;
         try {
           const fallback = await generateWithAiFallback<string>({
             systemInstruction: 'You are a careful game QA engineer. Return strict JSON only. Never invent features, replace the whole game, or strip existing gameplay.',
@@ -1010,22 +1010,22 @@ Rules:
         ? 'Groq fallback'
         : err instanceof ThetaProviderError
           ? 'Theta fallback'
-          : err instanceof OpenRouterProviderError
-            ? 'OpenRouter fallback'
+          : err instanceof OrcaRouterProviderError
+            ? 'OrcaRouter fallback'
             : 'Gemini';
     const rawMsg = sanitizeDiagnosticText(err instanceof Error ? err.message : classified.message);
     const isQuotaExhausted = providerErrors.some((providerError, index) =>
       (providerError instanceof CloudflareProviderError && providerError.quotaLimited) ||
       (providerError instanceof GroqProviderError && providerError.quotaLimited) ||
       (providerError instanceof ThetaProviderError && providerError.quotaLimited) ||
-      (providerError instanceof OpenRouterProviderError && providerError.quotaLimited) ||
+      (providerError instanceof OrcaRouterProviderError && providerError.quotaLimited) ||
       classifiedErrors[index]?.isQuotaError === true
     );
     const isAuthFailure = providerErrors.length > 0 && providerErrors.every((providerError, index) =>
       (providerError instanceof CloudflareProviderError && providerError.authError) ||
       (providerError instanceof GroqProviderError && providerError.authError) ||
       (providerError instanceof ThetaProviderError && providerError.authError) ||
-      (providerError instanceof OpenRouterProviderError && providerError.authError) ||
+      (providerError instanceof OrcaRouterProviderError && providerError.authError) ||
       classifiedErrors[index]?.isAuthError === true
     );
     const isCapacityOrQuota = isQuotaExhausted || classifiedErrors.some((item) =>

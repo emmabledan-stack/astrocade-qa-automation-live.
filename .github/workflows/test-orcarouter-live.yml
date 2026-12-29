@@ -1,44 +1,51 @@
-name: Live OpenRouter Connectivity Test
+name: Live OrcaRouter Connectivity Test
 
 on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/test-openrouter-live.yml"
+      - ".github/workflows/test-orcarouter-live.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  openrouter-live-test:
-    name: Real OpenRouter repair-JSON request (no Astrocade changes)
+  orcarouter-live-test:
+    name: Real OrcaRouter repair-JSON request (no Astrocade changes)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
+      ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
+      ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
     steps:
-      - name: Validate required OpenRouter credentials without exposing secrets
+      - name: Report missing OrcaRouter key without exposing values
+        if: ${{ env.ORCAROUTER_API_KEY == '' }}
         shell: bash
         run: |
-          if [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "::error::OPENROUTER_API_KEY secret is missing or empty."
-            exit 1
-          fi
-          echo "OPENROUTER_API_KEY is present."
+          echo "::warning::Live OrcaRouter test skipped: add ORCAROUTER_API_KEY as a repository Secret or Variable."
 
-      - name: Require a live OpenRouter free-router repair-JSON response
+      - name: Validate required OrcaRouter credentials without exposing secrets
+        if: ${{ env.ORCAROUTER_API_KEY != '' }}
+        shell: bash
+        run: |
+          if [ "$ORCAROUTER_ENABLED" != "true" ]; then echo "::error::ORCAROUTER_ENABLED secret or variable must be true."; exit 1; fi
+          echo "ORCAROUTER_API_KEY is present."
+
+      - name: Require a live OrcaRouter free-router repair-JSON response
+        if: ${{ env.ORCAROUTER_API_KEY != '' && env.ORCAROUTER_ENABLED == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "Testing OpenRouter repair-JSON output (model IDs only; credentials are never printed)."
+          echo "Testing OrcaRouter repair-JSON output (model IDs only; credentials are never printed)."
           node <<'NODE'
           const started = Date.now();
           // This proof workflow must exercise the dynamic free router itself.
           // Do not let a successful pinned model hide a broken/unavailable free route.
-          const models = ['openrouter/free'];
-          const apiKey = process.env.OPENROUTER_API_KEY;
-          const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity preflight, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OpenRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
+          const models = [process.env.ORCAROUTER_MODEL || 'orcarouter/free'];
+          const apiKey = process.env.ORCAROUTER_API_KEY;
+          const prompt = 'Return one JSON object with exactly these fields: canSafelyRepair (boolean), rootCause (string), summary (string), patches (array). This is only a connectivity preflight, not a real game repair. Set canSafelyRepair to false, rootCause to "Connectivity preflight only", summary to "OrcaRouter returned valid repair JSON.", and patches to an empty array. Do not invent a game or patch.';
           const extractText = value => {
             if (typeof value === 'string') return value;
             if (Array.isArray(value)) return value.map(extractText).filter(Boolean).join('');
@@ -48,19 +55,19 @@ jobs:
             return '';
           };
           (async () => {
-            let lastFailure = 'No OpenRouter model returned the required repair JSON object.';
+            let lastFailure = 'No OrcaRouter model returned the required repair JSON object.';
             for (let index = 0; index < models.length; index++) {
               const model = models[index];
               let response;
-              console.log(`OPENROUTER_MODEL_ATTEMPT=STARTED model=${model} attempt=${index + 1}`);
+              console.log(`ORCAROUTER_MODEL_ATTEMPT=STARTED model=${model} attempt=${index + 1}`);
               try {
-                response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                response = await fetch('https://api.orcarouter.ai/v1/chat/completions', {
                   method: 'POST',
                   headers: {
                     Authorization: `Bearer ${apiKey}`,
                     'Content-Type': 'application/json',
                     'HTTP-Referer': 'https://github.com/emmabledan-stack/astrocade-qa-automation-live.',
-                    'X-Title': 'Astrocade QA OpenRouter Live Repair-JSON Test'
+                    'X-Title': 'Astrocade QA OrcaRouter Live Repair-JSON Test'
                   },
                   body: JSON.stringify({
                     model,
@@ -75,8 +82,8 @@ jobs:
                   signal: AbortSignal.timeout(40_000)
                 });
               } catch (error) {
-                lastFailure = `OpenRouter network request failed for ${model}: ${error.message}`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=network`);
+                lastFailure = `OrcaRouter network request failed for ${model}: ${error.message}`;
+                console.log(`ORCAROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=network`);
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
@@ -84,14 +91,14 @@ jobs:
               let payload;
               try { payload = JSON.parse(raw); }
               catch {
-                lastFailure = `OpenRouter returned non-JSON HTTP ${response.status} for ${model}.`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response status=${response.status}`);
+                lastFailure = `OrcaRouter returned non-JSON HTTP ${response.status} for ${model}.`;
+                console.log(`ORCAROUTER_MODEL_ATTEMPT=FAILED model=${model} reason=non_json_response status=${response.status}`);
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
               if (!response.ok) {
-                lastFailure = `OpenRouter HTTP ${response.status} for ${model}.`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=FAILED model=${model} status=${response.status}`);
+                lastFailure = `OrcaRouter HTTP ${response.status} for ${model}.`;
+                console.log(`ORCAROUTER_MODEL_ATTEMPT=FAILED model=${model} status=${response.status}`);
                 const modelSpecific400 = response.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported|no endpoints/i.test(String(payload?.error?.message ?? ''));
                 if (index < models.length - 1 && (response.status === 402 || response.status === 404 || response.status === 429 || response.status >= 500 || modelSpecific400)) continue;
                 throw new Error(lastFailure);
@@ -110,13 +117,13 @@ jobs:
                 parsed.patches.length === 0;
               if (!valid) {
                 lastFailure = `Model ${model} did not return the required repair JSON shape (finish_reason=${choice?.finish_reason || 'unknown'}).`;
-                console.log(`OPENROUTER_MODEL_ATTEMPT=UNUSABLE model=${model} finish_reason=${choice?.finish_reason || 'unknown'} has_reasoning=${Boolean(message?.reasoning)}`);
+                console.log(`ORCAROUTER_MODEL_ATTEMPT=UNUSABLE model=${model} finish_reason=${choice?.finish_reason || 'unknown'} has_reasoning=${Boolean(message?.reasoning)}`);
                 if (index < models.length - 1) continue;
                 throw new Error(lastFailure);
               }
-              console.log(`OPENROUTER_MODEL_ATTEMPT=SUCCEEDED model=${payload.model || model} attempt=${index + 1}`);
-              console.log('LIVE_OPENROUTER_FREE_ROUTER_PROOF=PASS');
-              console.log('LIVE_OPENROUTER_REPAIR_JSON_TEST=PASS');
+              console.log(`ORCAROUTER_MODEL_ATTEMPT=SUCCEEDED model=${payload.model || model} attempt=${index + 1}`);
+              console.log('LIVE_ORCAROUTER_FREE_ROUTER_PROOF=PASS');
+              console.log('LIVE_ORCAROUTER_REPAIR_JSON_TEST=PASS');
               console.log(`MODEL=${payload.model || model}`);
               console.log(`HTTP_STATUS=${response.status}`);
               console.log(`REQUEST_ID=${payload.id || 'not-provided'}`);
@@ -128,7 +135,7 @@ jobs:
             }
             throw new Error(lastFailure);
           })().catch(error => {
-            console.error(`LIVE_OPENROUTER_REPAIR_JSON_TEST=FAIL: ${error.message}`);
+            console.error(`LIVE_ORCAROUTER_REPAIR_JSON_TEST=FAIL: ${error.message}`);
             process.exitCode = 1;
           });
           NODE

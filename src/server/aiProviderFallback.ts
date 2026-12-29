@@ -3,14 +3,14 @@ import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, 
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
 
 
-export class OpenRouterProviderError extends Error {
+export class OrcaRouterProviderError extends Error {
   readonly status: number;
   readonly quotaLimited: boolean;
   readonly retryableRateLimit: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
     super(message.replace(/(?:Bearer\s+)[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
-    this.name = 'OpenRouterProviderError';
+    this.name = 'OrcaRouterProviderError';
     this.status = status;
     this.quotaLimited = status === 402 || status === 429 || /quota|rate.?limit|credits exhausted|payment required|insufficient balance|no resource package/i.test(message);
     const accountWideLimit = /insufficient (?:credits|balance)|credits exhausted|no resource package|account.?wide.*(?:quota|limit)|organization.?wide.*(?:quota|limit)|payment required|billing|spend.?cap|free[\s-]?models? daily (?:quota|limit).*(?:exhausted|exceeded|reached)|daily (?:quota|limit).*(?:exhausted|exceeded|reached)|rate limit exceeded/i.test(message);
@@ -21,28 +21,28 @@ export class OpenRouterProviderError extends Error {
   }
 }
 
-function collectOpenRouterText(value: unknown): string {
+function collectOrcaRouterText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(collectOpenRouterText).filter(Boolean).join('\n');
+  if (Array.isArray(value)) return value.map(collectOrcaRouterText).filter(Boolean).join('\n');
   if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
   if (typeof record.text === 'string') return record.text;
-  if (Array.isArray(record.parts)) return record.parts.map(collectOpenRouterText).filter(Boolean).join('\n');
+  if (Array.isArray(record.parts)) return record.parts.map(collectOrcaRouterText).filter(Boolean).join('\n');
   return '';
 }
 
-function toOpenRouterMessages(contents: unknown, systemInstruction: string): Array<{ role: string; content: string }> {
+function toOrcaRouterMessages(contents: unknown, systemInstruction: string): Array<{ role: string; content: string }> {
   const messages: Array<{ role: string; content: string }> = [{ role: 'system', content: systemInstruction }];
   const items = Array.isArray(contents) ? contents : [contents];
   for (const item of items) {
     if (!item || typeof item !== 'object') {
-      const content = collectOpenRouterText(item);
+      const content = collectOrcaRouterText(item);
       if (content) messages.push({ role: 'user', content });
       continue;
     }
     const record = item as Record<string, unknown>;
     const role = record.role === 'model' || record.role === 'assistant' ? 'assistant' : 'user';
-    const content = collectOpenRouterText(record.parts ?? record.content ?? record);
+    const content = collectOrcaRouterText(record.parts ?? record.content ?? record);
     if (content) messages.push({ role, content });
   }
   if (messages.length === 1) messages.push({ role: 'user', content: 'Respond to the system instruction.' });
@@ -52,21 +52,21 @@ function toOpenRouterMessages(contents: unknown, systemInstruction: string): Arr
   return messages;
 }
 
-async function generateWithOpenRouterForKey<T = string>(
+async function generateWithOrcaRouterForKey<T = string>(
   request: GroqFallbackRequest,
   apiKeyOverride?: string,
 ): Promise<GroqFallbackResult<T>> {
-  const apiKey = (apiKeyOverride ?? request.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
-  if (!apiKey) throw new OpenRouterProviderError(401, 'OPENROUTER_API_KEY is not configured.');
+  const apiKey = (apiKeyOverride ?? request.apiKey ?? process.env.ORCAROUTER_API_KEY)?.trim();
+  if (!apiKey) throw new OrcaRouterProviderError(401, 'ORCAROUTER_API_KEY is not configured.');
   const fetchImpl = request.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? 30_000;
-  const primaryModel = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-  const fallbackModel = process.env.OPENROUTER_FALLBACK_MODEL?.trim() || 'google/gemma-4-26b-a4b-it:free';
+  const primaryModel = request.model?.trim() || process.env.ORCAROUTER_MODEL?.trim() || 'orcarouter/free';
+  const fallbackModel = process.env.ORCAROUTER_FALLBACK_MODEL?.trim() || 'orcarouter/free';
   // Discover this account key's current catalogue, but use free routes only.
   // Never attempt a paid model. Account-wide quota/payment errors stop rotation.
   const discoveredModels: Array<{ id: string; architecture?: { modality?: string }; pricing?: { prompt?: string | number; completion?: string | number } }> = [];
   try {
-    const catalog = await fetchImpl('https://openrouter.ai/api/v1/models', {
+    const catalog = await fetchImpl('https://api.orcarouter.ai/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
       signal: AbortSignal.timeout(Math.min(timeoutMs, 12_000)),
     });
@@ -79,7 +79,7 @@ async function generateWithOpenRouterForKey<T = string>(
         const modality = String(model.architecture?.modality ?? '');
         const promptPrice = model.pricing?.prompt as string | number | undefined;
         const completionPrice = model.pricing?.completion as string | number | undefined;
-        const isFree = id === 'openrouter/free' || /:free$/.test(id) ||
+        const isFree = id === 'orcarouter/free' || /-free$/.test(id) ||
           (promptPrice !== undefined && promptPrice !== null && completionPrice !== undefined && completionPrice !== null &&
             Number.isFinite(Number(promptPrice)) && Number.isFinite(Number(completionPrice)) &&
             Number(promptPrice) === 0 && Number(completionPrice) === 0);
@@ -95,22 +95,22 @@ async function generateWithOpenRouterForKey<T = string>(
       }
     }
   } catch (error) {
-    console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'unavailable', errorType: error instanceof Error ? error.name : 'UnknownError' }));
+    console.info('[orcarouter-model-catalog]', JSON.stringify({ outcome: 'unavailable', errorType: error instanceof Error ? error.name : 'UnknownError' }));
   }
   discoveredModels.sort((a, b) =>
     Number(a.pricing?.prompt ?? 0) - Number(b.pricing?.prompt ?? 0) || a.id.localeCompare(b.id)
   );
   const freeCatalogIds = new Set(discoveredModels.map(item => item.id));
   // Fail closed: only the dynamic text router or catalogue-confirmed free
-  // text-generation models are eligible. A :free suffix alone is not enough:
+  // text-generation models are eligible. A -free suffix alone is not enough:
   // multimodal/audio routes (or incomplete catalogue entries) can otherwise
   // leak into a text-only repair request.
   const isAllowedFreeModel = (id: string) =>
-    id === 'openrouter/free' || freeCatalogIds.has(id);
-  const models = [...new Set([primaryModel, fallbackModel, 'openrouter/free', ...discoveredModels.map(item => item.id)])]
+    id === 'orcarouter/free' || freeCatalogIds.has(id);
+  const models = [...new Set([primaryModel, fallbackModel, 'orcarouter/free', ...discoveredModels.map(item => item.id)])]
     .filter(isAllowedFreeModel)
     .slice(0, 8);
-  console.info('[openrouter-model-catalog]', JSON.stringify({ outcome: 'ready', textModels: discoveredModels.length, candidates: models.length }));
+  console.info('[orcarouter-model-catalog]', JSON.stringify({ outcome: 'ready', textModels: discoveredModels.length, candidates: models.length }));
   let lastError: unknown;
 
   for (let index = 0; index < models.length; index++) {
@@ -118,8 +118,8 @@ async function generateWithOpenRouterForKey<T = string>(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      console.info('[openrouter-model-attempt]', JSON.stringify({ model, outcome: 'started', attempt: index + 1 }));
-      const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
+      console.info('[orcarouter-model-attempt]', JSON.stringify({ model, outcome: 'started', attempt: index + 1 }));
+      const response = await fetchImpl('https://api.orcarouter.ai/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -129,7 +129,7 @@ async function generateWithOpenRouterForKey<T = string>(
         },
         body: JSON.stringify({
           model,
-          messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+          messages: toOrcaRouterMessages(request.contents, request.systemInstruction),
           temperature: 0.1,
           max_tokens: request.maxTokens ?? 8192,
           ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
@@ -140,44 +140,44 @@ async function generateWithOpenRouterForKey<T = string>(
       let payload: Record<string, unknown>;
       try { payload = JSON.parse(raw) as Record<string, unknown>; }
       catch {
-        throw new OpenRouterProviderError(502, 'OpenRouter returned a non-JSON response.');
+        throw new OrcaRouterProviderError(502, 'OrcaRouter returned a non-JSON response.');
       }
       if (!response.ok) {
         const err = payload.error && typeof payload.error === 'object' ? payload.error as Record<string, unknown> : {};
-        throw new OpenRouterProviderError(
+        throw new OrcaRouterProviderError(
           response.status,
-          typeof err.message === 'string' ? err.message : `OpenRouter request failed (HTTP ${response.status}).`
+          typeof err.message === 'string' ? err.message : `OrcaRouter request failed (HTTP ${response.status}).`
         );
       }
       const choices = Array.isArray(payload.choices) ? payload.choices : [];
       const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
       const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
-      const text = collectOpenRouterText(message.content).trim();
+      const text = collectOrcaRouterText(message.content).trim();
       if (!text) {
-        throw new OpenRouterProviderError(
+        throw new OrcaRouterProviderError(
           502,
-          `OpenRouter model ${model} returned no usable text (finish_reason=${String(first.finish_reason ?? 'unknown')}).`
+          `OrcaRouter model ${model} returned no usable text (finish_reason=${String(first.finish_reason ?? 'unknown')}).`
         );
       }
       try {
         request.validateResult?.(text);
       } catch {
-        throw new OpenRouterProviderError(502, `OpenRouter model ${model} returned text that failed the required response validation.`);
+        throw new OrcaRouterProviderError(502, `OrcaRouter model ${model} returned text that failed the required response validation.`);
       }
       const actualModel = typeof payload.model === 'string' ? payload.model : model;
-      console.info('[openrouter-model-attempt]', JSON.stringify({ model: actualModel, outcome: 'succeeded', attempt: index + 1 }));
+      console.info('[orcarouter-model-attempt]', JSON.stringify({ model: actualModel, outcome: 'succeeded', attempt: index + 1 }));
       return { model: actualModel, result: text as T };
     } catch (error) {
       const normalized = controller.signal.aborted
-        ? new OpenRouterProviderError(504, `OpenRouter timed out after ${timeoutMs}ms.`)
-        : error instanceof OpenRouterProviderError
+        ? new OrcaRouterProviderError(504, `OrcaRouter timed out after ${timeoutMs}ms.`)
+        : error instanceof OrcaRouterProviderError
           ? error
-          : new OpenRouterProviderError(503, error instanceof Error ? error.message : String(error));
+          : new OrcaRouterProviderError(503, error instanceof Error ? error.message : String(error));
       lastError = normalized;
       const retryable = normalized.status === 404 || normalized.status >= 500 ||
         (normalized.status === 429 && normalized.retryableRateLimit) ||
         (normalized.status === 400 && /model|response.?format|json.?mode|unsupported parameter|not supported/i.test(normalized.message));
-      console.info('[openrouter-model-attempt]', JSON.stringify({
+      console.info('[orcarouter-model-attempt]', JSON.stringify({
         model,
         outcome: 'failed',
         status: normalized.status,
@@ -190,28 +190,28 @@ async function generateWithOpenRouterForKey<T = string>(
     }
   }
 
-  throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All OpenRouter model attempts failed.');
+  throw lastError instanceof Error ? lastError : new OrcaRouterProviderError(502, 'All OrcaRouter model attempts failed.');
 }
 
 /** Rotate accounts only for credential or account-wide quota/billing failures. */
-export async function generateWithOpenRouterFallback<T = string>(request: GroqFallbackRequest): Promise<GroqFallbackResult<T>> {
-  const keys = request.apiKey ? [request.apiKey.trim()].filter(Boolean) : [...new Set([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].map(key => key?.trim()).filter((key): key is string => Boolean(key)))];
-  if (!keys.length) throw new OpenRouterProviderError(401, 'No OpenRouter API keys are configured.');
+export async function generateWithOrcaRouterFallback<T = string>(request: GroqFallbackRequest): Promise<GroqFallbackResult<T>> {
+  const keys = request.apiKey ? [request.apiKey.trim()].filter(Boolean) : [...new Set([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].map(key => key?.trim()).filter((key): key is string => Boolean(key)))];
+  if (!keys.length) throw new OrcaRouterProviderError(401, 'No OrcaRouter API keys are configured.');
   let lastError: unknown;
   for (let index = 0; index < keys.length; index++) {
     try {
-      const result = await generateWithOpenRouterForKey<T>({ ...request, apiKey: keys[index] }, keys[index]);
-      if (index > 0) console.info('[openrouter-key-rotation]', JSON.stringify({ outcome: 'succeeded', keySlot: index + 1, configuredKeySlots: keys.length }));
+      const result = await generateWithOrcaRouterForKey<T>({ ...request, apiKey: keys[index] }, keys[index]);
+      if (index > 0) console.info('[orcarouter-key-rotation]', JSON.stringify({ outcome: 'succeeded', keySlot: index + 1, configuredKeySlots: keys.length }));
       return result;
     } catch (error) {
       lastError = error;
-      const providerError = error instanceof OpenRouterProviderError ? error : null;
+      const providerError = error instanceof OrcaRouterProviderError ? error : null;
       const rotate = providerError?.authError === true || (providerError?.quotaLimited === true && providerError.retryableRateLimit !== true);
-      console.info('[openrouter-key-rotation]', JSON.stringify({ outcome: 'failed', keySlot: index + 1, configuredKeySlots: keys.length, status: providerError?.status, rotation: rotate && index < keys.length - 1 ? 'next_key' : 'stop' }));
+      console.info('[orcarouter-key-rotation]', JSON.stringify({ outcome: 'failed', keySlot: index + 1, configuredKeySlots: keys.length, status: providerError?.status, rotation: rotate && index < keys.length - 1 ? 'next_key' : 'stop' }));
       if (!rotate || index === keys.length - 1) throw error;
     }
   }
-  throw lastError instanceof Error ? lastError : new OpenRouterProviderError(502, 'All configured OpenRouter keys failed.');
+  throw lastError instanceof Error ? lastError : new OrcaRouterProviderError(502, 'All configured OrcaRouter keys failed.');
 }
 
 export class OpenAIProviderError extends Error {
@@ -241,7 +241,7 @@ export async function generateWithOpenAIFallback<T = string>(request: GroqFallba
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         model,
-        messages: toOpenRouterMessages(request.contents, request.systemInstruction),
+        messages: toOrcaRouterMessages(request.contents, request.systemInstruction),
         temperature: 0.1,
         max_completion_tokens: Math.min(request.maxTokens ?? 4096, 8192),
         ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
@@ -281,16 +281,16 @@ export interface SecondaryProviderCircuitState {
   thetaUnavailable?: boolean;
   thetaStatus?: number;
   thetaReason?: string;
-  openrouterUnavailable?: boolean;
-  openrouterStatus?: number;
-  openrouterReason?: string;
+  orcarouterUnavailable?: boolean;
+  orcarouterStatus?: number;
+  orcarouterReason?: string;
   openaiUnavailable?: boolean;
   openaiStatus?: number;
   openaiReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'openai';
+  provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai';
   model: string;
   result: T;
 }
@@ -299,7 +299,7 @@ export interface AiFallbackAdapters {
   cloudflare?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
   groq: <T = string>(request: GroqFallbackRequest) => Promise<GroqFallbackResult<T>>;
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
-  openrouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
+  orcarouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
   openai?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
 }
 
@@ -308,12 +308,12 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'OPENROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI'): boolean {
+export function isProviderPreflightHealthy(provider: 'ORCAROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
 function recordProviderAttempt(
-  provider: 'openrouter' | 'cloudflare' | 'groq' | 'theta' | 'openai',
+  provider: 'orcarouter' | 'cloudflare' | 'groq' | 'theta' | 'openai',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
   details: { model?: string; status?: number; errorType?: string; keySlotsConfigured?: number; keySlot?: number; keyRotation?: 'next_key' | 'stop' } = {},
 ): void {
@@ -324,21 +324,21 @@ function recordProviderAttempt(
 /**
  * Secondary-provider chain used after the primary Cloudflare attempt and the
  * Gemini attempt. Cloudflare is normally skipped here because repairService
- * has already attempted it; Groq, enabled Theta, then OpenRouter follow.
+ * has already attempted it; Groq, enabled Theta, then OrcaRouter follow.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
   adapters: AiFallbackAdapters = {
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
-    openrouter: generateWithOpenRouterFallback,
+    orcarouter: generateWithOrcaRouterFallback,
     openai: generateWithOpenAIFallback,
   },
-  options: { skipOpenRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
+  options: { skipOrcaRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'openrouter' | 'openai'; error: unknown }> = [];
+  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai'; error: unknown }> = [];
   const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
-  const openRouterConfigured = isProviderPreflightHealthy('OPENROUTER') && Boolean([process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY1, process.env.OPENROUTER_API_KEY2, process.env.OPENROUTER_API_KEY3].some(key => key?.trim()));
+  const orcaRouterConfigured = process.env.ORCAROUTER_ENABLED !== 'false' && isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
 
   const cloudflareConfigured = !options.skipCloudflare &&
     isProviderPreflightHealthy('CLOUDFLARE') &&
@@ -501,50 +501,50 @@ export async function generateWithAiFallback<T = string>(
     recordProviderAttempt('theta', 'skipped', { errorType: !isProviderPreflightHealthy('THETA') ? 'provider_preflight_failed' : 'not_enabled_or_not_configured' });
   }
 
-  if (options.skipOpenRouter || options.circuitState?.openrouterUnavailable || !openRouterConfigured) {
-    recordProviderAttempt('openrouter', 'skipped', {
-      ...(options.circuitState?.openrouterStatus === undefined ? {} : { status: options.circuitState.openrouterStatus }),
-      errorType: options.skipOpenRouter
+  if (options.skipOrcaRouter || options.circuitState?.orcarouterUnavailable || !orcaRouterConfigured) {
+    recordProviderAttempt('orcarouter', 'skipped', {
+      ...(options.circuitState?.orcarouterStatus === undefined ? {} : { status: options.circuitState.orcarouterStatus }),
+      errorType: options.skipOrcaRouter
         ? 'explicitly_skipped_for_this_repair'
-        : options.circuitState?.openrouterUnavailable
+        : options.circuitState?.orcarouterUnavailable
           ? 'batch_provider_circuit_open'
-          : !isProviderPreflightHealthy('OPENROUTER')
+          : !isProviderPreflightHealthy('ORCAROUTER')
             ? 'provider_preflight_failed'
             : 'missing_api_key',
     });
   }
 
-  if (openRouterConfigured && !options.skipOpenRouter && !options.circuitState?.openrouterUnavailable) {
-    const model = request.model?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
-    recordProviderAttempt('openrouter', 'started', { model });
+  if (orcaRouterConfigured && !options.skipOrcaRouter && !options.circuitState?.orcarouterUnavailable) {
+    const model = request.model?.trim() || process.env.ORCAROUTER_MODEL?.trim() || 'orcarouter/free';
+    recordProviderAttempt('orcarouter', 'started', { model });
     try {
-      const result = await (adapters.openrouter ?? generateWithOpenRouterFallback)({ ...request, maxTokens: Math.max(request.maxTokens ?? 0, 512) });
+      const result = await (adapters.orcarouter ?? generateWithOrcaRouterFallback)({ ...request, maxTokens: Math.max(request.maxTokens ?? 0, 512) });
       request.validateResult?.(result.result);
-      recordProviderAttempt('openrouter', 'succeeded', { model: result.model });
-      return { provider: 'openrouter', model: result.model, result: result.result as T };
+      recordProviderAttempt('orcarouter', 'succeeded', { model: result.model });
+      return { provider: 'orcarouter', model: result.model, result: result.result as T };
     } catch (error) {
-      const providerError = error instanceof OpenRouterProviderError ? error : null;
+      const providerError = error instanceof OrcaRouterProviderError ? error : null;
       const status = providerError?.status;
       if (providerError && (providerError.quotaLimited || providerError.authError || providerError.status === 404) && options.circuitState) {
-        options.circuitState.openrouterUnavailable = true;
-        options.circuitState.openrouterStatus = providerError.status;
-        options.circuitState.openrouterReason = providerError.message;
+        options.circuitState.orcarouterUnavailable = true;
+        options.circuitState.orcarouterStatus = providerError.status;
+        options.circuitState.orcarouterReason = providerError.message;
       }
-      recordProviderAttempt('openrouter', 'failed', {
+      recordProviderAttempt('orcarouter', 'failed', {
         model,
         ...(status === undefined ? {} : { status }),
         errorType: error instanceof Error ? error.name : 'UnknownError',
       });
-      failures.push({ provider: 'openrouter', error });
+      failures.push({ provider: 'orcarouter', error });
     }
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.openrouterUnavailable || options.circuitState?.openaiUnavailable)) {
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.orcarouterUnavailable || options.circuitState?.openaiUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
-      options.circuitState.openrouterUnavailable ? `openrouter HTTP ${options.circuitState.openrouterStatus ?? 'unknown'}: ${options.circuitState.openrouterReason ?? 'batch circuit open'}` : '',
+      options.circuitState.orcarouterUnavailable ? `orcarouter HTTP ${options.circuitState.orcarouterStatus ?? 'unknown'}: ${options.circuitState.orcarouterReason ?? 'batch circuit open'}` : '',
       options.circuitState.openaiUnavailable ? `openai HTTP ${options.circuitState.openaiStatus ?? 'unknown'}: ${options.circuitState.openaiReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);

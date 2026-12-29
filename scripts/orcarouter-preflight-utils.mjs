@@ -1,14 +1,14 @@
-export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, availableModels = []) {
-  const primary = String(primaryModel || '').trim() || 'openrouter/free';
-  const fallback = String(fallbackModel || '').trim() || 'google/gemma-4-26b-a4b-it:free';
-  // Only zero-priced or explicitly :free routes are eligible. Never silently
-  // fall back to a paid OpenRouter model, even if it appears in the catalogue.
+export function buildOrcaRouterPreflightModels(primaryModel, fallbackModel, availableModels = []) {
+  const primary = String(primaryModel || '').trim() || 'orcarouter/free';
+  const fallback = String(fallbackModel || '').trim() || 'orcarouter/free';
+  // Only zero-priced or explicitly -free routes are eligible. Never silently
+  // fall back to a paid OrcaRouter model, even if it appears in the catalogue.
   const catalog = (Array.isArray(availableModels) ? availableModels : [])
     .map(item => typeof item === 'string' ? { id: item } : item)
     .filter(item => {
       if (typeof item?.id !== 'string' || !item.id.trim()) return false;
       const id = item.id.trim();
-      const freeById = id === 'openrouter/free' || /:free$/.test(id);
+      const freeById = id === 'orcarouter/free' || /-free$/.test(id);
       const promptPrice = item.pricing?.prompt;
       const completionPrice = item.pricing?.completion;
       const freeByPrice = promptPrice !== undefined && promptPrice !== null &&
@@ -24,12 +24,12 @@ export function buildOpenRouterPreflightModels(primaryModel, fallbackModel, avai
     .map(item => String(item.id).trim());
   const freeCatalogIds = new Set(catalog);
   const configuredFree = [primary, fallback].filter(id =>
-    id === 'openrouter/free' || /:free$/.test(id) || freeCatalogIds.has(id)
+    id === 'orcarouter/free' || /-free$/.test(id) || freeCatalogIds.has(id)
   );
-  return [...new Set([...configuredFree, 'openrouter/free', ...catalog].filter(Boolean))].slice(0, 20);
+  return [...new Set([...configuredFree, 'orcarouter/free', ...catalog].filter(Boolean))].slice(0, 20);
 }
 
-export function shouldContinueOpenRouterPreflight(status, message = '', validRepair = false) {
+export function shouldContinueOrcaRouterPreflight(status, message = '', validRepair = false) {
   if (status === 200) return !validRepair;
   if (status === 402) return false;
   if (status === 429) {
@@ -43,7 +43,7 @@ export function shouldContinueOpenRouterPreflight(status, message = '', validRep
   }
   return false;
 }
-export function isValidOpenRouterRepairPayload(payload) {
+export function isValidOrcaRouterRepairPayload(payload) {
   // Provider adapters supply JSON text, while unit tests and some callers
   // supply an already-parsed object. Accept both at this shared boundary.
   if (typeof payload === 'string') {
@@ -58,7 +58,7 @@ export function isValidOpenRouterRepairPayload(payload) {
     typeof patch.updatedContent === 'string' && patch.updatedContent.trim().length > 0);
 }
 
-export function shouldRotateOpenRouterAccount(detail = '') {
+export function shouldRotateOrcaRouterAccount(detail = '') {
   const text = String(detail || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const statusMatch = text.match(/(?:^|[;:\\s])http_(401|403|402|429)(?=$|[;\\s])/i);
   if (!statusMatch) return false;

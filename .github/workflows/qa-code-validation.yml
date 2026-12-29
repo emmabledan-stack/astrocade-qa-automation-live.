@@ -46,11 +46,11 @@ jobs:
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
-          OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
-          OPENROUTER_API_KEY3: ${{ secrets.OPENROUTER_API_KEY3 }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || secrets.OPENROUTER_MODEL }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
+          ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
+          ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
+          ORCAROUTER_MODEL: ${{ vars.ORCAROUTER_MODEL || secrets.ORCAROUTER_MODEL }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY1: ${{ secrets.GROQ_API_KEY1 }}
           GROQ_API_KEY2: ${{ secrets.GROQ_API_KEY2 }}
@@ -70,13 +70,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${GEMINI_API_KEY:-}" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "GEMINI_API_KEY_PRESENT=false"; fi
-          OPENROUTER_CONFIGURED_KEY_SLOTS=0
-          for name in OPENROUTER_API_KEY OPENROUTER_API_KEY1 OPENROUTER_API_KEY2 OPENROUTER_API_KEY3; do
-            if [ -n "${!name:-}" ]; then OPENROUTER_CONFIGURED_KEY_SLOTS=$((OPENROUTER_CONFIGURED_KEY_SLOTS + 1)); fi
+          ORCAROUTER_CONFIGURED_KEY_SLOTS=0
+          for name in ORCAROUTER_API_KEY ORCAROUTER_API_KEY1 ORCAROUTER_API_KEY2 ORCAROUTER_API_KEY3; do
+            if [ -n "${!name:-}" ]; then ORCAROUTER_CONFIGURED_KEY_SLOTS=$((ORCAROUTER_CONFIGURED_KEY_SLOTS + 1)); fi
           done
-          echo "OPENROUTER_CONFIGURED_KEY_SLOTS=$OPENROUTER_CONFIGURED_KEY_SLOTS"
-          if [ "$OPENROUTER_CONFIGURED_KEY_SLOTS" -gt 0 ]; then echo "OPENROUTER_KEYS_PRESENT=true"; else echo "OPENROUTER_KEYS_PRESENT=false"; fi
-          if [ -n "${OPENROUTER_MODEL:-}" ]; then echo "OPENROUTER_MODEL_CONFIGURED=true"; else echo "OPENROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
+          echo "ORCAROUTER_CONFIGURED_KEY_SLOTS=$ORCAROUTER_CONFIGURED_KEY_SLOTS"
+          if [ "$ORCAROUTER_CONFIGURED_KEY_SLOTS" -gt 0 ]; then echo "ORCAROUTER_KEYS_PRESENT=true"; else echo "ORCAROUTER_KEYS_PRESENT=false"; fi
+          if [ -n "${ORCAROUTER_MODEL:-}" ]; then echo "ORCAROUTER_MODEL_CONFIGURED=true"; else echo "ORCAROUTER_MODEL_CONFIGURED=false (provider default will be used if the key exists)"; fi
           GROQ_CONFIGURED_KEY_SLOTS=0
           for name in GROQ_API_KEY GROQ_API_KEY1 GROQ_API_KEY2 GROQ_API_KEY3; do
             if [ -n "${!name:-}" ]; then GROQ_CONFIGURED_KEY_SLOTS=$((GROQ_CONFIGURED_KEY_SLOTS + 1)); fi

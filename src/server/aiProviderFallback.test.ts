@@ -5,7 +5,7 @@ import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import type { GroqFallbackRequest } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithOpenRouterFallback, OpenRouterProviderError, generateWithOpenAIFallback } from './aiProviderFallback.ts';
+import { generateWithOrcaRouterFallback, OrcaRouterProviderError, generateWithOpenAIFallback } from './aiProviderFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const originalEnv = {
@@ -13,11 +13,12 @@ const originalEnv = {
   thetaEnabled: process.env.THETA_ENABLE_FALLBACK,
   thetaKey: process.env.THETA_API_KEY,
   thetaModel: process.env.THETA_MODEL,
-  openrouter: process.env.OPENROUTER_API_KEY,
-  openrouter1: process.env.OPENROUTER_API_KEY1,
-  openrouter2: process.env.OPENROUTER_API_KEY2,
-  openrouter3: process.env.OPENROUTER_API_KEY3,
-  openrouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER,
+  orcarouterEnabled: process.env.ORCAROUTER_ENABLED,
+  orcarouter: process.env.ORCAROUTER_API_KEY,
+  orcarouter1: process.env.ORCAROUTER_API_KEY1,
+  orcarouter2: process.env.ORCAROUTER_API_KEY2,
+  orcarouter3: process.env.ORCAROUTER_API_KEY3,
+  orcarouterPreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER,
   cloudflarePreflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE,
   cloudflareAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
   cloudflareToken: process.env.CLOUDFLARE_API_TOKEN,
@@ -26,11 +27,11 @@ const originalEnv = {
 };
 
 function configureProviders() {
-  delete process.env.OPENROUTER_API_KEY;
-  delete process.env.OPENROUTER_API_KEY1;
-  delete process.env.OPENROUTER_API_KEY2;
-  delete process.env.OPENROUTER_API_KEY3;
-  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'true';
+  delete process.env.ORCAROUTER_API_KEY;
+  delete process.env.ORCAROUTER_API_KEY1;
+  delete process.env.ORCAROUTER_API_KEY2;
+  delete process.env.ORCAROUTER_API_KEY3;
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER = 'true';
   // Unit tests must never call real providers unless a test explicitly opts in with a mock.
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = 'false';
   process.env.GROQ_API_KEY = 'test-groq-key';
@@ -39,7 +40,7 @@ function configureProviders() {
   process.env.THETA_MODEL = 'test-service-alias';
 }
 
-function withOpenRouterTextCatalog(fetchImpl: typeof fetch, modelIds: string[]): typeof fetch {
+function withOrcaRouterTextCatalog(fetchImpl: typeof fetch, modelIds: string[]): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes('/models')) {
       return new Response(JSON.stringify({ data: modelIds.map((id) => ({
@@ -61,11 +62,12 @@ function restoreProviders() {
   else process.env.THETA_API_KEY = originalEnv.thetaKey;
   if (originalEnv.thetaModel === undefined) delete process.env.THETA_MODEL;
   else process.env.THETA_MODEL = originalEnv.thetaModel;
-  if (originalEnv.openrouter === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = originalEnv.openrouter;
-  if (originalEnv.openrouter1 === undefined) delete process.env.OPENROUTER_API_KEY1; else process.env.OPENROUTER_API_KEY1 = originalEnv.openrouter1;
-  if (originalEnv.openrouter2 === undefined) delete process.env.OPENROUTER_API_KEY2; else process.env.OPENROUTER_API_KEY2 = originalEnv.openrouter2;
-  if (originalEnv.openrouter3 === undefined) delete process.env.OPENROUTER_API_KEY3; else process.env.OPENROUTER_API_KEY3 = originalEnv.openrouter3;
-  if (originalEnv.openrouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = originalEnv.openrouterPreflight;
+  if (originalEnv.orcarouterEnabled === undefined) delete process.env.ORCAROUTER_ENABLED; else process.env.ORCAROUTER_ENABLED = originalEnv.orcarouterEnabled;
+  if (originalEnv.orcarouter === undefined) delete process.env.ORCAROUTER_API_KEY; else process.env.ORCAROUTER_API_KEY = originalEnv.orcarouter;
+  if (originalEnv.orcarouter1 === undefined) delete process.env.ORCAROUTER_API_KEY1; else process.env.ORCAROUTER_API_KEY1 = originalEnv.orcarouter1;
+  if (originalEnv.orcarouter2 === undefined) delete process.env.ORCAROUTER_API_KEY2; else process.env.ORCAROUTER_API_KEY2 = originalEnv.orcarouter2;
+  if (originalEnv.orcarouter3 === undefined) delete process.env.ORCAROUTER_API_KEY3; else process.env.ORCAROUTER_API_KEY3 = originalEnv.orcarouter3;
+  if (originalEnv.orcarouterPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER; else process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER = originalEnv.orcarouterPreflight;
   if (originalEnv.cloudflarePreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE;
   else process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE = originalEnv.cloudflarePreflight;
   if (originalEnv.cloudflareAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = originalEnv.cloudflareAccount;
@@ -389,14 +391,14 @@ test('provider errors classify payment-required and insufficient-credit response
   assert.equal(new ThetaProviderError(402, 'Insufficient credits').quotaLimited, true);
 });
 
-test('OpenRouter is the final configured fallback after Groq and enabled Theta fail', async () => {
+test('OrcaRouter is the final configured fallback after Groq and enabled Theta fail', async () => {
   configureProviders();
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   const providerEvents: string[] = [];
   const originalInfo = console.info;
   console.info = ((...args: unknown[]) => { providerEvents.push(args.map(String).join(' ')); }) as typeof console.info;
   try {
-    let openRouterCalls = 0;
+    let orcaRouterCalls = 0;
     let groqCalls = 0;
     let thetaCalls = 0;
     const result = await generateWithAiFallback(
@@ -404,31 +406,31 @@ test('OpenRouter is the final configured fallback after Groq and enabled Theta f
       {
         groq: async () => { groqCalls++; throw new GroqProviderError(429, 'rate limit'); },
         theta: async () => { thetaCalls++; throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-        openrouter: async () => { openRouterCalls++; return { model: 'openrouter/free', result: 'openrouter-first-ok' }; },
+        orcarouter: async () => { orcaRouterCalls++; return { model: 'orcarouter/free', result: 'orcarouter-first-ok' }; },
       }
     );
-    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-first-ok' });
-    assert.equal(openRouterCalls, 1);
+    assert.deepEqual(result, { provider: 'orcarouter', model: 'orcarouter/free', result: 'orcarouter-first-ok' });
+    assert.equal(orcaRouterCalls, 1);
     assert.equal(groqCalls, 1);
     assert.equal(thetaCalls, 1);
-    assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"started"')));
-    assert.ok(providerEvents.some((event) => event.includes('"provider":"openrouter"') && event.includes('"outcome":"succeeded"')));
+    assert.ok(providerEvents.some((event) => event.includes('"provider":"orcarouter"') && event.includes('"outcome":"started"')));
+    assert.ok(providerEvents.some((event) => event.includes('"provider":"orcarouter"') && event.includes('"outcome":"succeeded"')));
   } finally {
     console.info = originalInfo;
     restoreProviders();
   }
 });
 
-test('Groq succeeds before the final OpenRouter fallback is attempted', async () => {
+test('Groq succeeds before the final OrcaRouter fallback is attempted', async () => {
   configureProviders();
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   try {
     const order: string[] = [];
     const result = await generateWithAiFallback(
       { systemInstruction: 'test', contents: 'test' },
       {
-        openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
-        groq: async <T = string>() => { order.push('groq'); return { model: 'groq-test', result: 'groq-after-openrouter' as T }; },
+        orcarouter: async () => { order.push('orcarouter'); throw new OrcaRouterProviderError(429, 'free quota exhausted'); },
+        groq: async <T = string>() => { order.push('groq'); return { model: 'groq-test', result: 'groq-after-orcarouter' as T }; },
         theta: async () => { order.push('theta'); throw new Error('Theta must not run after Groq succeeds'); },
       }
     );
@@ -437,40 +439,40 @@ test('Groq succeeds before the final OpenRouter fallback is attempted', async ()
   } finally { restoreProviders(); }
 });
 
-test('OpenRouter is skipped when its API key is not configured', async () => {
+test('OrcaRouter is skipped when its API key is not configured', async () => {
   configureProviders();
-  delete process.env.OPENROUTER_API_KEY;
+  delete process.env.ORCAROUTER_API_KEY;
   try {
-    let openRouterCalls = 0;
+    let orcaRouterCalls = 0;
     await assert.rejects(
       () => generateWithAiFallback(
         { systemInstruction: 'test', contents: 'test' },
         {
           groq: async () => { throw new GroqProviderError(429, 'rate limit'); },
           theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-          openrouter: async () => { openRouterCalls++; return { model: 'test', result: 'unexpected' }; },
+          orcarouter: async () => { orcaRouterCalls++; return { model: 'test', result: 'unexpected' }; },
         }
       ),
       AggregateError
     );
-    assert.equal(openRouterCalls, 0);
+    assert.equal(orcaRouterCalls, 0);
   } finally { restoreProviders(); }
 });
 
-test('OpenRouter provider classifies free-tier rate limits as quota-limited', () => {
-  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
-  assert.equal(new OpenRouterProviderError(429, 'free model daily quota exceeded').retryableRateLimit, false);
-  assert.equal(new OpenRouterProviderError(429, 'Per-model rate limit reached for model-a').retryableRateLimit, true);
-  assert.equal(new OpenRouterProviderError(402, 'Insufficient credits').retryableRateLimit, false);
+test('OrcaRouter provider classifies free-tier rate limits as quota-limited', () => {
+  assert.equal(new OrcaRouterProviderError(429, 'free model daily quota exceeded').quotaLimited, true);
+  assert.equal(new OrcaRouterProviderError(429, 'free model daily quota exceeded').retryableRateLimit, false);
+  assert.equal(new OrcaRouterProviderError(429, 'Per-model rate limit reached for model-a').retryableRateLimit, true);
+  assert.equal(new OrcaRouterProviderError(402, 'Insufficient credits').retryableRateLimit, false);
 });
 
 
-test('OpenRouter works as the only configured secondary provider', async () => {
+test('OrcaRouter works as the only configured secondary provider', async () => {
   delete process.env.GROQ_API_KEY;
   process.env.THETA_ENABLE_FALLBACK = 'false';
   delete process.env.THETA_API_KEY;
   delete process.env.THETA_MODEL;
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   try {
     let groqCalls = 0;
     let thetaCalls = 0;
@@ -479,77 +481,77 @@ test('OpenRouter works as the only configured secondary provider', async () => {
       {
         groq: async () => { groqCalls++; throw new Error('Groq must not be called'); },
         theta: async () => { thetaCalls++; throw new Error('Theta must not be called'); },
-        openrouter: async () => ({ model: 'openrouter/free', result: 'openrouter-only-ok' }),
+        orcarouter: async () => ({ model: 'orcarouter/free', result: 'orcarouter-only-ok' }),
       }
     );
-    assert.deepEqual(result, { provider: 'openrouter', model: 'openrouter/free', result: 'openrouter-only-ok' });
+    assert.deepEqual(result, { provider: 'orcarouter', model: 'orcarouter/free', result: 'orcarouter-only-ok' });
     assert.equal(groqCalls, 0);
     assert.equal(thetaCalls, 0);
   } finally { restoreProviders(); }
 });
 
 
-test('OpenRouter rotates to the next configured account after an authentication failure', async () => {
-  const previousKey = process.env.OPENROUTER_API_KEY;
-  const previousKey1 = process.env.OPENROUTER_API_KEY1;
-  const previousKey2 = process.env.OPENROUTER_API_KEY2;
-  const previousKey3 = process.env.OPENROUTER_API_KEY3;
-  process.env.OPENROUTER_API_KEY = 'invalid-account-key';
-  process.env.OPENROUTER_API_KEY1 = 'healthy-account-key';
-  delete process.env.OPENROUTER_API_KEY2; delete process.env.OPENROUTER_API_KEY3;
+test('OrcaRouter rotates to the next configured account after an authentication failure', async () => {
+  const previousKey = process.env.ORCAROUTER_API_KEY;
+  const previousKey1 = process.env.ORCAROUTER_API_KEY1;
+  const previousKey2 = process.env.ORCAROUTER_API_KEY2;
+  const previousKey3 = process.env.ORCAROUTER_API_KEY3;
+  process.env.ORCAROUTER_API_KEY = 'invalid-account-key';
+  process.env.ORCAROUTER_API_KEY1 = 'healthy-account-key';
+  delete process.env.ORCAROUTER_API_KEY2; delete process.env.ORCAROUTER_API_KEY3;
   const seenAuthorization: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const authorization = new Headers(init?.headers).get('Authorization') || '';
     if (url.endsWith('/models')) {
       seenAuthorization.push(authorization);
-      return new Response(JSON.stringify({ data: [{ id: 'free/text-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } }] }), { status: 200 });
+      return new Response(JSON.stringify({ data: [{ id: 'free/text-model-free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } }] }), { status: 200 });
     }
     seenAuthorization.push(authorization);
     if (authorization === 'Bearer invalid-account-key') return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status: 401 });
-    return new Response(JSON.stringify({ model: 'free/text-model:free', choices: [{ message: { content: 'rotation-ok' } }] }), { status: 200 });
+    return new Response(JSON.stringify({ model: 'free/text-model-free', choices: [{ message: { content: 'rotation-ok' } }] }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({ systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch });
+    const result = await generateWithOrcaRouterFallback<string>({ systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch });
     assert.equal(result.result, 'rotation-ok');
     assert.ok(seenAuthorization.includes('Bearer invalid-account-key'));
     assert.ok(seenAuthorization.includes('Bearer healthy-account-key'));
   } finally {
-    if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = previousKey;
-    if (previousKey1 === undefined) delete process.env.OPENROUTER_API_KEY1; else process.env.OPENROUTER_API_KEY1 = previousKey1;
-    if (previousKey2 === undefined) delete process.env.OPENROUTER_API_KEY2; else process.env.OPENROUTER_API_KEY2 = previousKey2;
-    if (previousKey3 === undefined) delete process.env.OPENROUTER_API_KEY3; else process.env.OPENROUTER_API_KEY3 = previousKey3;
+    if (previousKey === undefined) delete process.env.ORCAROUTER_API_KEY; else process.env.ORCAROUTER_API_KEY = previousKey;
+    if (previousKey1 === undefined) delete process.env.ORCAROUTER_API_KEY1; else process.env.ORCAROUTER_API_KEY1 = previousKey1;
+    if (previousKey2 === undefined) delete process.env.ORCAROUTER_API_KEY2; else process.env.ORCAROUTER_API_KEY2 = previousKey2;
+    if (previousKey3 === undefined) delete process.env.ORCAROUTER_API_KEY3; else process.env.ORCAROUTER_API_KEY3 = previousKey3;
   }
 });
-test('OpenRouter adapter sends JSON mode and returns the selected model response', async () => {
+test('OrcaRouter adapter sends JSON mode and returns the selected model response', async () => {
   const sentBodies: Array<Record<string, unknown>> = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({
-      model: 'openai/gpt-oss-20b:free',
+      model: 'openai/gpt-oss-20b-free',
       choices: [{ message: { content: '{"isGenuineBug":true}' } }],
     }), { status: 200 });
   }) as typeof fetch;
-  const result = await generateWithOpenRouterFallback<string>({
-    apiKey: 'test-openrouter-key',
-    model: 'openai/gpt-oss-20b:free',
+  const result = await generateWithOrcaRouterFallback<string>({
+    apiKey: 'test-orcarouter-key',
+    model: 'openai/gpt-oss-20b-free',
     systemInstruction: 'Return valid JSON only.',
     contents: { parts: [{ text: 'Analyse confirmed QA evidence.' }] },
     jsonMode: true,
     fetchImpl: fakeFetch,
   });
-  assert.equal(result.model, 'openai/gpt-oss-20b:free');
+  assert.equal(result.model, 'openai/gpt-oss-20b-free');
   assert.equal(result.result, '{"isGenuineBug":true}');
   assert.deepEqual(sentBodies[0]?.response_format, { type: 'json_object' });
 });
 
-test('OpenRouter adapter accepts text-block-array content returned by the live-tested API shape', async () => {
+test('OrcaRouter adapter accepts text-block-array content returned by the live-tested API shape', async () => {
   const fakeFetch = (async () => new Response(JSON.stringify({
-    model: 'liquid/lfm-3-1.7b:free',
+    model: 'liquid/lfm-3-1.7b-free',
     choices: [{ message: { content: [{ type: 'text', text: '{"canSafelyRepair":true}' }] } }],
   }), { status: 200 })) as typeof fetch;
-  const result = await generateWithOpenRouterFallback<string>({
-    apiKey: 'test-openrouter-key',
+  const result = await generateWithOrcaRouterFallback<string>({
+    apiKey: 'test-orcarouter-key',
     systemInstruction: 'Return valid JSON only.',
     contents: 'Analyse confirmed QA evidence.',
     jsonMode: true,
@@ -558,13 +560,13 @@ test('OpenRouter adapter accepts text-block-array content returned by the live-t
   assert.equal(result.result, '{"canSafelyRepair":true}');
 });
 
-test('OpenRouter adapter extracts object-shaped text content returned by compatible gateways', async () => {
+test('OrcaRouter adapter extracts object-shaped text content returned by compatible gateways', async () => {
   const fakeFetch = (async () => new Response(JSON.stringify({
-    model: 'google/gemma-4-26b-a4b-it:free',
+    model: 'orcarouter/free',
     choices: [{ message: { content: { type: 'text', text: '{"canSafelyRepair":false}' } } }],
   }), { status: 200 })) as typeof fetch;
-  const result = await generateWithOpenRouterFallback<string>({
-    apiKey: 'test-openrouter-key',
+  const result = await generateWithOrcaRouterFallback<string>({
+    apiKey: 'test-orcarouter-key',
     systemInstruction: 'Return valid JSON only.',
     contents: 'Analyse confirmed QA evidence.',
     jsonMode: true,
@@ -573,9 +575,9 @@ test('OpenRouter adapter extracts object-shaped text content returned by compati
   assert.equal(result.result, '{"canSafelyRepair":false}');
 });
 
-test('OpenRouter retries a reasoning-only primary model using the configured text-capable fallback', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter retries a reasoning-only primary model using the configured text-capable fallback', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -592,29 +594,29 @@ test('OpenRouter retries a reasoning-only primary model using the configured tex
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
-      model: 'nvidia/nemotron-3.5-lightning:free',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
+      model: 'nvidia/nemotron-3.5-lightning-free',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Analyse confirmed QA evidence.',
       jsonMode: true,
-      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free', 'z-ai/glm-5.3-free']),
     });
     assert.deepEqual(sentModels, [
-      'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
+      'nvidia/nemotron-3.5-lightning-free',
+      'orcarouter/free',
     ]);
-    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.model, 'orcarouter/free');
     assert.equal(result.result, '{"canSafelyRepair":true}');
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
-test('OpenRouter retries a compatible fallback model when primary model rejects JSON response_format', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter retries a compatible fallback model when primary model rejects JSON response_format', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -630,29 +632,29 @@ test('OpenRouter retries a compatible fallback model when primary model rejects 
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
-      model: 'unsupported/json-mode-model:free',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
+      model: 'unsupported/json-mode-model-free',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
-      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['unsupported/json-mode-model:free', 'google/gemma-4-26b-a4b-it:free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['unsupported/json-mode-model-free', 'orcarouter/free']),
     });
     assert.deepEqual(sentModels, [
-      'unsupported/json-mode-model:free',
-      'google/gemma-4-26b-a4b-it:free',
+      'unsupported/json-mode-model-free',
+      'orcarouter/free',
     ]);
-    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(result.model, 'orcarouter/free');
     assert.equal(result.result, '{"canSafelyRepair":false}');
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
-test('OpenRouter stops immediately on payment/credit exhaustion without rotating models', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter stops immediately on payment/credit exhaustion without rotating models', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -663,26 +665,26 @@ test('OpenRouter stops immediately on payment/credit exhaustion without rotating
   }) as typeof fetch;
   try {
     await assert.rejects(
-      generateWithOpenRouterFallback<string>({
-        apiKey: 'test-openrouter-key',
+      generateWithOrcaRouterFallback<string>({
+        apiKey: 'test-orcarouter-key',
         model: 'paid/primary-route',
         systemInstruction: 'Return valid JSON only.',
         contents: 'Connectivity regression test.',
         jsonMode: true,
-        fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['google/gemma-4-26b-a4b-it:free']),
+        fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['orcarouter/free']),
       }),
-      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited
+      (error: unknown) => error instanceof OrcaRouterProviderError && error.quotaLimited
     );
-    assert.deepEqual(sentModels, ['google/gemma-4-26b-a4b-it:free']);
+    assert.deepEqual(sentModels, ['orcarouter/free']);
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
-test('OpenRouter stops on generic daily HTTP 429 without trying another model', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter stops on generic daily HTTP 429 without trying another model', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -693,26 +695,26 @@ test('OpenRouter stops on generic daily HTTP 429 without trying another model', 
   }) as typeof fetch;
   try {
     await assert.rejects(
-      generateWithOpenRouterFallback<string>({
-        apiKey: 'test-openrouter-key',
-        model: 'model-a:free',
+      generateWithOrcaRouterFallback<string>({
+        apiKey: 'test-orcarouter-key',
+        model: 'model-a-free',
         systemInstruction: 'Return valid JSON only.',
         contents: 'Connectivity regression test.',
         jsonMode: true,
-        fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']),
+        fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['model-a-free', 'orcarouter/free']),
       }),
-      (error: unknown) => error instanceof OpenRouterProviderError && error.quotaLimited && !error.retryableRateLimit
+      (error: unknown) => error instanceof OrcaRouterProviderError && error.quotaLimited && !error.retryableRateLimit
     );
-    assert.deepEqual(sentModels, ['model-a:free']);
+    assert.deepEqual(sentModels, ['model-a-free']);
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
-test('OpenRouter rotates to another free model after a generic provider 429', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter rotates to another free model after a generic provider 429', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -728,66 +730,66 @@ test('OpenRouter rotates to another free model after a generic provider 429', as
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
-      model: 'model-a:free',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
+      model: 'model-a-free',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
-      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['model-a-free', 'orcarouter/free']),
     });
-    assert.deepEqual(sentModels, ['model-a:free', 'google/gemma-4-26b-a4b-it:free']);
-    assert.equal(result.model, 'google/gemma-4-26b-a4b-it:free');
+    assert.deepEqual(sentModels, ['model-a-free', 'orcarouter/free']);
+    assert.equal(result.model, 'orcarouter/free');
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
-test('OpenRouter adapter refuses missing credentials without making a request', async () => {
+test('OrcaRouter adapter refuses missing credentials without making a request', async () => {
   let calls = 0;
   const fakeFetch = (async () => {
     calls++;
     return new Response('{}', { status: 200 });
   }) as typeof fetch;
   await assert.rejects(
-    generateWithOpenRouterFallback({ apiKey: '', systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch }),
-    (error: unknown) => error instanceof OpenRouterProviderError && error.authError
+    generateWithOrcaRouterFallback({ apiKey: '', systemInstruction: 'test', contents: 'test', fetchImpl: fakeFetch }),
+    (error: unknown) => error instanceof OrcaRouterProviderError && error.authError
   );
   assert.equal(calls, 0);
 });
 
 
-test('Groq, Theta and OpenRouter are attempted in the approved final-fallback order', async () => {
+test('Groq, Theta and OrcaRouter are attempted in the approved final-fallback order', async () => {
   configureProviders();
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   try {
     const order: string[] = [];
     await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
-      openrouter: async () => { order.push('openrouter'); throw new OpenRouterProviderError(429, 'free quota exhausted'); },
+      orcarouter: async () => { order.push('orcarouter'); throw new OrcaRouterProviderError(429, 'free quota exhausted'); },
       groq: async () => { order.push('groq'); throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     }), AggregateError);
-    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
+    assert.deepEqual(order, ['groq', 'theta', 'orcarouter']);
   } finally { restoreProviders(); }
 });
 
 
-test('OpenRouter quota circuit prevents repeated calls across the same Direct Inventory batch', async () => {
+test('OrcaRouter quota circuit prevents repeated calls across the same Direct Inventory batch', async () => {
   configureProviders();
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   const previousInfo = console.info;
   const messages: string[] = [];
-  let openrouterCalls = 0;
+  let orcarouterCalls = 0;
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
     await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
-      openrouter: async () => { openrouterCalls++; throw new OpenRouterProviderError(429, 'OpenRouter quota exhausted'); },
-    }, { skipCloudflare: true, circuitState: { openrouterUnavailable: true, openrouterStatus: 429, openrouterReason: 'free quota exhausted' } }), AggregateError);
-    assert.equal(openrouterCalls, 0);
-    assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"batch_provider_circuit_open"')));
+      orcarouter: async () => { orcarouterCalls++; throw new OrcaRouterProviderError(429, 'OrcaRouter quota exhausted'); },
+    }, { skipCloudflare: true, circuitState: { orcarouterUnavailable: true, orcarouterStatus: 429, orcarouterReason: 'free quota exhausted' } }), AggregateError);
+    assert.equal(orcarouterCalls, 0);
+    assert.ok(messages.some(message => message.includes('"provider":"orcarouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"batch_provider_circuit_open"')));
   } finally {
     console.info = previousInfo;
     restoreProviders();
@@ -796,7 +798,7 @@ test('OpenRouter quota circuit prevents repeated calls across the same Direct In
 
 test('malformed repair JSON from one backup triggers the next configured provider', async () => {
   configureProviders();
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
   try {
     const order: string[] = [];
     const result = await generateWithAiFallback({ systemInstruction: 'Return JSON', contents: 'repair' , validateResult: (raw) => {
@@ -809,19 +811,19 @@ test('malformed repair JSON from one backup triggers the next configured provide
             typeof (patch as Record<string, unknown>).fileName !== 'string' ||
             typeof (patch as Record<string, unknown>).updatedContent !== 'string')) throw new Error('Expected repair schema');
     } }, {
-      openrouter: async () => { order.push('openrouter'); return { model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
+      orcarouter: async () => { order.push('orcarouter'); return { model: 'or-good', result: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Manual review required","patches":[]}' }; },
       groq: async <T = string>() => { order.push('groq'); return { model: 'groq-bad', result: '[]' as T }; },
       theta: async () => { order.push('theta'); throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     });
-    assert.deepEqual(order, ['groq', 'theta', 'openrouter']);
-    assert.equal(result.provider, 'openrouter');
+    assert.deepEqual(order, ['groq', 'theta', 'orcarouter']);
+    assert.equal(result.provider, 'orcarouter');
   } finally { restoreProviders(); }
 });
 
 
-test('OpenRouter falls through to the free-model router after pinned free routes are unavailable', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/gemma-4-26b-a4b-it:free';
+test('OrcaRouter falls through to the free-model router after pinned free routes are unavailable', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'orcarouter/free';
   const sentModels: string[] = [];
   const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -833,75 +835,75 @@ test('OpenRouter falls through to the free-model router after pinned free routes
       return new Response(JSON.stringify({ error: { message: 'Model not found for this route.' } }), { status: 404 });
     }
     return new Response(JSON.stringify({
-      model: 'z-ai/glm-5.3:free',
+      model: 'z-ai/glm-5.3-free',
       choices: [{ finish_reason: 'stop', message: { content: '{"canSafelyRepair":false,"rootCause":"No safe patch","summary":"Reviewed","patches":[]}' } }],
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
-      model: 'nvidia/nemotron-3.5-lightning:free',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
+      model: 'nvidia/nemotron-3.5-lightning-free',
       systemInstruction: 'Return strict repair JSON.',
       contents: 'Analyse the confirmed QA failure.',
       jsonMode: true,
-      fetchImpl: withOpenRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free', 'z-ai/glm-5.3-free']),
     });
     assert.deepEqual(sentModels, [
-      'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
-      'openrouter/free',
+      'nvidia/nemotron-3.5-lightning-free',
+      'orcarouter/free',
+      'z-ai/glm-5.3-free',
     ]);
-    assert.equal(result.model, 'z-ai/glm-5.3:free');
+    assert.equal(result.model, 'z-ai/glm-5.3-free');
     assert.match(result.result, /"canSafelyRepair":false/);
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
 test('provider preflight defaults to enabled outside workflow runs', () => {
-  for (const provider of ['OPENROUTER', 'GROQ', 'THETA'] as const) {
+  for (const provider of ['ORCAROUTER', 'GROQ', 'THETA'] as const) {
     delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
     assert.equal(isProviderPreflightHealthy(provider), true);
   }
 });
 
 test('provider preflight disables providers that failed their live health probe', () => {
-  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER = 'false';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ = 'true';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA = 'false';
-  assert.equal(isProviderPreflightHealthy('OPENROUTER'), false);
+  assert.equal(isProviderPreflightHealthy('ORCAROUTER'), false);
   assert.equal(isProviderPreflightHealthy('GROQ'), true);
   assert.equal(isProviderPreflightHealthy('THETA'), false);
-  for (const provider of ['OPENROUTER', 'GROQ', 'THETA'] as const) delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
+  for (const provider of ['ORCAROUTER', 'GROQ', 'THETA'] as const) delete process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider];
 });
 
-test('OpenRouter skip diagnostics distinguish failed preflight from a missing API key', async () => {
+test('OrcaRouter skip diagnostics distinguish failed preflight from a missing API key', async () => {
   configureProviders();
-  const previousPreflight = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
+  const previousPreflight = process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER;
   const previousInfo = console.info;
   const messages: string[] = [];
-  process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
-  process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = 'false';
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER = 'false';
   console.info = (...args: unknown[]) => { messages.push(args.map(String).join(' ')); };
   try {
     await assert.rejects(generateWithAiFallback({ systemInstruction: 'test', contents: 'test' }, {
       groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
       theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
     }), AggregateError);
-    assert.ok(messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"provider_preflight_failed"')));
-    assert.ok(!messages.some(message => message.includes('"provider":"openrouter"') && message.includes('"errorType":"missing_api_key"')));
+    assert.ok(messages.some(message => message.includes('"provider":"orcarouter"') && message.includes('"outcome":"skipped"') && message.includes('"errorType":"provider_preflight_failed"')));
+    assert.ok(!messages.some(message => message.includes('"provider":"orcarouter"') && message.includes('"errorType":"missing_api_key"')));
   } finally {
     console.info = previousInfo;
-    if (previousPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER;
-    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENROUTER = previousPreflight;
+    if (previousPreflight === undefined) delete process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER;
+    else process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER = previousPreflight;
     restoreProviders();
   }
 });
 
-test('OpenRouter never attempts paid models from configuration or the live catalogue', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'paid/fallback-route';
+test('OrcaRouter never attempts paid models from configuration or the live catalogue', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'paid/fallback-route';
   const sentModels: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -909,12 +911,12 @@ test('OpenRouter never attempts paid models from configuration or the live catal
       return new Response(JSON.stringify({ data: [
         { id: 'paid/catalog-model', architecture: { modality: 'text->text' }, pricing: { prompt: '0.01', completion: '0.02' } },
         { id: 'unknown-price/model', architecture: { modality: 'text->text' }, pricing: { prompt: null, completion: null } },
-        { id: 'free/catalog-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'free/catalog-model-free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
       ] }), { status: 200 });
     }
     const body = JSON.parse(String(init?.body)) as { model: string };
     sentModels.push(body.model);
-    if (body.model === 'openrouter/free') {
+    if (body.model === 'orcarouter/free') {
       return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
     }
     return new Response(JSON.stringify({
@@ -923,19 +925,19 @@ test('OpenRouter never attempts paid models from configuration or the live catal
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
       model: 'paid/primary-route',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Connectivity regression test.',
       jsonMode: true,
       fetchImpl: fakeFetch,
     });
-    assert.deepEqual(sentModels, ['openrouter/free', 'free/catalog-model:free']);
-    assert.equal(result.model, 'free/catalog-model:free');
+    assert.deepEqual(sentModels, ['orcarouter/free', 'free/catalog-model-free']);
+    assert.equal(result.model, 'free/catalog-model-free');
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
@@ -962,9 +964,9 @@ test('Groq fallback rotates through configured keys after quota or authenticatio
           return { model: 'test-model', result: '{"ok":true}' as T };
         },
         theta: async () => { throw new Error('Theta should not be called'); },
-        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+        orcarouter: async () => { throw new Error('OrcaRouter should not be called'); },
       },
-      { skipCloudflare: true, skipOpenRouter: true },
+      { skipCloudflare: true, skipOrcaRouter: true },
     );
     assert.deepEqual(attempted, ['primary-test-key', 'secondary-test-key', 'tertiary-test-key', 'quaternary-test-key']);
     assert.equal(result.provider, 'groq');
@@ -1002,9 +1004,9 @@ test('Groq rotates through all four keys after retryable model-level 400 failure
           return { model: 'test-model', result: '{"ok":true}' as T };
         },
         theta: async () => { throw new Error('Theta should not be called'); },
-        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+        orcarouter: async () => { throw new Error('OrcaRouter should not be called'); },
       },
-      { skipCloudflare: true, skipOpenRouter: true },
+      { skipCloudflare: true, skipOrcaRouter: true },
     );
     assert.deepEqual(attempted, [
       'model-error-primary-key',
@@ -1044,9 +1046,9 @@ test('Groq rotates to the next configured key after a transient provider failure
           return { model: 'test-model', result: '{"ok":true}' as T };
         },
         theta: async () => { throw new Error('Theta should not be called'); },
-        openrouter: async () => { throw new Error('OpenRouter should not be called'); },
+        orcarouter: async () => { throw new Error('OrcaRouter should not be called'); },
       },
-      { skipCloudflare: true, skipOpenRouter: true },
+      { skipCloudflare: true, skipOrcaRouter: true },
     );
     assert.deepEqual(attempted, ['transient-primary-test-key', 'transient-secondary-test-key']);
     assert.equal(result.provider, 'groq');
@@ -1059,23 +1061,23 @@ test('Groq rotates to the next configured key after a transient provider failure
 });
 
 
-test('OpenRouter excludes free models with missing or non-text modality metadata', async () => {
-  const previousFallback = process.env.OPENROUTER_FALLBACK_MODEL;
-  process.env.OPENROUTER_FALLBACK_MODEL = 'google/lyria-3-clip-preview';
+test('OrcaRouter excludes free models with missing or non-text modality metadata', async () => {
+  const previousFallback = process.env.ORCAROUTER_FALLBACK_MODEL;
+  process.env.ORCAROUTER_FALLBACK_MODEL = 'google/lyria-3-clip-preview';
   const sentModels: string[] = [];
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes('/models')) {
       return new Response(JSON.stringify({ data: [
-        { id: 'lyria/lyria-2:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'lyria/lyria-2-free', pricing: { prompt: '0', completion: '0' } },
         { id: 'google/lyria-3-clip-preview', architecture: { modality: 'text+audio->text' }, pricing: { prompt: '0', completion: '0' } },
-        { id: 'audio/voice-model:free', architecture: { modality: 'text->audio' }, pricing: { prompt: '0', completion: '0' } },
-        { id: 'unknown/modality-model:free', architecture: {}, pricing: { prompt: '0', completion: '0' } },
-        { id: 'text/good-model:free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'audio/voice-model-free', architecture: { modality: 'text->audio' }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'unknown/modality-model-free', architecture: {}, pricing: { prompt: '0', completion: '0' } },
+        { id: 'text/good-model-free', architecture: { modality: 'text->text' }, pricing: { prompt: '0', completion: '0' } },
       ] }), { status: 200 });
     }
     const body = JSON.parse(String(init?.body)) as { model: string };
     sentModels.push(body.model);
-    if (body.model === 'openrouter/free') {
+    if (body.model === 'orcarouter/free') {
       return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
     }
     return new Response(JSON.stringify({
@@ -1084,19 +1086,19 @@ test('OpenRouter excludes free models with missing or non-text modality metadata
     }), { status: 200 });
   }) as typeof fetch;
   try {
-    const result = await generateWithOpenRouterFallback<string>({
-      apiKey: 'test-openrouter-key',
+    const result = await generateWithOrcaRouterFallback<string>({
+      apiKey: 'test-orcarouter-key',
       model: 'google/lyria-3-clip-preview',
       systemInstruction: 'Return valid JSON only.',
       contents: 'Text-only repair request.',
       jsonMode: true,
       fetchImpl: fakeFetch,
     });
-    assert.deepEqual(sentModels, ['openrouter/free', 'text/good-model:free']);
-    assert.equal(result.model, 'text/good-model:free');
+    assert.deepEqual(sentModels, ['orcarouter/free', 'text/good-model-free']);
+    assert.equal(result.model, 'text/good-model-free');
   } finally {
-    if (previousFallback === undefined) delete process.env.OPENROUTER_FALLBACK_MODEL;
-    else process.env.OPENROUTER_FALLBACK_MODEL = previousFallback;
+    if (previousFallback === undefined) delete process.env.ORCAROUTER_FALLBACK_MODEL;
+    else process.env.ORCAROUTER_FALLBACK_MODEL = previousFallback;
   }
 });
 
@@ -1137,5 +1139,29 @@ test('OpenAI provider returns validated JSON and reports the actual model', asyn
   } finally {
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
+  }
+});
+
+
+test('OrcaRouter is not called when the explicit enabled flag is false', async () => {
+  configureProviders();
+  process.env.ORCAROUTER_API_KEY = 'test-orcarouter-key';
+  process.env.ORCAROUTER_ENABLED = 'false';
+  try {
+    let orcarouterCalls = 0;
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new GroqProviderError(429, 'Groq quota exhausted'); },
+          theta: async () => { throw new ThetaProviderError(402, 'Theta credits exhausted'); },
+          orcarouter: async () => { orcarouterCalls++; return { model: 'unexpected', result: 'unexpected' }; },
+        },
+      ),
+      AggregateError,
+    );
+    assert.equal(orcarouterCalls, 0);
+  } finally {
+    restoreProviders();
   }
 });
