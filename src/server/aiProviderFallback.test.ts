@@ -844,7 +844,7 @@ test('OrcaRouter falls through to the free-model router after pinned free routes
       systemInstruction: 'Return strict repair JSON.',
       contents: 'Analyse the confirmed QA failure.',
       jsonMode: true,
-      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free']),
+      fetchImpl: withOrcaRouterTextCatalog(fakeFetch, ['nvidia/nemotron-3.5-lightning-free', 'orcarouter/free', 'z-ai/glm-5.3-free']),
     });
     assert.deepEqual(sentModels, [
       'nvidia/nemotron-3.5-lightning-free',
