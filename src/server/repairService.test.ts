@@ -456,7 +456,7 @@ test('offline deterministic HUD fallback makes only the exact confirmed terminal
   }]);
   assert.ok(repair);
   assert.equal(repair.method, 'deterministic');
-  assert.match(repair.patchedFilesMap['game.js'] ?? '', /x\\.fillStyle='#071321';x\\.fillRect\\(60,450,600,370\\);/);
+  assert.ok((repair.patchedFilesMap['game.js'] ?? '').includes("x.fillStyle='#071321';x.fillRect(60,450,600,370);"));
   assert.equal(repair.patchedFilesMap['helpers/rooms.js'], files['helpers/rooms.js']);
   assert.equal(repair.patchedFileRecords.length, 1);
 });
