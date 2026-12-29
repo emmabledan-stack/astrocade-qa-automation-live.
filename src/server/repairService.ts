@@ -33,6 +33,12 @@ export interface ProposedDraftRepair {
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
 export const REPAIR_FALLBACK_MAX_OUTPUT_TOKENS = 6000;
+
+/** Conservative output budget for compact source-anchor edits under Groq's TPM ceiling. */
+export function getCompactRepairMaxTokens(prompt: string, maxOutputTokens = 1_024): number {
+  const availableOutputTokens = REPAIR_FALLBACK_TPM_BUDGET - Math.ceil(prompt.length / 3.0) - 512;
+  return availableOutputTokens < 512 ? 0 : Math.min(maxOutputTokens, availableOutputTokens);
+}
 export const REPAIR_CLOUDFLARE_CONTEXT_WINDOW_TOKENS = 24_000;
 export const REPAIR_CLOUDFLARE_GLM_4_7_FLASH_CONTEXT_WINDOW_TOKENS = 131_072;
 
@@ -698,7 +704,7 @@ Rules:
     // Estimate conservatively and reserve 512 tokens for provider accounting variance.
     // Compact source-anchor edits need far fewer output tokens than full-file rewrites.
     const fallbackMaxTokensEffective = useCompactFallback
-      ? Math.min(1_024, REPAIR_FALLBACK_TPM_BUDGET - Math.ceil(fallbackPrompt.length / 3.0) - 512)
+      ? getCompactRepairMaxTokens(fallbackPrompt)
       : fallbackMaxTokens;
     console.info('[repair-prompt-budget]', JSON.stringify({
       mode: useCompactFallback ? 'compact-edits' : 'complete-files',
