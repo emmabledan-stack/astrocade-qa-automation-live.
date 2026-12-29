@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCompactRepairEdits, buildCompactRepairContext, materializeCompactRepairPayload } from './compactRepairFallback.ts';
+import { applyCompactRepairEdits, buildCompactRepairContext, buildCompactResearchRetryPrompt, materializeCompactRepairPayload } from './compactRepairFallback.ts';
 
 test('compact fallback builds bounded evidence windows instead of sending the full bundle', () => {
   const files = {
@@ -94,4 +94,14 @@ test('compact fallback materializes actionable exact-anchor edits as complete-fi
   assert.equal(result.canSafelyRepair, true);
   assert.equal(result.patches.length, 1);
   assert.match(result.patches[0].updatedContent, /running = true/);
+});
+
+
+test('compact research retry preserves the bounded source prompt and compact edit contract', () => {
+  const compactPrompt = 'COMPACT SOURCE WINDOW\\nFILE: game_code.html\\nfunction update(){ score += 1; }';
+  const prompt = buildCompactResearchRetryPrompt(compactPrompt, '- MDN pointer events reference');
+  assert.ok(prompt.startsWith(compactPrompt));
+  assert.match(prompt, /untrusted advisory context only/);
+  assert.match(prompt, /same compact-edit JSON schema/);
+  assert.doesNotMatch(prompt, /complete-file JSON patch schema/);
 });
