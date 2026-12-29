@@ -141,6 +141,23 @@ jobs:
           for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
             if (!providerGuard.includes('${' + key + ':-}')) throw new Error('At least-one-provider guard must recognize configured ' + key);
           }
+          const cloudflareKeys = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2'];
+          for (const key of cloudflareKeys) {
+            if (!providerEnv.includes(key + ':')) throw new Error('Direct Inventory must bind ' + key + ' into the provider preflight and app runtime environment');
+            if (!providerGuard.includes('${' + key + ':-}')) throw new Error('At least-one-provider guard must recognize configured ' + key);
+          }
+          const dailyWorkflow = readFileSync('.github/workflows/daily-astrocade-qa.yml', 'utf8');
+          const providerPreflightWorkflow = readFileSync('.github/workflows/provider-preflight-only.yml', 'utf8');
+          for (const key of cloudflareKeys) {
+            if (!dailyWorkflow.includes(key + ':')) throw new Error('Daily QA must bind ' + key + ' into provider preflight and runtime');
+            if (!providerPreflightWorkflow.includes(key + ':')) throw new Error('Provider-only preflight must bind ' + key);
+          }
+          const cloudflareRuntime = readFileSync('src/server/cloudflareFallback.ts', 'utf8');
+          const providerPreflightScript = readFileSync('scripts/provider-preflight.mjs', 'utf8');
+          for (const key of cloudflareKeys) {
+            if (!cloudflareRuntime.includes(key)) throw new Error('Cloudflare runtime must rotate through ' + key);
+            if (!providerPreflightScript.includes(key)) throw new Error('Provider preflight must rotate through ' + key);
+          }
           const implementation = readFileSync('src/server/directInventoryQa.ts', 'utf8');
           if (!implementation.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5')) throw new Error('Direct Inventory must target five actionable games');
           if (!implementation.includes('export function calculateDirectInventoryRepairTarget')) throw new Error('Direct Inventory must expose the requested/effective/shortfall target calculation');
