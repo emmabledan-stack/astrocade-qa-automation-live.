@@ -77,7 +77,7 @@ export function buildCompactRepairContext(
       const preferred = ['game.js', 'index.html', 'game.html', 'game_code.html', 'main.js', 'index.js', 'script.js', 'app.js'];
       const index = preferred.indexOf(basename);
       if (index >= 0) return index;
-      return /\\.(?:js|mjs|html?)$/i.test(basename) ? preferred.length : preferred.length + 1;
+      return /\.(?:js|mjs|html?)$/i.test(basename) ? preferred.length : preferred.length + 1;
     };
     return rank(a.fileName) - rank(b.fileName) || b.score - a.score || a.index - b.index;
   }).slice(0, maxFiles);
