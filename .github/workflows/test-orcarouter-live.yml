@@ -17,9 +17,8 @@ jobs:
     timeout-minutes: 5
     env:
       ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
-          ORCAROUTER_ENABLED: ${{ secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED || 'false' }}
-          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
-          ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
+      ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY }}
+      ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
     steps:
       - name: Validate required OrcaRouter credentials without exposing secrets
         shell: bash
