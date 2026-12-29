@@ -262,6 +262,7 @@ async function cloudflareSingleToken(){
 }
 
 async function cloudflare(){
+ const configured=process.env.CLOUDFLARE_MODEL?.trim()||'@cf/zai-org/glm-4.7-flash';
  const originalAccount=process.env.CLOUDFLARE_ACCOUNT_ID;
  const originalToken=process.env.CLOUDFLARE_API_TOKEN;
  const pairs=buildCloudflareCredentialPairs(process.env);
