@@ -23,7 +23,8 @@ jobs:
       - name: Report missing OrcaRouter key without exposing values
         if: ${{ env.ORCAROUTER_API_KEY == '' }}
         shell: bash
-        run: echo "::warning::Live OrcaRouter test skipped: add ORCAROUTER_API_KEY as a repository Secret or Variable."
+        run: |
+          echo "::warning::Live OrcaRouter test skipped: add ORCAROUTER_API_KEY as a repository Secret or Variable."
 
       - name: Validate required OrcaRouter credentials without exposing secrets
         if: ${{ env.ORCAROUTER_API_KEY != '' }}
