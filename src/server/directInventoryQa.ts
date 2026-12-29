@@ -477,6 +477,30 @@ export function selectUnresolvedBugPriorityGameIds(
     .map((candidate) => candidate.gameId);
 }
 
+
+/** Merge explicitly requested game IDs ahead of previously unresolved IDs, capped to this run's safe candidate limit. */
+export function mergeDirectInventoryPriorityGameIds(
+  requested: unknown,
+  unresolved: string[],
+  limit = DIRECT_INVENTORY_MAX_GAMES
+): string[] {
+  const boundedLimit = Math.max(0, Math.min(
+    DIRECT_INVENTORY_MAX_GAMES,
+    Number.isFinite(limit) ? Math.floor(limit) : DIRECT_INVENTORY_MAX_GAMES
+  ));
+  const requestedIds = Array.isArray(requested)
+    ? requested
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id.length <= 128)
+    : [];
+  const unresolvedIds = unresolved
+    .filter((id): id is string => typeof id === 'string')
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0 && id.length <= 128);
+  return [...new Set([...requestedIds, ...unresolvedIds])].slice(0, boundedLimit);
+}
+
 // Short crash-recovery window; the live batch renews this lease while it is running.
 export const DIRECT_INVENTORY_WORKER_LEASE_TTL_MS = 3 * 60 * 1000;
 export const DIRECT_INVENTORY_WORKER_LEASE_HEARTBEAT_MS = 60 * 1000;
