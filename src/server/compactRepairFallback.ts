@@ -108,6 +108,64 @@ export function buildCompactRepairContext(
   return { prompt, includedFiles, omittedFiles, sourceChars: used };
 }
 
+
+export interface MaterializedCompactRepairPayload {
+  canSafelyRepair: boolean;
+  rootCause: string;
+  summary: string;
+  reasonIfSkipped?: string;
+  patches: Array<{ fileName: string; updatedContent: string }>;
+}
+
+/**
+ * Convert a compact edit response into the complete-file patch shape used by
+ * the normal repair validator. A deliberate safe-skip is a valid response,
+ * not a provider failure; actionable edits still require exact unique anchors.
+ */
+export function materializeCompactRepairPayload(
+  filesMap: Record<string, string>,
+  includedFiles: string[],
+  payload: CompactRepairPayload,
+): MaterializedCompactRepairPayload {
+  if (!payload || typeof payload !== 'object' ||
+      typeof payload.canSafelyRepair !== 'boolean' ||
+      typeof payload.rootCause !== 'string' ||
+      typeof payload.summary !== 'string' ||
+      (payload.reasonIfSkipped !== undefined && typeof payload.reasonIfSkipped !== 'string') ||
+      !Array.isArray(payload.edits)) {
+    throw new Error('Compact repair response does not match the required schema.');
+  }
+
+  if (!payload.canSafelyRepair) {
+    if (payload.edits.length !== 0) {
+      throw new Error('A compact safe-skip response must not include edits.');
+    }
+    return {
+      canSafelyRepair: false,
+      rootCause: payload.rootCause,
+      summary: payload.summary,
+      reasonIfSkipped: payload.reasonIfSkipped,
+      patches: [],
+    };
+  }
+
+  const updated = applyCompactRepairEdits(filesMap, includedFiles, payload);
+  const patches = Object.entries(updated)
+    .filter(([name, source]) => source !== filesMap[name])
+    .map(([fileName, updatedContent]) => ({ fileName, updatedContent }));
+  if (patches.length === 0) {
+    throw new Error('Compact repair did not produce an actionable source patch.');
+  }
+
+  return {
+    canSafelyRepair: true,
+    rootCause: payload.rootCause,
+    summary: payload.summary,
+    reasonIfSkipped: payload.reasonIfSkipped,
+    patches,
+  };
+}
+
 export function applyCompactRepairEdits(
   filesMap: Record<string, string>,
   includedFiles: string[],
