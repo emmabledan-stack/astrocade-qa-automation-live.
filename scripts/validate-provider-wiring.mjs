@@ -39,6 +39,11 @@ for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_K
 }
 requireText(providerOnly.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Provider-only preflight must honor the Theta fallback secret.');
 requireText(daily.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Daily QA must honor the Theta fallback secret.');
+const thetaExpression = String.fromCharCode(36, 123, 123) + " vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' " + String.fromCharCode(125, 125);
+const thetaDisabledByDefault = "THETA_ENABLE_FALLBACK: " + thetaExpression;
+requireText(direct.split(thetaDisabledByDefault).length - 1 === 3, 'All three Direct Inventory stages must keep unfunded Theta disabled by default.');
+requireText(daily.split(thetaDisabledByDefault).length - 1 === 3, 'All three daily QA stages must keep unfunded Theta disabled by default.');
+requireText(providerOnly.split(thetaDisabledByDefault).length - 1 === 1, 'Provider-only preflight must keep unfunded Theta disabled by default.');
 
 requireText(direct.includes('priority_game_ids:') && direct.includes('PRIORITY_GAME_IDS:'), 'Direct Inventory must accept bounded priority game IDs.');
 requireText(direct.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS'), 'Direct Inventory must pass priority game IDs to the API.');
