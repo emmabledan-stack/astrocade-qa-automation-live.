@@ -23,7 +23,7 @@ requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 
 requireText(direct.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))"), 'Direct Inventory hold gate changed.');
 
 const providerBlock = direct.slice(direct.indexOf('      - name: Validate required secrets without displaying values'), direct.indexOf('      - name: Check out app'));
-for (const key of ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
+for (const key of ['ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
   requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
 }
 const cloudflarePairs = [
@@ -45,7 +45,7 @@ for (const [accountKey, tokenKey] of cloudflarePairs) {
 requireText(providerPreflight.includes('buildCloudflareCredentialPairs') && providerPreflight.includes('shouldRotateCloudflareToken'), 'Provider preflight must use account-pair and status-aware rotation helpers.');
 requireText(cloudflarePreflightUtils.includes('function shouldRotateCloudflareToken'), 'Cloudflare preflight must expose status-aware rotation.');
 
-for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_API_KEY3']) {
+for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3']) {
   requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
   requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
 }
@@ -82,8 +82,8 @@ requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
 console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
 
 for (const workflow of [direct, daily, providerOnly]) {
-  requireText(workflow.includes('OPENAI_API_KEY:'), 'A QA workflow does not bind OPENAI_API_KEY.');
-  requireText(workflow.includes('OPENAI_ENABLE_FALLBACK:'), 'A QA workflow does not bind the opt-in OPENAI_ENABLE_FALLBACK flag.');
+  requireText(workflow.includes("OPENAI_API_KEY: ''"), 'A QA workflow must not inject a direct OpenAI API key.');
+  requireText(workflow.includes("OPENAI_ENABLE_FALLBACK: 'false'"), 'Direct OpenAI API fallback must remain disabled while OrcaRouter is used.');
 }
 requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
 requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
