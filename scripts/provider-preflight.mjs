@@ -307,32 +307,6 @@ async function cloudflare(){
   record('cloudflare',false,'all_tested_account_token_pairs_failed; '+failed.map(item=>item.slot+':'+String(item.detail||'unavailable')).join(' | '),configured);
  }
 }
-async function cloudflare(){
- const pairs=buildCloudflareCredentialPairs();
- const unpaired=unpairedCloudflareTokenSlots();
- for(const slot of unpaired) console.log('CLOUDFLARE_TOKEN_SLOT_SKIPPED key_slot='+slot+' reason=matching_account_id_missing');
- if(!pairs.length)return record('cloudflare',false,'no_matching_account_token_pairs_configured');
- const failures=[];
- for(let index=0;index<pairs.length;index++){
-  const pair=pairs[index];
-  const before=results.length;
-  await cloudflareSingleAccount(pair.accountId,pair.token);
-  const outcome=results[results.length-1];
-  if(outcome?.p==='cloudflare'&&outcome.ok){
-   console.log('CLOUDFLARE_TOKEN_ROTATION selected_key_slot='+pair.slot+' configured_account_token_pairs='+pairs.length);
-   return;
-  }
-  if(outcome?.p!=='cloudflare')return;
-  failures.push(pair.slot+':'+outcome.detail);
-  if(!shouldRotateCloudflareToken(outcome.detail)){
-   console.log('CLOUDFLARE_TOKEN_ROTATION stopped_after_slot='+pair.slot+' reason=non_account_level_failure');
-   return;
-  }
-  results.splice(before);
- }
- put('cloudflare_healthy','false');
- record('cloudflare',false,'all_matching_account_token_pairs_failed; '+failures.join(' | '));
-}
 
 async function gemini(){
  const k=process.env.GEMINI_API_KEY?.trim();
