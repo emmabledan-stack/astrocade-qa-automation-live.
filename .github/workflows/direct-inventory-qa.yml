@@ -647,6 +647,10 @@ jobs:
             console.error(`::error::Verified repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} effective target (${summary.repairTargetRequested} requested; ${summary.actionableRepairGameCount} actionable games; ${summary.repairTargetShortfall} shortfall because fewer actionable defects existed). Only saved repairs with a passing independent retest count.`);
             process.exit(1);
           }
+          if (!summary.autoRepair && (summary.repairAttemptedCount !== 0 || summary.patchAppliedCount !== 0 || summary.savedVerifiedCount !== 0 || summary.repairedCount !== 0)) {
+            console.error('::error::Read-only inspection invariant failed: no repair may be attempted, applied, saved, or counted.');
+            process.exit(1);
+          }
           if (summary.testedCount < summary.batchEligibleDraftCount) {
             console.error('::error::Selected candidate window was not fully gameplay-tested.');
             console.error(JSON.stringify({ batchEligibleDraftCount: summary.batchEligibleDraftCount, inspectedCount: summary.inspectedCount, testedCount: summary.testedCount }));
