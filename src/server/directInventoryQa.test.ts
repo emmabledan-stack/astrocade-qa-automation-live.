@@ -1509,3 +1509,49 @@ test('unexpected repair diagnosis errors are recorded as unverified per-game out
   assert.equal(failed.featuresTested.at(-1)?.status, 'inconclusive');
   assert.equal(failed.durationMs, report.durationMs + 75);
 });
+test('batch read-only inspections and durable reports all finish before any repair-phase invocation', async () => {
+  const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
+  const games = ['read-first-a', 'read-first-b'].map((id) => ({
+    id, title: id, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true,
+  }));
+  const events: string[] = [];
+  const result = await runDirectInventoryTestAndRepair({
+    games,
+    bridge: {
+      pullGameForQa: async () => { throw new Error('Injected runner should avoid external bridge calls.'); },
+      saveDraftForQa: async () => { throw new Error('Injected runner should never save a game in this test.'); },
+    },
+    localBaseUrl: 'http://127.0.0.1:3000',
+    autoRepair: true,
+    maxGames: 2,
+    runTestOne: async ({ game, autoRepair }) => {
+      events.push((autoRepair ? 'repair:' : 'read:') + game.id);
+      if (!autoRepair) {
+        return {
+          gameId: game.id, title: game.title, realGameplayExecuted: true,
+          bugsDiscovered: [{ id: 'confirmed-' + game.id, severity: 'major', category: 'runtime_error', message: 'Confirmed test defect', evidence: 'Injected deterministic test evidence.' }],
+          finalStatus: 'FAIL', featuresTested: [],
+        } as any;
+      }
+      return {
+        gameId: game.id, title: game.title, realGameplayExecuted: true,
+        bugsDiscovered: [], finalStatus: 'REPAIRED_RETEST_PASSED',
+        repairRecord: { attempted: true, applied: true, savedToAstrocade: true },
+        retestReport: { ran: true, passed: true, summary: 'Injected independent retest passed.' },
+        featuresTested: [],
+      } as any;
+    },
+    persistReports: async (reports) => {
+      events.push('persist:' + Object.keys(reports)[0]);
+    },
+  });
+  assert.deepEqual(events, [
+    'read:read-first-a', 'persist:read-first-a',
+    'read:read-first-b', 'persist:read-first-b',
+    'repair:read-first-a', 'persist:read-first-a',
+    'repair:read-first-b', 'persist:read-first-b',
+  ]);
+  assert.equal(result.testedCount, 2);
+  assert.equal(result.repairedCount, 2);
+  assert.equal(result.errors.length, 0);
+});
