@@ -33,3 +33,11 @@ GitHub Actions cannot directly invoke the Agent Chrome extension connected to a 
 ## Safety
 
 This workflow has no Astrocade access, makes no AI-provider calls, reads no secrets, and makes no source-code changes. It does not merge pull requests, alter repository settings, or dispatch other workflows.
+
+## GitHub Actions connectivity check
+
+The separate `Agent Chrome Connectivity Check` workflow is manual-only. It is restricted to the repository owner and the trusted `main` or integration branch. It uses the repository secret `AGENT_CHROME_MCP_KEY` to authenticate to the official remote MCP endpoint, lists the available tool names, and calls only the read-only `list_browsers` tool.
+
+The check reports only the number of paired profiles and how many are online. It never prints the key, browser IDs, browser names, request headers, or raw server responses. It does not navigate, click, type, read website content, access Astrocade, call AI providers, or modify any remote website. The parser also has an offline self-test in QA Code Validation, which uses fixture data and no credentials.
+
+This verifies the GitHub Actions-to-Agent Chrome MCP authentication path; it does not turn Agent Chrome into an AI reasoning provider. The automatic failure handoff remains metadata-only. ChatGPT can use the connected Agent Chrome tools to investigate the source run and then make a scoped GitHub-only repair.
