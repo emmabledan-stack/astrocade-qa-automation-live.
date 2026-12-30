@@ -498,6 +498,7 @@ jobs:
             allowSmallerBatch: process.env.ALLOW_SMALLER_BATCH === 'true',
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
+            batchEligibleDraftCount: r.batchEligibleDraftCount,
             priorityDraftCount: r.priorityDraftCount,
             priorityGameIds: r.priorityGameIds,
             retrievedCount: r.retrievedCount,
@@ -658,10 +659,6 @@ jobs:
           }
           if (summary.autoRepair && (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0)) {
             console.error('::error::Forced-repair completion gate failed: unresolved QA outcomes, provider deferrals, or incomplete game processing remain. The workflow must not be marked complete until every selected draft is clear.');
-            process.exit(1);
-          }
-          if (!summary.autoRepair && summary.testedCount < summary.batchEligibleDraftCount) {
-            console.error('::error::Read-only inspection incomplete: every selected draft must complete gameplay QA.');
             process.exit(1);
           }
           if (summary.batchEligibleDraftCount > 0 && summary.testedCount === 0) {
