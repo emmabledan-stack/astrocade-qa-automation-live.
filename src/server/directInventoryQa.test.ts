@@ -6,6 +6,7 @@ import {
   DIRECT_INVENTORY_MAX_GAMES,
   DIRECT_INVENTORY_MAX_REPAIR_ATTEMPTS,
   filterSafePrivateDraftCandidates,
+  canStartDirectInventoryRepairPhase,
   DIRECT_INVENTORY_WORKER_LEASE_TTL_MS,
   fileMapsExactlyMatch,
   hasMetDirectInventoryRepairTarget,
@@ -20,6 +21,13 @@ import {
   inspectSourceDeterministically,
   withDirectInventoryWorkerLease,
 } from './directInventoryQa';
+
+test('repair phase waits for the entire read-only batch and skips after any inspection error', () => {
+  assert.equal(canStartDirectInventoryRepairPhase(true, 30, 30, []), true);
+  assert.equal(canStartDirectInventoryRepairPhase(true, 28, 30, []), false);
+  assert.equal(canStartDirectInventoryRepairPhase(true, 30, 30, ['one game failed to inspect']), false);
+  assert.equal(canStartDirectInventoryRepairPhase(false, 30, 30, []), false);
+});
 
 test('repair context prioritises the game entrypoint when helper modules exceed the file-count budget', () => {
   const files = {
