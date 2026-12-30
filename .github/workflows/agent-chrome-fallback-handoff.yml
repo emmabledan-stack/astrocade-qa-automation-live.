@@ -12,7 +12,6 @@ on:
     types: [completed]
 
 permissions:
-  actions: write
   contents: read
 
 concurrency:
