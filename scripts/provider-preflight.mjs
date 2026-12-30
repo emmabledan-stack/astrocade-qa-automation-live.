@@ -394,6 +394,21 @@ async function groqSingleKey(){
    const model=candidates[index];
    try{
     const r=await fetchT('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON matching the complete-source Astrocade repair schema.'},{role:'user',content:orcaRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:512})});
+    const rateHeaders = [
+     ['requests_remaining','x-ratelimit-remaining-requests'],
+     ['requests_limit','x-ratelimit-limit-requests'],
+     ['requests_reset','x-ratelimit-reset-requests'],
+     ['tokens_remaining','x-ratelimit-remaining-tokens'],
+     ['tokens_limit','x-ratelimit-limit-tokens'],
+     ['tokens_reset','x-ratelimit-reset-tokens'],
+    ].map(([label,name]) => [label,r.headers.get(name)]).filter(([,value]) => value !== null);
+    if(rateHeaders.length){
+     const detail=rateHeaders.map(([label,value])=>label+'='+String(value).replace(/[\\r\\n]/g,'').slice(0,64)).join('; ');
+     console.log('GROQ_RATE_LIMIT_HEADERS model='+model+' '+detail);
+     if(summary)fs.appendFileSync(summary,'\\nGroq rate-limit snapshot ('+model+'): '+detail+'.\\n');
+    }else{
+     console.log('GROQ_RATE_LIMIT_HEADERS model='+model+' unavailable_on_response');
+    }
     const p=await r.json().catch(()=>({}));
     const output=chatText(p);
     if(r.ok&&validRepair(output)){
