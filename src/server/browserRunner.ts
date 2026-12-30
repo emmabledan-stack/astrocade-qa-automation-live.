@@ -1192,12 +1192,12 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const errsBeforeStart = pageErrors.length + consoleErrors.length;
       const clickedStart = await tryClickFirstSelector(gameFrame, plan.startSelectors);
       // Canvas-only games draw their start affordance instead of exposing a DOM button.
-      // Use the instrumented drawText coordinates when the source shows pointer/touch support.
+      // Use instrumented canvas-text coordinates when source hints at a start stage, even if static event analysis misses a dynamic handler.
       const canvasStartHint = plan.discoveredControls.startControls.includes('start_button_or_stage');
       const canProbeCanvasStart = plan.discoveredControls.pointerSupported ||
         plan.discoveredControls.touchSupported || canvasStartHint;
       const canvasStartPoint = !clickedStart && canProbeCanvasStart
-        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\s*\/\s*RESTART|START\s+RESCUE|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
+        ? await findCanvasLabelPoint(gameFrame, CANVAS_START_LABEL_PATTERN, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
         : null;
       if (!clickedStart && canvasStartPoint) {
         await page.mouse.click(canvasStartPoint.x, canvasStartPoint.y);
