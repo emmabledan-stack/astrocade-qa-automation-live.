@@ -689,6 +689,19 @@ export function normalizeTitleScreenMotionRetest(report: GameQaReport): GameQaRe
   };
 }
 
+export function canStartDirectInventoryRepairPhase(
+  autoRepair: boolean,
+  inspectedCount: number,
+  selectedCount: number,
+  errors: readonly string[],
+): boolean {
+  return autoRepair === true &&
+    errors.length === 0 &&
+    Number.isInteger(inspectedCount) &&
+    Number.isInteger(selectedCount) &&
+    inspectedCount === selectedCount;
+}
+
 export function needsDiagnosticRepairAttempt(report: GameQaReport): boolean {
   // Inconclusive observations alone must never trigger an AI repair.
   // Deterministic source diagnostics are different: a parser-confirmed syntax
@@ -1310,7 +1323,8 @@ export async function runDirectInventoryTestAndRepair(params: {
           game,
           bridge: params.bridge,
           localBaseUrl: params.localBaseUrl,
-          autoRepair: params.autoRepair === true,
+          // Phase one is always read-only for the entire selected batch.
+          autoRepair: false,
           assertLease: params.assertLease,
           providerCircuitState,
         });
@@ -1359,6 +1373,85 @@ export async function runDirectInventoryTestAndRepair(params: {
         skippedGames.push({ gameId: game.id, title: game.title, reason });
         errors.push(game.id + ': ' + reason);
       }
+    }
+
+    // Phase two starts only after the complete selected batch has finished its
+    // read-only inspection and all reports have been durably recorded. Each repair
+    // candidate is re-pulled and independently gameplay-tested again by testOne
+    // before any repair proposal can be generated or saved.
+    if (canStartDirectInventoryRepairPhase(params.autoRepair === true, runReports.length, selected.length, errors)) {
+      const repairCandidates = selected.filter((game) => {
+        const report = runReports.find((item) => item.gameId === game.id);
+        return Boolean(report && needsDiagnosticRepairAttempt(report) && isPrivateDraftEligible(game));
+      });
+      console.info('[DirectInventory] repair_phase_started', JSON.stringify({
+        inspectedCount: runReports.length,
+        selectedCount: selected.length,
+        repairCandidateCount: repairCandidates.length,
+      }));
+      const runGameTest = params.runTestOne ?? testOne;
+      for (const game of repairCandidates) {
+        params.assertLease?.();
+        const inspectionReport = runReports.find((item) => item.gameId === game.id);
+        const reportIndex = runReports.findIndex((item) => item.gameId === game.id);
+        if (!inspectionReport || reportIndex < 0) continue;
+        const repairStartedAt = Date.now();
+        console.info('[DirectInventory] repair_phase_game_started', JSON.stringify({
+          gameId: game.id,
+          title: game.title,
+          initialStatus: inspectionReport.finalStatus,
+        }));
+        try {
+          const repairedReport = await runGameTest({
+            game,
+            bridge: params.bridge,
+            localBaseUrl: params.localBaseUrl,
+            autoRepair: true,
+            assertLease: params.assertLease,
+            providerCircuitState,
+          });
+          params.assertLease?.();
+          reports[game.id] = repairedReport;
+          runReports[reportIndex] = repairedReport;
+          persistReports(reports);
+          if (params.persistReports) {
+            await params.persistReports({ [game.id]: repairedReport });
+          }
+          console.info('[DirectInventory] repair_phase_game_complete', JSON.stringify({
+            gameId: game.id,
+            title: game.title,
+            durationMs: Date.now() - repairStartedAt,
+            finalStatus: repairedReport.finalStatus,
+            repairAttempted: repairedReport.repairRecord?.attempted === true ||
+              (repairedReport.repairAttempts ?? []).some((attempt) => attempt.attempted === true),
+            savedToAstrocade: repairedReport.repairRecord?.savedToAstrocade === true,
+            retestPassed: repairedReport.retestReport?.passed === true,
+          }));
+        } catch (error) {
+          const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
+          errors.push('Repair phase ' + game.id + ': ' + reason);
+          console.error('[DirectInventory] repair_phase_game_error', JSON.stringify({
+            gameId: game.id,
+            title: game.title,
+            durationMs: Date.now() - repairStartedAt,
+            error: reason,
+          }));
+          // A persistence or lease failure must stop all further repair writes.
+          break;
+        }
+      }
+      console.info('[DirectInventory] repair_phase_complete', JSON.stringify({
+        inspectedCount: runReports.length,
+        repairCandidateCount: repairCandidates.length,
+      }));
+    } else if (params.autoRepair === true) {
+      console.warn('[DirectInventory] repair_phase_skipped', JSON.stringify({
+        inspectedCount: runReports.length,
+        selectedCount: selected.length,
+        processedCount,
+        errors: errors.length,
+        reason: 'The complete read-only inspection phase did not finish cleanly; no repairs were started.',
+      }));
     }
 
     // Identify every selected game not reached because of an execution or
