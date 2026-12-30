@@ -1472,9 +1472,10 @@ export async function runDirectInventoryTestAndRepair(params: {
       (report.featuresTested ?? []).some((step) => step.status === 'failed')
     ).length;
     const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount);
-    const repairTargetCount = repairTarget.repairTargetCount;
-    const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount, repairTargetCount);
-    if (!repairTargetMet) {
+    const repairTargetCount = params.autoRepair === true ? repairTarget.repairTargetCount : 0;
+    const repairTargetMet = params.autoRepair !== true ||
+      hasMetDirectInventoryRepairTarget(true, repairedCount, repairTargetCount);
+    if (params.autoRepair === true && !repairTargetMet) {
       errors.push(`Verified repair target not met: ${repairedCount}/${repairTargetCount} distinct games were saved and passed independent retesting. No unverified or merely attempted repair is counted.`);
     }
     const passedCount = runReports.filter((report) => report.finalStatus === 'PASS').length;
