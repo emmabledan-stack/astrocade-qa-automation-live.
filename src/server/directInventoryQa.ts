@@ -572,7 +572,8 @@ export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
 /** The run must achieve five independently verified repairs; fewer actionable defects is a shortfall, never a smaller target. */
 export function calculateDirectInventoryRepairTarget(
-  actionableRepairGameCount: number
+  actionableRepairGameCount: number,
+  verifiedRepairCount = 0
 ): {
   repairTargetRequested: number;
   actionableRepairGameCount: number;
@@ -586,11 +587,14 @@ export function calculateDirectInventoryRepairTarget(
   // Keep the target fixed at five. A shortage of confirmed, actionable defects
   // must remain visible as a shortfall rather than silently lowering the goal.
   const repairTargetCount = repairTargetRequested;
+  const verified = Number.isFinite(verifiedRepairCount)
+    ? Math.max(0, Math.floor(verifiedRepairCount))
+    : 0;
   return {
     repairTargetRequested,
     actionableRepairGameCount: actionable,
     repairTargetCount,
-    repairTargetShortfall: Math.max(0, repairTargetRequested - actionable),
+    repairTargetShortfall: Math.max(0, repairTargetRequested - verified),
   };
 }
 
@@ -1471,7 +1475,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       (report.bugsDiscovered?.length ?? 0) > 0 ||
       (report.featuresTested ?? []).some((step) => step.status === 'failed')
     ).length;
-    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount);
+    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount, repairedCount);
     const repairTargetCount = params.autoRepair === true ? repairTarget.repairTargetCount : 0;
     const repairTargetMet = params.autoRepair !== true ||
       hasMetDirectInventoryRepairTarget(true, repairedCount, repairTargetCount);
