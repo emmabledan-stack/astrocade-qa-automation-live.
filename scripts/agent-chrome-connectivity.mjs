@@ -20,6 +20,10 @@ function browserRecordsFromResult(result) {
     try {
       candidates.push(JSON.parse(text));
     } catch {
+      // Agent Chrome returns a human-readable empty-state message when this
+      // account has no paired profiles. Treat it as an empty list so the
+      // final diagnostic reports no_online_profile rather than a parser bug.
+      if (/no chrome profiles are paired yet/i.test(text)) return [];
       throw new Error('browser_list_response_not_json');
     }
   }
@@ -80,6 +84,14 @@ async function main() {
       structuredContent: { browsers: [{ online: true }, { online: true }] },
     });
     assert.deepEqual(structuredResult, { total: 2, online: 2 });
+
+    const emptyAccountResult = summarizeBrowserResult({
+      content: [{
+        type: 'text',
+        text: 'No Chrome profiles are paired yet. Install the extension, then run agentchrome pair.',
+      }],
+    });
+    assert.deepEqual(emptyAccountResult, { total: 0, online: 0 });
 
     assert.equal(safeFailureCategory(new Error('missing_agent_chrome_secret')), 'missing_secret');
     assert.equal(safeFailureCategory(new Error('no_online_browser_profile')), 'no_online_profile');
