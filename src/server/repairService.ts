@@ -722,14 +722,14 @@ Rules:
               catch { throw new InvalidGeminiResponseError('Cloudflare compact repair returned malformed JSON.'); }
               const materialized = materializeCompactRepairPayload(filesMap, compactFallbackContext.includedFiles, compact);
               cloudflareCompactCandidate = validateRepairPayload(JSON.stringify(materialized));
-              if (cloudflareCompactCandidate.canSafelyRepair && !hasActionableRepairPatch(cloudflareCompactCandidate)) {
-                throw new InvalidGeminiResponseError('Cloudflare compact repair claimed success without an actionable patch.');
+              if (!hasActionableRepairPatch(cloudflareCompactCandidate)) {
+                throw new InvalidGeminiResponseError('Cloudflare compact repair returned no safe actionable patch; continue provider failover.');
               }
               return;
             }
             const candidate = validateRepairPayload(String(raw));
-            if (candidate.canSafelyRepair && !hasActionableRepairPatch(candidate)) {
-              throw new InvalidGeminiResponseError('Cloudflare did not return a safe actionable patch.');
+            if (!hasActionableRepairPatch(candidate)) {
+              throw new InvalidGeminiResponseError('Cloudflare returned no safe actionable patch; continue provider failover.');
             }
           },
         });
@@ -886,8 +886,8 @@ Rules:
                 catch { throw new InvalidGeminiResponseError('Compact fallback returned malformed JSON.'); }
                 const materialized = materializeCompactRepairPayload(filesMap, compactFallbackContext.includedFiles, compact);
                 compactCandidate = validateRepairPayload(JSON.stringify(materialized));
-                if (compactCandidate.canSafelyRepair && !hasActionableRepairPatch(compactCandidate)) {
-                  throw new InvalidGeminiResponseError('Compact fallback claimed a safe repair without an actionable patch.');
+                if (!hasActionableRepairPatch(compactCandidate)) {
+                  throw new InvalidGeminiResponseError('Compact fallback returned no safe actionable patch; continue provider failover.');
                 }
                 return;
               }
@@ -953,14 +953,14 @@ Rules:
                   catch { throw new InvalidGeminiResponseError('Firecrawl-informed compact retry returned malformed JSON.'); }
                   const materialized = materializeCompactRepairPayload(filesMap, compactFallbackContext.includedFiles, compact);
                   researchedCompactCandidate = validateRepairPayload(JSON.stringify(materialized));
-                  if (researchedCompactCandidate.canSafelyRepair && !hasActionableRepairPatch(researchedCompactCandidate)) {
-                    throw new InvalidGeminiResponseError('Firecrawl-informed compact retry claimed a safe repair without an actionable patch.');
+                  if (!hasActionableRepairPatch(researchedCompactCandidate)) {
+                    throw new InvalidGeminiResponseError('Firecrawl-informed compact retry returned no safe actionable patch; continue provider failover.');
                   }
                   return;
                 }
                 const candidate = validateRepairPayload(String(raw));
-                if (candidate.canSafelyRepair && !hasActionableRepairPatch(candidate)) {
-                  throw new InvalidGeminiResponseError('Firecrawl-informed retry claimed a safe repair without an actionable patch.');
+                if (!hasActionableRepairPatch(candidate)) {
+                  throw new InvalidGeminiResponseError('Firecrawl-informed retry returned no safe actionable patch; continue provider failover.');
                 }
               },
             }, undefined, { skipCloudflare: true, circuitState: providerCircuitState });
@@ -970,8 +970,8 @@ Rules:
             if (!parsed) {
               throw new InvalidGeminiResponseError('Firecrawl-informed retry returned no validated repair payload.');
             }
-            if (parsed.canSafelyRepair && !hasActionableRepairPatch(parsed)) {
-              throw new InvalidGeminiResponseError('Firecrawl-informed retry claimed a safe repair without an actionable patch.');
+            if (!hasActionableRepairPatch(parsed)) {
+              throw new InvalidGeminiResponseError('Firecrawl-informed retry returned no safe actionable patch.');
             }
             modelUsed = researchedRetry.provider + ':' + researchedRetry.model;
             console.info('[firecrawl-fallback-agent]', JSON.stringify({
