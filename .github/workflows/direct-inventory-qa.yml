@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       auto_repair:
-        description: "Force repair and independent retesting of actionable private-draft defects; the run must remain incomplete while any remain unresolved"
+        description: "When enabled, repair confirmed defects. When disabled, perform read-only inspection and gameplay QA only; never modify game files."
         required: true
         type: boolean
         default: true
@@ -89,6 +89,7 @@ jobs:
       - name: Validate required secrets without displaying values
         shell: bash
         env:
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
           FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
@@ -138,7 +139,7 @@ jobs:
               exit 1
             fi
           done
-          if [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ] && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
+          if [ "$AUTO_REPAIR" = "true" ] && [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ] && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
             echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OrcaRouter."
             exit 1
           fi
@@ -219,6 +220,7 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before game testing
+        if: ${{ inputs.auto_repair == true }}
         id: provider_preflight
         shell: bash
         env:
@@ -255,12 +257,13 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Continue QA when AI repair providers are unavailable
-        if: ${{ steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
+        if: ${{ inputs.auto_repair == true && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
         shell: bash
         run: |
           echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
 
       - name: Record primary and healthy fallback availability
+        if: ${{ inputs.auto_repair == true }}
         shell: bash
         run: |
           echo "OrcaRouter final-fallback proof: ${{ steps.provider_preflight.outputs.orcarouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.orcarouter_http_status }})."
@@ -407,6 +410,7 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Research repair guidance with Firecrawl before game testing
+        if: ${{ inputs.auto_repair == true }}
         uses: ./.github/actions/firecrawl-research
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
@@ -421,11 +425,11 @@ jobs:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
         run: |
           set -euo pipefail
-          if [ "$AUTO_REPAIR" != "true" ]; then
-            echo "::error::Immediate repair mode is required. Re-run with auto_repair enabled; no test-only run is permitted by this workflow."
-            exit 1
+          if [ "$AUTO_REPAIR" = "true" ]; then
+            echo "FORCED REPAIR MODE: every actionable private-draft defect must be repaired, saved, re-pulled, and independently retested. Any unresolved or blocked outcome keeps the workflow incomplete."
+          else
+            echo "READ-ONLY INSPECTION MODE: inspect eligible private drafts and run gameplay QA; do not call any repair provider, do not call save_draft, and do not modify game files."
           fi
-          echo "FORCED REPAIR MODE: every actionable private-draft defect must be repaired, saved, re-pulled, and independently retested. Any unresolved or blocked outcome keeps the workflow incomplete."
 
       - name: Run queue-independent Direct Inventory Test & Repair
         id: direct_inventory
@@ -636,10 +640,10 @@ jobs:
             console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
             process.exit(1);
           }
-          if (summary.repairTargetShortfall > 0) {
+          if (summary.autoRepair && summary.repairTargetShortfall > 0) {
             console.log(`::notice::Repair target shortfall: ${summary.repairTargetShortfall}. Only ${summary.actionableRepairGameCount} distinct actionable defective games were found; no healthy games were changed to manufacture repairs.`);
           }
-          if (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true) {
+          if (summary.autoRepair && (summary.repairedCount < summary.repairTargetCount || summary.repairTargetMet !== true)) {
             console.error(`::error::Verified repair target not met: ${summary.repairedCount}/${summary.repairTargetCount} effective target (${summary.repairTargetRequested} requested; ${summary.actionableRepairGameCount} actionable games; ${summary.repairTargetShortfall} shortfall because fewer actionable defects existed). Only saved repairs with a passing independent retest count.`);
             process.exit(1);
           }
@@ -648,8 +652,12 @@ jobs:
             console.error(JSON.stringify({ batchEligibleDraftCount: summary.batchEligibleDraftCount, inspectedCount: summary.inspectedCount, testedCount: summary.testedCount }));
             process.exit(1);
           }
-          if (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0) {
+          if (summary.autoRepair && (summary.status === 'partial' || summary.errors.length > 0 || summary.deferredCount > 0)) {
             console.error('::error::Forced-repair completion gate failed: unresolved QA outcomes, provider deferrals, or incomplete game processing remain. The workflow must not be marked complete until every selected draft is clear.');
+            process.exit(1);
+          }
+          if (!summary.autoRepair && summary.testedCount < summary.batchEligibleDraftCount) {
+            console.error('::error::Read-only inspection incomplete: every selected draft must complete gameplay QA.');
             process.exit(1);
           }
           if (summary.batchEligibleDraftCount > 0 && summary.testedCount === 0) {
