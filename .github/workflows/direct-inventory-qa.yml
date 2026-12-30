@@ -21,7 +21,7 @@ on:
         description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
         type: boolean
-        default: true
+        default: false
       auto_repair:
         description: "When enabled, repair confirmed defects. When disabled, perform read-only inspection and gameplay QA only; never modify game files."
         required: true
