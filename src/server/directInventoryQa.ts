@@ -1424,6 +1424,16 @@ export async function runDirectInventoryTestAndRepair(params: {
             savedToAstrocade: repairedReport.repairRecord?.savedToAstrocade === true,
             retestPassed: repairedReport.retestReport?.passed === true,
           }));
+          const verifiedRepairCount = summarizeDirectInventoryReports(runReports).successfulRetestCount;
+          if (verifiedRepairCount >= DIRECT_INVENTORY_REPAIR_TARGET) {
+            console.info('[DirectInventory] repair_target_reached', JSON.stringify({
+              verifiedRepairCount,
+              repairTarget: DIRECT_INVENTORY_REPAIR_TARGET,
+              remainingCandidatesSkipped: repairCandidates.length - repairCandidates.indexOf(game) - 1,
+              reason: 'Five distinct games have been saved, re-pulled, and independently retested successfully.',
+            }));
+            break;
+          }
         } catch (error) {
           const reason = sanitizeDiagnosticText(error instanceof Error ? error.message : String(error));
           errors.push('Repair phase ' + game.id + ': ' + reason);
