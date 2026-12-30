@@ -1193,18 +1193,21 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       const clickedStart = await tryClickFirstSelector(gameFrame, plan.startSelectors);
       // Canvas-only games draw their start affordance instead of exposing a DOM button.
       // Use the instrumented drawText coordinates when the source shows pointer/touch support.
-      const canvasStartPoint = !clickedStart && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)
-        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\s*\/\s*RESTART|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
+      const canvasStartHint = plan.discoveredControls.startControls.includes('start_button_or_stage');
+      const canProbeCanvasStart = plan.discoveredControls.pointerSupported ||
+        plan.discoveredControls.touchSupported || canvasStartHint;
+      const canvasStartPoint = !clickedStart && canProbeCanvasStart
+        ? await findCanvasLabelPoint(gameFrame, /^(PLAY|START|START\s*\/\s*RESTART|START\s+RESCUE|BEGIN|TAP TO PLAY|CLICK TO PLAY|PRESS TO START|TAP TO START)$/i, { minYRatio: 0.35, maxYRatio: 0.98, preferBottom: true })
         : null;
       if (!clickedStart && canvasStartPoint) {
         await page.mouse.click(canvasStartPoint.x, canvasStartPoint.y);
-      } else if (!clickedStart && initialProbe.canvasCenter && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)) {
+      } else if (!clickedStart && initialProbe.canvasCenter && canProbeCanvasStart) {
         await page.mouse.click(initialProbe.canvasCenter.x, initialProbe.canvasCenter.y);
       }
       await page.waitForTimeout(450);
 
       let postStartState = await captureSurfaceState(page, gameFrame);
-      if (!clickedStart && !canvasStartPoint && !hasVisualDiff(initialState, postStartState) && initialProbe.canvasRect && (plan.discoveredControls.pointerSupported || plan.discoveredControls.touchSupported)) {
+      if (!clickedStart && !canvasStartPoint && !hasVisualDiff(initialState, postStartState) && initialProbe.canvasRect && canProbeCanvasStart) {
         const box = initialProbe.canvasRect;
         for (const ry of [0.69, 0.72, 0.62]) {
           await page.mouse.click(Math.round(box.left + box.width * 0.5), Math.round(box.top + box.height * ry));
