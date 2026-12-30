@@ -570,10 +570,9 @@ export async function withDirectInventoryWorkerLease<T>(
 /** Aim for five distinct games with confirmed actionable defects; never count unverified repairs. */
 export const DIRECT_INVENTORY_REPAIR_TARGET = 5;
 
-/** The effective target is capped by the number of games with confirmed actionable defects. */
+/** The run must achieve five independently verified repairs; fewer actionable defects is a shortfall, never a smaller target. */
 export function calculateDirectInventoryRepairTarget(
-  actionableRepairGameCount: number,
-  batchCapacity?: number
+  actionableRepairGameCount: number
 ): {
   repairTargetRequested: number;
   actionableRepairGameCount: number;
@@ -583,18 +582,15 @@ export function calculateDirectInventoryRepairTarget(
   const actionable = Number.isFinite(actionableRepairGameCount)
     ? Math.max(0, Math.floor(actionableRepairGameCount))
     : 0;
-  const capacity = Number.isFinite(batchCapacity)
-    ? Math.max(0, Math.floor(batchCapacity as number))
-    : DIRECT_INVENTORY_REPAIR_TARGET;
-  // Keep the normal five-game goal, but never demand more repairs than this
-  // explicitly bounded batch can contain.
-  const repairTargetRequested = Math.min(DIRECT_INVENTORY_REPAIR_TARGET, capacity);
-  const repairTargetCount = Math.min(repairTargetRequested, actionable);
+  const repairTargetRequested = DIRECT_INVENTORY_REPAIR_TARGET;
+  // Keep the target fixed at five. A shortage of confirmed, actionable defects
+  // must remain visible as a shortfall rather than silently lowering the goal.
+  const repairTargetCount = repairTargetRequested;
   return {
     repairTargetRequested,
     actionableRepairGameCount: actionable,
     repairTargetCount,
-    repairTargetShortfall: Math.max(0, repairTargetRequested - repairTargetCount),
+    repairTargetShortfall: Math.max(0, repairTargetRequested - actionable),
   };
 }
 
