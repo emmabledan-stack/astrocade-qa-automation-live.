@@ -1510,7 +1510,8 @@ test('unexpected repair diagnosis errors are recorded as unverified per-game out
 });
 test('batch read-only inspections and durable reports all finish before any repair-phase invocation', async () => {
   const { runDirectInventoryTestAndRepair } = await import('./directInventoryQa');
-  const games = ['read-first-a', 'read-first-b'].map((id) => ({
+  const gameIds = ['read-first-a', 'read-first-b', 'read-first-c', 'read-first-d', 'read-first-e'];
+  const games = gameIds.map((id) => ({
     id, title: id, publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true,
   }));
   const events: string[] = [];
@@ -1522,19 +1523,26 @@ test('batch read-only inspections and durable reports all finish before any repa
     },
     localBaseUrl: 'http://127.0.0.1:3000',
     autoRepair: true,
-    maxGames: 2,
+    maxGames: 5,
     runTestOne: async ({ game, autoRepair }) => {
       events.push((autoRepair ? 'repair:' : 'read:') + game.id);
+      const confirmedBug = {
+        id: 'confirmed-' + game.id,
+        severity: 'major',
+        category: 'runtime_error',
+        message: 'Confirmed test defect',
+        evidence: 'Injected deterministic test evidence.',
+      };
       if (!autoRepair) {
         return {
           gameId: game.id, title: game.title, realGameplayExecuted: true,
-          bugsDiscovered: [{ id: 'confirmed-' + game.id, severity: 'major', category: 'runtime_error', message: 'Confirmed test defect', evidence: 'Injected deterministic test evidence.' }],
+          bugsDiscovered: [confirmedBug],
           finalStatus: 'FAIL', featuresTested: [],
         } as any;
       }
       return {
         gameId: game.id, title: game.title, realGameplayExecuted: true,
-        bugsDiscovered: [], finalStatus: 'REPAIRED_RETEST_PASSED',
+        bugsDiscovered: [confirmedBug], finalStatus: 'REPAIRED_RETEST_PASSED',
         repairRecord: { attempted: true, applied: true, savedToAstrocade: true },
         retestReport: { ran: true, passed: true, summary: 'Injected independent retest passed.' },
         featuresTested: [],
@@ -1547,10 +1555,17 @@ test('batch read-only inspections and durable reports all finish before any repa
   assert.deepEqual(events, [
     'read:read-first-a', 'persist:read-first-a',
     'read:read-first-b', 'persist:read-first-b',
+    'read:read-first-c', 'persist:read-first-c',
+    'read:read-first-d', 'persist:read-first-d',
+    'read:read-first-e', 'persist:read-first-e',
     'repair:read-first-a', 'persist:read-first-a',
     'repair:read-first-b', 'persist:read-first-b',
+    'repair:read-first-c', 'persist:read-first-c',
+    'repair:read-first-d', 'persist:read-first-d',
+    'repair:read-first-e', 'persist:read-first-e',
   ]);
-  assert.equal(result.testedCount, 2);
-  assert.equal(result.reports.length, 2);
+  assert.equal(result.testedCount, 5);
+  assert.equal(result.reports.length, 5);
+  assert.equal(result.repairedCount, 5);
   assert.equal(result.errors.length, 0);
 });
