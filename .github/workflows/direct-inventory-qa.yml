@@ -21,7 +21,7 @@ on:
         description: "Allow fewer than the maximum when fewer eligible drafts remain"
         required: false
         type: boolean
-        default: false
+        default: true
       auto_repair:
         description: "When enabled, repair confirmed defects. When disabled, perform read-only inspection and gameplay QA only; never modify game files."
         required: true
@@ -449,6 +449,10 @@ jobs:
           if [ "$MAX_GAMES" -gt 30 ]; then
             echo "::notice::Requested batch size $MAX_GAMES exceeds the hard cap; safely clamping this run to 30 eligible private drafts."
             MAX_GAMES=30
+          fi
+          if [ "$AUTO_REPAIR" = "true" ] && [ "$MAX_GAMES" -lt 5 ]; then
+            echo "::error::Forced repair mode requires capacity for at least five candidate games. Set max_games to 5 or more."
+            exit 1
           fi
           export MAX_GAMES
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
