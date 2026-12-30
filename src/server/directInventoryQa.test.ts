@@ -1552,6 +1552,6 @@ test('batch read-only inspections and durable reports all finish before any repa
     'repair:read-first-b', 'persist:read-first-b',
   ]);
   assert.equal(result.testedCount, 2);
-  assert.equal(result.repairedCount, 2);
+  assert.equal(result.reports.length, 2);
   assert.equal(result.errors.length, 0);
 });
