@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const timeoutMs = 10000;
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -152,7 +154,7 @@ export async function runProviderCreditMonitor() {
   return rows;
 }
 
-if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   runProviderCreditMonitor().catch((error) => {
     console.error('PROVIDER_CREDIT_MONITOR_ERROR=' + (error?.name || 'unknown'));
     if (summaryPath) fs.appendFileSync(summaryPath, '\\nProvider credit monitor encountered an unexpected error; see sanitized workflow logs.\\n');
