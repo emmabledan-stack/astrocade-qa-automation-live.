@@ -1471,7 +1471,7 @@ export async function runDirectInventoryTestAndRepair(params: {
       (report.bugsDiscovered?.length ?? 0) > 0 ||
       (report.featuresTested ?? []).some((step) => step.status === 'failed')
     ).length;
-    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount, selected.length);
+    const repairTarget = calculateDirectInventoryRepairTarget(actionableRepairGameCount);
     const repairTargetCount = repairTarget.repairTargetCount;
     const repairTargetMet = hasMetDirectInventoryRepairTarget(params.autoRepair === true, repairedCount, repairTargetCount);
     if (!repairTargetMet) {
