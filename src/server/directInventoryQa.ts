@@ -1315,7 +1315,8 @@ export async function runDirectInventoryTestAndRepair(params: {
         title: game.title,
         processedCount,
         eligibleCount: eligible.length,
-        autoRepair: params.autoRepair === true,
+        phase: 'read_only_inspection',
+        autoRepair: false,
       }));
       try {
         const runGameTest = params.runTestOne ?? testOne;
