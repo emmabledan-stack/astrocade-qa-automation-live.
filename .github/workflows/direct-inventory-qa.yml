@@ -477,6 +477,10 @@ jobs:
             echo "::notice::Requested batch size $MAX_GAMES exceeds the hard cap; safely clamping this run to 30 eligible private drafts."
             MAX_GAMES=30
           fi
+          if [ "$AUTO_REPAIR" = "true" ] && [ "$MAX_GAMES" -lt 5 ]; then
+            echo "::error::Forced repair mode requires capacity for at least five candidate games. Set max_games to 5 or more."
+            exit 1
+          fi
           export MAX_GAMES
           echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
           BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true',priorityGameIds:process.env.PRIORITY_GAME_IDS.split(',').map((id)=>id.trim()).filter(Boolean).slice(0,30)}))")"
