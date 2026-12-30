@@ -1,0 +1,33 @@
+name: Agent Chrome Connectivity Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-chrome-connectivity-check
+  cancel-in-progress: false
+
+jobs:
+  connectivity:
+    # Only the repository owner may run this check, and only from the trusted
+    # main branch or this reviewed integration branch.
+    if: ${{ github.actor == github.repository_owner && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/agent-chrome-fallback-handoff') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out trusted repository code
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Authenticate to Agent Chrome and check paired-browser presence
+        env:
+          AGENT_CHROME_MCP_KEY: ${{ secrets.AGENT_CHROME_MCP_KEY }}
+        run: bun scripts/agent-chrome-connectivity.mjs

@@ -1,0 +1,109 @@
+name: Agent Chrome Fallback Handoff
+
+# This workflow only observes completed code-validation workflows. It never
+# dispatches game QA, calls Astrocade, invokes providers, or reads secrets.
+on:
+  workflow_run:
+    workflows:
+      - QA Code Validation
+      - Direct Inventory QA validation
+      - Theta Fallback Validation
+      - Validate Astrocade QA Automation
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: agent-chrome-handoff-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  create-handoff:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Build a secret-free browser investigation handoff
+        id: handoff
+        shell: bash
+        env:
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.name }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SOURCE_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const required = [
+            'SOURCE_WORKFLOW', 'SOURCE_RUN_ID', 'SOURCE_RUN_NUMBER',
+            'SOURCE_RUN_ATTEMPT', 'SOURCE_RUN_URL', 'SOURCE_BRANCH',
+            'SOURCE_SHA', 'SOURCE_EVENT', 'SOURCE_CONCLUSION'
+          ];
+          for (const key of required) {
+            if (!process.env[key]) throw new Error('Missing handoff metadata: ' + key);
+          }
+          const runUrl = new URL(process.env.SOURCE_RUN_URL);
+          if (runUrl.protocol !== 'https:' || runUrl.hostname !== 'github.com') {
+            throw new Error('Refusing a non-GitHub source run URL');
+          }
+          const payload = {
+            schemaVersion: 1,
+            handoffType: 'agent-chrome-github-code-failure',
+            createdAt: new Date().toISOString(),
+            source: {
+              workflow: process.env.SOURCE_WORKFLOW,
+              runId: process.env.SOURCE_RUN_ID,
+              runNumber: process.env.SOURCE_RUN_NUMBER,
+              attempt: process.env.SOURCE_RUN_ATTEMPT,
+              url: runUrl.toString(),
+              branch: process.env.SOURCE_BRANCH,
+              commit: process.env.SOURCE_SHA,
+              event: process.env.SOURCE_EVENT,
+              conclusion: process.env.SOURCE_CONCLUSION
+            },
+            safety: {
+              astrocadeAccess: false,
+              providerCalls: false,
+              secretsIncluded: false,
+              logsIncluded: false,
+              automaticCodeChanges: false,
+              automaticMerge: false
+            },
+            nextAction: 'Open the source run in the connected Agent Chrome browser, inspect failed code-validation job logs, trace the exact defect into repository files, make a scoped branch-only patch, and verify with code-only checks. Do not open or dispatch any game-connected workflow.'
+          };
+          writeFileSync(process.env.GITHUB_WORKSPACE + '/agent-chrome-handoff.json',
+            JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+          console.log('Created secret-free handoff metadata for source run ' + payload.source.runNumber);
+          NODE
+
+      - name: Publish handoff artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-chrome-handoff-${{ github.event.workflow_run.id }}
+          path: agent-chrome-handoff.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Write browser pickup instructions
+        env:
+          SOURCE_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.name }}
+          SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+        run: |
+          {
+            echo "## Agent Chrome fallback handoff"
+            echo
+            echo "A code-only validation workflow failed: **${SOURCE_WORKFLOW} #${SOURCE_RUN_NUMBER}**."
+            echo
+            echo "Source run: ${SOURCE_RUN_URL}"
+            echo
+            echo "The `agent-chrome-handoff` artifact contains only run metadata. Use the connected Agent Chrome browser to inspect the source run and its failed code-validation logs. No Astrocade workflow is dispatched and no secrets or logs are copied into this artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
