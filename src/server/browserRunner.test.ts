@@ -449,7 +449,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(canvasStartRescueReport.discoveredControls.pointerSupported, false);
+    assert.equal(canvasStartRescueReport.discoveredControls?.pointerSupported, false);
     assert.equal(canvasStartRescueReport.realGameplayExecuted, true);
     assert.equal(canvasStartRescueReport.featuresTested.find((step) => step.id === 'start')?.status, 'passed');
 
