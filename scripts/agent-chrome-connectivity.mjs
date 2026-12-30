@@ -56,8 +56,8 @@ function safeFailureCategory(error) {
 
   if (message === 'missing_agent_chrome_secret') return 'missing_secret';
   if (message === 'no_online_browser_profile') return 'no_online_profile';
-  if (status === 401 || /\\b401\\b|unauthorized|invalid token|invalid api key/i.test(message)) return 'authentication_rejected';
-  if (status === 403 || /\\b403\\b|forbidden|permission denied/i.test(message)) return 'access_forbidden';
+  if (status === 401 || /\b401\b|unauthorized|invalid token|invalid api key/i.test(message)) return 'authentication_rejected';
+  if (status === 403 || /\b403\b|forbidden|permission denied/i.test(message)) return 'access_forbidden';
   if (status >= 500 && status <= 599) return 'remote_service_error';
   if (/ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED/.test(code)) return 'network_error';
   if (message === 'list_browsers_tool_not_advertised') return 'required_tool_missing';
