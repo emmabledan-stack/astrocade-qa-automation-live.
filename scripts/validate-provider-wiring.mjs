@@ -81,8 +81,8 @@ requireText(direct.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS'), 'D
 requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
 requireText(inventory.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5'), 'Direct Inventory repair target must remain five.');
 requireText(inventory.includes('export function calculateDirectInventoryRepairTarget'), 'Repair target calculation helper is missing.');
-requireText(inventory.includes('Math.min(repairTargetRequested, actionable)'), 'Repair target must shrink only when fewer than five actionable games exist.');
-requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - repairTargetCount)'), 'Repair target shortfall must be reported.');
+requireText(inventory.includes('const repairTargetCount = repairTargetRequested'), 'Repair target must remain fixed at five even when fewer actionable games are found.');
+requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - actionable)'), 'Repair target shortfall must be measured against confirmed actionable games.');
 
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
 requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
