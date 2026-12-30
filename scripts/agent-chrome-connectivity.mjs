@@ -49,45 +49,83 @@ function summarizeBrowserResult(result) {
   };
 }
 
+function safeFailureCategory(error) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
+  const message = typeof error?.message === 'string' ? error.message : '';
+
+  if (message === 'missing_agent_chrome_secret') return 'missing_secret';
+  if (message === 'no_online_browser_profile') return 'no_online_profile';
+  if (status === 401 || /\\b401\\b|unauthorized|invalid token|invalid api key/i.test(message)) return 'authentication_rejected';
+  if (status === 403 || /\\b403\\b|forbidden|permission denied/i.test(message)) return 'access_forbidden';
+  if (status >= 500 && status <= 599) return 'remote_service_error';
+  if (/ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED/.test(code)) return 'network_error';
+  if (message === 'list_browsers_tool_not_advertised') return 'required_tool_missing';
+  if (message.startsWith('browser_list_')) return 'browser_list_response_invalid';
+  if (message === 'browser_list_tool_failed') return 'browser_list_tool_error';
+  return 'mcp_connection_or_protocol_error';
+}
+
 async function main() {
   if (process.argv.includes('--self-test')) {
-    const summary = summarizeBrowserResult({
+    const textResult = summarizeBrowserResult({
       content: [{
         type: 'text',
         text: JSON.stringify([{ id: 'profile-a', online: true }, { id: 'profile-b', online: false }]),
       }],
     });
-    assert.deepEqual(summary, { total: 2, online: 1 });
-    console.log('Agent Chrome response parser self-test passed; no network or credentials used.');
+    assert.deepEqual(textResult, { total: 2, online: 1 });
+
+    const structuredResult = summarizeBrowserResult({
+      structuredContent: { browsers: [{ online: true }, { online: true }] },
+    });
+    assert.deepEqual(structuredResult, { total: 2, online: 2 });
+
+    assert.equal(safeFailureCategory(new Error('missing_agent_chrome_secret')), 'missing_secret');
+    assert.equal(safeFailureCategory(new Error('no_online_browser_profile')), 'no_online_profile');
+    assert.equal(safeFailureCategory(Object.assign(new Error('request failed'), { status: 401 })), 'authentication_rejected');
+
+    console.log('Agent Chrome response parser and safe diagnostic self-tests passed; no network or credentials used.');
     return;
   }
 
+  let stage = 'checking_secret';
   const key = process.env.AGENT_CHROME_MCP_KEY;
   if (!key) throw new Error('missing_agent_chrome_secret');
 
   const client = new Client({ name: 'github-agent-chrome-connectivity-check', version: '1.0.0' });
   try {
+    stage = 'connecting_to_mcp';
     const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
       requestInit: { headers: { Authorization: `Bearer ${key}` } },
     });
     await client.connect(transport);
 
+    stage = 'discovering_tools';
     const { tools } = await client.listTools();
     const browserTool = tools.find((tool) => tool.name === 'list_browsers');
     if (!browserTool) throw new Error('list_browsers_tool_not_advertised');
 
+    stage = 'calling_list_browsers';
     const result = await client.callTool({ name: browserTool.name, arguments: {} });
+
+    stage = 'parsing_browser_list';
     const summary = summarizeBrowserResult(result);
 
     console.log(`Agent Chrome MCP authentication passed. Paired profiles: ${summary.total}; online: ${summary.online}.`);
-    if (summary.online < 1) throw new Error('no_online_browser_profile');
+    if (summary.online < 1) {
+      stage = 'checking_browser_presence';
+      throw new Error('no_online_browser_profile');
+    }
+  } catch (error) {
+    console.error(`Agent Chrome connectivity check failed at ${stage} (${safeFailureCategory(error)}). No credentials or response content were logged.`);
+    process.exitCode = 1;
   } finally {
     await client.close().catch(() => {});
   }
 }
 
-main().catch(() => {
-  // Never print request details, response bodies, headers, or credentials.
-  console.error('Agent Chrome connectivity check failed. Check the secret and paired browser status without exposing the key.');
+main().catch((error) => {
+  console.error(`Agent Chrome connectivity check failed (${safeFailureCategory(error)}). No credentials or response content were logged.`);
   process.exitCode = 1;
 });
