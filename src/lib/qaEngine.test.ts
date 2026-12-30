@@ -840,7 +840,7 @@ test('browser infrastructure startup failure is needs-review, not a confirmed ga
 
 
 test('canvas start label matcher recognizes common start prompts without matching utility controls', () => {
-  for (const label of ['PLAY', 'START', 'START / RESTART', 'TAP TO PLAY', 'TAP TO BEGIN', 'CLICK TO BEGIN', 'PRESS TO BEGIN', 'TAP TO CONTINUE', 'START GAME', 'BEGIN GAME']) {
+  for (const label of ['PLAY', 'START', 'START / RESTART', 'START RESCUE', 'TAP TO PLAY', 'TAP TO BEGIN', 'CLICK TO BEGIN', 'PRESS TO BEGIN', 'TAP TO CONTINUE', 'START GAME', 'BEGIN GAME']) {
     assert.match(label, CANVAS_START_LABEL_PATTERN);
   }
   for (const label of ['PAUSE', 'RESUME', 'RESTART', 'QUIT', 'BUY']) {
