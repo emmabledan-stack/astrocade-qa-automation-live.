@@ -441,6 +441,29 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(startRenderedGame.featuresTested.find((step) => step.id === 'load')?.status, 'passed');
     assert.equal(startRenderedGame.bugsDiscovered.some((bug) => bug.id === 'bug-load'), false);
 
+    // Canvas-only start labels must still be clickable when static source analysis
+    // cannot identify the event listener as a pointer handler.
+    const canvasStartRescueReport = await runRealGameplayTest({
+      game: { id: 'canvas-start-rescue', title: 'Canvas Start Rescue Regression', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
+      filesMap: { 'index.html': "<!doctype html><html><body style='margin:0'><canvas id='game' width='480' height='720'></canvas><script>
+        const canvas=document.querySelector('canvas');
+        const ctx=canvas.getContext('2d');
+        let active=false;
+        function render(){
+          ctx.fillStyle='#071b2d';ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.fillStyle='#ffffff';ctx.font='28px sans-serif';
+          ctx.fillText(active?'RESCUE ACTIVE':'START RESCUE',120,520);
+        }
+        render();
+        canvas['on' + 'click'] = () => { active=true; render(); };
+      </script></body></html>" },
+      localBaseUrl,
+      saveScreenshot: saveShot,
+    });
+    assert.equal(canvasStartRescueReport.discoveredControls.pointerSupported, false);
+    assert.equal(canvasStartRescueReport.realGameplayExecuted, true);
+    assert.equal(canvasStartRescueReport.featuresTested.find((step) => step.id === 'start')?.status, 'passed');
+
     // 1. Working game with Pause & Restart controls
     const seasideGame: GameInventoryItem = {
       id: 'seaside-test-id',
