@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   normalizeFirecrawlUsage,
   normalizeOpenRouterKey,
@@ -41,4 +43,22 @@ test('OpenRouter account credits are computed only from a complete numeric respo
     remainingCredits: 37.5,
   });
   assert.equal(normalizeOpenRouterCredits({ data: { total_credits: 50, total_usage: null } }), null);
+});
+
+test('provider credit monitor CLI entrypoint runs safely with no configured credentials', () => {
+  const credentialNames = [
+    'FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2',
+    'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_MANAGEMENT_API_KEY',
+    'GEMINI_API_KEY', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3',
+    'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2',
+    'THETA_API_KEY', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
+    'OPENAI_API_KEY',
+  ];
+  const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
+  for (const name of credentialNames) env[name] = '';
+  const scriptPath = fileURLToPath(new URL('./provider-credit-monitor.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', env, timeout: 10000 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PROVIDER_CREDIT_MONITOR_SUMMARY verified=0 providers_reported=2/);
 });
