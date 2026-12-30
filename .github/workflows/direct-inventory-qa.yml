@@ -220,7 +220,7 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Live repair-provider health and JSON-format preflight before game testing
-        if: ${{ inputs.auto_repair == true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair == true }}
         id: provider_preflight
         shell: bash
         env:
@@ -257,13 +257,13 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Continue QA when AI repair providers are unavailable
-        if: ${{ inputs.auto_repair == true && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.auto_repair == true) && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
         shell: bash
         run: |
           echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
 
       - name: Record primary and healthy fallback availability
-        if: ${{ inputs.auto_repair == true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair == true }}
         shell: bash
         run: |
           echo "OrcaRouter final-fallback proof: ${{ steps.provider_preflight.outputs.orcarouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.orcarouter_http_status }})."
@@ -410,7 +410,7 @@ jobs:
         run: npx tsx scripts/firestore-preflight.ts
 
       - name: Research repair guidance with Firecrawl before game testing
-        if: ${{ inputs.auto_repair == true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair == true }}
         uses: ./.github/actions/firecrawl-research
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
@@ -419,7 +419,7 @@ jobs:
         with:
           query: "site:developer.mozilla.org/en-US/docs/Web/API/Canvas_API OR site:developer.mozilla.org/en-US/docs/Web/API/Pointer_events OR site:developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame HTML5 game canvas rendering, touch input, animation and browser debugging."
 
-      - name: Enforce immediate repair mode
+      - name: Confirm repair or read-only inspection mode
         shell: bash
         env:
           AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
