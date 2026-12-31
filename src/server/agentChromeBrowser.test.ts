@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
+import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -53,4 +53,22 @@ test('Agent Chrome gameplay requires Start, three inputs, and an observed frame 
     gameplayInputsSent: ['ArrowLeft', 'ArrowRight', 'Space'],
     gameplayVisualChanged: true,
   }), false);
+});
+
+test('Playwright runs only when Agent Chrome did not verify gameplay', () => {
+  assert.equal(shouldUsePlaywrightFallback({
+    status: 'gameplay_verified',
+    detail: 'verified',
+    screenshotCaptured: true,
+    interactiveControlsAvailable: true,
+    gameplayVerified: true,
+  }), false);
+  assert.equal(shouldUsePlaywrightFallback({
+    status: 'inspected',
+    detail: 'inspection only',
+    screenshotCaptured: true,
+    interactiveControlsAvailable: true,
+    gameplayVerified: false,
+  }), true);
+  assert.equal(shouldUsePlaywrightFallback(undefined), true);
 });
