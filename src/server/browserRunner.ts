@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
+import { runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
 import {
   buildAdaptiveTestPlan,
   CANVAS_START_LABEL_PATTERN,
@@ -695,6 +696,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let infrastructureFailure: string | undefined;
   let privateDraftPreviewLoaded = false;
   let privateDraftPreviewAuthRequired = false;
+  let agentChromeInspection: Awaited<ReturnType<typeof runAgentChromeVisualPreflight>> | undefined;
 
   const hasBundleHtmlOrJs = Object.keys(filesMap).some((f) =>
     /\.(html|htm|js|mjs)$/i.test(f)
@@ -720,6 +722,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
+    // Agent Chrome gets first look at the authenticated private-draft preview.
+    // Playwright still performs interactive gameplay because the connected Agent Chrome
+    // MCP contract currently exposes no click or keyboard input tools.
+    agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl);
+
     let browser: Browser;
     try {
       browser = await getOrLaunchBrowser();
@@ -2254,6 +2261,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     playableUrl,
     gameCategory: plan.gameCategory,
     executionMode,
+    agentChromeInspection,
     realGameplayExecuted,
     loadingResult,
     controlsTested: Array.from(controlsTested),
