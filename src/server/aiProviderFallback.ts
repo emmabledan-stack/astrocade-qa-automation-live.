@@ -1,6 +1,7 @@
 import { generateWithCloudflareFallback, CloudflareProviderError, hasConfiguredCloudflareAccountTokenPair } from './cloudflareFallback.ts';
 import { generateWithGroqFallback, GroqProviderError, type GroqFallbackRequest, type GroqFallbackResult } from './groqFallback.ts';
 import { generateWithThetaFallback, ThetaProviderError, type ThetaFallbackRequest, type ThetaFallbackResult } from './thetaFallback.ts';
+import { generateWithCohereFallback, CohereProviderError } from './cohereFallback.ts';
 
 
 export class OrcaRouterProviderError extends Error {
@@ -287,10 +288,13 @@ export interface SecondaryProviderCircuitState {
   openaiUnavailable?: boolean;
   openaiStatus?: number;
   openaiReason?: string;
+  cohereUnavailable?: boolean;
+  cohereStatus?: number;
+  cohereReason?: string;
 }
 
 export interface AiProviderFallbackResult<T = string> {
-  provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai';
+  provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai' | 'cohere';
   model: string;
   result: T;
 }
@@ -301,6 +305,7 @@ export interface AiFallbackAdapters {
   theta: (request: ThetaFallbackRequest) => Promise<ThetaFallbackResult>;
   orcarouter?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
   openai?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
+  cohere?: (request: GroqFallbackRequest) => Promise<GroqFallbackResult>;
 }
 
 /**
@@ -308,12 +313,12 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'ORCAROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI'): boolean {
+export function isProviderPreflightHealthy(provider: 'ORCAROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'OPENAI' | 'COHERE'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
 function recordProviderAttempt(
-  provider: 'orcarouter' | 'cloudflare' | 'groq' | 'theta' | 'openai',
+  provider: 'orcarouter' | 'cloudflare' | 'groq' | 'theta' | 'openai' | 'cohere',
   outcome: 'skipped' | 'started' | 'succeeded' | 'failed',
   details: { model?: string; status?: number; errorType?: string; keySlotsConfigured?: number; keySlot?: number; keyRotation?: 'next_key' | 'stop' } = {},
 ): void {
@@ -333,10 +338,11 @@ export async function generateWithAiFallback<T = string>(
     theta: generateWithThetaFallback,
     orcarouter: generateWithOrcaRouterFallback,
     openai: generateWithOpenAIFallback,
+    cohere: generateWithCohereFallback,
   },
   options: { skipOrcaRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
-  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai'; error: unknown }> = [];
+  const failures: Array<{ provider: 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'openai' | 'cohere'; error: unknown }> = [];
   const openAIConfigured = process.env.OPENAI_ENABLE_FALLBACK === 'true' && isProviderPreflightHealthy('OPENAI') && Boolean(process.env.OPENAI_API_KEY?.trim());
   const orcaRouterConfigured = process.env.ORCAROUTER_ENABLED !== 'false' && isProviderPreflightHealthy('ORCAROUTER') && Boolean([process.env.ORCAROUTER_API_KEY, process.env.ORCAROUTER_API_KEY1, process.env.ORCAROUTER_API_KEY2, process.env.ORCAROUTER_API_KEY3].some(key => key?.trim()));
 
@@ -401,6 +407,46 @@ export async function generateWithAiFallback<T = string>(
       }
       recordProviderAttempt('openai', 'failed', { status: providerError?.status, errorType: error instanceof Error ? error.name : 'UnknownError' });
       failures.push({ provider: 'openai', error });
+    }
+  }
+
+  const cohereConfigured = process.env.COHERE_ENABLE_FALLBACK === 'true' &&
+    isProviderPreflightHealthy('COHERE') && Boolean(process.env.COHERE_API_KEY?.trim());
+  if (options.circuitState?.cohereUnavailable || !cohereConfigured) {
+    recordProviderAttempt('cohere', 'skipped', {
+      status: options.circuitState?.cohereStatus,
+      errorType: options.circuitState?.cohereUnavailable
+        ? 'batch_provider_circuit_open'
+        : !isProviderPreflightHealthy('COHERE')
+          ? 'provider_preflight_failed'
+          : process.env.COHERE_ENABLE_FALLBACK !== 'true'
+            ? 'disabled_by_config'
+            : 'missing_api_key',
+    });
+  } else {
+    const model = process.env.COHERE_MODEL?.trim() || 'command-a-03-2025';
+    recordProviderAttempt('cohere', 'started', { model });
+    try {
+      const result = await (adapters.cohere ?? generateWithCohereFallback)({
+        ...request,
+        model,
+        maxTokens: Math.max(request.maxTokens ?? 0, 512),
+      });
+      request.validateResult?.(result.result);
+      recordProviderAttempt('cohere', 'succeeded', { model: result.model });
+      return { provider: 'cohere', model: result.model, result: result.result as T };
+    } catch (error) {
+      const providerError = error instanceof CohereProviderError ? error : null;
+      if (providerError && (providerError.quotaLimited || providerError.authError) && options.circuitState) {
+        options.circuitState.cohereUnavailable = true;
+        options.circuitState.cohereStatus = providerError.status;
+        options.circuitState.cohereReason = providerError.message;
+      }
+      recordProviderAttempt('cohere', 'failed', {
+        status: providerError?.status,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+      failures.push({ provider: 'cohere', error });
     }
   }
 
