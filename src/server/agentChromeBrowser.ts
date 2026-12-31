@@ -141,7 +141,8 @@ export async function runAgentChromeVisualPreflight(
     if (!online) throw new Error('no_online_browser_profile');
     browserId = typeof online.id === 'string' ? online.id : online.name;
     stage = 'selecting_browser';
-    await client.callTool({ name: 'select_browser', arguments: { browser: browserId } });
+    const selected = await client.callTool({ name: 'select_browser', arguments: { browser: browserId } });
+    if (resultFailed(selected)) throw new Error('browser_select_failed');
     stage = 'opening_preview';
 
     const created = await client.callTool({
@@ -152,6 +153,7 @@ export async function runAgentChromeVisualPreflight(
     tabId = findTabId(created);
     if (tabId === undefined) {
       const context = await client.callTool({ name: 'tabs_context', arguments: { createIfEmpty: false, browser: browserId } });
+      if (resultFailed(context)) throw new Error('tab_context_failed');
       tabId = findTabId(context);
     }
     if (tabId === undefined) throw new Error('tab_id_unavailable');
