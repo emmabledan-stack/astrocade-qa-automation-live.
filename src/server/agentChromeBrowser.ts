@@ -1,0 +1,173 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+const ENDPOINT = 'https://agentchrome.dev/mcp';
+
+export type AgentChromeVisualResult = {
+  status: 'inspected' | 'unavailable' | 'not_configured';
+  detail: string;
+  screenshotCaptured: boolean;
+  interactiveControlsAvailable: false;
+};
+
+function parsedCandidates(result: any): any[] {
+  const candidates: any[] = [];
+  if (result?.structuredContent !== undefined) candidates.push(result.structuredContent);
+  const text = (result?.content ?? [])
+    .filter((item: any) => item?.type === 'text' && typeof item.text === 'string')
+    .map((item: any) => item.text)
+    .join('\n')
+    .trim();
+  if (text) {
+    try { candidates.push(JSON.parse(text)); } catch { /* non-JSON tool text is not used as data */ }
+  }
+  return candidates;
+}
+
+function browserRecords(result: any): any[] {
+  if (result?.isError) throw new Error('browser_list_failed');
+  for (const candidate of parsedCandidates(result)) {
+    if (Array.isArray(candidate)) return candidate;
+    if (candidate && typeof candidate === 'object') {
+      for (const key of ['browsers', 'items', 'result', 'data']) {
+        if (Array.isArray(candidate[key])) return candidate[key];
+        if (candidate[key] && typeof candidate[key] === 'object') {
+          for (const nested of ['browsers', 'items']) {
+            if (Array.isArray(candidate[key][nested])) return candidate[key][nested];
+          }
+        }
+      }
+    }
+  }
+  throw new Error('browser_list_shape_invalid');
+}
+
+function findTabId(value: any, depth = 0): number | undefined {
+  if (depth > 5 || value == null) return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findTabId(item, depth + 1);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (typeof value !== 'object') return undefined;
+  for (const key of ['tabId', 'tab_id']) {
+    const candidate = value[key];
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate;
+  }
+  for (const key of ['structuredContent', 'tabs', 'items', 'result', 'data', 'content']) {
+    const found = findTabId(value[key], depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function resultFailed(result: any): boolean {
+  return result?.isError === true;
+}
+
+/**
+ * Agent Chrome gets first look at the authenticated owner-only draft preview.
+ * Its currently advertised MCP contract has no click/keyboard tools, so
+ * interactive gameplay is always completed by the isolated Playwright runner.
+ */
+export async function runAgentChromeVisualPreflight(
+  draftPlayUrl: string | undefined,
+): Promise<AgentChromeVisualResult> {
+  const key = process.env.AGENT_CHROME_MCP_KEY?.trim();
+  if (!key || !draftPlayUrl) {
+    return {
+      status: 'not_configured',
+      detail: !key
+        ? 'Agent Chrome is not configured in this runner; Playwright gameplay fallback will run.'
+        : 'No owner-only draft preview URL was supplied; Playwright gameplay will run from its supported source.',
+      screenshotCaptured: false,
+      interactiveControlsAvailable: false,
+    };
+  }
+  if (!draftPlayUrl.startsWith('https://')) {
+    return {
+      status: 'unavailable',
+      detail: 'Agent Chrome skipped an owner preview URL that was not HTTPS; Playwright gameplay fallback will run.',
+      screenshotCaptured: false,
+      interactiveControlsAvailable: false,
+    };
+  }
+
+  const client = new Client({ name: 'astrocade-agent-chrome-visual-qa', version: '1.0.0' });
+  let tabId: number | undefined;
+  let browserId: string | undefined;
+  try {
+    const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
+      requestInit: { headers: { Authorization: `Bearer ${key}` } },
+    });
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    const toolNames = new Set(tools.map((tool) => tool.name));
+    const required = ['list_browsers', 'select_browser', 'tabs_create', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
+    if (required.some((name) => !toolNames.has(name))) {
+      throw new Error('required_visual_tools_missing');
+    }
+
+    const browsersResult = await client.callTool({ name: 'list_browsers', arguments: {} });
+    const online = browserRecords(browsersResult).find((item) =>
+      item && item.online === true && (typeof item.id === 'string' || typeof item.name === 'string')
+    );
+    if (!online) throw new Error('no_online_browser_profile');
+    browserId = typeof online.id === 'string' ? online.id : online.name;
+    await client.callTool({ name: 'select_browser', arguments: { browser: browserId } });
+
+    const created = await client.callTool({
+      name: 'tabs_create',
+      arguments: { url: draftPlayUrl, active: false, task: 'Private game QA', browser: browserId },
+    });
+    if (resultFailed(created)) throw new Error('tab_create_failed');
+    tabId = findTabId(created);
+    if (tabId === undefined) {
+      const context = await client.callTool({ name: 'tabs_context', arguments: { createIfEmpty: false, browser: browserId } });
+      tabId = findTabId(context);
+    }
+    if (tabId === undefined) throw new Error('tab_id_unavailable');
+
+    const waited = await client.callTool({
+      name: 'wait_for',
+      arguments: { tabId, selector: 'body', timeoutMs: 25000, browser: browserId },
+    });
+    if (resultFailed(waited)) throw new Error('preview_document_not_ready');
+
+    const pageText = await client.callTool({
+      name: 'get_page_text',
+      arguments: { tabId, max_chars: 4000, browser: browserId },
+    });
+    if (resultFailed(pageText)) throw new Error('preview_text_inspection_failed');
+
+    const screenshot = await client.callTool({
+      name: 'screenshot',
+      arguments: { tabId, fullPage: false, format: 'png', save: false, browser: browserId },
+    });
+    if (resultFailed(screenshot)) throw new Error('preview_screenshot_failed');
+
+    return {
+      status: 'inspected',
+      detail: 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Its MCP interface has no interactive click/keyboard controls, so Playwright will perform the full gameplay test.',
+      screenshotCaptured: true,
+      interactiveControlsAvailable: false,
+    };
+  } catch {
+    return {
+      status: 'unavailable',
+      detail: 'Agent Chrome disconnected or could not inspect this draft preview; the runner is continuing with Playwright gameplay fallback.',
+      screenshotCaptured: false,
+      interactiveControlsAvailable: false,
+    };
+  } finally {
+    if (tabId !== undefined) {
+      await client.callTool({
+        name: 'tabs_close',
+        arguments: { tabId, ...(browserId ? { browser: browserId } : {}) },
+      }).catch(() => undefined);
+    }
+    await client.close().catch(() => undefined);
+  }
+}
