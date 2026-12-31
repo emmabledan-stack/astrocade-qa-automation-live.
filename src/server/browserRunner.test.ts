@@ -472,7 +472,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
 
     assert.equal(passReport.loadingResult, 'loaded');
-    assert.equal(passReport.realGameplayExecuted, true);
+    assert.equal(passReport.realGameplayExecuted, false, 'The isolated source-bundle runner is not live private-preview gameplay.');
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
     assert.equal(
       passReport.finalStatus,
