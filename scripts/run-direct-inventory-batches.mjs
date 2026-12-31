@@ -159,7 +159,9 @@ try {
     }, 0),
   ]));
   const repairTargetRequested = autoRepair ? 5 : 0;
-  const repairTargetCount = autoRepair ? Math.min(5, metrics.actionableRepairGameCount) : 0;
+  // Hard completion gate: never lower the requested five-game requirement to match the number of defects found.
+  // The catalogue scan must continue through every eligible private draft; healthy games are never modified to manufacture a count.
+  const repairTargetCount = autoRepair ? 5 : 0;
   const repairTargetShortfall = autoRepair ? Math.max(0, repairTargetCount - metrics.repairedCount) : 0;
   const repairTargetMet = !autoRepair || repairTargetShortfall === 0;
   const hasUnresolved = uniqueReports.some((report) => report.finalStatus === 'FAIL' || report.finalStatus === 'NEEDS_REVIEW');
