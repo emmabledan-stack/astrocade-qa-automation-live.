@@ -388,6 +388,39 @@ test('Firecrawl defect research remains category-scoped by default', () => {
   assert.doesNotMatch(query, /HTTP 422/);
 });
 
+test('Direct Inventory disables external AI repairs and leaves unsupported source unchanged', async () => {
+  const game = {
+    id: 'private-draft-ai-disabled-fixture',
+    title: 'AI Disabled Fixture',
+    publishedStatus: 'unpublished',
+    draftStatus: 'has draft',
+    playCount: 0,
+    isPrivateDraft: true,
+    rawMetadata: { visibility: 'private', unpublished_edits: true, published: false },
+  };
+  const filesMap = { 'game.js': 'function update(){ const speed = baseSpeed * 1.1; }' };
+  const result = await generateTargetedPrivateDraftRepair({
+    game,
+    filesMap,
+    bugs: [{
+      id: 'unsupported-feature-defect',
+      severity: 'major',
+      category: 'feature_failure',
+      message: 'Movement speed is incorrect.',
+      evidence: 'Observed movement speed differs from expected.',
+    }],
+    consoleErrors: [],
+    pageErrors: [],
+    aiProvidersEnabled: false,
+  });
+  assert.equal(result.canSafelyRepair, false);
+  assert.equal(result.method, 'none');
+  assert.match(result.summary, /External AI-provider repairs are disabled/i);
+  assert.match(result.reasonIfSkipped ?? '', /AI-provider calls are disabled/i);
+  assert.deepEqual(result.patchedFilesMap, filesMap);
+  assert.deepEqual(result.patchedFileRecords, []);
+});
+
 test('offline deterministic HUD fallback only changes exact score display patterns with matching overlap evidence', () => {
   const files = {
     'game.js': "function drawHud(){ text('SCORE '+score, 20, 20); text('LEVEL '+level, 20, 50); }",
