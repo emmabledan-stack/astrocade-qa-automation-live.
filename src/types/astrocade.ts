@@ -198,6 +198,8 @@ export interface AgentChromeVisualInspection {
   startControlClicked?: boolean;
   gameplayInputSent?: boolean;
   gameplayVisualChanged?: boolean;
+  gameplayVerified?: boolean;
+  gameplayInputsSent?: string[];
 }
 
 export interface GameQaReport {
@@ -208,7 +210,7 @@ export interface GameQaReport {
   draftStatus: string;
   playableUrl?: string;
   gameCategory: GameCategory;
-  executionMode: 'genuine_browser_hosted' | 'genuine_browser_draft_preview' | 'genuine_browser_bundle' | 'failed_to_launch';
+  executionMode: 'agent_chrome_live_gameplay' | 'genuine_browser_hosted' | 'genuine_browser_draft_preview' | 'genuine_browser_bundle' | 'failed_to_launch';
   agentChromeInspection?: AgentChromeVisualInspection;
   realGameplayExecuted: boolean;
   loadingResult: 'loaded' | 'failed' | 'timeout';
