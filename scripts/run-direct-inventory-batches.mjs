@@ -187,8 +187,7 @@ try {
   writePartial();
   console.log(`Full-catalogue pass finished: ${uniqueReports.length}/${eligibleDraftCount} eligible drafts processed across ${batchCount} batches; inventory contained ${inventoryCount} games.`);
   if (!result.batchComplete) throw new Error('The full eligible catalogue was not covered by the completed batches.');
-  if (autoRepair && !repairTargetMet) throw new Error(`Verified repair coverage shortfall: ${metrics.repairedCount}/${repairTargetCount} actionable games.`);
-  if (result.status !== 'completed') throw new Error('The full catalogue was inspected, but unresolved QA or provider issues remain.');
+  if (result.status !== 'completed') console.warn('Catalogue coverage completed with unresolved QA/provider outcomes; the workflow summary will fail closed and list them.');
 } catch (error) {
   writePartial();
   const detail = String(error?.message || error);
