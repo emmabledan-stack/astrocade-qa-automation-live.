@@ -28,7 +28,7 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter' | 'cohere';
+  providerUsed?: 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'cohere';
 }
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
@@ -68,7 +68,7 @@ export function hasConfiguredRepairProviderKey(
   );
 }
 
-export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'openai', 'cohere', 'groq', 'theta', 'orcarouter'] as const;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'cohere', 'groq', 'theta', 'orcarouter'] as const;
 export const REPAIR_ORCAROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
@@ -368,12 +368,11 @@ export function getCloudflareRepairMaxTokens(
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter' | 'cohere' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'groq' | 'theta' | 'orcarouter' | 'cohere' {
   if (modelUsed.startsWith('firecrawl:')) {
     throw new Error('Firecrawl is an auxiliary research service, not an AI repair provider.');
   }
   if (modelUsed.startsWith('cloudflare:')) return 'cloudflare';
-  if (modelUsed.startsWith('openai:')) return 'openai';
   if (modelUsed.startsWith('cohere:')) return 'cohere';
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
@@ -502,12 +501,10 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const orcaRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER !== 'false';
-  const openAIPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENAI !== 'false';
-  const openAIConfigured = openAIPreflightPassed && process.env.OPENAI_ENABLE_FALLBACK === 'true' && Boolean(process.env.OPENAI_API_KEY?.trim());
   const coherePreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE !== 'false';
   const cohereConfigured = coherePreflightPassed && process.env.COHERE_ENABLE_FALLBACK === 'true' && Boolean(process.env.COHERE_API_KEY?.trim());
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured && !cohereConfigured) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !cohereConfigured) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -527,7 +524,6 @@ export async function generateTargetedPrivateDraftRepair(input: {
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
       (orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) ||
-      openAIConfigured ||
       cohereConfigured;
 
     // Gemini model discovery can itself fail (for example, a temporary API
@@ -703,7 +699,7 @@ Rules:
       ? fallbackMaxTokensEffective
       : getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
-    // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback.
+    // Provider order: Cloudflare primary -> Gemini -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback.
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
       const cfModel = process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]', JSON.stringify({
