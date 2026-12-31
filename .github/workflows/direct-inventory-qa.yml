@@ -521,6 +521,9 @@ jobs:
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
             batchEligibleDraftCount: r.batchEligibleDraftCount,
+            batchCount: r.batchCount,
+            batchComplete: r.batchComplete === true,
+            remainingEligibleDraftCount: r.remainingEligibleDraftCount,
             priorityDraftCount: r.priorityDraftCount,
             priorityGameIds: r.priorityGameIds,
             retrievedCount: r.retrievedCount,
@@ -653,6 +656,10 @@ jobs:
           }
           if (summary.oauthStatus !== 'authenticated' || summary.mcpStatus !== 'connected') {
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
+            process.exit(1);
+          }
+          if (summary.batchComplete !== true || summary.remainingEligibleDraftCount !== 0) {
+            console.error('::error::The full eligible catalogue was not covered. Remaining eligible drafts:', summary.remainingEligibleDraftCount);
             process.exit(1);
           }
           if (summary.status === 'failed') {
