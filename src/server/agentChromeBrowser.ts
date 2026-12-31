@@ -3,6 +3,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const ENDPOINT = 'https://agentchrome.dev/mcp';
 
+// Once the remote MCP connection or browser profile fails, skip repeat handshakes
+// for the remainder of this server run and let Playwright continue immediately.
+let agentChromeCircuitOpen = false;
+
 export type AgentChromeVisualResult = {
   status: 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
@@ -79,6 +83,14 @@ export async function runAgentChromeVisualPreflight(
   draftPlayUrl: string | undefined,
 ): Promise<AgentChromeVisualResult> {
   const key = process.env.AGENT_CHROME_MCP_KEY?.trim();
+  if (agentChromeCircuitOpen) {
+    return {
+      status: 'unavailable',
+      detail: 'Agent Chrome connection is unavailable for this QA run; Playwright gameplay fallback is continuing.',
+      screenshotCaptured: false,
+      interactiveControlsAvailable: false,
+    };
+  }
   if (!key || !draftPlayUrl) {
     return {
       status: 'not_configured',
@@ -101,11 +113,13 @@ export async function runAgentChromeVisualPreflight(
   const client = new Client({ name: 'astrocade-agent-chrome-visual-qa', version: '1.0.0' });
   let tabId: number | undefined;
   let browserId: string | undefined;
+  let stage = 'connecting';
   try {
     const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
       requestInit: { headers: { Authorization: `Bearer ${key}` } },
     });
     await client.connect(transport);
+    stage = 'listing_tools';
     const { tools } = await client.listTools();
     const toolNames = new Set(tools.map((tool) => tool.name));
     const required = ['list_browsers', 'select_browser', 'tabs_create', 'tabs_context', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
@@ -113,13 +127,16 @@ export async function runAgentChromeVisualPreflight(
       throw new Error('required_visual_tools_missing');
     }
 
+    stage = 'listing_browsers';
     const browsersResult = await client.callTool({ name: 'list_browsers', arguments: {} });
     const online = browserRecords(browsersResult).find((item) =>
       item && item.online === true && (typeof item.id === 'string' || typeof item.name === 'string')
     );
     if (!online) throw new Error('no_online_browser_profile');
     browserId = typeof online.id === 'string' ? online.id : online.name;
+    stage = 'selecting_browser';
     await client.callTool({ name: 'select_browser', arguments: { browser: browserId } });
+    stage = 'opening_preview';
 
     const created = await client.callTool({
       name: 'tabs_create',
@@ -158,6 +175,9 @@ export async function runAgentChromeVisualPreflight(
       interactiveControlsAvailable: false,
     };
   } catch {
+    if (['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
+      agentChromeCircuitOpen = true;
+    }
     return {
       status: 'unavailable',
       detail: 'Agent Chrome disconnected or could not inspect this draft preview; the runner is continuing with Playwright gameplay fallback.',
