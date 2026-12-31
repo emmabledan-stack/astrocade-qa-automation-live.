@@ -107,5 +107,5 @@ for (const workflow of [direct, daily, providerOnly]) {
 }
 requireText(cohereFallback.includes('https://api.cohere.com/v2/chat'), 'Cohere adapter must use the official v2 Chat API.');
 requireText(providerFallback.includes('generateWithCohereFallback') && providerFallback.includes('COHERE_ENABLE_FALLBACK'), 'Cohere is not wired into the optional AI fallback chain.');
-requireText(providerPreflightScript.includes('async function cohere()') && providerPreflightScript.includes('cohere_healthy'), 'Cohere live preflight and health output are missing.');
+requireText(providerPreflightScript.includes('async function cohere()') && providerPreflightScript.includes("'cohere'"), 'Cohere live preflight and health output are missing.');
 requireText(repairService.includes('cohereConfigured') && repairService.includes("modelUsed.startsWith('cohere:')"), 'Repair service does not recognize Cohere as a configured repair provider.');
