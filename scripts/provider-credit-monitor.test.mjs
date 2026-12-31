@@ -106,6 +106,10 @@ test('Theta billing monitor extracts only explicit numeric balance or credit fie
     { field: 'project.metadata.credit_remaining', value: 6 },
   ]);
   assert.deepEqual(extractThetaBillingNumbers({ usage: 9, cost: 1.2 }), []);
+  assert.deepEqual(extractThetaBillingNumbers({ remaining_balance: '0.00', available_credit: '17.25' }), [
+    { field: 'remaining_balance', value: 0 },
+    { field: 'available_credit', value: 17.25 },
+  ]);
   assert.deepEqual(extractThetaBillingNumbers([{ text: '{\"remaining_balance\": 4.5}' }]), [{ field: 'remaining_balance', value: 4.5 }]);
 });
 
