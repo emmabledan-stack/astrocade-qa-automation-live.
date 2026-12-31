@@ -731,7 +731,6 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       .map((action) => action.key as string);
     agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl, agentChromeGameplayKeys);
 
-    const agentChromeGameplayVerified = !shouldUsePlaywrightFallback(agentChromeInspection);
     if (shouldUsePlaywrightFallback(agentChromeInspection)) {
     let browser: Browser;
     try {
