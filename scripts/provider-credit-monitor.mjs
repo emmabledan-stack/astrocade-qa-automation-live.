@@ -190,12 +190,117 @@ async function checkCloudflareBillableUsage() {
   }
 }
 
+
+export function findThetaBillingTool(tools) {
+  if (!Array.isArray(tools)) return null;
+  const candidates = tools.filter((tool) => {
+    const name = String(tool?.name || '');
+    const description = String(tool?.description || '');
+    const text = (name + ' ' + description).toLowerCase();
+    return /(balance|billing|credit|usage|top.?up)/i.test(text)
+      && !/(create|delete|start|stop|restart|write|update|purchase|top.?up)/i.test(name)
+      && /(read|view|list|show|balance|usage|billing|credit)/i.test(description + ' ' + name);
+  });
+  const balance = candidates.find((tool) => /(balance|credit)/i.test(tool.name + ' ' + tool.description));
+  return balance || candidates.find((tool) => /(usage|billing)/i.test(tool.name + ' ' + tool.description)) || null;
+}
+
+export function buildThetaBillingArguments(tool, projectId) {
+  const schema = tool?.inputSchema;
+  if (!schema || typeof schema !== 'object') return null;
+  const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const args = {};
+  for (const key of required) {
+    if (/(^|_)(project_?id|projectId)$/i.test(key) || /projectId/i.test(key)) args[key] = projectId;
+    else return null;
+  }
+  for (const key of Object.keys(properties)) {
+    if (/(^|_)(project_?id|projectId)$/i.test(key) || /projectId/i.test(key)) args[key] = projectId;
+  }
+  return args;
+}
+
+export function extractThetaBillingNumbers(value) {
+  const found = [];
+  const visit = (node, path = '', depth = 0) => {
+    if (depth > 6 || node === null || node === undefined) return;
+    if (Array.isArray(node)) {
+      for (const item of node.slice(0, 30)) visit(item, path, depth + 1);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    for (const [key, item] of Object.entries(node)) {
+      const next = path ? path + '.' + key : key;
+      if (/(balance|credit|available)/i.test(key) && typeof item === 'number' && Number.isFinite(item)) {
+        found.push({ field: next, value: item });
+      } else if (/(balance|credit|available)/i.test(key) && typeof item === 'string' && /^-?\\d+(?:\\.\\d+)?$/.test(item.trim())) {
+        found.push({ field: next, value: Number(item) });
+      } else {
+        visit(item, next, depth + 1);
+      }
+    }
+  };
+  visit(value);
+  return found.slice(0, 12);
+}
+
+async function checkThetaProjectBilling() {
+  const projectKey = String(process.env.THETA_PROJECT_API_KEY || '').trim();
+  const projectId = String(process.env.THETA_PROJECT_ID || '').trim();
+  const inferenceKey = String(process.env.THETA_API_KEY || '').trim();
+  if (!projectKey || !projectId) {
+    add('Theta billing', 'NOT_CONFIGURED', 'Add THETA_PROJECT_API_KEY and THETA_PROJECT_ID as GitHub Actions secrets. The existing on-demand inference key is not a substitute for the project billing key.');
+    return;
+  }
+  let client;
+  const bounded = (promise, ms) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('theta_billing_timeout')), ms);
+    Promise.resolve(promise).then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
+  try {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    client = new Client({ name: 'astrocade-provider-credit-monitor', version: '1.0.0' });
+    const headers = { 'x-api-key': projectKey };
+    if (inferenceKey) headers.Authorization = 'Bearer ' + inferenceKey;
+    const transport = new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim() || 'https://controller.thetaedgecloud.com/mcp'), { requestInit: { headers } });
+    await bounded(client.connect(transport), 10000);
+    const listing = await bounded(client.listTools(), 10000);
+    const tool = findThetaBillingTool(listing?.tools);
+    if (!tool) {
+      add('Theta billing', 'BILLING_TOOL_NOT_FOUND', 'The project key connected, but the hosted MCP server did not advertise a read-only balance/usage tool.');
+      return;
+    }
+    const args = buildThetaBillingArguments(tool, projectId);
+    if (!args) {
+      add('Theta billing', 'SCHEMA_NEEDS_REVIEW', 'A billing tool was advertised, but its required inputs were not limited to the configured project ID. No tool was called.');
+      return;
+    }
+    const result = await bounded(client.callTool({ name: tool.name, arguments: args }), 15000);
+    if (result?.isError) {
+      add('Theta billing', 'UNVERIFIED', 'The read-only billing tool returned an error; verify the project key has billing:read permission.');
+      return;
+    }
+    const numbers = extractThetaBillingNumbers(result?.structuredContent ?? result?.content ?? result);
+    if (numbers.length) {
+      add('Theta billing', 'BALANCE_VERIFIED', tool.name + ': ' + numbers.map((item) => item.field + '=' + item.value).join('; ') + '. Values are project-scoped.');
+    } else {
+      add('Theta billing', 'USAGE_TOOL_RESPONDED', tool.name + ' returned data, but no numeric balance/credit fields were present. No balance was inferred.');
+    }
+  } catch (error) {
+    add('Theta billing', 'UNVERIFIED', error?.message === 'theta_billing_timeout' ? 'billing MCP request timed out' : 'billing MCP connection or authorization failed; confirm project key and billing:read permission.');
+  } finally {
+    try { await client?.close(); } catch {}
+  }
+}
+
 function reportDashboardOnlyProviders() {
   const configured = (names) => names.some((name) => String(process.env[name] || '').trim());
   if (configured(['GEMINI_API_KEY'])) add('Gemini', 'DASHBOARD_ONLY', 'No general remaining-credit endpoint is exposed by the configured API key; monitor quota/429 responses and Google AI Studio usage.');
   if (configured(['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3'])) add('Groq', 'RATE_LIMIT_HEADERS_ONLY', 'No account credit-balance endpoint is exposed here; live inference responses can report remaining request/token rate limits.');
   if (configured(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2']) && !configured(['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2'])) add('Cloudflare Workers AI', 'PERMISSION_DEPENDENT', 'No account ID is configured for billable-usage lookup; add the matching CLOUDFLARE_ACCOUNT_ID secret and grant Billing Read to the token.');
-  if (configured(['THETA_API_KEY'])) add('Theta', 'NOT_EXPOSED', 'No verified account credit-balance endpoint is configured; service availability and quota errors remain visible during provider preflight.');
+  if (configured(['THETA_API_KEY']) && !configured(['THETA_PROJECT_API_KEY'])) add('Theta', 'PROJECT_KEY_REQUIRED', 'On-demand inference key is not a billing credential; add THETA_PROJECT_API_KEY and THETA_PROJECT_ID with billing:read access.');
   if (configured(['ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3'])) add('OrcaRouter', 'USAGE_FROM_RESPONSES_ONLY', 'No verified account-balance endpoint is configured; inference response usage and payment/quota errors remain visible during provider preflight.');
   if (configured(['OPENAI_API_KEY'])) add('OpenAI', 'PERMISSION_DEPENDENT', 'No account credit balance is inferred from a standard API key; organization usage APIs require the appropriate organization/project scope and permissions.');
 }
@@ -205,6 +310,7 @@ export async function runProviderCreditMonitor() {
   await checkFirecrawl();
   await checkOpenRouter();
   await checkCloudflareBillableUsage();
+  await checkThetaProjectBilling();
   reportDashboardOnlyProviders();
   const lines = [
     '### Provider credit and quota monitor',
