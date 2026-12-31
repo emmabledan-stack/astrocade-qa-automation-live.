@@ -429,6 +429,28 @@ test('offline deterministic HUD fallback fails closed when diagnostics do not pr
 });
 
 
+test('private-draft repair pipeline never calls AI providers when no deterministic rule matches', async () => {
+  const game = {
+    id: 'private-draft-unsupported-fixture', title: 'Unsupported Fixture',
+    publishedStatus: 'unpublished', draftStatus: 'has draft', playCount: 0,
+    isPrivateDraft: true,
+    rawMetadata: { visibility: 'private', unpublished_edits: true, published: false },
+  };
+  const filesMap = { 'game.js': 'function update(){ const speed = baseSpeed * 1.1; }' };
+  const result = await generateTargetedPrivateDraftRepair({
+    game, filesMap,
+    bugs: [{ id: 'unsupported-bug', severity: 'major', category: 'feature_failure',
+      message: 'Movement speed is incorrect.', evidence: 'Observed movement speed differs from expected.' }],
+    consoleErrors: [], pageErrors: [],
+  });
+  assert.equal(result.canSafelyRepair, false);
+  assert.equal(result.method, 'none');
+  assert.match(result.summary, /AI-provider repair is disabled/i);
+  assert.match(result.reasonIfSkipped ?? '', /Only exact evidence-backed deterministic repairs/);
+  assert.deepEqual(result.patchedFilesMap, filesMap);
+  assert.deepEqual(result.patchedFileRecords, []);
+});
+
 test('private-draft repair pipeline applies the offline deterministic rule before any provider is needed', async () => {
   const game = {
     id: 'private-draft-fixture',
