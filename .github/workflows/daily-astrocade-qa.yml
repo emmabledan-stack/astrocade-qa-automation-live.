@@ -266,7 +266,7 @@ jobs:
         shell: bash
         run: |
           echo "Repair order: Cloudflare primary -> Gemini -> enabled NVIDIA NIM -> Groq -> enabled Theta -> OrcaRouter final fallback."
-          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, NVIDIA NIM=${{ steps.provider_preflight.outputs.openai_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}."
+          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, NVIDIA NIM=${{ steps.provider_preflight.outputs.nvidia_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}."
 
       - name: Build existing dashboard
         if: steps.london-time.outputs.skip == 'false'
@@ -325,7 +325,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
-          ASTROCADE_PROVIDER_PREFLIGHT_NVIDIA: ${{ steps.provider_preflight.outputs.openai_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_NVIDIA: ${{ steps.provider_preflight.outputs.nvidia_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.
           AUTOMATION_SCHEDULER_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_stopped_queue && 'true' || 'false' }}
