@@ -97,6 +97,9 @@ jobs:
           OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
           OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
           OPENROUTER_MANAGEMENT_API_KEY: ${{ secrets.OPENROUTER_MANAGEMENT_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY1: ${{ secrets.GROQ_API_KEY1 }}
@@ -128,6 +131,9 @@ jobs:
           FIRESTORE_SERVICE_ACCOUNT: ${{ steps.normalize_wif.outputs.service_account }}
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -172,7 +178,7 @@ jobs:
             fi
           done
           if [ "$AUTO_REPAIR" = "true" ] && [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ] && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OrcaRouter."
+            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), opt-in Cohere, or OrcaRouter."
             exit 1
           fi
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
@@ -214,7 +220,7 @@ jobs:
             fi
           done
           echo "Firecrawl secret-name verification only: values are never displayed. Expected names: FIRECRAWL_API_KEY, FIRECRAWL_API_KEY1, FIRECRAWL_API_KEY2."
-          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
+          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> enabled OpenAI -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -263,6 +269,9 @@ jobs:
           ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 || vars.ORCAROUTER_API_KEY3 }}
           ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
           ORCAROUTER_FALLBACK_MODEL: ${{ secrets.ORCAROUTER_FALLBACK_MODEL || vars.ORCAROUTER_FALLBACK_MODEL || 'orcarouter/free' }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -289,7 +298,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Continue QA when AI repair providers are unavailable
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.auto_repair == true) && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.auto_repair == true) && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' && steps.provider_preflight.outputs.cohere_healthy != 'true' }}
         shell: bash
         run: |
           echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
@@ -319,6 +328,9 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -355,6 +367,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_OPENAI: ${{ steps.provider_preflight.outputs.openai_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_COHERE: ${{ steps.provider_preflight.outputs.cohere_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"

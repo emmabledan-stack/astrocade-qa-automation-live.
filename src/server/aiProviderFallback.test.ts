@@ -1165,3 +1165,42 @@ test('OrcaRouter is not called when the explicit enabled flag is false', async (
     restoreProviders();
   }
 });
+
+test('Cohere joins the secondary fallback chain only when explicitly enabled and preflight healthy', async () => {
+  const previous = {
+    key: process.env.COHERE_API_KEY,
+    enabled: process.env.COHERE_ENABLE_FALLBACK,
+    model: process.env.COHERE_MODEL,
+    preflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE,
+    openaiEnabled: process.env.OPENAI_ENABLE_FALLBACK,
+  };
+  configureProviders();
+  process.env.COHERE_API_KEY = 'test-cohere-key';
+  process.env.COHERE_ENABLE_FALLBACK = 'true';
+  process.env.COHERE_MODEL = 'command-a-03-2025';
+  process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE = 'true';
+  process.env.OPENAI_ENABLE_FALLBACK = 'false';
+  try {
+    const result = await generateWithAiFallback(
+      { systemInstruction: 'Return JSON.', contents: 'Generate JSON.', jsonMode: true },
+      {
+        cohere: async () => ({ model: 'command-a-03-2025', result: '{"canSafelyRepair":false}' }),
+        groq: async () => { throw new Error('Groq should not run after Cohere succeeds.'); },
+        theta: async () => { throw new Error('Theta should not run after Cohere succeeds.'); },
+      }
+    );
+    assert.deepEqual(result, { provider: 'cohere', model: 'command-a-03-2025', result: '{"canSafelyRepair":false}' });
+  } finally {
+    restoreProviders();
+    for (const [key, value] of Object.entries({
+      COHERE_API_KEY: previous.key,
+      COHERE_ENABLE_FALLBACK: previous.enabled,
+      COHERE_MODEL: previous.model,
+      ASTROCADE_PROVIDER_PREFLIGHT_COHERE: previous.preflight,
+      OPENAI_ENABLE_FALLBACK: previous.openaiEnabled,
+    })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

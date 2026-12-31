@@ -507,6 +507,40 @@ async function theta(){
  }catch(e){record('theta',false,String(e?.message||'').includes('_timeout')?'timeout':'connection_or_inference_error',model);}
  finally{try{await client?.close();}catch{}}
 }
+async function cohere() {
+ const model=process.env.COHERE_MODEL?.trim()||'command-a-03-2025';
+ put('cohere_http_status','0');
+ put('validated_cohere_model','');
+ if(process.env.COHERE_ENABLE_FALLBACK!=='true') return record('cohere',false,'disabled_by_config_trial_key_not_used',model);
+ const key=process.env.COHERE_API_KEY?.trim();
+ if(!key) return record('cohere',false,'missing_key',model);
+ try {
+  const response=await fetchT('https://api.cohere.com/v2/chat',{
+   method:'POST',
+   headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',Accept:'application/json','X-Client-Name':'Astrocade QA Automation'},
+   body:JSON.stringify({
+    model,
+    messages:[
+     {role:'system',content:'Return strict JSON only, matching the requested complete-source repair schema.'},
+     {role:'user',content:orcaRouterRepairPrompt}
+    ],
+    response_format:{type:'json_object'},
+    temperature:0,
+    max_tokens:512
+   })
+  },65000);
+  put('cohere_http_status',String(response.status));
+  const payload=await response.json().catch(()=>({}));
+  const content=deepText(payload?.message?.content);
+  if(!response.ok||!validRepair(content)){
+   return record('cohere',false,'HTTP_'+response.status+'_or_invalid_repair_schema; response_shape='+repairShape(content),model);
+  }
+  put('validated_cohere_model',safeOutput(typeof payload.model==='string'?payload.model:model));
+  return record('cohere',true,'live_actionable_repair_schema_passed',model);
+ } catch(error) {
+  return record('cohere',false,error?.name==='TimeoutError'?'timeout':'connection_or_inference_error',model);
+ }
+}
 async function firecrawlAuxiliary() {
  const keys = [
   ['FIRECRAWL_API_KEY', process.env.FIRECRAWL_API_KEY],
@@ -554,9 +588,9 @@ async function firecrawlAuxiliary() {
 }
 
 // Sequential live probes prove the approved Cloudflare-first fallback order; Firecrawl is tested separately as auxiliary research.
-await cloudflare(); await gemini(); await openai(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
-for(const p of ['cloudflare','gemini','openai','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['cloudflare','gemini','openai','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+await cloudflare(); await gemini(); await openai(); await cohere(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
+for(const p of ['cloudflare','gemini','openai','cohere','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
+const order=['cloudflare','gemini','openai','cohere','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const orcarouterHealthy=results.find(x=>x.p==='orcarouter')?.ok===true;
 put('orcarouter_proof',orcarouterHealthy?'PASS':'FAIL');
 const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OrcaRouter final-fallback repair-schema proof: '+(orcarouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];

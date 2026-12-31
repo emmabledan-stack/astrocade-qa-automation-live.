@@ -63,6 +63,9 @@ jobs:
           CLOUDFLARE_API_TOKEN2: ${{ secrets.CLOUDFLARE_API_TOKEN2 }}
           CLOUDFLARE_AI_GATEWAY_ID: ${{ vars.CLOUDFLARE_AI_GATEWAY_ID || secrets.CLOUDFLARE_AI_GATEWAY_ID || 'default' }}
           CLOUDFLARE_MODEL: ${{ vars.CLOUDFLARE_MODEL || secrets.CLOUDFLARE_MODEL || '@cf/zai-org/glm-4.7-flash' }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ''
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -89,6 +92,9 @@ jobs:
           OPENROUTER_API_KEY1: ${{ secrets.OPENROUTER_API_KEY1 }}
           OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
           OPENROUTER_MANAGEMENT_API_KEY: ${{ secrets.OPENROUTER_MANAGEMENT_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
+          COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY1: ${{ secrets.GROQ_API_KEY1 }}
