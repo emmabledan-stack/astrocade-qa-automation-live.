@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
-import { runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
+import { runAgentChromeVisualPreflight, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 import {
   buildAdaptiveTestPlan,
   CANVAS_START_LABEL_PATTERN,
@@ -722,12 +722,15 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
-    // Agent Chrome gets first access to the authenticated private-draft preview.
-    // When its MCP contract advertises click/keyboard controls, it must click an
-    // accessible Start/Play control and send a gameplay input before the independent
-    // Playwright telemetry pass. Missing controls or a disconnected session fail over.
-    agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl);
+    // Agent Chrome is the primary tester for the authenticated private-draft preview.
+    // A verified session owns the gameplay test and skips Playwright entirely.
+    // If it is unavailable or cannot prove gameplay, Playwright runs as the fallback.
+    const agentChromeGameplayKeys = plan.gameplayInputs
+      .filter((action) => action.type === 'key' && typeof action.key === 'string')
+      .map((action) => action.key as string);
+    agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl, agentChromeGameplayKeys);
 
+    if (shouldUsePlaywrightFallback(agentChromeInspection)) {
     let browser: Browser;
     try {
       browser = await getOrLaunchBrowser();
@@ -2198,6 +2201,24 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         durationMs: 50,
       });
     }
+    } else {
+      // Agent Chrome already played the exact owner-only preview. Do not launch a second browser.
+      loadingResult = 'loaded';
+      realGameplayExecuted = true;
+      privateDraftPreviewLoaded = true;
+      executionMode = 'agent_chrome_live_gameplay';
+      hadVisualChange = true;
+      steps.push({
+        id: 'agent_chrome_live_gameplay',
+        name: 'Agent Chrome live private-preview gameplay',
+        passed: true,
+        status: 'passed',
+        detail: 'Agent Chrome clicked Start/Play, sent three gameplay inputs, and observed a changed game frame in the owner-only private preview.',
+        evidence: (agentChromeInspection?.gameplayInputsSent || []).join(', '),
+        durationMs: 0,
+      });
+    }
+
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
     if (!infrastructureFailure) {
@@ -2211,6 +2232,11 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     if (sandbox) {
       sandbox.cleanup();
     }
+  }
+
+  // Isolated source-bundle checks are not live gameplay of the private preview.
+  if (executionMode === 'genuine_browser_bundle') {
+    realGameplayExecuted = false;
   }
 
   const evaluated = evaluateGameQaOutcome({
@@ -2233,7 +2259,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     Boolean(game.isPrivateDraft),
     privateDraftPreviewLoaded,
     executionMode,
-    realGameplayExecuted
+    loadingResult === 'loaded' && executionMode === 'genuine_browser_bundle'
   );
   if (game.isPrivateDraft && !privateDraftPreviewLoaded && !privatePreviewUnavailableToCi) {
     reviewReasons.push(
@@ -2248,7 +2274,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       name: 'Owner-only private-draft preview access',
       passed: true,
       status: 'not_applicable',
-      detail: 'The private preview was unavailable to isolated CI. The exact pulled private-draft source bundle was tested in Chromium instead; no published URL was used.',
+      detail: 'The private preview was unavailable to isolated CI. The pulled private-draft source bundle received limited Chromium diagnostics only; this is not live-preview gameplay evidence, and no published URL was used.',
       durationMs: 0,
     });
   }

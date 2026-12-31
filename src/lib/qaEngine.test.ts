@@ -411,7 +411,7 @@ test('owner-only preview sign-in gates are non-blocking only for isolated CI sou
   assert.equal(isOwnerOnlyDraftPreviewAuthGate(200, 'The game is ready'), false);
 });
 
-test('private preview absence is not applicable only after real gameplay completes on the exact private source bundle', () => {
+test('private preview absence is not applicable after the exact private source bundle loads in isolated CI', () => {
   assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, false, 'genuine_browser_bundle', true), true);
   assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, false, 'genuine_browser_bundle', false), false);
   assert.equal(isPrivateDraftPreviewUnavailableToIsolatedCi(true, true, 'live_preview', true), false);

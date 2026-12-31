@@ -3,18 +3,21 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const ENDPOINT = 'https://agentchrome.dev/mcp';
 
-// Once the remote MCP connection or browser profile fails, skip repeat handshakes
-// for the remainder of this server run and let Playwright continue immediately.
-let agentChromeCircuitOpen = false;
+// Avoid repeated handshakes after a disconnect, but retry on a later QA run so a
+// recovered Agent Chrome session is not disabled for the lifetime of a warm server.
+const AGENT_CHROME_CIRCUIT_COOLDOWN_MS = 5 * 60 * 1000;
+let agentChromeCircuitOpenUntil = 0;
 
 export type AgentChromeVisualResult = {
-  status: 'inspected' | 'unavailable' | 'not_configured';
+  status: 'gameplay_verified' | 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
   screenshotCaptured: boolean;
   interactiveControlsAvailable: boolean;
   startControlClicked?: boolean;
   gameplayInputSent?: boolean;
   gameplayVisualChanged?: boolean;
+  gameplayVerified?: boolean;
+  gameplayInputsSent?: string[];
 };
 
 function parsedCandidates(result: any): any[] {
@@ -99,6 +102,39 @@ function screenshotFingerprint(result: any): string | undefined {
   return data || JSON.stringify(image).slice(0, 500);
 }
 
+export function isAgentChromeCircuitOpen(until: number, now = Date.now()): boolean {
+  return now < until;
+}
+
+export function shouldUsePlaywrightFallback(result: AgentChromeVisualResult | undefined): boolean {
+  return !(result?.status === 'gameplay_verified' && result.gameplayVerified === true);
+}
+
+export function selectAgentChromeGameplayKeys(gameplayKeys: string[]): string[] {
+  const available = gameplayKeys
+    .filter((key) => typeof key === 'string' && key.trim())
+    .slice(0, 5);
+  if (available.length === 0) return [];
+
+  // Repeat only source-identified actions when a game exposes fewer than three
+  // distinct keys. A single supported action can still be exercised repeatedly.
+  const selected = [...available];
+  while (selected.length < 3) {
+    selected.push(available[selected.length % available.length]);
+  }
+  return selected.slice(0, 5);
+}
+
+export function hasVerifiedGameplayEvidence(input: {
+  startControlClicked: boolean;
+  gameplayInputsSent: string[];
+  gameplayVisualChanged: boolean;
+}): boolean {
+  return input.startControlClicked &&
+    input.gameplayInputsSent.length >= 3 &&
+    input.gameplayVisualChanged;
+}
+
 function findStartControlRef(page: string): string | undefined {
   const line = page.split(/\r?\n/).find((entry) =>
     /\b(button|link)\b/i.test(entry) &&
@@ -116,9 +152,10 @@ function findStartControlRef(page: string): string | undefined {
  */
 export async function runAgentChromeVisualPreflight(
   draftPlayUrl: string | undefined,
+  gameplayKeys: string[] = [],
 ): Promise<AgentChromeVisualResult> {
   const key = process.env.AGENT_CHROME_MCP_KEY?.trim();
-  if (agentChromeCircuitOpen) {
+  if (isAgentChromeCircuitOpen(agentChromeCircuitOpenUntil)) {
     return {
       status: 'unavailable',
       detail: 'Agent Chrome connection is unavailable for this QA run; Playwright gameplay fallback is continuing.',
@@ -157,9 +194,14 @@ export async function runAgentChromeVisualPreflight(
     stage = 'listing_tools';
     const { tools } = await client.listTools();
     const toolNames = new Set(tools.map((tool) => tool.name));
-    const required = ['list_browsers', 'select_browser', 'tabs_create', 'tabs_context', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
+    const required = [
+      'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
+      'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
+      'read_page', 'click', 'press_key', 'wait',
+    ];
     if (required.some((name) => !toolNames.has(name))) {
-      throw new Error('required_visual_tools_missing');
+      // Fail before opening any tab: a visual-only session is not a game test.
+      throw new Error('required_gameplay_tools_missing');
     }
 
     stage = 'listing_browsers';
@@ -209,11 +251,11 @@ export async function runAgentChromeVisualPreflight(
     // Use the interactive Agent Chrome tools when they are actually advertised
     // by the authenticated MCP endpoint. Never report gameplay merely because
     // the preview rendered: require a real Start/Play click and a keyboard input.
-    const interactiveRequired = ['read_page', 'click', 'press_key', 'wait'];
-    const interactiveControlsAvailable = interactiveRequired.every((name) => toolNames.has(name));
+    const interactiveControlsAvailable = true; // Enforced before opening the preview above.
     let startControlClicked = false;
     let gameplayInputSent = false;
     let gameplayVisualChanged = false;
+    const gameplayInputsSent: string[] = [];
     if (interactiveControlsAvailable) {
       const page = await client.callTool({
         name: 'read_page',
@@ -232,21 +274,34 @@ export async function runAgentChromeVisualPreflight(
               name: 'wait',
               arguments: { seconds: 1, tabId, browser: browserId },
             });
-            const input = await client.callTool({
-              name: 'press_key',
-              arguments: { keys: 'Space', tabId, browser: browserId },
+            // Take the baseline after Start/Play so a menu-to-game transition
+            // cannot be mistaken for a response to gameplay controls.
+            const beforeInput = await client.callTool({
+              name: 'screenshot',
+              arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
             });
-            gameplayInputSent = !resultFailed(input);
-            await client.callTool({
-              name: 'wait',
-              arguments: { seconds: 2, tabId, browser: browserId },
-            });
+            const beforeInputCaptured = !resultFailed(beforeInput) && hasImageContent(beforeInput);
+            // Exercise more than one input so a page load or a single keypress
+            // can never be mistaken for a gameplay session.
+            const keysToTry = selectAgentChromeGameplayKeys(gameplayKeys);
+            for (const keys of keysToTry) {
+              const input = await client.callTool({
+                name: 'press_key',
+                arguments: { keys, tabId, browser: browserId },
+              });
+              if (!resultFailed(input)) gameplayInputsSent.push(keys);
+              await client.callTool({
+                name: 'wait',
+                arguments: { seconds: 1, tabId, browser: browserId },
+              });
+            }
+            gameplayInputSent = gameplayInputsSent.length >= 3;
             const afterInput = await client.callTool({
               name: 'screenshot',
               arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
             });
-            if (!resultFailed(afterInput) && hasImageContent(afterInput)) {
-              const before = screenshotFingerprint(screenshot);
+            if (beforeInputCaptured && !resultFailed(afterInput) && hasImageContent(afterInput)) {
+              const before = screenshotFingerprint(beforeInput);
               const after = screenshotFingerprint(afterInput);
               gameplayVisualChanged = Boolean(before && after && before !== after);
             }
@@ -255,10 +310,15 @@ export async function runAgentChromeVisualPreflight(
       }
     }
 
+    const gameplayVerified = hasVerifiedGameplayEvidence({ startControlClicked, gameplayInputsSent, gameplayVisualChanged });
     return {
-      status: 'inspected',
-      detail: startControlClicked && gameplayInputSent
-        ? 'Agent Chrome opened the owner-only draft preview, clicked its visible Start/Play control, and sent a Space gameplay input. A visual change was ' + (gameplayVisualChanged ? 'observed' : 'not confirmed') + '. Playwright continues the independent full gameplay/telemetry pass.'
+      status: gameplayVerified ? 'gameplay_verified' : 'inspected',
+      detail: gameplayVerified
+        ? 'Agent Chrome opened the owner-only draft preview, clicked Start/Play, sent three source-identified gameplay inputs, and confirmed a changed game frame.'
+        : startControlClicked && gameplayInputSent
+          ? 'Agent Chrome clicked Start/Play and sent source-identified gameplay inputs, but a changed game frame was not confirmed; this is inspection only and must not count as verified gameplay.'
+        : startControlClicked
+          ? 'Agent Chrome clicked Start/Play, but fewer than three source-identified gameplay keys were available; falling back to Playwright rather than claiming a gameplay test.'
         : interactiveControlsAvailable
           ? 'Agent Chrome opened and inspected the owner-only draft preview. Interactive controls are available, but no accessible Start/Play control was found and clicked; Playwright will perform the gameplay test.'
           : 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Interactive click/keyboard tools were not advertised by this MCP session, so Playwright will perform the gameplay test.',
@@ -267,12 +327,14 @@ export async function runAgentChromeVisualPreflight(
       startControlClicked,
       gameplayInputSent,
       gameplayVisualChanged,
+      gameplayVerified,
+      gameplayInputsSent,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const transportLost = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|fetch failed|connection closed|transport closed|not connected|session closed/i.test(message);
     if (transportLost || ['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
-      agentChromeCircuitOpen = true;
+      agentChromeCircuitOpenUntil = Date.now() + AGENT_CHROME_CIRCUIT_COOLDOWN_MS;
     }
     return {
       status: 'unavailable',

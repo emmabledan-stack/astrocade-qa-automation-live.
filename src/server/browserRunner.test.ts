@@ -333,7 +333,7 @@ test('sandbox serves common game image, audio, video, and font assets with brows
   }
 });
 
-test('Playwright browser runner distinguishes PASS (including private drafts without pause/restart), FAIL (real crash/asset error), and NEEDS_REVIEW (zero-error inconclusive)', async () => {
+test('browser runner keeps isolated source bundles review-only without live-preview gameplay evidence', async () => {
   const health = await checkBrowserRunnerHealth();
   assert.equal(health.connected, true);
   assert.ok(health.browserVersion);
@@ -450,7 +450,8 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(canvasStartRescueReport.discoveredControls?.pointerSupported, false);
-    assert.equal(canvasStartRescueReport.realGameplayExecuted, true);
+    assert.equal(canvasStartRescueReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(canvasStartRescueReport.realGameplayExecuted, false, 'Source-bundle execution must not be labelled live-preview gameplay.');
     assert.equal(canvasStartRescueReport.featuresTested.find((step) => step.id === 'start')?.status, 'passed');
 
     // 1. Working game with Pause & Restart controls
@@ -471,12 +472,12 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
 
     assert.equal(passReport.loadingResult, 'loaded');
-    assert.equal(passReport.realGameplayExecuted, true);
+    assert.equal(passReport.realGameplayExecuted, false, 'The isolated source-bundle runner is not live private-preview gameplay.');
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
     assert.equal(
       passReport.finalStatus,
-      'PASS',
-      `Expected healthy fixture to pass; diagnostics: ${JSON.stringify({
+      'NEEDS_REVIEW',
+      `Expected isolated source-bundle fixture to remain review-only without live-preview gameplay evidence; diagnostics: ${JSON.stringify({
         pageErrors: passReport.pageErrors,
         consoleErrors: passReport.consoleErrors,
         networkErrors: passReport.networkErrors,
@@ -540,7 +541,9 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(runtimeLibApiReport.pageErrors.length, 0, JSON.stringify(runtimeLibApiReport.pageErrors));
     assert.equal(runtimeLibApiReport.consoleErrors.length, 0, JSON.stringify(runtimeLibApiReport.consoleErrors));
-    assert.equal(runtimeLibApiReport.realGameplayExecuted, true);
+    assert.equal(runtimeLibApiReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(runtimeLibApiReport.realGameplayExecuted, false);
+    assert.equal(runtimeLibApiReport.finalStatus, 'NEEDS_REVIEW');
 
     // The lazy WebGL fixture below also returns a never-resolving play promise.
 
@@ -608,7 +611,9 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(lazyWebglReport.realGameplayExecuted, true);
+    assert.equal(lazyWebglReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(lazyWebglReport.realGameplayExecuted, false);
+    assert.equal(lazyWebglReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(lazyWebglReport.pageErrors.length, 0, `Unexpected page errors: ${JSON.stringify(lazyWebglReport.pageErrors)}`);
     assert.equal(
       lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
@@ -636,6 +641,7 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(privateDraftPass.executionMode, 'genuine_browser_draft_preview');
+    assert.equal(privateDraftPass.realGameplayExecuted, true, 'The owner-only preview path must exercise live gameplay before passing.');
     assert.ok(privateDraftPreviewRequests >= 1, 'the owner-only draft preview URL must be opened for desktop and mobile checks');
     assert.equal(publicGameRequests, 0, 'private-draft QA must never open the published public URL');
     assert.equal(
@@ -677,8 +683,9 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(bundleOnlyPrivateDraft.executionMode, 'genuine_browser_bundle');
-    assert.equal(bundleOnlyPrivateDraft.finalStatus, 'PASS');
-    assert.equal((bundleOnlyPrivateDraft.reviewReasons || []).length, 0);
+    assert.equal(bundleOnlyPrivateDraft.realGameplayExecuted, false);
+    assert.equal(bundleOnlyPrivateDraft.finalStatus, 'NEEDS_REVIEW');
+    assert.ok((bundleOnlyPrivateDraft.reviewReasons || []).length > 0);
     assert.equal(
       bundleOnlyPrivateDraft.featuresTested.find((step) => step.id === 'private_draft_preview_access')?.status,
       'not_applicable'
@@ -757,7 +764,9 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(reviewReport.realGameplayExecuted, true, 'The source-derived KeyZ action changes a stable canvas state; event dispatch alone is not sufficient.');
+    assert.equal(reviewReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(reviewReport.realGameplayExecuted, false, 'A source-bundle input probe is not live-preview gameplay evidence.');
+    assert.equal(reviewReport.featuresTested.find((step) => step.id === 'keyboard_controls')?.status, 'passed');
     assert.equal(reviewReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(reviewReport.bugsDiscovered.length, 0);
     assert.ok((reviewReport.reviewReasons ?? []).length > 0);
@@ -795,7 +804,9 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(autoRunningHudReport.realGameplayExecuted, true, 'A running game with a visible HUD and discovered controls is not a blank menu.');
+    assert.equal(autoRunningHudReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(autoRunningHudReport.realGameplayExecuted, false, 'A source-bundle animation probe is not live-preview gameplay evidence.');
+    assert.equal(autoRunningHudReport.finalStatus, 'NEEDS_REVIEW');
 
     const dragReport = await runRealGameplayTest({
       game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
@@ -809,7 +820,10 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(dragReport.realGameplayExecuted, true, 'A source-derived drag must change the stable canvas rendering.');
+    assert.equal(dragReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(dragReport.realGameplayExecuted, false, 'A source-bundle drag probe is not live-preview gameplay evidence.');
+    assert.equal(dragReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'passed');
+    assert.equal(dragReport.finalStatus, 'NEEDS_REVIEW');
     // Source-derived canvas hit regions must produce a real state transition, not merely dispatched input.
     const sourceCanvasActionReport = await runRealGameplayTest({
       game: {
@@ -838,9 +852,11 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     });
     assert.equal(
       sourceCanvasActionReport.realGameplayExecuted,
-      true,
-      'A source-derived canvas hit-region action must change observable game rendering/state.'
+      false,
+      'A source-bundle canvas hit-region probe is not live-preview gameplay evidence.'
     );
+    assert.equal(sourceCanvasActionReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(sourceCanvasActionReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(
       sourceCanvasActionReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status,
       'passed',
@@ -1024,7 +1040,9 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
         capturedAt: new Date().toISOString(),
       }),
     });
-    assert.equal(report.realGameplayExecuted, true);
+    assert.equal(report.executionMode, 'genuine_browser_bundle');
+    assert.equal(report.realGameplayExecuted, false, 'A source-bundle fallback is not live-preview gameplay evidence.');
+    assert.equal(report.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'passed');
     assert.ok(
       !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\/rect/i.test(bug.message)),
       JSON.stringify(report.bugsDiscovered, null, 2),
