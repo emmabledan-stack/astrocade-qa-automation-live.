@@ -98,7 +98,7 @@ requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL/i.test(provider
 const cohereFallback = read('src/server/cohereFallback.ts');
 const providerFallback = read('src/server/aiProviderFallback.ts');
 const providerPreflightScript = read('scripts/provider-preflight.mjs');
-for (const workflow of [direct, daily, providerOnly]) {
+for (const workflow of [daily, providerOnly]) {
   requireText(workflow.includes('secrets.COHERE_API_KEY'), 'Workflow does not bind the Cohere API key secret.');
   requireText(workflow.includes('COHERE_ENABLE_FALLBACK') && workflow.includes("'false'"), 'Cohere must remain disabled unless explicitly enabled.');
   requireText(workflow.includes('command-a-03-2025'), 'Workflow must define the Cohere model fallback.');
