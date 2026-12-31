@@ -2274,7 +2274,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       name: 'Owner-only private-draft preview access',
       passed: true,
       status: 'not_applicable',
-      detail: 'The private preview was unavailable to isolated CI. The exact pulled private-draft source bundle was tested in Chromium instead; no published URL was used.',
+      detail: 'The private preview was unavailable to isolated CI. The pulled private-draft source bundle received limited Chromium diagnostics only; this is not live-preview gameplay evidence, and no published URL was used.',
       durationMs: 0,
     });
   }
