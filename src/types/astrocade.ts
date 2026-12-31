@@ -194,7 +194,10 @@ export interface AgentChromeVisualInspection {
   status: 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
   screenshotCaptured: boolean;
-  interactiveControlsAvailable: false;
+  interactiveControlsAvailable: boolean;
+  startControlClicked?: boolean;
+  gameplayInputSent?: boolean;
+  gameplayVisualChanged?: boolean;
 }
 
 export interface GameQaReport {
