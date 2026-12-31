@@ -324,6 +324,7 @@ function reportDashboardOnlyProviders() {
   if (configured(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2'])) add('Cloudflare Workers AI', 'INFERENCE_TOKEN_ONLY', 'Workers AI inference credentials are intentionally isolated from billing checks; configure CLOUDFLARE_BILLING_API_TOKEN separately for Billing Read access.');
   if (configured(['THETA_API_KEY']) && !configured(['THETA_PROJECT_API_KEY'])) add('Theta', 'PROJECT_KEY_REQUIRED', 'On-demand inference key is not a billing credential; add THETA_PROJECT_API_KEY and THETA_PROJECT_ID with billing:read access.');
   if (configured(['ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3'])) add('OrcaRouter', 'USAGE_FROM_RESPONSES_ONLY', 'No verified account-balance endpoint is configured; inference response usage and payment/quota errors remain visible during provider preflight.');
+  if (configured(['OPENAI_API_KEY'])) add('OpenAI', 'PERMISSION_DEPENDENT', 'No account credit balance is inferred from a standard API key; organization usage APIs require the appropriate organization/project scope and permissions.');
 }
 
 export async function runProviderCreditMonitor() {

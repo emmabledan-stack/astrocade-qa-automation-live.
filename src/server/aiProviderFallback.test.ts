@@ -5,7 +5,7 @@ import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import type { GroqFallbackRequest } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithOrcaRouterFallback, OrcaRouterProviderError, generateWithNvidiaFallback } from './aiProviderFallback.ts';
+import { generateWithOrcaRouterFallback, OrcaRouterProviderError, generateWithOpenAIFallback } from './aiProviderFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const originalEnv = {
@@ -1102,20 +1102,18 @@ test('OrcaRouter excludes free models with missing or non-text modality metadata
   }
 });
 
-test('NVIDIA NIM provider returns validated JSON and reports the configured model', async () => {
-  const previousKey = process.env.NVIDIA_API_KEY;
-  const previousModel = process.env.NVIDIA_MODEL;
-  process.env.NVIDIA_API_KEY = 'test-nvidia-key';
-  process.env.NVIDIA_MODEL = 'nvidia/test-model';
+test('OpenAI provider returns validated JSON and reports the actual model', async () => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-openai-key';
   const fakeFetch: typeof fetch = async (input, init) => {
-    assert.equal(String(input), 'https://integrate.api.nvidia.com/v1/chat/completions');
-    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer test-nvidia-key');
+    assert.equal(String(input), 'https://api.openai.com/v1/chat/completions');
+    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer test-openai-key');
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, 'nvidia/test-model');
+    assert.equal(body.model, 'gpt-4.1-mini');
     assert.equal(body.response_format.type, 'json_object');
-    assert.equal(body.max_tokens, 4096);
+    assert.equal(body.max_completion_tokens, 4096);
     return new Response(JSON.stringify({
-      model: 'nvidia/test-model',
+      model: 'gpt-4.1-mini',
       choices: [{ message: { content: JSON.stringify({
         canSafelyRepair: true,
         rootCause: 'test bug',
@@ -1125,7 +1123,7 @@ test('NVIDIA NIM provider returns validated JSON and reports the configured mode
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
   try {
-    const result = await generateWithNvidiaFallback<string>({
+    const result = await generateWithOpenAIFallback<string>({
       systemInstruction: 'Return strict JSON',
       contents: 'repair this',
       jsonMode: true,
@@ -1136,15 +1134,14 @@ test('NVIDIA NIM provider returns validated JSON and reports the configured mode
         assert.equal(value.patches[0].fileName, 'game.js');
       }
     });
-    assert.equal(result.model, 'nvidia/test-model');
+    assert.equal(result.model, 'gpt-4.1-mini');
     assert.equal(JSON.parse(result.result).summary, 'test repair');
   } finally {
-    if (previousKey === undefined) delete process.env.NVIDIA_API_KEY;
-    else process.env.NVIDIA_API_KEY = previousKey;
-    if (previousModel === undefined) delete process.env.NVIDIA_MODEL;
-    else process.env.NVIDIA_MODEL = previousModel;
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
   }
 });
+
 
 test('OrcaRouter is not called when the explicit enabled flag is false', async () => {
   configureProviders();

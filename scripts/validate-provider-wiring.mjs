@@ -89,12 +89,10 @@ requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
 console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
 
 for (const workflow of [direct, daily, providerOnly]) {
-  requireText(workflow.includes('NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}'), 'A QA workflow must bind the optional NVIDIA NIM API key.');
-  requireText(workflow.includes("NVIDIA_ENABLE_FALLBACK: ${{ vars.NVIDIA_ENABLE_FALLBACK || secrets.NVIDIA_ENABLE_FALLBACK || 'false' }}"), 'NVIDIA NIM must remain disabled unless explicitly enabled.');
-  requireText(workflow.includes('NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || \'\' }}'), 'NVIDIA NIM must require an explicitly configured model.');
+  requireText(workflow.includes("OPENAI_API_KEY: ''"), 'A QA workflow must not inject a direct OpenAI API key.');
+  requireText(workflow.includes("OPENAI_ENABLE_FALLBACK: 'false'"), 'Direct OpenAI API fallback must remain disabled while OrcaRouter is used.');
 }
-requireText(repairService.includes('nvidiaConfigured'), 'Repair service does not recognize the opt-in NVIDIA NIM provider.');
-requireText(direct.includes('NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || \'\' }}'), 'Direct Inventory runtime does not receive the configured NVIDIA model.');
-requireText(daily.includes('NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || \'\' }}'), 'Daily QA runtime does not receive the configured NVIDIA model.');
-requireText(read('src/server/aiProviderFallback.ts').includes('generateWithNvidiaFallback'), 'AI fallback chain does not implement NVIDIA NIM.');
-requireText(![direct, daily, providerOnly, repairService, read('src/server/aiProviderFallback.ts')].some(source => /OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|generateWithOpenAIFallback|openAIConfigured/.test(source)), 'OpenAI fallback references must be completely removed.');
+requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
+requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
+requireText(daily.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Daily QA runtime does not receive the validated OpenAI model.');
+requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
