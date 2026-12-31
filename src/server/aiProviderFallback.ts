@@ -501,12 +501,13 @@ export async function generateWithAiFallback<T = string>(
     }
   }
 
-  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.orcarouterUnavailable)) {
+  if (failures.length === 0 && (options.circuitState?.cloudflareUnavailable || options.circuitState?.groqUnavailable || options.circuitState?.thetaUnavailable || options.circuitState?.orcarouterUnavailable || options.circuitState?.cohereUnavailable)) {
     const deferred = [
       options.circuitState.cloudflareUnavailable ? `cloudflare HTTP ${options.circuitState.cloudflareStatus ?? 'unknown'}: ${options.circuitState.cloudflareReason ?? 'batch circuit open'}` : '',
       options.circuitState.groqUnavailable ? `groq HTTP ${options.circuitState.groqStatus ?? 'unknown'}: ${options.circuitState.groqReason ?? 'batch circuit open'}` : '',
       options.circuitState.thetaUnavailable ? `theta HTTP ${options.circuitState.thetaStatus ?? 'unknown'}: ${options.circuitState.thetaReason ?? 'batch circuit open'}` : '',
       options.circuitState.orcarouterUnavailable ? `orcarouter HTTP ${options.circuitState.orcarouterStatus ?? 'unknown'}: ${options.circuitState.orcarouterReason ?? 'batch circuit open'}` : '',
+      options.circuitState.cohereUnavailable ? `cohere HTTP ${options.circuitState.cohereStatus ?? 'unknown'}: ${options.circuitState.cohereReason ?? 'batch circuit open'}` : '',
     ].filter(Boolean).join(' | ');
     throw new Error(`All configured secondary providers are deferred for this Direct Inventory batch. ${deferred}`);
   }
@@ -521,5 +522,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, GROQ_API_KEY, or enable Theta (with model).');
+  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, enable Cohere with COHERE_API_KEY, GROQ_API_KEY, or enable Theta (with model).');
 }
