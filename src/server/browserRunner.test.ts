@@ -333,7 +333,7 @@ test('sandbox serves common game image, audio, video, and font assets with brows
   }
 });
 
-test('Playwright browser runner distinguishes PASS (including private drafts without pause/restart), FAIL (real crash/asset error), and NEEDS_REVIEW (zero-error inconclusive)', async () => {
+test('browser runner keeps isolated source bundles review-only without live-preview gameplay evidence', async () => {
   const health = await checkBrowserRunnerHealth();
   assert.equal(health.connected, true);
   assert.ok(health.browserVersion);
