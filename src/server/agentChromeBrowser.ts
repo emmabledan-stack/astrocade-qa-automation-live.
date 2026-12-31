@@ -109,9 +109,10 @@ function findStartControlRef(page: string): string | undefined {
 }
 
 /**
- * Agent Chrome gets first look at the authenticated owner-only draft preview.
- * Its currently advertised MCP contract has no click/keyboard tools, so
- * interactive gameplay is always completed by the isolated Playwright runner.
+ * Agent Chrome gets first access to the authenticated owner-only draft preview.
+ * If the authenticated MCP endpoint advertises click/keyboard tools, this adapter
+ * starts the game and sends a gameplay input. Playwright remains the independent
+ * telemetry runner and immediate fallback when Agent Chrome is unavailable.
  */
 export async function runAgentChromeVisualPreflight(
   draftPlayUrl: string | undefined,
