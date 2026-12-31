@@ -315,7 +315,7 @@ function recordProviderAttempt(
 /**
  * Secondary-provider chain used after the primary Cloudflare attempt and the
  * Gemini attempt. Cloudflare is normally skipped here because repairService
- * has already attempted it; Groq, enabled Theta, then OrcaRouter follow.
+ * has already attempted it; NVIDIA NIM, Groq, enabled Theta, then OrcaRouter follow.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
@@ -551,5 +551,5 @@ export async function generateWithAiFallback<T = string>(
     );
   }
 
-  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, GROQ_API_KEY, or enable Theta (with model).');
+  throw new Error('No secondary AI provider is configured. Set Cloudflare account/token/model, NVIDIA_API_KEY plus NVIDIA_MODEL (with NVIDIA_ENABLE_FALLBACK=true), GROQ_API_KEY, or enable Theta (with model).');
 }
