@@ -63,25 +63,37 @@ async function runBatch(batchIndex) {
     batchIndex,
     batchSize,
   };
-  // Node's built-in fetch/Undici applies a default 300-second headers timeout.
+  // Emit a truthful heartbeat while a long batch is still awaiting its response.
+  // This is observability only: it does not extend the timeout, retry, or claim progress.
+  const startedAt = Date.now();
+  const heartbeat = setInterval(() => {
+    const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1_000);
+    console.log(`Batch ${batchIndex + 1}/${batchCount} is still running; waiting for the server response (${elapsedSeconds}s elapsed).`);
+  }, 60_000);
+  heartbeat.unref?.();
+  try {
+    // Node's built-in fetch/Undici applies a default 300-second headers timeout.
   // A 30-game gameplay batch can legitimately exceed five minutes, so use
   // node:http with an explicit long socket timeout and no headers deadline.
-  const response = await postJsonWithoutHeaderTimeout(
-    baseUrl + '/api/qa/direct-inventory/run',
-    body,
-    21_000_000,
-  );
-  let payload;
-  try { payload = JSON.parse(response.raw); } catch { throw new Error(`Batch ${batchIndex + 1} returned non-JSON HTTP ${response.status}.`); }
-  if (response.status < 200 || response.status >= 300) {
-    const error = new Error(`Batch ${batchIndex + 1}/${batchCount} rejected (HTTP ${response.status}): ${String(payload.error || 'unknown error').slice(0, 500)}`);
-    error.payload = payload;
-    throw error;
+    const response = await postJsonWithoutHeaderTimeout(
+      baseUrl + '/api/qa/direct-inventory/run',
+      body,
+      21_000_000,
+    );
+    let payload;
+    try { payload = JSON.parse(response.raw); } catch { throw new Error(`Batch ${batchIndex + 1} returned non-JSON HTTP ${response.status}.`); }
+    if (response.status < 200 || response.status >= 300) {
+      const error = new Error(`Batch ${batchIndex + 1}/${batchCount} rejected (HTTP ${response.status}): ${String(payload.error || 'unknown error').slice(0, 500)}`);
+      error.payload = payload;
+      throw error;
+    }
+    if (!payload.result || payload.result.batchIndex !== batchIndex) {
+      throw new Error(`Batch ${batchIndex + 1} returned an unexpected result or index.`);
+    }
+    return payload;
+  } finally {
+    clearInterval(heartbeat);
   }
-  if (!payload.result || payload.result.batchIndex !== batchIndex) {
-    throw new Error(`Batch ${batchIndex + 1} returned an unexpected result or index.`);
-  }
-  return payload;
 }
 
 function writePartial() {
