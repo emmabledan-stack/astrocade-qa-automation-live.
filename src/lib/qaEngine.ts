@@ -645,9 +645,9 @@ export function isPrivateDraftPreviewUnavailableToIsolatedCi(
   isPrivateDraft: boolean,
   previewLoaded: boolean,
   executionMode: string,
-  sourceBundleGameplayCompleted: boolean
+  sourceBundleLoaded: boolean
 ): boolean {
-  return isPrivateDraft && !previewLoaded && executionMode === 'genuine_browser_bundle' && sourceBundleGameplayCompleted;
+  return isPrivateDraft && !previewLoaded && executionMode === 'genuine_browser_bundle' && sourceBundleLoaded;
 }
 
 export interface ConfirmedControlFailure {
