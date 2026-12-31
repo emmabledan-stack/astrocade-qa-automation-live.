@@ -3,9 +3,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const ENDPOINT = 'https://agentchrome.dev/mcp';
 
-// Once the remote MCP connection or browser profile fails, skip repeat handshakes
-// for the remainder of this server run and let Playwright continue immediately.
-let agentChromeCircuitOpen = false;
+// Avoid repeated handshakes after a disconnect, but retry on a later QA run so a
+// recovered Agent Chrome session is not disabled for the lifetime of a warm server.
+const AGENT_CHROME_CIRCUIT_COOLDOWN_MS = 5 * 60 * 1000;
+let agentChromeCircuitOpenUntil = 0;
 
 export type AgentChromeVisualResult = {
   status: 'gameplay_verified' | 'inspected' | 'unavailable' | 'not_configured';
@@ -101,6 +102,10 @@ function screenshotFingerprint(result: any): string | undefined {
   return data || JSON.stringify(image).slice(0, 500);
 }
 
+export function isAgentChromeCircuitOpen(until: number, now = Date.now()): boolean {
+  return now < until;
+}
+
 export function shouldUsePlaywrightFallback(result: AgentChromeVisualResult | undefined): boolean {
   return !(result?.status === 'gameplay_verified' && result.gameplayVerified === true);
 }
@@ -150,7 +155,7 @@ export async function runAgentChromeVisualPreflight(
   gameplayKeys: string[] = [],
 ): Promise<AgentChromeVisualResult> {
   const key = process.env.AGENT_CHROME_MCP_KEY?.trim();
-  if (agentChromeCircuitOpen) {
+  if (isAgentChromeCircuitOpen(agentChromeCircuitOpenUntil)) {
     return {
       status: 'unavailable',
       detail: 'Agent Chrome connection is unavailable for this QA run; Playwright gameplay fallback is continuing.',
@@ -318,7 +323,7 @@ export async function runAgentChromeVisualPreflight(
     const message = error instanceof Error ? error.message : String(error);
     const transportLost = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|fetch failed|connection closed|transport closed|not connected|session closed/i.test(message);
     if (transportLost || ['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
-      agentChromeCircuitOpen = true;
+      agentChromeCircuitOpenUntil = Date.now() + AGENT_CHROME_CIRCUIT_COOLDOWN_MS;
     }
     return {
       status: 'unavailable',
