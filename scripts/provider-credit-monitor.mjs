@@ -155,10 +155,7 @@ export function getCloudflareBillingPairs(env = process.env) {
 
 async function checkCloudflareBillableUsage() {
   const pairs = getCloudflareBillingPairs();
-  if (!pairs.length) {
-    add('Cloudflare billing', 'NOT_CONFIGURED', 'Add CLOUDFLARE_BILLING_API_TOKEN and the matching CLOUDFLARE_ACCOUNT_ID. The Workers AI inference token is deliberately not used for billing checks.');
-    return;
-  }
+  if (!pairs.length) return;
   for (const { tokenName, accountName, token, accountId } of pairs) {
     if (!token || !accountId) {
       add('Cloudflare billing', 'INCOMPLETE_CONFIGURATION', tokenName + ' and ' + accountName + ' must both be configured for the billing-only account slot.');
