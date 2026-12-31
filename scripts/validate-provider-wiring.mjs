@@ -94,7 +94,7 @@ for (const workflow of [direct, daily, providerOnly]) {
 }
 requireText(!/OpenAIProviderError|generateWithOpenAIFallback|OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|openAIConfigured|openaiUnavailable/i.test(aiProviderFallback), 'OpenAI provider implementation remains in the fallback chain.');
 requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|openAIConfigured|openai:/i.test(repairService), 'OpenAI provider references remain in repair-service selection or persistence.');
-requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL|api\\.openai\\.com|async function openai\\(/i.test(providerPreflight), 'OpenAI provider preflight remains configured.');
+requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL/i.test(providerPreflight) && !providerPreflight.includes('api.openai.com') && !providerPreflight.includes('async function openai('), 'OpenAI provider preflight remains configured.');
 
 const cohereFallback = read('src/server/cohereFallback.ts');
 const providerFallback = read('src/server/aiProviderFallback.ts');
