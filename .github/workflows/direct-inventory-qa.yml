@@ -98,6 +98,9 @@ jobs:
           OPENROUTER_API_KEY2: ${{ secrets.OPENROUTER_API_KEY2 }}
           OPENROUTER_MANAGEMENT_API_KEY: ${{ secrets.OPENROUTER_MANAGEMENT_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || '' }}
+          NVIDIA_ENABLE_FALLBACK: ${{ vars.NVIDIA_ENABLE_FALLBACK || secrets.NVIDIA_ENABLE_FALLBACK || 'false' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY1: ${{ secrets.GROQ_API_KEY1 }}
           GROQ_API_KEY2: ${{ secrets.GROQ_API_KEY2 }}
@@ -115,7 +118,6 @@ jobs:
           ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
           ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}
           ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: node scripts/provider-credit-monitor.mjs
 
       - name: Validate required secrets without displaying values
@@ -129,9 +131,9 @@ jobs:
           AUTOMATION_TOKEN_KEY: ${{ secrets.AUTOMATION_TOKEN_KEY }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || '' }}
+          NVIDIA_ENABLE_FALLBACK: ${{ vars.NVIDIA_ENABLE_FALLBACK || secrets.NVIDIA_ENABLE_FALLBACK || 'false' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -171,8 +173,8 @@ jobs:
               exit 1
             fi
           done
-          if [ "$AUTO_REPAIR" = "true" ] && [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ] && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), or OrcaRouter."
+          if [ "$AUTO_REPAIR" = "true" ] && [ "$GEMINI_CONFIGURED" != "true" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; then
+            echo "::error::Configure at least one repair provider: Cloudflare Workers AI, Gemini, Groq, enabled Theta (with model), or OrcaRouter."
             exit 1
           fi
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
@@ -214,7 +216,7 @@ jobs:
             fi
           done
           echo "Firecrawl secret-name verification only: values are never displayed. Expected names: FIRECRAWL_API_KEY, FIRECRAWL_API_KEY1, FIRECRAWL_API_KEY2."
-          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
+          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> enabled NVIDIA NIM -> Groq -> enabled Theta -> OrcaRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
 
       - name: Check out app
         uses: actions/checkout@v7
@@ -264,9 +266,9 @@ jobs:
           ORCAROUTER_MODEL: ${{ secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL || 'orcarouter/free' }}
           ORCAROUTER_FALLBACK_MODEL: ${{ secrets.ORCAROUTER_FALLBACK_MODEL || vars.ORCAROUTER_FALLBACK_MODEL || 'orcarouter/free' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || '' }}
+          NVIDIA_ENABLE_FALLBACK: ${{ vars.NVIDIA_ENABLE_FALLBACK || secrets.NVIDIA_ENABLE_FALLBACK || 'false' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -289,7 +291,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Continue QA when AI repair providers are unavailable
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.auto_repair == true) && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.auto_repair == true) && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.nvidia_healthy != 'true' }}
         shell: bash
         run: |
           echo "::warning::No AI repair provider passed live preflight. Continuing source diagnostics and real Chromium gameplay tests; AI-assisted repairs will remain NEEDS_REVIEW until a provider is available."
@@ -299,7 +301,7 @@ jobs:
         shell: bash
         run: |
           echo "OrcaRouter final-fallback proof: ${{ steps.provider_preflight.outputs.orcarouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.orcarouter_http_status }})."
-          echo "Live provider availability: OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OpenAI=${{ steps.provider_preflight.outputs.openai_healthy }}."
+          echo "Live provider availability: OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, NVIDIA NIM=${{ steps.provider_preflight.outputs.nvidia_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
       - name: Start app with legacy queue scheduler disabled
@@ -320,9 +322,9 @@ jobs:
           FIRESTORE_OAUTH_OWNER_UID: ${{ secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID }}
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL || secrets.NVIDIA_MODEL || '' }}
+          NVIDIA_ENABLE_FALLBACK: ${{ vars.NVIDIA_ENABLE_FALLBACK || secrets.NVIDIA_ENABLE_FALLBACK || 'false' }}
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -354,7 +356,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
-          ASTROCADE_PROVIDER_PREFLIGHT_OPENAI: ${{ steps.provider_preflight.outputs.openai_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_NVIDIA: ${{ steps.provider_preflight.outputs.nvidia_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"

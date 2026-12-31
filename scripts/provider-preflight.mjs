@@ -356,27 +356,28 @@ async function gemini(){
   record('gemini',false,'all_text_flash_models_failed; '+attempts.join(', '));
  }catch(error){record('gemini',false,'model_discovery_error_'+String(error?.message||'unknown'));}
 }
-async function openai(){
- const key=process.env.OPENAI_API_KEY?.trim();
- if(process.env.OPENAI_ENABLE_FALLBACK!=='true')return record('openai',false,'disabled_by_config');
- if(!key)return record('openai',false,'missing_key');
- const model=process.env.OPENAI_MODEL?.trim()||'gpt-4.1-mini';
+async function nvidia(){
+ const key=process.env.NVIDIA_API_KEY?.trim();
+ if(process.env.NVIDIA_ENABLE_FALLBACK!=='true')return record('nvidia',false,'disabled_by_config');
+ if(!key)return record('nvidia',false,'missing_key');
+ const model=process.env.NVIDIA_MODEL?.trim();
+ if(!model)return record('nvidia',false,'missing_model');
  try{
-  const response=await fetchT('https://api.openai.com/v1/chat/completions',{
+  const response=await fetchT('https://integrate.api.nvidia.com/v1/chat/completions',{
    method:'POST',
    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:orcaRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_completion_tokens:1024})
+   body:JSON.stringify({model,messages:[{role:'system',content:'Return strict JSON only, matching the complete-source repair schema.'},{role:'user',content:orcaRouterRepairPrompt}],response_format:{type:'json_object'},temperature:0,max_tokens:1024})
   },45000);
   const payload=await response.json().catch(()=>({}));
   const output=chatText(payload);
   if(response.ok&&validRepair(output)){
-   put('openai_healthy','true');
-   put('validated_openai_model',typeof payload.model==='string'?payload.model:model);
-   return record('openai',true,'live_actionable_repair_schema_passed',typeof payload.model==='string'?payload.model:model);
+   put('nvidia_healthy','true');
+   put('validated_nvidia_model',typeof payload.model==='string'?payload.model:model);
+   return record('nvidia',true,'live_actionable_repair_schema_passed',typeof payload.model==='string'?payload.model:model);
   }
   const error=typeof payload?.error?.message==='string'?safeDiagnosticPreview(payload.error.message):'';
-  record('openai',false,'HTTP_'+response.status+(error?'; '+error:''),model);
- }catch(error){record('openai',false,error?.name==='TimeoutError'?'TIMEOUT':'network_or_provider_error',model);}
+  record('nvidia',false,'HTTP_'+response.status+(error?'; '+error:''),model);
+ }catch(error){record('nvidia',false,error?.name==='TimeoutError'?'TIMEOUT':'network_or_provider_error',model);}
 }
 
 async function groqSingleKey(){
@@ -554,15 +555,15 @@ async function firecrawlAuxiliary() {
 }
 
 // Sequential live probes prove the approved Cloudflare-first fallback order; Firecrawl is tested separately as auxiliary research.
-await cloudflare(); await gemini(); await openai(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
-for(const p of ['cloudflare','gemini','openai','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['cloudflare','gemini','openai','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+await cloudflare(); await gemini(); await nvidia(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
+for(const p of ['cloudflare','gemini','nvidia','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
+const order=['cloudflare','gemini','nvidia','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const orcarouterHealthy=results.find(x=>x.p==='orcarouter')?.ok===true;
 put('orcarouter_proof',orcarouterHealthy?'PASS':'FAIL');
 const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OrcaRouter final-fallback repair-schema proof: '+(orcarouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];
 fs.appendFileSync(summary,lines.join('\n')+'\n');
 if(!healthy.length){console.warn('::warning::No repair provider passed the actionable repair-schema preflight. Continue deterministic source diagnostics and Chromium gameplay tests; AI-assisted repair calls will be skipped and no unverified changes will be saved.');}
-console.log('OPENAI_REPAIR_PROVIDER_PROOF='+(results.find(x=>x.p==='openai')?.ok?'PASS':'FAIL'));
+console.log('NVIDIA_REPAIR_PROVIDER_PROOF='+(results.find(x=>x.p==='nvidia')?.ok?'PASS':'FAIL'));
 console.log('ORCAROUTER_FINAL_FALLBACK_PROOF='+(orcarouterHealthy?'PASS':'FAIL'));
 console.log('REPAIR_PROVIDER_ORDER='+order.join(' -> '));
 console.log('REPAIR_PROVIDER_AVAILABLE_ORDER='+healthy.join(' -> '));
