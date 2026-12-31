@@ -81,9 +81,6 @@ jobs:
           COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
           COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
@@ -116,8 +113,8 @@ jobs:
               exit 1
             fi
           done
-          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; } && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
-            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), OpenAI (when explicitly enabled), opt-in Cohere, or OrcaRouter."
+          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; }; then
+            echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), opt-in Cohere, or OrcaRouter."
             exit 1
           fi
           [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
@@ -215,7 +212,6 @@ jobs:
           ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 || vars.ORCAROUTER_API_KEY1 }}
           ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 || vars.ORCAROUTER_API_KEY2 }}
           ORCAROUTER_API_KEY3: ${{ secrets.ORCAROUTER_API_KEY3 || vars.ORCAROUTER_API_KEY3 }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: node scripts/provider-credit-monitor.mjs
 
       - name: Live repair-provider health and JSON-format preflight before daily worker startup
@@ -235,9 +231,6 @@ jobs:
           COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
           COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -262,7 +255,7 @@ jobs:
         run: node scripts/provider-preflight.mjs
 
       - name: Require at least one live repair provider before app startup
-        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.openai_healthy != 'true' && steps.provider_preflight.outputs.cohere_healthy != 'true' }}
+        if: ${{ steps.london-time.outputs.skip == 'false' && steps.provider_preflight.outputs.orcarouter_healthy != 'true' && steps.provider_preflight.outputs.cloudflare_healthy != 'true' && steps.provider_preflight.outputs.gemini_healthy != 'true' && steps.provider_preflight.outputs.groq_healthy != 'true' && steps.provider_preflight.outputs.theta_healthy != 'true' && steps.provider_preflight.outputs.cohere_healthy != 'true' }}
         shell: bash
         run: |
           echo "::error::No repair provider passed live preflight. No worker lease or Astrocade access will begin."
@@ -272,8 +265,8 @@ jobs:
         if: steps.london-time.outputs.skip == 'false'
         shell: bash
         run: |
-          echo "Repair order: Cloudflare primary -> Gemini -> enabled OpenAI -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback."
-          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, OpenAI=${{ steps.provider_preflight.outputs.openai_healthy }}, Cohere=${{ steps.provider_preflight.outputs.cohere_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}."
+          echo "Repair order: Cloudflare primary -> Gemini -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback."
+          echo "Provider health: Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Cohere=${{ steps.provider_preflight.outputs.cohere_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}."
 
       - name: Build existing dashboard
         if: steps.london-time.outputs.skip == 'false'
@@ -301,9 +294,6 @@ jobs:
           COHERE_ENABLE_FALLBACK: ${{ vars.COHERE_ENABLE_FALLBACK || secrets.COHERE_ENABLE_FALLBACK || 'false' }}
           COHERE_MODEL: ${{ vars.COHERE_MODEL || secrets.COHERE_MODEL || 'command-a-03-2025' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ''
-          OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model || vars.OPENAI_MODEL || secrets.OPENAI_MODEL || 'gpt-4.1-mini' }}
-          OPENAI_ENABLE_FALLBACK: 'false'
           GEMINI_MODEL: ${{ steps.provider_preflight.outputs.validated_gemini_model || vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
@@ -335,7 +325,6 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
-          ASTROCADE_PROVIDER_PREFLIGHT_OPENAI: ${{ steps.provider_preflight.outputs.openai_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_COHERE: ${{ steps.provider_preflight.outputs.cohere_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: 'false'
           # The manual input must be checked to override the persisted operator stop-hold.

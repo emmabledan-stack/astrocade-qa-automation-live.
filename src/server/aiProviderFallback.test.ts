@@ -5,7 +5,7 @@ import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import type { GroqFallbackRequest } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithOrcaRouterFallback, OrcaRouterProviderError, generateWithOpenAIFallback } from './aiProviderFallback.ts';
+import { generateWithOrcaRouterFallback, OrcaRouterProviderError } from './aiProviderFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const originalEnv = {
@@ -1102,46 +1102,6 @@ test('OrcaRouter excludes free models with missing or non-text modality metadata
   }
 });
 
-test('OpenAI provider returns validated JSON and reports the actual model', async () => {
-  const previousKey = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'test-openai-key';
-  const fakeFetch: typeof fetch = async (input, init) => {
-    assert.equal(String(input), 'https://api.openai.com/v1/chat/completions');
-    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer test-openai-key');
-    const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, 'gpt-4.1-mini');
-    assert.equal(body.response_format.type, 'json_object');
-    assert.equal(body.max_completion_tokens, 4096);
-    return new Response(JSON.stringify({
-      model: 'gpt-4.1-mini',
-      choices: [{ message: { content: JSON.stringify({
-        canSafelyRepair: true,
-        rootCause: 'test bug',
-        summary: 'test repair',
-        patches: [{ fileName: 'game.js', updatedContent: 'const score = 1;' }]
-      }) } }]
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  };
-  try {
-    const result = await generateWithOpenAIFallback<string>({
-      systemInstruction: 'Return strict JSON',
-      contents: 'repair this',
-      jsonMode: true,
-      fetchImpl: fakeFetch,
-      validateResult: (raw) => {
-        const value = JSON.parse(String(raw));
-        assert.equal(value.canSafelyRepair, true);
-        assert.equal(value.patches[0].fileName, 'game.js');
-      }
-    });
-    assert.equal(result.model, 'gpt-4.1-mini');
-    assert.equal(JSON.parse(result.result).summary, 'test repair');
-  } finally {
-    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = previousKey;
-  }
-});
-
 
 test('OrcaRouter is not called when the explicit enabled flag is false', async () => {
   configureProviders();
@@ -1172,14 +1132,12 @@ test('Cohere joins the secondary fallback chain only when explicitly enabled and
     enabled: process.env.COHERE_ENABLE_FALLBACK,
     model: process.env.COHERE_MODEL,
     preflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE,
-    openaiEnabled: process.env.OPENAI_ENABLE_FALLBACK,
   };
   configureProviders();
   process.env.COHERE_API_KEY = 'test-cohere-key';
   process.env.COHERE_ENABLE_FALLBACK = 'true';
   process.env.COHERE_MODEL = 'command-a-03-2025';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE = 'true';
-  process.env.OPENAI_ENABLE_FALLBACK = 'false';
   try {
     const result = await generateWithAiFallback(
       { systemInstruction: 'Return JSON.', contents: 'Generate JSON.', jsonMode: true },
@@ -1197,10 +1155,37 @@ test('Cohere joins the secondary fallback chain only when explicitly enabled and
       COHERE_ENABLE_FALLBACK: previous.enabled,
       COHERE_MODEL: previous.model,
       ASTROCADE_PROVIDER_PREFLIGHT_COHERE: previous.preflight,
-      OPENAI_ENABLE_FALLBACK: previous.openaiEnabled,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test('Cohere circuit-breaker state is reported when all secondary providers are deferred', async () => {
+  configureProviders();
+  try {
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new Error('Groq must remain deferred.'); },
+          theta: async () => { throw new Error('Theta must remain deferred.'); },
+          orcarouter: async () => { throw new Error('OrcaRouter must remain deferred.'); },
+        },
+        {
+          circuitState: {
+            cohereUnavailable: true,
+            cohereStatus: 402,
+            cohereReason: 'trial quota exhausted',
+            groqUnavailable: true,
+            thetaUnavailable: true,
+          },
+        },
+      ),
+      /cohere HTTP 402: trial quota exhausted/,
+    );
+  } finally {
+    restoreProviders();
   }
 });
