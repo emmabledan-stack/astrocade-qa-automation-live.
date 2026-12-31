@@ -678,8 +678,9 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       saveScreenshot: saveShot,
     });
     assert.equal(bundleOnlyPrivateDraft.executionMode, 'genuine_browser_bundle');
-    assert.equal(bundleOnlyPrivateDraft.finalStatus, 'PASS');
-    assert.equal((bundleOnlyPrivateDraft.reviewReasons || []).length, 0);
+    assert.equal(bundleOnlyPrivateDraft.realGameplayExecuted, false);
+    assert.equal(bundleOnlyPrivateDraft.finalStatus, 'NEEDS_REVIEW');
+    assert.ok((bundleOnlyPrivateDraft.reviewReasons || []).length > 0);
     assert.equal(
       bundleOnlyPrivateDraft.featuresTested.find((step) => step.id === 'private_draft_preview_access')?.status,
       'not_applicable'
