@@ -84,7 +84,7 @@ requireText(batchRunner.includes('priorityGameIds: batchIndex === 0 ? priorityGa
 requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
 requireText(inventory.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5'), 'Direct Inventory repair target must remain five.');
 requireText(inventory.includes('export function calculateDirectInventoryRepairTarget'), 'Repair target calculation helper is missing.');
-requireText(batchRunner.includes('Math.min(5, metrics.actionableRepairGameCount)'), 'Full-catalogue repair target must be aggregated across batches and never exceed the number of actionable defects.');
+requireText(batchRunner.includes('const repairTargetCount = autoRepair ? 5 : 0;') && batchRunner.includes('Math.max(0, repairTargetCount - metrics.repairedCount)'), 'Full-catalogue repair target must remain a hard five verified repairs across batches; fewer actionable defects must not lower the target.');
 requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - verified)'), 'Repair target shortfall must be measured against independently verified repairs.');
 
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
