@@ -141,30 +141,33 @@ export function normalizeCloudflareBillableUsage(payload) {
   };
 }
 
+export function getCloudflareBillingPairs(env = process.env) {
+  const token = String(env.CLOUDFLARE_BILLING_API_TOKEN || '').trim();
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  if (!token && !accountId) return [];
+  return [{
+    tokenName: 'CLOUDFLARE_BILLING_API_TOKEN',
+    accountName: 'CLOUDFLARE_ACCOUNT_ID',
+    token,
+    accountId,
+  }];
+}
+
 async function checkCloudflareBillableUsage() {
-  const pairs = [
-    ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'],
-    ['CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_ACCOUNT_ID1'],
-    ['CLOUDFLARE_API_TOKEN2', 'CLOUDFLARE_ACCOUNT_ID2'],
-  ];
-  const seen = new Set();
-  let configured = false;
-  for (const [tokenName, accountName] of pairs) {
-    const token = String(process.env[tokenName] || '').trim();
-    const accountId = String(process.env[accountName] || '').trim();
-    if (!token && !accountId) continue;
-    configured = true;
+  const pairs = getCloudflareBillingPairs();
+  if (!pairs.length) {
+    add('Cloudflare billing', 'NOT_CONFIGURED', 'Add CLOUDFLARE_BILLING_API_TOKEN and the matching CLOUDFLARE_ACCOUNT_ID. The Workers AI inference token is deliberately not used for billing checks.');
+    return;
+  }
+  for (const { tokenName, accountName, token, accountId } of pairs) {
     if (!token || !accountId) {
-      add('Cloudflare billing', 'INCOMPLETE_CONFIGURATION', tokenName + ' and ' + accountName + ' must both be configured for this account slot.');
+      add('Cloudflare billing', 'INCOMPLETE_CONFIGURATION', tokenName + ' and ' + accountName + ' must both be configured for the billing-only account slot.');
       continue;
     }
     if (!/^[0-9a-f]{32}$/i.test(accountId)) {
       add('Cloudflare billing', 'UNVERIFIED', accountName + ': account ID format is invalid.');
       continue;
     }
-    const pairKey = token + ':' + accountId;
-    if (seen.has(pairKey)) continue;
-    seen.add(pairKey);
     try {
       const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/billable-usage', {
         headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
@@ -173,7 +176,7 @@ async function checkCloudflareBillableUsage() {
       const payload = await response.json().catch(() => ({}));
       const usage = normalizeCloudflareBillableUsage(payload);
       if (!response.ok || !usage) {
-        add('Cloudflare billing', 'UNVERIFIED', accountName + ': HTTP ' + response.status + '; Billing Read permission and a valid account ID are required.');
+        add('Cloudflare billing', 'UNVERIFIED', accountName + ': HTTP ' + response.status + '; the dedicated billing token needs Billing Read permission and a valid account ID.');
         continue;
       }
       const totals = usage.totals.length
@@ -185,11 +188,7 @@ async function checkCloudflareBillableUsage() {
       add('Cloudflare billing', 'UNVERIFIED', accountName + ': ' + (error?.name === 'TimeoutError' ? 'request timed out' : 'request failed'));
     }
   }
-  if (!configured && uniqueKeys(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2']).length) {
-    add('Cloudflare billing', 'NOT_CONFIGURED', 'Cloudflare API token exists but no account ID was supplied.');
-  }
 }
-
 
 export function findThetaBillingTool(tools) {
   if (!Array.isArray(tools)) return null;
@@ -308,7 +307,7 @@ function reportDashboardOnlyProviders() {
   const configured = (names) => names.some((name) => String(process.env[name] || '').trim());
   if (configured(['GEMINI_API_KEY'])) add('Gemini', 'DASHBOARD_ONLY', 'No general remaining-credit endpoint is exposed by the configured API key; monitor quota/429 responses and Google AI Studio usage.');
   if (configured(['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3'])) add('Groq', 'RATE_LIMIT_HEADERS_ONLY', 'No account credit-balance endpoint is exposed here; live inference responses can report remaining request/token rate limits.');
-  if (configured(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2']) && !configured(['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2'])) add('Cloudflare Workers AI', 'PERMISSION_DEPENDENT', 'No account ID is configured for billable-usage lookup; add the matching CLOUDFLARE_ACCOUNT_ID secret and grant Billing Read to the token.');
+  if (configured(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2'])) add('Cloudflare Workers AI', 'INFERENCE_TOKEN_ONLY', 'Workers AI inference credentials are intentionally isolated from billing checks; configure CLOUDFLARE_BILLING_API_TOKEN separately for Billing Read access.');
   if (configured(['THETA_API_KEY']) && !configured(['THETA_PROJECT_API_KEY'])) add('Theta', 'PROJECT_KEY_REQUIRED', 'On-demand inference key is not a billing credential; add THETA_PROJECT_API_KEY and THETA_PROJECT_ID with billing:read access.');
   if (configured(['ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3'])) add('OrcaRouter', 'USAGE_FROM_RESPONSES_ONLY', 'No verified account-balance endpoint is configured; inference response usage and payment/quota errors remain visible during provider preflight.');
   if (configured(['OPENAI_API_KEY'])) add('OpenAI', 'PERMISSION_DEPENDENT', 'No account credit balance is inferred from a standard API key; organization usage APIs require the appropriate organization/project scope and permissions.');
