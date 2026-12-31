@@ -99,7 +99,9 @@ function writePartial() {
 try {
   console.log(`Starting full-catalogue QA: batch size ${batchSize}; auto-repair=${autoRepair}.`);
   for (let batchIndex = 0; batchIndex < batchCount; batchIndex++) {
-    console.log(`Starting catalogue batch ${batchIndex + 1}/${batchCount}.`);
+    console.log(batchCount > 1
+      ? `Starting catalogue batch ${batchIndex + 1}/${batchCount}.`
+      : `Starting catalogue batch ${batchIndex + 1}; total batch count will be confirmed after the inventory response.`);
     const payload = await runBatch(batchIndex);
     batches.push(payload);
     lastPayload = payload;
