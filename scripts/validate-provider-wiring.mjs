@@ -26,9 +26,9 @@ requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 
 requireText(direct.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))"), 'Direct Inventory hold gate changed.');
 
 const providerBlock = direct.slice(direct.indexOf('      - name: Validate required secrets without displaying values'), direct.indexOf('      - name: Check out app'));
-for (const key of ['ORCAROUTER_ENABLED', 'ORCAROUTER_MODEL', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3']) {
-  requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
-}
+requireText(direct.includes('aiProvidersEnabled: false'), 'Direct Inventory must explicitly disable external AI-provider repair calls.');
+requireText(!direct.includes('provider_preflight') && !direct.includes('provider-credit-monitor'), 'Direct Inventory must not depend on provider preflight or credit-monitor steps.');
+requireText(!direct.includes('firecrawl-research') && !direct.includes('FIRECRAWL_API_KEY'), 'Direct Inventory must not call Firecrawl for repair guidance.');
 const cloudflarePairs = [
   ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'],
   ['CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_API_TOKEN1'],
@@ -38,7 +38,7 @@ const cloudflarePreflightUtils = read('scripts/cloudflare-preflight-utils.mjs');
 for (const [accountKey, tokenKey] of cloudflarePairs) {
   for (const key of [accountKey, tokenKey]) {
     requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
-    requireText(direct.includes('AI_REPAIR_PROVIDER_REQUIRED=false') && !direct.includes('Configure at least one repair provider'), 'Direct Inventory must not require an AI provider to run QA.');
+    requireText(direct.includes('aiProvidersEnabled: false'), 'Direct Inventory must not require an AI provider to run QA.');
     requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
     requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
     requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not pair ' + key + '.');
@@ -55,30 +55,29 @@ for (const key of ['GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_K
   requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
 }
 requireText(providerOnly.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Provider-only preflight must honor the Theta fallback secret.');
-  for (const workflow of [daily, direct, providerOnly]) {
+  for (const workflow of [daily, providerOnly]) {
     requireText(workflow.includes('secrets.ORCAROUTER_API_KEY || vars.ORCAROUTER_API_KEY'), 'OrcaRouter API key must check Secrets first and Variables as fallback.');
     requireText(workflow.includes('secrets.ORCAROUTER_ENABLED || vars.ORCAROUTER_ENABLED'), 'OrcaRouter enabled flag must check Secrets first and Variables as fallback.');
     requireText(workflow.includes('secrets.ORCAROUTER_MODEL || vars.ORCAROUTER_MODEL'), 'OrcaRouter model must check Secrets first and Variables as fallback.');
   }
 requireText(daily.includes("vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK"), 'Daily QA must honor the Theta fallback secret.');
 const thetaDisabledExpression = "THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}";
-requireText(direct.split(thetaDisabledExpression).length - 1 === 3, 'All Direct Inventory stages must keep Theta disabled unless explicitly enabled.');
+requireText(!direct.includes('THETA_ENABLE_FALLBACK'), 'Direct Inventory must not configure an external Theta repair provider.');
 requireText(daily.split(thetaDisabledExpression).length - 1 === 3, 'All daily QA stages must keep Theta disabled unless explicitly enabled.');
 requireText(providerOnly.includes(thetaDisabledExpression), 'Provider-only preflight must keep Theta disabled unless explicitly enabled.');
 const thetaExpression = String.fromCharCode(36, 123, 123) + " vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' " + String.fromCharCode(125, 125);
 const thetaDisabledByDefault = "THETA_ENABLE_FALLBACK: " + thetaExpression;
-requireText(direct.split(thetaDisabledByDefault).length - 1 === 3, 'All three Direct Inventory stages must keep unfunded Theta disabled by default.');
+requireText(!direct.includes('THETA_ENABLE_FALLBACK'), 'Direct Inventory must not configure an external Theta repair provider.');
 requireText(daily.split(thetaDisabledByDefault).length - 1 === 3, 'All three daily QA stages must keep unfunded Theta disabled by default.');
 requireText(providerOnly.split(thetaDisabledByDefault).length - 1 === 1, 'Provider-only preflight must keep unfunded Theta disabled by default.');
 
 const earlyFirestoreReadOnlyIndex = direct.indexOf("FIRESTORE_PREFLIGHT_READ_ONLY: 'true'");
-const providerPreflightIndex = direct.indexOf('name: Live repair-provider health and JSON-format preflight before game testing');
 const workerLeaseGateIndex = direct.indexOf('name: Verify durable worker lease and queue before Direct Inventory');
 const fullFirestorePersistenceIndex = direct.indexOf('name: Verify durable Firestore persistence after worker lease is clear');
-const firecrawlResearchIndex = direct.indexOf('name: Research repair guidance with Firecrawl before game testing');
-requireText(earlyFirestoreReadOnlyIndex >= 0 && earlyFirestoreReadOnlyIndex < providerPreflightIndex, 'Firestore OAuth credentials must be checked read-only before provider calls.');
-requireText(workerLeaseGateIndex >= 0 && fullFirestorePersistenceIndex > workerLeaseGateIndex && fullFirestorePersistenceIndex < firecrawlResearchIndex, 'Full Firestore persistence probe must run only after the durable worker lease is clear and before game testing.');
-requireText(direct.slice(fullFirestorePersistenceIndex, firecrawlResearchIndex).includes("FIRESTORE_PREFLIGHT_READ_ONLY: 'false'"), 'Post-lease Firestore persistence probe must run in full read/write verification mode.');
+const directInventoryRunIndex = direct.indexOf('name: Run queue-independent Direct Inventory Test & Repair');
+requireText(earlyFirestoreReadOnlyIndex >= 0 && earlyFirestoreReadOnlyIndex < workerLeaseGateIndex, 'Firestore OAuth credentials must be checked read-only before game testing.');
+requireText(workerLeaseGateIndex >= 0 && fullFirestorePersistenceIndex > workerLeaseGateIndex && fullFirestorePersistenceIndex < directInventoryRunIndex, 'Full Firestore persistence probe must run only after the durable worker lease is clear and before game testing.');
+requireText(direct.slice(fullFirestorePersistenceIndex, directInventoryRunIndex).includes("FIRESTORE_PREFLIGHT_READ_ONLY: 'false'"), 'Post-lease Firestore persistence probe must run in full read/write verification mode.');
 requireText(direct.includes('priority_game_ids:') && direct.includes('PRIORITY_GAME_IDS:'), 'Direct Inventory must accept bounded priority game IDs.');
 requireText(batchRunner.includes('priorityGameIds: batchIndex === 0 ? priorityGameIds : []'), 'Direct Inventory batch runner must pass priority IDs only to the first catalogue batch.');
 requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
