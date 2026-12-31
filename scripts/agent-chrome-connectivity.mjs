@@ -64,7 +64,7 @@ function safeFailureCategory(error) {
   if (status === 403 || /\b403\b|forbidden|permission denied/i.test(message)) return 'access_forbidden';
   if (status >= 500 && status <= 599) return 'remote_service_error';
   if (/ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED/.test(code)) return 'network_error';
-  if (message === 'list_browsers_tool_not_advertised') return 'required_tool_missing';
+  if (message === 'list_browsers_tool_not_advertised' || message === 'interactive_gameplay_tools_missing') return 'required_tool_missing';
   if (message.startsWith('browser_list_')) return 'browser_list_response_invalid';
   if (message === 'browser_list_tool_failed') return 'browser_list_tool_error';
   return 'mcp_connection_or_protocol_error';
@@ -96,6 +96,7 @@ async function main() {
     assert.equal(safeFailureCategory(new Error('missing_agent_chrome_secret')), 'missing_secret');
     assert.equal(safeFailureCategory(new Error('no_online_browser_profile')), 'no_online_profile');
     assert.equal(safeFailureCategory(Object.assign(new Error('request failed'), { status: 401 })), 'authentication_rejected');
+    assert.equal(safeFailureCategory(new Error('interactive_gameplay_tools_missing')), 'required_tool_missing');
 
     console.log('Agent Chrome response parser and safe diagnostic self-tests passed; no network or credentials used.');
     return;
@@ -129,6 +130,14 @@ async function main() {
         inputSchema: tool.inputSchema ?? null,
       })}`);
     }
+    const requiredInteractiveTools = ['read_page', 'click', 'press_key', 'wait'];
+    const missingInteractiveTools = requiredInteractiveTools.filter((name) => !tools.some((tool) => tool.name === name));
+    console.log(`Agent Chrome interactive gameplay contract: ${missingInteractiveTools.length === 0 ? 'available' : 'incomplete'}.`);
+    if (missingInteractiveTools.length > 0) {
+      console.error(`Missing interactive tools: ${missingInteractiveTools.join(', ')}`);
+      throw new Error('interactive_gameplay_tools_missing');
+    }
+
     const browserTool = tools.find((tool) => tool.name === 'list_browsers');
     if (!browserTool) throw new Error('list_browsers_tool_not_advertised');
 
