@@ -96,7 +96,7 @@ function screenshotFingerprint(result: any): string | undefined {
   );
   if (!image) return undefined;
   const data = typeof image.data === 'string' ? image.data : '';
-  return data ? data.slice(0, 160) + ':' + data.length : JSON.stringify(image).slice(0, 500);
+  return data || JSON.stringify(image).slice(0, 500);
 }
 
 function findStartControlRef(page: string): string | undefined {
