@@ -5,7 +5,7 @@ export class CohereProviderError extends Error {
   readonly quotaLimited: boolean;
   readonly authError: boolean;
   constructor(status: number, message: string) {
-    super(message.replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]').slice(0, 500));
+    super(message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]').slice(0, 500));
     this.name = 'CohereProviderError';
     this.status = status;
     this.quotaLimited = status === 402 || status === 429 || /rate.?limit|quota|trial.*limit|monthly.*limit/i.test(message);
