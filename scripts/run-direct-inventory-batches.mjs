@@ -4,6 +4,8 @@
  * durable per-game reports, shared worker lease and repair/retest safeguards.
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 
 const baseUrl = (process.env.DIRECT_INVENTORY_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
 const autoRepair = process.env.AUTO_REPAIR === 'true';
@@ -26,6 +28,32 @@ let inventoryCount = 0;
 let eligibleDraftCount = 0;
 let lastPayload = null;
 
+function postJsonWithoutHeaderTimeout(url, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? https : http;
+    const request = transport.request(target, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(JSON.stringify(body)),
+      },
+    }, (response) => {
+      const chunks = [];
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({
+        status: response.statusCode || 0,
+        raw: chunks.join(''),
+      }));
+    });
+    request.setTimeout(timeoutMs, () => request.destroy(new Error('Direct Inventory batch request exceeded its long socket timeout.')));
+    request.on('error', reject);
+    request.end(JSON.stringify(body));
+  });
+}
+
 async function runBatch(batchIndex) {
   const body = {
     autoRepair,
@@ -35,30 +63,25 @@ async function runBatch(batchIndex) {
     batchIndex,
     batchSize,
   };
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 21_000_000);
-  try {
-    const response = await fetch(baseUrl + '/api/qa/direct-inventory/run', {
-      method: 'POST',
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const raw = await response.text();
-    let payload;
-    try { payload = JSON.parse(raw); } catch { throw new Error(`Batch ${batchIndex + 1} returned non-JSON HTTP ${response.status}.`); }
-    if (!response.ok) {
-      const error = new Error(`Batch ${batchIndex + 1}/${batchCount} rejected (HTTP ${response.status}): ${String(payload.error || 'unknown error').slice(0, 500)}`);
-      error.payload = payload;
-      throw error;
-    }
-    if (!payload.result || payload.result.batchIndex !== batchIndex) {
-      throw new Error(`Batch ${batchIndex + 1} returned an unexpected result or index.`);
-    }
-    return payload;
-  } finally {
-    clearTimeout(timeout);
+  // Node's built-in fetch/Undici applies a default 300-second headers timeout.
+  // A 30-game gameplay batch can legitimately exceed five minutes, so use
+  // node:http with an explicit long socket timeout and no headers deadline.
+  const response = await postJsonWithoutHeaderTimeout(
+    baseUrl + '/api/qa/direct-inventory/run',
+    body,
+    21_000_000,
+  );
+  let payload;
+  try { payload = JSON.parse(response.raw); } catch { throw new Error(`Batch ${batchIndex + 1} returned non-JSON HTTP ${response.status}.`); }
+  if (response.status < 200 || response.status >= 300) {
+    const error = new Error(`Batch ${batchIndex + 1}/${batchCount} rejected (HTTP ${response.status}): ${String(payload.error || 'unknown error').slice(0, 500)}`);
+    error.payload = payload;
+    throw error;
   }
+  if (!payload.result || payload.result.batchIndex !== batchIndex) {
+    throw new Error(`Batch ${batchIndex + 1} returned an unexpected result or index.`);
+  }
+  return payload;
 }
 
 function writePartial() {
