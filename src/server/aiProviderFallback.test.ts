@@ -1161,3 +1161,31 @@ test('Cohere joins the secondary fallback chain only when explicitly enabled and
     }
   }
 });
+
+test('Cohere circuit-breaker state is reported when all secondary providers are deferred', async () => {
+  configureProviders();
+  try {
+    await assert.rejects(
+      () => generateWithAiFallback(
+        { systemInstruction: 'test', contents: 'test' },
+        {
+          groq: async () => { throw new Error('Groq must remain deferred.'); },
+          theta: async () => { throw new Error('Theta must remain deferred.'); },
+          orcarouter: async () => { throw new Error('OrcaRouter must remain deferred.'); },
+        },
+        {
+          circuitState: {
+            cohereUnavailable: true,
+            cohereStatus: 402,
+            cohereReason: 'trial quota exhausted',
+            groqUnavailable: true,
+            thetaUnavailable: true,
+          },
+        },
+      ),
+      /cohere HTTP 402: trial quota exhausted/,
+    );
+  } finally {
+    restoreProviders();
+  }
+});
