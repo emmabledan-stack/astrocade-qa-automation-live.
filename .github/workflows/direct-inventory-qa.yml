@@ -488,6 +488,7 @@ jobs:
             echo "::error::Forced repair mode requires a per-batch capacity of at least five candidate games."
             exit 1
           fi
+          DIRECT_INVENTORY_BATCH_SIZE="$MAX_GAMES"
           export MAX_GAMES DIRECT_INVENTORY_BATCH_SIZE
           echo "Running the full eligible private-draft catalogue in sequential batches of at most $MAX_GAMES. No catalogue-wide 30-game stop."
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
@@ -658,8 +659,8 @@ jobs:
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
-            console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
+          if (summary.batchEligibleDraftCount > summary.eligibleDraftCount || summary.testedCount > summary.batchEligibleDraftCount) {
+            console.error('::error::Aggregate Direct Inventory counts exceeded the eligible catalogue or selected-game totals.');
             process.exit(1);
           }
           if (summary.autoRepair && summary.repairTargetShortfall > 0) {
