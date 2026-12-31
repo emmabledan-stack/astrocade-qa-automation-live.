@@ -13,7 +13,7 @@ const server = read('server.ts');
 const inventory = read('src/server/directInventoryQa.ts');
 const batchRunner = read('scripts/run-direct-inventory-batches.mjs');
 const repairService = read('src/server/repairService.ts');
-requireText(repairService.includes('AI-provider repair is disabled') && repairService.indexOf('return {') < repairService.indexOf('const geminiPreflightPassed'), 'Repair service must stop before any AI-provider call when deterministic repair does not match.');
+requireText(repairService.includes('AI-provider repair is disabled') && repairService.indexOf('AI-provider repair is disabled') < repairService.indexOf('const geminiPreflightPassed'), 'Repair service must stop before any AI-provider call when deterministic repair does not match.');
 const cloudflareRuntime = read('src/server/cloudflareFallback.ts');
 const providerPreflight = read('scripts/provider-preflight.mjs');
 
