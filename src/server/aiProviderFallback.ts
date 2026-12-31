@@ -299,7 +299,7 @@ export interface AiFallbackAdapters {
  * transport, or service failure must not prevent trying the next configured
  * provider. If every configured provider fails, preserve all errors.
  */
-export function isProviderPreflightHealthy(provider: 'ORCAROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'nvidia'): boolean {
+export function isProviderPreflightHealthy(provider: 'ORCAROUTER' | 'CLOUDFLARE' | 'GROQ' | 'THETA' | 'NVIDIA'): boolean {
   return process.env['ASTROCADE_PROVIDER_PREFLIGHT_' + provider] !== 'false';
 }
 
@@ -323,7 +323,7 @@ export async function generateWithAiFallback<T = string>(
     groq: generateWithGroqFallback,
     theta: generateWithThetaFallback,
     orcarouter: generateWithOrcaRouterFallback,
-    nvidia: generateWithnvidiaFallback,
+    nvidia: generateWithNvidiaFallback,
   },
   options: { skipOrcaRouter?: boolean; skipCloudflare?: boolean; circuitState?: SecondaryProviderCircuitState } = {},
 ): Promise<AiProviderFallbackResult<T>> {
