@@ -165,7 +165,6 @@ test('provider credit monitor CLI entrypoint runs safely with no configured cred
     'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2', 'CLOUDFLARE_BILLING_API_TOKEN',
     'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2',
     'THETA_API_KEY', 'THETA_PROJECT_API_KEY', 'THETA_PROJECT_ID', 'THETA_MCP_URL', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
-    'OPENAI_API_KEY',
   ];
   const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
   for (const name of credentialNames) env[name] = '';
