@@ -127,10 +127,10 @@ try {
       if (field === 'repairedCount') return total + Number(report.finalStatus === 'REPAIRED_RETEST_PASSED' && report.realGameplayExecuted === true && report.retestReport?.ran === true && report.retestReport?.passed === true && report.repairRecord?.savedToAstrocade === true);
       if (field === 'actionableRepairGameCount') return total + Number((report.bugsDiscovered?.length || 0) > 0 || (report.featuresTested || []).some((step) => step.status === 'failed'));
       const attempts = Array.isArray(report.repairAttempts) ? report.repairAttempts : [];
-      if (field === 'repairAttemptedCount') return total + attempts.filter((attempt) => attempt.attempted === true).length;
-      if (field === 'patchAppliedCount') return total + attempts.filter((attempt) => attempt.attempted === true && attempt.applied === true).length;
-      if (field === 'savedVerifiedCount') return total + attempts.filter((attempt) => attempt.attempted === true && attempt.savedToAstrocade === true).length;
-      if (field === 'retestedCount') return total + attempts.filter((attempt) => attempt.retestRan === true).length;
+      if (field === 'repairAttemptedCount') return total + (attempts.length ? attempts.filter((attempt) => attempt.attempted === true).length : Number(report.repairRecord?.attempted === true));
+      if (field === 'patchAppliedCount') return total + (attempts.length ? attempts.filter((attempt) => attempt.attempted === true && attempt.applied === true).length : Number(report.repairRecord?.attempted === true && report.repairRecord?.applied === true));
+      if (field === 'savedVerifiedCount') return total + (attempts.length ? attempts.filter((attempt) => attempt.attempted === true && attempt.savedToAstrocade === true).length : Number(report.repairRecord?.attempted === true && report.repairRecord?.savedToAstrocade === true));
+      if (field === 'retestedCount') return total + (attempts.length ? attempts.filter((attempt) => attempt.retestRan === true).length : Number(report.retestReport?.ran === true));
       if (field === 'successfulRetestCount') return total + Number(report.finalStatus === 'REPAIRED_RETEST_PASSED' && report.repairRecord?.savedToAstrocade === true && report.retestReport?.ran === true && report.retestReport?.passed === true);
       return total;
     }, 0),
@@ -162,7 +162,7 @@ try {
     remainingEligibleDraftCount: Math.max(0, eligibleDraftCount - uniqueReports.length),
     batchComplete: uniqueReports.length >= eligibleDraftCount,
     priorityGameIds: [...new Set(allResults.flatMap((item) => item.priorityGameIds || []))],
-    priorityDraftCount: metrics.priorityDraftCount,
+    priorityDraftCount: allResults.reduce((total, item) => total + (item.priorityDraftCount || 0), 0),
     ...metrics,
     repairTargetRequested,
     repairTargetCount,
