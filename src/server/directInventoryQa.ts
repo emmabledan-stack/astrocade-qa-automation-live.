@@ -878,6 +878,7 @@ async function testOne(params: {
       reviewReasons: report.reviewReasons ?? [],
       gameplaySteps: report.featuresTested ?? [],
       providerCircuitState: params.providerCircuitState,
+      aiProvidersEnabled: false,
     });
   } catch (error) {
     const diagnosisDurationMs = Date.now() - diagnosisStartedAt;

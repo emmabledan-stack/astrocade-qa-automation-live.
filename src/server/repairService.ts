@@ -439,6 +439,8 @@ export async function generateTargetedPrivateDraftRepair(input: {
   gameplaySteps?: Array<{ id: string; name: string; status?: string; detail: string; evidence?: string }>;
   /** Shared only by one Direct Inventory batch; quota exhaustion opens a circuit for later candidates. */
   providerCircuitState?: RepairProviderCircuitState;
+  /** When false, permit deterministic repairs only and never contact external AI providers. */
+  aiProvidersEnabled?: boolean;
 }): Promise<ProposedDraftRepair> {
   const { game, filesMap, bugs, consoleErrors, pageErrors, reviewReasons = [], gameplaySteps = [] } = input;
 
@@ -495,6 +497,18 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
   const deterministicHudRepair = createDeterministicCanvasHudRepair(filesMap, bugs);
   if (deterministicHudRepair) return deterministicHudRepair;
+
+  if (input.aiProvidersEnabled === false) {
+    return {
+      canSafelyRepair: false,
+      method: 'none',
+      rootCause: bugs.map((bug) => bug.message).join('; ') || reviewReasons.join('; '),
+      summary: 'Flagged for review: no deterministic repair matched. External AI-provider repairs are disabled for Direct Inventory QA.',
+      patchedFilesMap: filesMap,
+      patchedFileRecords: [],
+      reasonIfSkipped: 'AI-provider calls are disabled for this Direct Inventory QA run; no external provider was contacted.',
+    };
+  }
 
   const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
   const cloudflarePreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false';
