@@ -86,14 +86,14 @@ requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetR
 
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
 requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
-console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
-
 const aiProviderFallback = read('src/server/aiProviderFallback.ts');
 for (const workflow of [direct, daily, providerOnly]) {
   requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL|openai_healthy/i.test(workflow), 'A QA workflow must not reference the removed OpenAI provider.');
 }
 requireText(!/OpenAIProviderError|generateWithOpenAIFallback|OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|openAIConfigured|openaiUnavailable/i.test(aiProviderFallback), 'OpenAI provider implementation remains in the fallback chain.');
 requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|openAIConfigured|openai:/i.test(repairService), 'OpenAI provider references remain in repair-service selection or persistence.');
+requireText(repairService.includes("['cloudflare', 'gemini', 'cohere', 'groq', 'theta', 'orcarouter']"), 'Repair provider order must retain Cohere and omit OpenAI.');
+requireText(!/OPENAI_API_KEY|OpenAI/i.test(read('scripts/provider-credit-monitor.mjs')), 'Provider credit monitor still includes OpenAI.');
 requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL/i.test(providerPreflight) && !providerPreflight.includes('api.openai.com') && !providerPreflight.includes('async function openai('), 'OpenAI provider preflight remains configured.');
 
 const cohereFallback = read('src/server/cohereFallback.ts');
@@ -108,3 +108,5 @@ requireText(cohereFallback.includes('https://api.cohere.com/v2/chat'), 'Cohere a
 requireText(providerFallback.includes('generateWithCohereFallback') && providerFallback.includes('COHERE_ENABLE_FALLBACK'), 'Cohere is not wired into the optional AI fallback chain.');
 requireText(providerPreflightScript.includes('async function cohere()') && providerPreflightScript.includes("'cohere'"), 'Cohere live preflight and health output are missing.');
 requireText(repairService.includes('cohereConfigured') && repairService.includes("modelUsed.startsWith('cohere:')"), 'Repair service does not recognize Cohere as a configured repair provider.');
+
+console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
