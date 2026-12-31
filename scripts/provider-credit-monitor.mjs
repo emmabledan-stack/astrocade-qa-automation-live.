@@ -243,7 +243,7 @@ export function extractThetaBillingNumbers(value) {
       const next = path ? path + '.' + key : key;
       if (/(balance|credit|available)/i.test(key) && typeof item === 'number' && Number.isFinite(item)) {
         found.push({ field: next, value: item });
-      } else if (/(balance|credit|available)/i.test(key) && typeof item === 'string' && /^-?\\d+(?:\\.\\d+)?$/.test(item.trim())) {
+      } else if (/(balance|credit|available)/i.test(key) && typeof item === 'string' && /^-?\d+(?:\.\d+)?$/.test(item.trim())) {
         found.push({ field: next, value: Number(item) });
       } else {
         visit(item, next, depth + 1);
