@@ -101,6 +101,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID1: ${{ secrets.CLOUDFLARE_ACCOUNT_ID1 }}
           CLOUDFLARE_ACCOUNT_ID2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID2 }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
+          THETA_PROJECT_API_KEY: ${{ secrets.THETA_PROJECT_API_KEY }}
+          THETA_PROJECT_ID: ${{ secrets.THETA_PROJECT_ID }}
+          THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
           ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
           ORCAROUTER_API_KEY1: ${{ secrets.ORCAROUTER_API_KEY1 }}
           ORCAROUTER_API_KEY2: ${{ secrets.ORCAROUTER_API_KEY2 }}

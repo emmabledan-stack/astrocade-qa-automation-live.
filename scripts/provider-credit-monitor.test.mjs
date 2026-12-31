@@ -7,6 +7,9 @@ import {
   normalizeOpenRouterKey,
   normalizeOpenRouterCredits,
   normalizeCloudflareBillableUsage,
+  findThetaBillingTool,
+  buildThetaBillingArguments,
+  extractThetaBillingNumbers,
 } from './provider-credit-monitor.mjs';
 
 test('Firecrawl credit monitor accepts only a successful numeric remaining balance', () => {
@@ -68,6 +71,48 @@ test('Cloudflare billable usage sums validated costs by currency without treatin
   assert.equal(normalizeCloudflareBillableUsage({ success: true, result: [{ BilledCost: '0', BillingCurrency: 'USD' }] }), null);
 });
 
+
+test('Theta billing monitor selects only read-only billing tools and supplies the scoped project ID', () => {
+  const tools = [
+    { name: 'delete_project', description: 'Delete a project permanently', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+    { name: 'get_project_balance', description: 'Read the remaining project balance', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+  ];
+  const selected = findThetaBillingTool(tools);
+  assert.equal(selected.name, 'get_project_balance');
+  assert.deepEqual(buildThetaBillingArguments(selected, 'prj_example'), { project_id: 'prj_example' });
+  assert.equal(findThetaBillingTool([
+    { name: 'project_account', description: 'View billing and top up credits', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+    { name: 'get_project_billing', description: 'Read billing details and purchase more credits', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+  ]), null);
+});
+
+test('Theta billing monitor refuses tools with unknown required inputs', () => {
+  const tool = {
+    name: 'get_project_usage',
+    description: 'Read project usage',
+    inputSchema: { type: 'object', properties: { project_id: { type: 'string' }, from: { type: 'string' } }, required: ['project_id', 'from'] },
+  };
+  assert.equal(buildThetaBillingArguments(tool, 'prj_example'), null);
+  assert.equal(findThetaBillingTool([{ name: 'start_gpu_node', description: 'Start and provision a GPU node' }]), null);
+});
+
+test('Theta billing monitor extracts only explicit numeric balance or credit fields', () => {
+  assert.deepEqual(extractThetaBillingNumbers({
+    balance: 12.5,
+    project: { available_credits: '8.25', usage: 4, metadata: { credit_remaining: 6 } },
+  }), [
+    { field: 'balance', value: 12.5 },
+    { field: 'project.available_credits', value: 8.25 },
+    { field: 'project.metadata.credit_remaining', value: 6 },
+  ]);
+  assert.deepEqual(extractThetaBillingNumbers({ usage: 9, cost: 1.2 }), []);
+  assert.deepEqual(extractThetaBillingNumbers({ remaining_balance: '0.00', available_credit: '17.25' }), [
+    { field: 'remaining_balance', value: 0 },
+    { field: 'available_credit', value: 17.25 },
+  ]);
+  assert.deepEqual(extractThetaBillingNumbers([{ text: '{\"remaining_balance\": 4.5}' }]), [{ field: 'text.remaining_balance', value: 4.5 }]);
+});
+
 test('provider credit monitor CLI entrypoint runs safely with no configured credentials', () => {
   const credentialNames = [
     'FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2',
@@ -75,7 +120,7 @@ test('provider credit monitor CLI entrypoint runs safely with no configured cred
     'GEMINI_API_KEY', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3',
     'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2',
     'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2',
-    'THETA_API_KEY', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
+    'THETA_API_KEY', 'THETA_PROJECT_API_KEY', 'THETA_PROJECT_ID', 'THETA_MCP_URL', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
     'OPENAI_API_KEY',
   ];
   const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
@@ -84,5 +129,5 @@ test('provider credit monitor CLI entrypoint runs safely with no configured cred
   const result = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', env, timeout: 10000 });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /PROVIDER_CREDIT_MONITOR_SUMMARY verified=0 providers_reported=2/);
+  assert.match(result.stdout, /PROVIDER_CREDIT_MONITOR_SUMMARY verified=0 providers_reported=3/);
 });
