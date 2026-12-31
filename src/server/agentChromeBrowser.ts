@@ -101,6 +101,10 @@ function screenshotFingerprint(result: any): string | undefined {
   return data || JSON.stringify(image).slice(0, 500);
 }
 
+export function shouldUsePlaywrightFallback(result: AgentChromeVisualResult | undefined): boolean {
+  return !(result?.status === 'gameplay_verified' && result.gameplayVerified === true);
+}
+
 export function hasVerifiedGameplayEvidence(input: {
   startControlClicked: boolean;
   gameplayInputsSent: string[];
