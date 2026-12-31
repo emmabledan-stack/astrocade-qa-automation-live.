@@ -12,6 +12,7 @@ import {
   buildThetaBillingArguments,
   extractThetaBillingNumbers,
   buildThetaBillingHeaders,
+  classifyThetaBillingError,
 } from './provider-credit-monitor.mjs';
 
 test('Firecrawl credit monitor accepts only a successful numeric remaining balance', () => {
@@ -125,6 +126,14 @@ test('Theta billing monitor refuses tools with unknown required inputs', () => {
   };
   assert.equal(buildThetaBillingArguments(tool, 'prj_example'), null);
   assert.equal(findThetaBillingTool([{ name: 'start_gpu_node', description: 'Start and provision a GPU node' }]), null);
+});
+
+test('Theta billing errors are classified without exposing raw response details', () => {
+  assert.match(classifyThetaBillingError({ isError: true, content: [{ text: 'HTTP 403 forbidden: billing:read required' }] }), /permission denied.*HTTP 403.*billing:read/);
+  assert.match(classifyThetaBillingError({ isError: true, content: [{ text: 'HTTP 401 invalid API key' }] }), /authentication rejected.*HTTP 401/);
+  assert.match(classifyThetaBillingError({ isError: true, content: [{ text: 'HTTP 404 project not found' }] }), /project or billing endpoint not found.*HTTP 404/);
+  assert.match(classifyThetaBillingError({ isError: true, content: [{ text: 'secret-token-should-not-appear' }] }), /without a classified HTTP status/);
+  assert.doesNotMatch(classifyThetaBillingError({ isError: true, content: [{ text: 'secret-token-should-not-appear' }] }), /secret-token/);
 });
 
 test('Theta billing monitor extracts only explicit numeric balance or credit fields', () => {

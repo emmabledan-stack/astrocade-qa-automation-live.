@@ -250,6 +250,20 @@ export function extractThetaBillingNumbers(value) {
   return found.slice(0, 12);
 }
 
+export function classifyThetaBillingError(result) {
+  const content = Array.isArray(result?.content)
+    ? result.content.map((item) => typeof item?.text === 'string' ? item.text : '').join(' ')
+    : '';
+  const message = String(result?.error?.message || result?.message || content).toLowerCase();
+  const status = message.match(/\b(400|401|403|404|429|500|502|503)\b/)?.[1];
+  if (status === '401' || /unauthorized|invalid api key|invalid project key/.test(message)) return 'authentication rejected' + (status ? ' (HTTP ' + status + ')' : '') + '; verify the project API key is active.';
+  if (status === '403' || /forbidden|permission|billing:read|not authorized/.test(message)) return 'permission denied' + (status ? ' (HTTP ' + status + ')' : '') + '; verify billing:read access for the project key.';
+  if (status === '404' || /project.{0,30}not found|unknown project/.test(message)) return 'project or billing endpoint not found' + (status ? ' (HTTP ' + status + ')' : '') + '; verify the project ID and hosted MCP URL.';
+  if (status === '400' || /invalid.{0,30}project/.test(message)) return 'project billing request rejected' + (status ? ' (HTTP ' + status + ')' : '') + '; verify the project ID and tool input schema.';
+  if (status) return 'billing service returned HTTP ' + status + '.';
+  return 'read-only billing request failed without a classified HTTP status; verify project key, project ID, and billing:read access.';
+}
+
 export function buildThetaBillingHeaders(projectKey) {
   const key = String(projectKey || '').trim();
   return key ? { 'x-api-key': key } : {};
@@ -287,7 +301,7 @@ async function checkThetaProjectBilling() {
     }
     const result = await bounded(client.callTool({ name: tool.name, arguments: args }), 15000);
     if (result?.isError) {
-      add('Theta billing', 'UNVERIFIED', 'The read-only billing tool returned an error; verify the project key has billing:read permission.');
+      add('Theta billing', 'UNVERIFIED', classifyThetaBillingError(result));
       return;
     }
     const numbers = extractThetaBillingNumbers(result?.structuredContent ?? result?.content ?? result);
