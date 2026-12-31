@@ -557,7 +557,7 @@ async function firecrawlAuxiliary() {
 // Sequential live probes prove the approved Cloudflare-first fallback order; Firecrawl is tested separately as auxiliary research.
 await cloudflare(); await gemini(); await nvidia(); await groq(); await theta(); await orcarouter(); await firecrawlAuxiliary();
 for(const p of ['cloudflare','gemini','nvidia','groq','theta','orcarouter']){const x=results.find(r=>r.p===p);put(p+'_healthy',x?.ok?'true':'false');}
-const order=['cloudflare','gemini','openai','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
+const order=['cloudflare','gemini','nvidia','groq','theta','orcarouter'], healthy=order.filter(p=>results.find(x=>x.p===p)?.ok);
 const orcarouterHealthy=results.find(x=>x.p==='orcarouter')?.ok===true;
 put('orcarouter_proof',orcarouterHealthy?'PASS':'FAIL');
 const firecrawlHealthy=results.find(x=>x.p==='firecrawl')?.ok===true; const lines=['### Live repair-provider preflight','','| Priority | Provider | Status | Detail |','|---:|---|---|---|',...order.map((p,i)=>{const x=results.find(r=>r.p===p);return '| '+(i+1)+' | '+p+' | '+(x?.ok?'HEALTHY':'UNAVAILABLE')+' | '+(x?.detail||'not checked')+' |';}),'','OrcaRouter final-fallback repair-schema proof: '+(orcarouterHealthy?'PASS':'FAIL')+'.','Configured order: '+order.join(' → ')+'. Healthy providers: '+(healthy.join(' → ')||'none')+'. Only live-probe-passing providers may be used.','Firecrawl auxiliary live-search probe: '+(firecrawlHealthy?'PASS':'FAIL')+'.'];
