@@ -5,7 +5,7 @@ import { generateWithAiFallback } from './aiProviderFallback.ts';
 import { GroqProviderError } from './groqFallback.ts';
 import type { GroqFallbackRequest } from './groqFallback.ts';
 import { ThetaProviderError } from './thetaFallback.ts';
-import { generateWithOrcaRouterFallback, OrcaRouterProviderError, generateWithOpenAIFallback } from './aiProviderFallback.ts';
+import { generateWithOrcaRouterFallback, OrcaRouterProviderError } from './aiProviderFallback.ts';
 import { CloudflareProviderError, generateWithCloudflareFallback } from './cloudflareFallback.ts';
 
 const originalEnv = {
@@ -1172,14 +1172,12 @@ test('Cohere joins the secondary fallback chain only when explicitly enabled and
     enabled: process.env.COHERE_ENABLE_FALLBACK,
     model: process.env.COHERE_MODEL,
     preflight: process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE,
-    openaiEnabled: process.env.OPENAI_ENABLE_FALLBACK,
   };
   configureProviders();
   process.env.COHERE_API_KEY = 'test-cohere-key';
   process.env.COHERE_ENABLE_FALLBACK = 'true';
   process.env.COHERE_MODEL = 'command-a-03-2025';
   process.env.ASTROCADE_PROVIDER_PREFLIGHT_COHERE = 'true';
-  process.env.OPENAI_ENABLE_FALLBACK = 'false';
   try {
     const result = await generateWithAiFallback(
       { systemInstruction: 'Return JSON.', contents: 'Generate JSON.', jsonMode: true },
@@ -1197,7 +1195,6 @@ test('Cohere joins the secondary fallback chain only when explicitly enabled and
       COHERE_ENABLE_FALLBACK: previous.enabled,
       COHERE_MODEL: previous.model,
       ASTROCADE_PROVIDER_PREFLIGHT_COHERE: previous.preflight,
-      OPENAI_ENABLE_FALLBACK: previous.openaiEnabled,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
