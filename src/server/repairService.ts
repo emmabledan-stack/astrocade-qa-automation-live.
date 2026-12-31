@@ -865,7 +865,7 @@ Rules:
           phase: 'repair-second-fallback',
           detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
         }));
-        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured && !cohereConfigured) throw geminiError;
+        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !cohereConfigured) throw geminiError;
         try {
           if (fallbackMaxTokens === 0 && !useCompactFallback) {
             throw new InvalidGeminiResponseError('The complete source context exceeds provider limits and no safe compact source window could be built; no oversized request was sent.');
