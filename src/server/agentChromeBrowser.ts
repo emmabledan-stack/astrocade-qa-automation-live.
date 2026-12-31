@@ -101,6 +101,16 @@ function screenshotFingerprint(result: any): string | undefined {
   return data || JSON.stringify(image).slice(0, 500);
 }
 
+export function hasVerifiedGameplayEvidence(input: {
+  startControlClicked: boolean;
+  gameplayInputsSent: string[];
+  gameplayVisualChanged: boolean;
+}): boolean {
+  return input.startControlClicked &&
+    input.gameplayInputsSent.length >= 3 &&
+    input.gameplayVisualChanged;
+}
+
 function findStartControlRef(page: string): string | undefined {
   const line = page.split(/\r?\n/).find((entry) =>
     /\b(button|link)\b/i.test(entry) &&
@@ -263,7 +273,7 @@ export async function runAgentChromeVisualPreflight(
       }
     }
 
-    const gameplayVerified = startControlClicked && gameplayInputSent && gameplayVisualChanged;
+    const gameplayVerified = hasVerifiedGameplayEvidence({ startControlClicked, gameplayInputsSent, gameplayVisualChanged });
     return {
       status: gameplayVerified ? 'gameplay_verified' : 'inspected',
       detail: gameplayVerified
