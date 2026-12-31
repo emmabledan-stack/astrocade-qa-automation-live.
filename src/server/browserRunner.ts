@@ -722,9 +722,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
-    // Agent Chrome gets first look at the authenticated private-draft preview.
-    // Playwright still performs interactive gameplay because the connected Agent Chrome
-    // MCP contract currently exposes no click or keyboard input tools.
+    // Agent Chrome gets first access to the authenticated private-draft preview.
+    // When its MCP contract advertises click/keyboard controls, it must click an
+    // accessible Start/Play control and send a gameplay input before the independent
+    // Playwright telemetry pass. Missing controls or a disconnected session fail over.
     agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl);
 
     let browser: Browser;
