@@ -190,6 +190,13 @@ export interface DraftRepairRecord {
   retestPassed?: boolean;
 }
 
+export interface AgentChromeVisualInspection {
+  status: 'inspected' | 'unavailable' | 'not_configured';
+  detail: string;
+  screenshotCaptured: boolean;
+  interactiveControlsAvailable: false;
+}
+
 export interface GameQaReport {
   gameId: string;
   title: string;
@@ -199,6 +206,7 @@ export interface GameQaReport {
   playableUrl?: string;
   gameCategory: GameCategory;
   executionMode: 'genuine_browser_hosted' | 'genuine_browser_draft_preview' | 'genuine_browser_bundle' | 'failed_to_launch';
+  agentChromeInspection?: AgentChromeVisualInspection;
   realGameplayExecuted: boolean;
   loadingResult: 'loaded' | 'failed' | 'timeout';
   controlsTested: string[];
