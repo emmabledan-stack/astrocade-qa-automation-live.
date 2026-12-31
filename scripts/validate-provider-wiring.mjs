@@ -11,12 +11,14 @@ const providerOnly = read('.github/workflows/provider-preflight-only.yml');
 const router = read('.github/workflows/github-safe-command-router.yml');
 const server = read('server.ts');
 const inventory = read('src/server/directInventoryQa.ts');
+const batchRunner = read('scripts/run-direct-inventory-batches.mjs');
 const repairService = read('src/server/repairService.ts');
 const cloudflareRuntime = read('src/server/cloudflareFallback.ts');
 const providerPreflight = read('scripts/provider-preflight.mjs');
 
-requireText(direct.startsWith('name: Astrocade One-Run QA & Repair'), 'Direct Inventory workflow identity changed.');
-requireText(direct.includes('MAX_GAMES=30') && direct.includes('safely clamping this run to 30'), 'Direct Inventory must clamp runs to 30 candidates.');
+requireText(direct.startsWith('name: Astrocade One-Run QA & Repair') && direct.includes('Full-Catalogue QA & Repair'), 'Direct Inventory workflow identity must describe the full-catalogue runner.');
+requireText(direct.includes('MAX_GAMES=30') && direct.includes('safe batch cap') && direct.includes('run-direct-inventory-batches.mjs'), 'Direct Inventory must keep each sequential batch capped at 30 and invoke the full-catalogue runner.');
+requireText(batchRunner.includes('batchIndex') && batchRunner.includes('batchSize') && batchRunner.includes('for (let batchIndex = 0; batchIndex < batchCount; batchIndex++)'), 'Direct Inventory batch runner must iterate all catalogue pages.');
 requireText(direct.includes('owner_approved:') && direct.includes('default: false'), 'Owner approval must default to false.');
 requireText(direct.includes('enable_game_qa:') && direct.includes('default: true'), 'Scheduled QA must remain enabled by default.');
 requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))"), 'Direct Inventory owner/bot authorization gate changed.');
@@ -77,11 +79,11 @@ requireText(earlyFirestoreReadOnlyIndex >= 0 && earlyFirestoreReadOnlyIndex < pr
 requireText(workerLeaseGateIndex >= 0 && fullFirestorePersistenceIndex > workerLeaseGateIndex && fullFirestorePersistenceIndex < firecrawlResearchIndex, 'Full Firestore persistence probe must run only after the durable worker lease is clear and before game testing.');
 requireText(direct.slice(fullFirestorePersistenceIndex, firecrawlResearchIndex).includes("FIRESTORE_PREFLIGHT_READ_ONLY: 'false'"), 'Post-lease Firestore persistence probe must run in full read/write verification mode.');
 requireText(direct.includes('priority_game_ids:') && direct.includes('PRIORITY_GAME_IDS:'), 'Direct Inventory must accept bounded priority game IDs.');
-requireText(direct.includes('priorityGameIds:process.env.PRIORITY_GAME_IDS'), 'Direct Inventory must pass priority game IDs to the API.');
+requireText(batchRunner.includes('priorityGameIds: batchIndex === 0 ? priorityGameIds : []'), 'Direct Inventory batch runner must pass priority IDs only to the first catalogue batch.');
 requireText(server.includes('mergeDirectInventoryPriorityGameIds(req.body?.priorityGameIds'), 'Server must merge requested IDs through the private-draft eligibility filter.');
 requireText(inventory.includes('DIRECT_INVENTORY_REPAIR_TARGET = 5'), 'Direct Inventory repair target must remain five.');
 requireText(inventory.includes('export function calculateDirectInventoryRepairTarget'), 'Repair target calculation helper is missing.');
-requireText(inventory.includes('const repairTargetCount = repairTargetRequested'), 'Repair target must remain fixed at five even when fewer actionable games are found.');
+requireText(batchRunner.includes('Math.min(5, metrics.actionableRepairGameCount)'), 'Full-catalogue repair target must be aggregated across batches and never exceed the number of actionable defects.');
 requireText(inventory.includes('repairTargetShortfall: Math.max(0, repairTargetRequested - verified)'), 'Repair target shortfall must be measured against independently verified repairs.');
 
 const routerHelp = router.includes('up to 30 private unpublished drafts') || router.includes('up to 30 eligible private unpublished drafts');
