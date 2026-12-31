@@ -56,6 +56,9 @@ function findTabId(value: any, depth = 0): number | undefined {
     const candidate = value[key];
     if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate;
   }
+  if (typeof value.id === 'number' && Number.isFinite(value.id) && ('url' in value || 'title' in value || 'active' in value)) {
+    return value.id;
+  }
   for (const key of ['structuredContent', 'tabs', 'items', 'result', 'data', 'content']) {
     const found = findTabId(value[key], depth + 1);
     if (found !== undefined) return found;
