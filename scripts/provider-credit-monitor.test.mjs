@@ -102,6 +102,7 @@ test('Theta billing monitor extracts only explicit numeric balance or credit fie
     { field: 'project.metadata.credit_remaining', value: 6 },
   ]);
   assert.deepEqual(extractThetaBillingNumbers({ usage: 9, cost: 1.2 }), []);
+  assert.deepEqual(extractThetaBillingNumbers([{ text: '{\"remaining_balance\": 4.5}' }]), [{ field: 'remaining_balance', value: 4.5 }]);
 });
 
 test('provider credit monitor CLI entrypoint runs safely with no configured credentials', () => {
