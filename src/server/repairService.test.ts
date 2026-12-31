@@ -176,7 +176,7 @@ test('Cloudflare repair budgets use GLM-4.7-Flash context and bounded completion
 });
 
 test('repair reports attribute the actual model provider', () => {
-  assert.equal(getRepairProvider('nvidia/test-model'), 'nvidia');
+  assert.equal(getRepairProvider('nvidia:nvidia/test-model'), 'nvidia');
   assert.equal(getRepairProvider('groq:llama-3.3-70b-versatile'), 'groq');
   assert.equal(getRepairProvider('theta:GLM-5.3-Flash'), 'theta');
   assert.equal(getRepairProvider('gemini-2.5-flash'), 'gemini');
