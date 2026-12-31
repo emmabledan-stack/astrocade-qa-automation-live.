@@ -225,6 +225,13 @@ export function extractThetaBillingNumbers(value) {
   const found = [];
   const visit = (node, path = '', depth = 0) => {
     if (depth > 6 || node === null || node === undefined) return;
+    if (typeof node === 'string') {
+      const trimmed = node.trim();
+      if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+        try { visit(JSON.parse(trimmed), path, depth + 1); } catch {}
+      }
+      return;
+    }
     if (Array.isArray(node)) {
       for (const item of node.slice(0, 30)) visit(item, path, depth + 1);
       return;
