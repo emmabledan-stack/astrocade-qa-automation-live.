@@ -282,6 +282,8 @@ export async function runAgentChromeVisualPreflight(
         ? 'Agent Chrome opened the owner-only draft preview, clicked Start/Play, sent three source-identified gameplay inputs, and confirmed a changed game frame.'
         : startControlClicked && gameplayInputSent
           ? 'Agent Chrome clicked Start/Play and sent source-identified gameplay inputs, but a changed game frame was not confirmed; this is inspection only and must not count as verified gameplay.'
+        : startControlClicked
+          ? 'Agent Chrome clicked Start/Play, but fewer than three source-identified gameplay keys were available; falling back to Playwright rather than claiming a gameplay test.'
         : interactiveControlsAvailable
           ? 'Agent Chrome opened and inspected the owner-only draft preview. Interactive controls are available, but no accessible Start/Play control was found and clicked; Playwright will perform the gameplay test.'
           : 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Interactive click/keyboard tools were not advertised by this MCP session, so Playwright will perform the gameplay test.',
