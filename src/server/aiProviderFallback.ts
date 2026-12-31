@@ -268,7 +268,7 @@ function recordProviderAttempt(
 /**
  * Secondary-provider chain used after the primary Cloudflare attempt and the
  * Gemini attempt. Cloudflare is normally skipped here because repairService
- * has already attempted it; Groq, enabled Theta, then OrcaRouter follow.
+ * has already attempted it; opt-in Cohere, Groq, enabled Theta, then OrcaRouter follow.
  */
 export async function generateWithAiFallback<T = string>(
   request: GroqFallbackRequest,
