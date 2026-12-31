@@ -450,7 +450,8 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
       saveScreenshot: saveShot,
     });
     assert.equal(canvasStartRescueReport.discoveredControls?.pointerSupported, false);
-    assert.equal(canvasStartRescueReport.realGameplayExecuted, true);
+    assert.equal(canvasStartRescueReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(canvasStartRescueReport.realGameplayExecuted, false, 'Source-bundle execution must not be labelled live-preview gameplay.');
     assert.equal(canvasStartRescueReport.featuresTested.find((step) => step.id === 'start')?.status, 'passed');
 
     // 1. Working game with Pause & Restart controls
@@ -1024,7 +1025,9 @@ test('canvas HUD repaint clears a prior overlapping paint in canvas draw order',
         capturedAt: new Date().toISOString(),
       }),
     });
-    assert.equal(report.realGameplayExecuted, true);
+    assert.equal(report.executionMode, 'genuine_browser_bundle');
+    assert.equal(report.realGameplayExecuted, false, 'A source-bundle fallback is not live-preview gameplay evidence.');
+    assert.equal(report.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'passed');
     assert.ok(
       !report.bugsDiscovered.some((bug) => /occluded by foreground sprite\/rect/i.test(bug.message)),
       JSON.stringify(report.bugsDiscovered, null, 2),
