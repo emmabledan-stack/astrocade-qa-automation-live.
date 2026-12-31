@@ -2213,6 +2213,23 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   }
 
+  // A verified Agent Chrome session is direct gameplay evidence from the real owner-only preview.
+  // Preserve that result in the report instead of allowing a later isolated bundle run to overwrite it.
+  if (agentChromeInspection?.status === 'gameplay_verified' && agentChromeInspection.gameplayVerified) {
+    realGameplayExecuted = true;
+    privateDraftPreviewLoaded = true;
+    executionMode = 'agent_chrome_live_gameplay';
+    steps.push({
+      id: 'agent_chrome_live_gameplay',
+      name: 'Agent Chrome live private-preview gameplay',
+      passed: true,
+      status: 'passed',
+      detail: 'Agent Chrome clicked the visible Start/Play control, sent three gameplay inputs, and observed a changed game frame in the owner-only private preview.',
+      evidence: (agentChromeInspection.gameplayInputsSent || []).join(', '),
+      durationMs: 0,
+    });
+  }
+
   const evaluated = evaluateGameQaOutcome({
     loaded: loadingResult === 'loaded',
     infrastructureFailure,
