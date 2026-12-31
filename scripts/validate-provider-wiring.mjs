@@ -38,7 +38,7 @@ const cloudflarePreflightUtils = read('scripts/cloudflare-preflight-utils.mjs');
 for (const [accountKey, tokenKey] of cloudflarePairs) {
   for (const key of [accountKey, tokenKey]) {
     requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
-    requireText(direct.includes('${' + key + ':-}'), 'Direct Inventory provider gate does not recognize ' + key + '.');
+    requireText(direct.includes('AI_REPAIR_PROVIDER_REQUIRED=false') && !direct.includes('Configure at least one repair provider'), 'Direct Inventory must not require an AI provider to run QA.');
     requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
     requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
     requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not pair ' + key + '.');
