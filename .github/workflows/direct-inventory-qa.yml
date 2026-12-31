@@ -91,7 +91,6 @@ jobs:
       - name: Validate required secrets without displaying values
         shell: bash
         env:
-          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
           FIRESTORE_PROJECT_ID: ${{ vars.FIRESTORE_PROJECT_ID || 'gen-lang-client-0360512290' }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197' }}
           FIRESTORE_WIF_PROVIDER: ${{ steps.normalize_wif.outputs.provider }}
@@ -100,61 +99,19 @@ jobs:
           SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           set -euo pipefail
-          GEMINI_CONFIGURED=false
-          if [ -n "${GEMINI_API_KEY//[[:space:]]/}" ] && [ "${GEMINI_API_KEY}" != "MY_GEMINI_API_KEY" ]; then
-            GEMINI_CONFIGURED=true
-          fi
           for name in FIRESTORE_PROJECT_ID FIRESTORE_DATABASE_ID FIRESTORE_WIF_PROVIDER FIRESTORE_SERVICE_ACCOUNT AUTOMATION_TOKEN_KEY SCHEDULER_SECRET; do
             if [ -z "${!name:-}" ]; then
-              echo "::error::Missing repository secret: $name"
+              echo "::error::Missing required repository secret or variable: $name"
               exit 1
             fi
           done
-          # Repair providers are optional. QA, source diagnostics, Chromium gameplay
-          # checks, and narrowly scoped deterministic repairs must run without them.
-          # AI-assisted repairs remain explicitly unattempted when no provider passes
-          # the live preflight; such defects stay NEEDS_REVIEW and are never counted.
-          echo "AI_REPAIR_PROVIDER_REQUIRED=false"
           [ "$FIRESTORE_PROJECT_ID" = "gen-lang-client-0360512290" ] || { echo "::error::FIRESTORE_PROJECT_ID does not match the approved project"; exit 1; }
           [ "$FIRESTORE_DATABASE_ID" = "ai-studio-44cedfd0-eaed-44bf-b65f-a8f7b81be197" ] || { echo "::error::FIRESTORE_DATABASE_ID does not match the approved existing database"; exit 1; }
           [[ "$FIRESTORE_WIF_PROVIDER" == projects/*/locations/global/workloadIdentityPools/*/providers/* ]] || { echo "::error::FIRESTORE_WIF_PROVIDER must be a full WIF provider resource name"; exit 1; }
           [[ "$FIRESTORE_SERVICE_ACCOUNT" == *@*.iam.gserviceaccount.com ]] || { echo "::error::FIRESTORE_SERVICE_ACCOUNT must be a Google service-account email"; exit 1; }
-          [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || {
-            echo "::error::AUTOMATION_TOKEN_KEY too short"
-            exit 1
-          }
-          [ "${#SCHEDULER_SECRET}" -ge 8 ] || {
-            echo "::error::SCHEDULER_SECRET too short"
-            exit 1
-          }
-          echo "AI_PROVIDER_READINESS (credential values are never printed):"
-          if [ "$GEMINI_CONFIGURED" = "true" ]; then echo "GEMINI_API_KEY_PRESENT=true"; else echo "::warning::GEMINI_API_KEY_PRESENT=false"; fi
-          if [ -n "${ORCAROUTER_API_KEY:-}" ]; then echo "ORCAROUTER_API_KEY_PRESENT=true"; else echo "::warning::ORCAROUTER_API_KEY_PRESENT=false"; fi
-          if [ -n "${ORCAROUTER_MODEL:-}" ]; then echo "ORCAROUTER_MODEL_CONFIGURED=true"; else echo "ORCAROUTER_MODEL_CONFIGURED=false (default model will be used)"; fi
-          if [ -n "${ORCAROUTER_FALLBACK_MODEL:-}" ]; then echo "ORCAROUTER_FALLBACK_MODEL_CONFIGURED=true"; else echo "ORCAROUTER_FALLBACK_MODEL_CONFIGURED=false (default fallback model will be used)"; fi
-          GROQ_CONFIGURED_KEY_SLOTS=0
-          for name in GROQ_API_KEY GROQ_API_KEY1 GROQ_API_KEY2 GROQ_API_KEY3; do
-            if [ -n "${!name:-}" ]; then GROQ_CONFIGURED_KEY_SLOTS=$((GROQ_CONFIGURED_KEY_SLOTS + 1)); fi
-          done
-          echo "GROQ_CONFIGURED_KEY_SLOTS=$GROQ_CONFIGURED_KEY_SLOTS"
-          if [ "$GROQ_CONFIGURED_KEY_SLOTS" -gt 0 ]; then echo "GROQ_KEYS_PRESENT=true"; else echo "::warning::GROQ_KEYS_PRESENT=false"; fi
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ]; then echo "THETA_ENABLE_FALLBACK=true"; else echo "::warning::THETA_ENABLE_FALLBACK=false"; fi
-          if [ -n "${THETA_API_KEY:-}" ]; then echo "THETA_API_KEY_PRESENT=true"; else echo "::warning::THETA_API_KEY_PRESENT=false"; fi
-          if [ -n "${THETA_MODEL:-}" ]; then echo "THETA_MODEL_CONFIGURED=true"; else echo "::warning::THETA_MODEL_CONFIGURED=false"; fi
-          if [ "${THETA_ENABLE_FALLBACK:-false}" = "true" ] && [ -n "${THETA_API_KEY:-}" ] && [ -n "${THETA_MODEL:-}" ]; then
-            echo "THETA_FALLBACK_CONFIGURED=true"
-          else
-            echo "::warning::THETA_FALLBACK_CONFIGURED=false (Theta requires enable flag, API key, and model alias)"
-          fi
-          for name in FIRECRAWL_API_KEY FIRECRAWL_API_KEY1 FIRECRAWL_API_KEY2; do
-            if [ -n "${!name:-}" ]; then
-              echo "${name}_PRESENT=true"
-            else
-              echo "::warning::${name}_PRESENT=false"
-            fi
-          done
-          echo "Firecrawl secret-name verification only: values are never displayed. Expected names: FIRECRAWL_API_KEY, FIRECRAWL_API_KEY1, FIRECRAWL_API_KEY2."
-          echo "Repair order: Cloudflare Workers AI primary -> Gemini -> opt-in Cohere -> Groq -> enabled Theta -> OrcaRouter final fallback. Only providers passing the actionable repair-schema preflight are eligible."
+          [ "${#AUTOMATION_TOKEN_KEY}" -ge 16 ] || { echo "::error::AUTOMATION_TOKEN_KEY too short"; exit 1; }
+          [ "${#SCHEDULER_SECRET}" -ge 8 ] || { echo "::error::SCHEDULER_SECRET too short"; exit 1; }
+          echo "Required Firestore, OAuth automation and scheduler configuration is present. No AI-provider credentials were checked or used."
 
       - name: Check out app
         uses: actions/checkout@v7
