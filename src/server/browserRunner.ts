@@ -728,6 +728,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     // Playwright telemetry pass. Missing controls or a disconnected session fail over.
     agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl);
 
+    const agentChromeGameplayVerified = agentChromeInspection?.status === 'gameplay_verified' && agentChromeInspection.gameplayVerified === true;
+    if (!agentChromeGameplayVerified) {
     let browser: Browser;
     try {
       browser = await getOrLaunchBrowser();
@@ -2198,6 +2200,24 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
         durationMs: 50,
       });
     }
+    } else {
+      // Agent Chrome already played the exact owner-only preview. Do not launch a second browser.
+      loadingResult = 'loaded';
+      realGameplayExecuted = true;
+      privateDraftPreviewLoaded = true;
+      executionMode = 'agent_chrome_live_gameplay';
+      hadVisualChange = true;
+      steps.push({
+        id: 'agent_chrome_live_gameplay',
+        name: 'Agent Chrome live private-preview gameplay',
+        passed: true,
+        status: 'passed',
+        detail: 'Agent Chrome clicked Start/Play, sent three gameplay inputs, and observed a changed game frame in the owner-only private preview.',
+        evidence: (agentChromeInspection?.gameplayInputsSent || []).join(', '),
+        durationMs: 0,
+      });
+    }
+
   } catch (err) {
     const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err));
     if (!infrastructureFailure) {
@@ -2213,21 +2233,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     }
   }
 
-  // A verified Agent Chrome session is direct gameplay evidence from the real owner-only preview.
-  // Preserve that result in the report instead of allowing a later isolated bundle run to overwrite it.
-  if (agentChromeInspection?.status === 'gameplay_verified' && agentChromeInspection.gameplayVerified) {
-    realGameplayExecuted = true;
-    privateDraftPreviewLoaded = true;
-    executionMode = 'agent_chrome_live_gameplay';
-    steps.push({
-      id: 'agent_chrome_live_gameplay',
-      name: 'Agent Chrome live private-preview gameplay',
-      passed: true,
-      status: 'passed',
-      detail: 'Agent Chrome clicked the visible Start/Play control, sent three gameplay inputs, and observed a changed game frame in the owner-only private preview.',
-      evidence: (agentChromeInspection.gameplayInputsSent || []).join(', '),
-      durationMs: 0,
-    });
+  // Isolated source-bundle checks are not live gameplay of the private preview.
+  if (executionMode === 'genuine_browser_bundle') {
+    realGameplayExecuted = false;
   }
 
   const evaluated = evaluateGameQaOutcome({
