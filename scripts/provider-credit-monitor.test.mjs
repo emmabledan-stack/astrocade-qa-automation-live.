@@ -100,6 +100,10 @@ test('Theta billing authentication uses only the dedicated project key', () => {
   assert.deepEqual(buildThetaBillingHeaders(' dedicated-project-key '), {
     'x-api-key': 'dedicated-project-key',
   });
+  // Even if an on-demand inference key is available, billing auth must never forward it.
+  assert.deepEqual(buildThetaBillingHeaders(' dedicated-project-key ', 'on-demand-inference-key'), {
+    'x-api-key': 'dedicated-project-key',
+  });
   assert.deepEqual(buildThetaBillingHeaders(''), {});
   assert.equal(Object.hasOwn(buildThetaBillingHeaders('dedicated-project-key'), 'Authorization'), false);
 });
