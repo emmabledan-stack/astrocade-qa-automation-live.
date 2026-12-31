@@ -301,7 +301,7 @@ jobs:
         shell: bash
         run: |
           echo "OrcaRouter final-fallback proof: ${{ steps.provider_preflight.outputs.orcarouter_proof }} (HTTP ${{ steps.provider_preflight.outputs.orcarouter_http_status }})."
-          echo "Live provider availability: OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, NVIDIA NIM=${{ steps.provider_preflight.outputs.openai_healthy }}."
+          echo "Live provider availability: OrcaRouter=${{ steps.provider_preflight.outputs.orcarouter_healthy }}, Cloudflare=${{ steps.provider_preflight.outputs.cloudflare_healthy }}, Gemini=${{ steps.provider_preflight.outputs.gemini_healthy }}, Groq=${{ steps.provider_preflight.outputs.groq_healthy }}, Theta=${{ steps.provider_preflight.outputs.theta_healthy }}, NVIDIA NIM=${{ steps.provider_preflight.outputs.nvidia_healthy }}."
           echo "Unavailable providers are skipped; the next live-healthy provider in the configured order remains eligible."
 
       - name: Start app with legacy queue scheduler disabled
@@ -356,7 +356,7 @@ jobs:
           ASTROCADE_PROVIDER_PREFLIGHT_GEMINI: ${{ steps.provider_preflight.outputs.gemini_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_GROQ: ${{ steps.provider_preflight.outputs.groq_healthy }}
           ASTROCADE_PROVIDER_PREFLIGHT_THETA: ${{ steps.provider_preflight.outputs.theta_healthy }}
-          ASTROCADE_PROVIDER_PREFLIGHT_NVIDIA: ${{ steps.provider_preflight.outputs.openai_healthy }}
+          ASTROCADE_PROVIDER_PREFLIGHT_NVIDIA: ${{ steps.provider_preflight.outputs.nvidia_healthy }}
           EXTERNAL_SCHEDULER_CONFIGURED: "false"
           AUTOMATION_SCHEDULER_ENABLED: "false"
           AUTOMATION_MANUAL_STOP_OVERRIDE: "false"
