@@ -93,6 +93,9 @@ jobs:
           GROQ_API_KEY2: ${{ secrets.GROQ_API_KEY2 }}
           GROQ_API_KEY3: ${{ secrets.GROQ_API_KEY3 }}
           THETA_API_KEY: ${{ secrets.THETA_API_KEY }}
+          THETA_PROJECT_API_KEY: ${{ secrets.THETA_PROJECT_API_KEY }}
+          THETA_PROJECT_ID: ${{ secrets.THETA_PROJECT_ID || vars.THETA_PROJECT_ID }}
+          THETA_MCP_URL: ${{ secrets.THETA_MCP_URL || vars.THETA_MCP_URL }}
           THETA_MODEL: ${{ vars.THETA_MODEL || secrets.THETA_MODEL || 'glm_5_3_flash' }}
           THETA_ENABLE_FALLBACK: ${{ vars.THETA_ENABLE_FALLBACK || secrets.THETA_ENABLE_FALLBACK || 'false' }}
           THETA_MCP_URL: ${{ vars.THETA_MCP_URL || secrets.THETA_MCP_URL }}
