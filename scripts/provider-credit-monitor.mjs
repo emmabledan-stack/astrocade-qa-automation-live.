@@ -250,10 +250,14 @@ export function extractThetaBillingNumbers(value) {
   return found.slice(0, 12);
 }
 
+export function buildThetaBillingHeaders(projectKey) {
+  const key = String(projectKey || '').trim();
+  return key ? { 'x-api-key': key } : {};
+}
+
 async function checkThetaProjectBilling() {
   const projectKey = String(process.env.THETA_PROJECT_API_KEY || '').trim();
   const projectId = String(process.env.THETA_PROJECT_ID || '').trim();
-  const inferenceKey = String(process.env.THETA_API_KEY || '').trim();
   if (!projectKey || !projectId) {
     add('Theta billing', 'NOT_CONFIGURED', 'Add THETA_PROJECT_API_KEY and THETA_PROJECT_ID as GitHub Actions secrets. The existing on-demand inference key is not a substitute for the project billing key.');
     return;
@@ -267,8 +271,7 @@ async function checkThetaProjectBilling() {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
     client = new Client({ name: 'astrocade-provider-credit-monitor', version: '1.0.0' });
-    const headers = { 'x-api-key': projectKey };
-    if (inferenceKey) headers.Authorization = 'Bearer ' + inferenceKey;
+    const headers = buildThetaBillingHeaders(projectKey);
     const transport = new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim() || 'https://controller.thetaedgecloud.com/mcp'), { requestInit: { headers } });
     await bounded(client.connect(transport), 10000);
     const listing = await bounded(client.listTools(), 10000);
