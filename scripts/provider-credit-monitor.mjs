@@ -326,11 +326,11 @@ export async function runProviderCreditMonitor() {
     '',
     '| Provider | Check | Result |',
     '|---|---|---|',
-    ...rows.map((row) => '| ' + row.provider + ' | ' + row.status + ' | ' + row.detail.replace(/\\|/g, '/') + ' |'),
+    ...rows.map((row) => '| ' + row.provider + ' | ' + row.status + ' | ' + row.detail.replace(/\|/g, '/') + ' |'),
     '',
     'Balances are reported only where the provider API returned a validated balance. “Dashboard only”, “not exposed”, and “permission dependent” are not treated as zero credits or healthy balances.',
   ];
-  if (summaryPath) fs.appendFileSync(summaryPath, lines.join('\\n') + '\\n');
+  if (summaryPath) fs.appendFileSync(summaryPath, lines.join('\n') + '\n');
   const verified = rows.filter((row) => row.status === 'BALANCE_VERIFIED' || row.status === 'KEY_USAGE_VERIFIED').length;
   console.log('PROVIDER_CREDIT_MONITOR_SUMMARY verified=' + verified + ' providers_reported=' + rows.length);
   return rows;
