@@ -503,7 +503,6 @@ jobs:
             /tmp/astrocade-server.log
             .qa-data/direct-inventory-reports.json
             .qa-data/screenshots/
-            firecrawl-research.json
           if-no-files-found: warn
           retention-days: 14
 
