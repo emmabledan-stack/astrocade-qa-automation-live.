@@ -11,7 +11,10 @@ export type AgentChromeVisualResult = {
   status: 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
   screenshotCaptured: boolean;
-  interactiveControlsAvailable: false;
+  interactiveControlsAvailable: boolean;
+  startControlClicked?: boolean;
+  gameplayInputSent?: boolean;
+  gameplayVisualChanged?: boolean;
 };
 
 function parsedCandidates(result: any): any[] {
@@ -78,6 +81,31 @@ function hasImageContent(result: any): boolean {
   return Array.isArray(result?.content) && result.content.some((item: any) =>
     item?.type === 'image' || (typeof item?.mimeType === 'string' && item.mimeType.startsWith('image/'))
   );
+}
+
+function textContent(result: any): string {
+  return (result?.content ?? [])
+    .filter((item: any) => item?.type === 'text' && typeof item.text === 'string')
+    .map((item: any) => item.text)
+    .join('\n');
+}
+
+function screenshotFingerprint(result: any): string | undefined {
+  const image = (result?.content ?? []).find((item: any) =>
+    item?.type === 'image' || (typeof item?.mimeType === 'string' && item.mimeType.startsWith('image/'))
+  );
+  if (!image) return undefined;
+  const data = typeof image.data === 'string' ? image.data : '';
+  return data ? data.slice(0, 160) + ':' + data.length : JSON.stringify(image).slice(0, 500);
+}
+
+function findStartControlRef(page: string): string | undefined {
+  const line = page.split(/\r?\n/).find((entry) =>
+    /\b(button|link)\b/i.test(entry) &&
+    /\b(play|start|begin|launch|continue)\b/i.test(entry) &&
+    /ref_\d+/.test(entry)
+  );
+  return line?.match(/ref_\d+/)?.[0];
 }
 
 /**
@@ -172,16 +200,72 @@ export async function runAgentChromeVisualPreflight(
 
     const screenshot = await client.callTool({
       name: 'screenshot',
-      arguments: { tabId, fullPage: false, format: 'png', save: false, browser: browserId },
+      arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
     });
     if (resultFailed(screenshot)) throw new Error('preview_screenshot_failed');
     if (!hasImageContent(screenshot)) throw new Error('preview_screenshot_missing');
 
+    // Use the interactive Agent Chrome tools when they are actually advertised
+    // by the authenticated MCP endpoint. Never report gameplay merely because
+    // the preview rendered: require a real Start/Play click and a keyboard input.
+    const interactiveRequired = ['read_page', 'click', 'press_key', 'wait'];
+    const interactiveControlsAvailable = interactiveRequired.every((name) => toolNames.has(name));
+    let startControlClicked = false;
+    let gameplayInputSent = false;
+    let gameplayVisualChanged = false;
+    if (interactiveControlsAvailable) {
+      const page = await client.callTool({
+        name: 'read_page',
+        arguments: { tabId, filter: 'interactive', viewportOnly: true, max_chars: 12000, browser: browserId },
+      });
+      if (!resultFailed(page)) {
+        const startRef = findStartControlRef(textContent(page));
+        if (startRef) {
+          const clicked = await client.callTool({
+            name: 'click',
+            arguments: { ref: startRef, tabId, button: 'left', browser: browserId },
+          });
+          if (!resultFailed(clicked)) {
+            startControlClicked = true;
+            await client.callTool({
+              name: 'wait',
+              arguments: { seconds: 1, tabId, browser: browserId },
+            });
+            const input = await client.callTool({
+              name: 'press_key',
+              arguments: { keys: 'Space', tabId, browser: browserId },
+            });
+            gameplayInputSent = !resultFailed(input);
+            await client.callTool({
+              name: 'wait',
+              arguments: { seconds: 2, tabId, browser: browserId },
+            });
+            const afterInput = await client.callTool({
+              name: 'screenshot',
+              arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
+            });
+            if (!resultFailed(afterInput) && hasImageContent(afterInput)) {
+              const before = screenshotFingerprint(screenshot);
+              const after = screenshotFingerprint(afterInput);
+              gameplayVisualChanged = Boolean(before && after && before !== after);
+            }
+          }
+        }
+      }
+    }
+
     return {
       status: 'inspected',
-      detail: 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Its MCP interface has no interactive click/keyboard controls, so Playwright will perform the full gameplay test.',
+      detail: startControlClicked && gameplayInputSent
+        ? 'Agent Chrome opened the owner-only draft preview, clicked its visible Start/Play control, and sent a Space gameplay input. A visual change was ' + (gameplayVisualChanged ? 'observed' : 'not confirmed') + '. Playwright continues the independent full gameplay/telemetry pass.'
+        : interactiveControlsAvailable
+          ? 'Agent Chrome opened and inspected the owner-only draft preview. Interactive controls are available, but no accessible Start/Play control was found and clicked; Playwright will perform the gameplay test.'
+          : 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Interactive click/keyboard tools were not advertised by this MCP session, so Playwright will perform the gameplay test.',
       screenshotCaptured: true,
-      interactiveControlsAvailable: false,
+      interactiveControlsAvailable,
+      startControlClicked,
+      gameplayInputSent,
+      gameplayVisualChanged,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
