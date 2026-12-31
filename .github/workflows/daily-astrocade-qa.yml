@@ -113,7 +113,7 @@ jobs:
               exit 1
             fi
           done
-          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; } && { [ "${OPENAI_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${OPENAI_API_KEY:-}" ]; }; then
+          if [ -z "${GEMINI_API_KEY:-}" ] && { { [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID1:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN1:-}" ]; } && { [ -z "${CLOUDFLARE_ACCOUNT_ID2:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN2:-}" ]; }; } && { [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEY1:-}" ] && [ -z "${GROQ_API_KEY2:-}" ] && [ -z "${GROQ_API_KEY3:-}" ]; } && { [ "${THETA_ENABLE_FALLBACK:-false}" != "true" ] || [ -z "${THETA_API_KEY:-}" ] || [ -z "${THETA_MODEL:-}" ]; } && { [ -z "${ORCAROUTER_API_KEY:-}" ] && [ -z "${ORCAROUTER_API_KEY1:-}" ] && [ -z "${ORCAROUTER_API_KEY2:-}" ] && [ -z "${ORCAROUTER_API_KEY3:-}" ]; }; then
             echo "::error::Configure at least one repair provider: Cloudflare, Gemini, Groq, enabled Theta (with model), opt-in Cohere, or OrcaRouter."
             exit 1
           fi
