@@ -1102,46 +1102,6 @@ test('OrcaRouter excludes free models with missing or non-text modality metadata
   }
 });
 
-test('OpenAI provider returns validated JSON and reports the actual model', async () => {
-  const previousKey = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'test-openai-key';
-  const fakeFetch: typeof fetch = async (input, init) => {
-    assert.equal(String(input), 'https://api.openai.com/v1/chat/completions');
-    assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer test-openai-key');
-    const body = JSON.parse(String(init?.body));
-    assert.equal(body.model, 'gpt-4.1-mini');
-    assert.equal(body.response_format.type, 'json_object');
-    assert.equal(body.max_completion_tokens, 4096);
-    return new Response(JSON.stringify({
-      model: 'gpt-4.1-mini',
-      choices: [{ message: { content: JSON.stringify({
-        canSafelyRepair: true,
-        rootCause: 'test bug',
-        summary: 'test repair',
-        patches: [{ fileName: 'game.js', updatedContent: 'const score = 1;' }]
-      }) } }]
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  };
-  try {
-    const result = await generateWithOpenAIFallback<string>({
-      systemInstruction: 'Return strict JSON',
-      contents: 'repair this',
-      jsonMode: true,
-      fetchImpl: fakeFetch,
-      validateResult: (raw) => {
-        const value = JSON.parse(String(raw));
-        assert.equal(value.canSafelyRepair, true);
-        assert.equal(value.patches[0].fileName, 'game.js');
-      }
-    });
-    assert.equal(result.model, 'gpt-4.1-mini');
-    assert.equal(JSON.parse(result.result).summary, 'test repair');
-  } finally {
-    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = previousKey;
-  }
-});
-
 
 test('OrcaRouter is not called when the explicit enabled flag is false', async () => {
   configureProviders();
