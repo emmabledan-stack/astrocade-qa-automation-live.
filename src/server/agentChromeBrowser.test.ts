@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
+import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -30,6 +30,13 @@ test('Agent Chrome refuses non-HTTPS preview URLs without making a network reque
     if (previous === undefined) delete process.env.AGENT_CHROME_MCP_KEY;
     else process.env.AGENT_CHROME_MCP_KEY = previous;
   }
+});
+
+test('Agent Chrome repeats only source-identified controls when fewer than three keys are available', () => {
+  assert.deepEqual(selectAgentChromeGameplayKeys([]), []);
+  assert.deepEqual(selectAgentChromeGameplayKeys(['Space']), ['Space', 'Space', 'Space']);
+  assert.deepEqual(selectAgentChromeGameplayKeys(['ArrowLeft', 'ArrowRight']), ['ArrowLeft', 'ArrowRight', 'ArrowLeft']);
+  assert.deepEqual(selectAgentChromeGameplayKeys(['KeyA', 'KeyB', 'KeyC', 'KeyD', 'KeyE', 'KeyF']), ['KeyA', 'KeyB', 'KeyC', 'KeyD', 'KeyE']);
 });
 
 test('Agent Chrome gameplay requires Start, three inputs, and an observed frame change', () => {
