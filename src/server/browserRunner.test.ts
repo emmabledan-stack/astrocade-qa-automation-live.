@@ -541,7 +541,9 @@ test('browser runner keeps isolated source bundles review-only without live-prev
     });
     assert.equal(runtimeLibApiReport.pageErrors.length, 0, JSON.stringify(runtimeLibApiReport.pageErrors));
     assert.equal(runtimeLibApiReport.consoleErrors.length, 0, JSON.stringify(runtimeLibApiReport.consoleErrors));
-    assert.equal(runtimeLibApiReport.realGameplayExecuted, true);
+    assert.equal(runtimeLibApiReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(runtimeLibApiReport.realGameplayExecuted, false);
+    assert.equal(runtimeLibApiReport.finalStatus, 'NEEDS_REVIEW');
 
     // The lazy WebGL fixture below also returns a never-resolving play promise.
 
@@ -609,7 +611,9 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(lazyWebglReport.realGameplayExecuted, true);
+    assert.equal(lazyWebglReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(lazyWebglReport.realGameplayExecuted, false);
+    assert.equal(lazyWebglReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(lazyWebglReport.pageErrors.length, 0, `Unexpected page errors: ${JSON.stringify(lazyWebglReport.pageErrors)}`);
     assert.equal(
       lazyWebglReport.consoleErrors.some((error) => /WebGL context could not be created/i.test(error)),
@@ -759,7 +763,9 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(reviewReport.realGameplayExecuted, true, 'The source-derived KeyZ action changes a stable canvas state; event dispatch alone is not sufficient.');
+    assert.equal(reviewReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(reviewReport.realGameplayExecuted, false, 'A source-bundle input probe is not live-preview gameplay evidence.');
+    assert.equal(reviewReport.featuresTested.find((step) => step.id === 'keyboard_controls')?.status, 'passed');
     assert.equal(reviewReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(reviewReport.bugsDiscovered.length, 0);
     assert.ok((reviewReport.reviewReasons ?? []).length > 0);
@@ -797,7 +803,9 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(autoRunningHudReport.realGameplayExecuted, true, 'A running game with a visible HUD and discovered controls is not a blank menu.');
+    assert.equal(autoRunningHudReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(autoRunningHudReport.realGameplayExecuted, false, 'A source-bundle animation probe is not live-preview gameplay evidence.');
+    assert.equal(autoRunningHudReport.finalStatus, 'NEEDS_REVIEW');
 
     const dragReport = await runRealGameplayTest({
       game: { id: 'canvas-drag-source', title: 'Canvas Drag Test', publishedStatus: 'Unpublished', draftStatus: 'Has Draft', playCount: 0, isPrivateDraft: true },
@@ -811,7 +819,10 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       localBaseUrl,
       saveScreenshot: saveShot,
     });
-    assert.equal(dragReport.realGameplayExecuted, true, 'A source-derived drag must change the stable canvas rendering.');
+    assert.equal(dragReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(dragReport.realGameplayExecuted, false, 'A source-bundle drag probe is not live-preview gameplay evidence.');
+    assert.equal(dragReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status, 'passed');
+    assert.equal(dragReport.finalStatus, 'NEEDS_REVIEW');
     // Source-derived canvas hit regions must produce a real state transition, not merely dispatched input.
     const sourceCanvasActionReport = await runRealGameplayTest({
       game: {
@@ -840,9 +851,11 @@ test('browser runner keeps isolated source bundles review-only without live-prev
     });
     assert.equal(
       sourceCanvasActionReport.realGameplayExecuted,
-      true,
-      'A source-derived canvas hit-region action must change observable game rendering/state.'
+      false,
+      'A source-bundle canvas hit-region probe is not live-preview gameplay evidence.'
     );
+    assert.equal(sourceCanvasActionReport.executionMode, 'genuine_browser_bundle');
+    assert.equal(sourceCanvasActionReport.finalStatus, 'NEEDS_REVIEW');
     assert.equal(
       sourceCanvasActionReport.featuresTested.find((step) => step.id === 'pointer_controls')?.status,
       'passed',
