@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       max_games:
-        description: "Maximum strict eligible private unpublished drafts to inspect in this run (values above 30 are safely capped at 30)"
+        description: "Maximum eligible private unpublished drafts per sequential batch (hard cap 30); the workflow continues through the full eligible catalogue"
         required: true
         type: number
         default: 30
@@ -69,7 +69,7 @@ jobs:
   direct-inventory-test-repair:
     # Require either the exact owner plus standing opt-in, or the bot-only one-run router approval.
     if: ${{ inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]')) }}
-    name: Astrocade One-Run QA & Repair (maximum 30 candidates)
+    name: Astrocade Full-Catalogue QA & Repair (sequential batches of 30)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -481,48 +481,32 @@ jobs:
           fi
           MAX_GAMES="$REQUESTED_MAX_GAMES"
           if [ "$MAX_GAMES" -gt 30 ]; then
-            echo "::notice::Requested batch size $MAX_GAMES exceeds the hard cap; safely clamping this run to 30 eligible private drafts."
+            echo "::notice::Per-batch request $MAX_GAMES exceeds the safe batch cap; using 30 and continuing sequentially through the full eligible catalogue."
             MAX_GAMES=30
           fi
           if [ "$AUTO_REPAIR" = "true" ] && [ "$MAX_GAMES" -lt 5 ]; then
-            echo "::error::Forced repair mode requires capacity for at least five candidate games. Set max_games to 5 or more."
+            echo "::error::Forced repair mode requires a per-batch capacity of at least five candidate games."
             exit 1
           fi
-          export MAX_GAMES
-          echo "Processing at most $MAX_GAMES eligible private unpublished drafts in this dispatch."
-          BODY="$(node -e "console.log(JSON.stringify({autoRepair:process.env.AUTO_REPAIR==='true',maxGames:Number(process.env.MAX_GAMES),allowSmallerBatch:process.env.ALLOW_SMALLER_BATCH==='true',priorityGameIds:process.env.PRIORITY_GAME_IDS.split(',').map((id)=>id.trim()).filter(Boolean).slice(0,30)}))")"
+          DIRECT_INVENTORY_BATCH_SIZE="$MAX_GAMES"
+          export MAX_GAMES DIRECT_INVENTORY_BATCH_SIZE
+          echo "Running the full eligible private-draft catalogue in sequential batches of at most $MAX_GAMES. No catalogue-wide 30-game stop."
           echo "Streaming per-game Direct Inventory stage timings and provider diagnostics:"
-          curl --silent --show-error --max-time 21000 --output /tmp/direct-inventory-result.json --write-out '%{http_code}' \
-            -X POST \
-            -H 'accept: application/json' \
-            -H 'content-type: application/json' \
-            --data "$BODY" \
-            http://127.0.0.1:3000/api/qa/direct-inventory/run > /tmp/direct-inventory-http-code.txt &
-          CURL_PID=$!
           tail -n 0 -F /tmp/astrocade-server.log &
           LOG_TAIL_PID=$!
           set +e
-          wait "$CURL_PID"
-          CURL_EXIT=$?
+          node scripts/run-direct-inventory-batches.mjs
+          RUNNER_EXIT=$?
           set -e
           kill "$LOG_TAIL_PID" 2>/dev/null || true
           wait "$LOG_TAIL_PID" 2>/dev/null || true
-          CODE="$(cat /tmp/direct-inventory-http-code.txt 2>/dev/null || true)"
-          if [ "$CURL_EXIT" -ne 0 ]; then
-            echo "::error::Direct Inventory request failed before returning a result (curl exit $CURL_EXIT)."
-            curl --silent --show-error --max-time 45 \
-              http://127.0.0.1:3000/api/qa/direct-inventory/reports \
-              > /tmp/direct-inventory-partial-reports.json || true
+          if [ ! -f /tmp/direct-inventory-result.json ]; then
+            echo "::error::Full-catalogue batch runner did not produce an aggregate result."
             tail -n 100 /tmp/astrocade-server.log
             exit 1
           fi
-          if [ "$CODE" != "200" ]; then
-            echo "::error::Direct Inventory endpoint returned HTTP $CODE"
-            curl --silent --show-error --max-time 45 \
-              http://127.0.0.1:3000/api/qa/direct-inventory/reports \
-              > /tmp/direct-inventory-partial-reports.json || true
-            node -e "try { const x=require('/tmp/direct-inventory-result.json'); console.log(JSON.stringify({error:x.error,lockHolder:x.lockHolder,batchStarted:x.batchStarted,queueIndependent:x.queueIndependent,publishingBlocked:x.publishingBlocked,separatePublishingActive:x.separatePublishingActive,oauthStatus:x.state?.oauthStatus,mcpStatus:x.state?.mcpStatus},null,2)); } catch { console.log('Non-JSON Direct Inventory response'); }"
-            exit 1
+          if [ "$RUNNER_EXIT" -ne 0 ]; then
+            echo "::warning::The batch runner stopped before completing the catalogue; the aggregate/partial reports are retained for diagnosis."
           fi
           node <<'NODE'
           const fs = require('node:fs');
@@ -537,6 +521,9 @@ jobs:
             inventoryCount: r.inventoryCount,
             eligibleDraftCount: r.eligibleDraftCount,
             batchEligibleDraftCount: r.batchEligibleDraftCount,
+            batchCount: r.batchCount,
+            batchComplete: r.batchComplete === true,
+            remainingEligibleDraftCount: r.remainingEligibleDraftCount,
             priorityDraftCount: r.priorityDraftCount,
             priorityGameIds: r.priorityGameIds,
             retrievedCount: r.retrievedCount,
@@ -671,12 +658,16 @@ jobs:
             console.error('Astrocade MCP handshake did not complete: inspect OAuth/MCP status in the returned response. No game saves are counted without a connected MCP session.');
             process.exit(1);
           }
+          if (summary.batchComplete !== true || summary.remainingEligibleDraftCount !== 0) {
+            console.error('::error::The full eligible catalogue was not covered. Remaining eligible drafts:', summary.remainingEligibleDraftCount);
+            process.exit(1);
+          }
           if (summary.status === 'failed') {
             console.error('Direct Inventory produced no usable candidate report; inspect the uploaded report artifact.');
             process.exit(1);
           }
-          if (summary.testedCount > 30 || summary.batchEligibleDraftCount > 30) {
-            console.error('::error::Direct Inventory exceeded the hard 30-candidate maximum.');
+          if (summary.batchEligibleDraftCount > summary.eligibleDraftCount || summary.testedCount > summary.batchEligibleDraftCount) {
+            console.error('::error::Aggregate Direct Inventory counts exceeded the eligible catalogue or selected-game totals.');
             process.exit(1);
           }
           if (summary.autoRepair && summary.repairTargetShortfall > 0) {

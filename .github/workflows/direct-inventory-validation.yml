@@ -34,6 +34,8 @@ jobs:
         run: npm run lint
       - name: Build frontend
         run: npm run build
+      - name: Syntax-check full-catalogue batch runner
+        run: node --check scripts/run-direct-inventory-batches.mjs
       - name: Run offline unit tests
         run: npx tsx --test src/lib/connectionBootstrap.test.ts src/lib/mcpSafety.test.ts src/lib/qaEngine.test.ts src/lib/scheduler.test.ts src/lib/directInventoryWorkerLease.test.ts src/server/astrocadeMcp.test.ts src/server/automationWorker.test.ts src/server/browserRunner.test.ts src/server/neonStore.test.ts src/server/durableStore.test.ts src/server/firestoreCredentialMigration.test.ts src/server/repairBridge.test.ts src/server/directInventoryQa.test.ts src/server/repairService.test.ts src/server/aiProviderFallback.test.ts src/server/cohereFallback.test.ts
       - name: Validate provider wiring and OpenAI removal

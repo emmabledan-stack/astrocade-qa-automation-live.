@@ -30,13 +30,15 @@ jobs:
           import { readFileSync } from 'node:fs';
           const direct = readFileSync('.github/workflows/direct-inventory-qa.yml', 'utf8');
           const router = readFileSync('.github/workflows/github-safe-command-router.yml', 'utf8');
+          const batchRunner = readFileSync('scripts/run-direct-inventory-batches.mjs', 'utf8');
           const expression = String.fromCharCode(36, 123, 123) + ' secrets.FIRESTORE_OAUTH_OWNER_UID || vars.FIRESTORE_OAUTH_OWNER_UID ' + String.fromCharCode(125, 125);
           const ownerBinding = 'FIRESTORE_OAUTH_OWNER_UID: ' + expression;
           const ownerBindingCount = direct.split(ownerBinding).length - 1;
           if (ownerBindingCount !== 3) throw new Error('The exact owner UID binding must reach read-only preflight, post-lease persistence probe, and app server; found ' + ownerBindingCount);
-          if (!direct.includes('MAX_GAMES=30') || !direct.includes('safely clamping this run to 30')) throw new Error('Direct Inventory must enforce the 30-candidate cap.');
-          if (!router.includes('up to 30 private unpublished drafts') || !router.includes('up to 30 eligible private unpublished drafts') || !router.includes('"max_games":"40"')) throw new Error('Router must describe the 30 effective cap and retain the legacy 40 input which the workflow clamps.');
-          console.log('OAuth owner binding reaches both workflow processes; legacy router input is clamped and described as a 30-candidate run.');
+          if (!direct.includes('MAX_GAMES="$REQUESTED_MAX_GAMES"') || !direct.includes('DIRECT_INVENTORY_BATCH_SIZE="$MAX_GAMES"') || !direct.includes('run-direct-inventory-batches.mjs')) throw new Error('Direct Inventory must invoke the sequential full-catalogue batch runner with a per-batch cap.');
+          if (!batchRunner.includes('batchIndex') || !batchRunner.includes('batchSize') || !batchRunner.includes('for (let batchIndex = 0; batchIndex < batchCount; batchIndex++)') || !batchRunner.includes('batchComplete')) throw new Error('The batch runner must iterate all catalogue pages and expose full-coverage proof.');
+          if (!router.includes('up to 30 private unpublished drafts') || !router.includes('up to 30 eligible private unpublished drafts') || !router.includes('"max_games":"40"')) throw new Error('Router must retain the per-batch 30-game safety limit and legacy 40 input.');
+          console.log('OAuth owner binding is preserved; Direct Inventory now loops through the full eligible catalogue in sequential batches capped at 30.');
           NODE
 
       - name: Set up Bun
