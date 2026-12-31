@@ -105,7 +105,7 @@ export async function runAgentChromeVisualPreflight(
     await client.connect(transport);
     const { tools } = await client.listTools();
     const toolNames = new Set(tools.map((tool) => tool.name));
-    const required = ['list_browsers', 'select_browser', 'tabs_create', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
+    const required = ['list_browsers', 'select_browser', 'tabs_create', 'tabs_context', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
     if (required.some((name) => !toolNames.has(name))) {
       throw new Error('required_visual_tools_missing');
     }
