@@ -722,10 +722,9 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
   let context: Awaited<ReturnType<Browser['newContext']>> | null = null;
 
   try {
-    // Agent Chrome gets first access to the authenticated private-draft preview.
-    // When its MCP contract advertises click/keyboard controls, it must click an
-    // accessible Start/Play control and send a gameplay input before the independent
-    // Playwright telemetry pass. Missing controls or a disconnected session fail over.
+    // Agent Chrome is the primary tester for the authenticated private-draft preview.
+    // A verified session owns the gameplay test and skips Playwright entirely.
+    // If it is unavailable or cannot prove gameplay, Playwright runs as the fallback.
     const agentChromeGameplayKeys = plan.gameplayInputs
       .filter((action) => action.type === 'key' && typeof action.key === 'string')
       .map((action) => action.key as string);
