@@ -7,6 +7,7 @@ import {
   normalizeOpenRouterKey,
   normalizeOpenRouterCredits,
   normalizeCloudflareBillableUsage,
+  getCloudflareBillingPairs,
   findThetaBillingTool,
   buildThetaBillingArguments,
   extractThetaBillingNumbers,
@@ -72,6 +73,27 @@ test('Cloudflare billable usage sums validated costs by currency without treatin
 });
 
 
+test('Cloudflare billing uses a dedicated billing token and never falls back to inference tokens', () => {
+  assert.deepEqual(getCloudflareBillingPairs({
+    CLOUDFLARE_BILLING_API_TOKEN: 'billing-read-token',
+    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+    CLOUDFLARE_API_TOKEN: 'workers-ai-inference-token',
+    CLOUDFLARE_API_TOKEN1: 'other-inference-token',
+    CLOUDFLARE_API_TOKEN2: 'third-inference-token',
+  }), [{
+    tokenName: 'CLOUDFLARE_BILLING_API_TOKEN',
+    accountName: 'CLOUDFLARE_ACCOUNT_ID',
+    token: 'billing-read-token',
+    accountId: 'a'.repeat(32),
+  }]);
+  assert.deepEqual(getCloudflareBillingPairs({
+    CLOUDFLARE_API_TOKEN: 'workers-ai-inference-token',
+    CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+  }), []);
+  assert.deepEqual(getCloudflareBillingPairs({}), []);
+});
+
+
 test('Theta billing monitor selects only read-only billing tools and supplies the scoped project ID', () => {
   const tools = [
     { name: 'delete_project', description: 'Delete a project permanently', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
@@ -118,7 +140,7 @@ test('provider credit monitor CLI entrypoint runs safely with no configured cred
     'FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2',
     'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_MANAGEMENT_API_KEY',
     'GEMINI_API_KEY', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3',
-    'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2',
+    'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2', 'CLOUDFLARE_BILLING_API_TOKEN',
     'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2',
     'THETA_API_KEY', 'THETA_PROJECT_API_KEY', 'THETA_PROJECT_ID', 'THETA_MCP_URL', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
     'OPENAI_API_KEY',
