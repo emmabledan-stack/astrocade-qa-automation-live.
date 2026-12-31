@@ -400,7 +400,7 @@ test('Groq retries another chat model when a request exceeds one model context l
 });
 
 
-test('Groq caps requested output tokens at the conservative 4096-token model limit', async () => {
+test('Groq caps requested output tokens at the conservative 512-token preflight limit', async () => {
   let sentBody: Record<string, unknown> | undefined;
   const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).endsWith('/models')) {
@@ -422,5 +422,5 @@ test('Groq caps requested output tokens at the conservative 4096-token model lim
     fetchImpl: fakeFetch,
   });
 
-  assert.equal(sentBody?.max_tokens, 4096);
+  assert.equal(sentBody?.max_tokens, 512);
 });
