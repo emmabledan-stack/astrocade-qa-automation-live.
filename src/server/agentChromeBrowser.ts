@@ -174,8 +174,10 @@ export async function runAgentChromeVisualPreflight(
       screenshotCaptured: true,
       interactiveControlsAvailable: false,
     };
-  } catch {
-    if (['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const transportLost = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|fetch failed|connection closed|transport closed|not connected|session closed/i.test(message);
+    if (transportLost || ['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
       agentChromeCircuitOpen = true;
     }
     return {
