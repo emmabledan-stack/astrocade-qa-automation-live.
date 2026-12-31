@@ -11,6 +11,7 @@ import {
   findThetaBillingTool,
   buildThetaBillingArguments,
   extractThetaBillingNumbers,
+  buildThetaBillingHeaders,
 } from './provider-credit-monitor.mjs';
 
 test('Firecrawl credit monitor accepts only a successful numeric remaining balance', () => {
@@ -93,6 +94,14 @@ test('Cloudflare billing uses a dedicated billing token and never falls back to 
   assert.deepEqual(getCloudflareBillingPairs({}), []);
 });
 
+
+test('Theta billing authentication uses only the dedicated project key', () => {
+  assert.deepEqual(buildThetaBillingHeaders(' dedicated-project-key '), {
+    'x-api-key': 'dedicated-project-key',
+  });
+  assert.deepEqual(buildThetaBillingHeaders(''), {});
+  assert.equal(Object.hasOwn(buildThetaBillingHeaders('dedicated-project-key'), 'Authorization'), false);
+});
 
 test('Theta billing monitor selects only read-only billing tools and supplies the scoped project ID', () => {
   const tools = [
