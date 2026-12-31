@@ -274,6 +274,13 @@ export async function runAgentChromeVisualPreflight(
               name: 'wait',
               arguments: { seconds: 1, tabId, browser: browserId },
             });
+            // Take the baseline after Start/Play so a menu-to-game transition
+            // cannot be mistaken for a response to gameplay controls.
+            const beforeInput = await client.callTool({
+              name: 'screenshot',
+              arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
+            });
+            const beforeInputCaptured = !resultFailed(beforeInput) && hasImageContent(beforeInput);
             // Exercise more than one input so a page load or a single keypress
             // can never be mistaken for a gameplay session.
             const keysToTry = selectAgentChromeGameplayKeys(gameplayKeys);
@@ -293,8 +300,8 @@ export async function runAgentChromeVisualPreflight(
               name: 'screenshot',
               arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
             });
-            if (!resultFailed(afterInput) && hasImageContent(afterInput)) {
-              const before = screenshotFingerprint(screenshot);
+            if (beforeInputCaptured && !resultFailed(afterInput) && hasImageContent(afterInput)) {
+              const before = screenshotFingerprint(beforeInput);
               const after = screenshotFingerprint(afterInput);
               gameplayVisualChanged = Boolean(before && after && before !== after);
             }
