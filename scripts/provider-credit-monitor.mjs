@@ -144,7 +144,7 @@ export function normalizeCloudflareBillableUsage(payload) {
 export function getCloudflareBillingPairs(env = process.env) {
   const token = String(env.CLOUDFLARE_BILLING_API_TOKEN || '').trim();
   const accountId = String(env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-  if (!token && !accountId) return [];
+  if (!token) return [];
   return [{
     tokenName: 'CLOUDFLARE_BILLING_API_TOKEN',
     accountName: 'CLOUDFLARE_ACCOUNT_ID',
