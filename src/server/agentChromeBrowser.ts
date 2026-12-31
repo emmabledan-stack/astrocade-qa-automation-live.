@@ -336,9 +336,14 @@ export async function runAgentChromeVisualPreflight(
     if (transportLost || ['connecting', 'listing_tools', 'listing_browsers', 'selecting_browser'].includes(stage)) {
       agentChromeCircuitOpenUntil = Date.now() + AGENT_CHROME_CIRCUIT_COOLDOWN_MS;
     }
+    const safeFailure = message
+      .replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
+      .replace(/[A-Za-z0-9_-]{48,}/g, '[redacted]')
+      .replace(/[\\r\\n]+/g, ' ')
+      .slice(0, 180);
     return {
       status: 'unavailable',
-      detail: 'Agent Chrome disconnected or could not inspect this draft preview; the runner is continuing with Playwright gameplay fallback.',
+      detail: `Agent Chrome stage ${stage} failed (${safeFailure || 'unknown_error'}); Playwright gameplay fallback is required.`,
       screenshotCaptured: false,
       interactiveControlsAvailable: false,
     };
