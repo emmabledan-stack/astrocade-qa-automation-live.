@@ -253,7 +253,7 @@ jobs:
       - name: Confirm repair or read-only inspection mode
         shell: bash
         env:
-          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.auto_repair == 'true' || inputs.auto_repair == true }}
         run: |
           set -euo pipefail
           if [ "$AUTO_REPAIR" = "true" ]; then
@@ -265,7 +265,7 @@ jobs:
       - name: Run queue-independent Direct Inventory Test & Repair
         id: direct_inventory
         env:
-          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_repair }}
+          AUTO_REPAIR: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.auto_repair == 'true' || inputs.auto_repair == true }}
           # Legacy Apps Script may still request 40; clamp it safely below to the current 30-game maximum.
           REQUESTED_MAX_GAMES: ${{ inputs.max_games || 30 }}
           ALLOW_SMALLER_BATCH: ${{ inputs.allow_smaller_batch == true }}
