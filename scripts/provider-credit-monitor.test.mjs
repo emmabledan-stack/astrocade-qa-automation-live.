@@ -6,6 +6,7 @@ import {
   normalizeFirecrawlUsage,
   normalizeOpenRouterKey,
   normalizeOpenRouterCredits,
+  normalizeCloudflareBillableUsage,
 } from './provider-credit-monitor.mjs';
 
 test('Firecrawl credit monitor accepts only a successful numeric remaining balance', () => {
@@ -45,12 +46,35 @@ test('OpenRouter account credits are computed only from a complete numeric respo
   assert.equal(normalizeOpenRouterCredits({ data: { total_credits: 50, total_usage: null } }), null);
 });
 
+
+test('Cloudflare billable usage sums validated costs by currency without treating them as a credit balance', () => {
+  assert.deepEqual(normalizeCloudflareBillableUsage({
+    success: true,
+    result: [
+      { BilledCost: 1.25, BillingCurrency: 'USD', BillingPeriodStart: '2026-12-01T00:00:00Z', ServiceName: 'Workers AI' },
+      { BilledCost: 0.75, BillingCurrency: 'USD', ServiceName: 'R2' },
+      { BilledCost: 2, BillingCurrency: 'GBP', ServiceName: 'Workers' },
+    ],
+  }), {
+    recordCount: 3,
+    totals: [{ currency: 'USD', billedCost: 2 }, { currency: 'GBP', billedCost: 2 }],
+    periodStart: '2026-12-01T00:00:00Z',
+    services: ['Workers AI', 'R2', 'Workers'],
+  });
+  assert.deepEqual(normalizeCloudflareBillableUsage({ success: true, result: [] }), {
+    recordCount: 0, totals: [], periodStart: null, services: [],
+  });
+  assert.equal(normalizeCloudflareBillableUsage({ success: false, result: [] }), null);
+  assert.equal(normalizeCloudflareBillableUsage({ success: true, result: [{ BilledCost: '0', BillingCurrency: 'USD' }] }), null);
+});
+
 test('provider credit monitor CLI entrypoint runs safely with no configured credentials', () => {
   const credentialNames = [
     'FIRECRAWL_API_KEY', 'FIRECRAWL_API_KEY1', 'FIRECRAWL_API_KEY2',
     'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1', 'OPENROUTER_API_KEY2', 'OPENROUTER_MANAGEMENT_API_KEY',
     'GEMINI_API_KEY', 'GROQ_API_KEY', 'GROQ_API_KEY1', 'GROQ_API_KEY2', 'GROQ_API_KEY3',
     'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_TOKEN1', 'CLOUDFLARE_API_TOKEN2',
+    'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_ACCOUNT_ID1', 'CLOUDFLARE_ACCOUNT_ID2',
     'THETA_API_KEY', 'ORCAROUTER_API_KEY', 'ORCAROUTER_API_KEY1', 'ORCAROUTER_API_KEY2', 'ORCAROUTER_API_KEY3',
     'OPENAI_API_KEY',
   ];
