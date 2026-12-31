@@ -641,6 +641,7 @@ test('browser runner keeps isolated source bundles review-only without live-prev
       saveScreenshot: saveShot,
     });
     assert.equal(privateDraftPass.executionMode, 'genuine_browser_draft_preview');
+    assert.equal(privateDraftPass.realGameplayExecuted, true, 'The owner-only preview path must exercise live gameplay before passing.');
     assert.ok(privateDraftPreviewRequests >= 1, 'the owner-only draft preview URL must be opened for desktop and mobile checks');
     assert.equal(publicGameRequests, 0, 'private-draft QA must never open the published public URL');
     assert.equal(
