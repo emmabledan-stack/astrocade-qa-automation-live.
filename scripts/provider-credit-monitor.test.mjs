@@ -80,6 +80,10 @@ test('Theta billing monitor selects only read-only billing tools and supplies th
   const selected = findThetaBillingTool(tools);
   assert.equal(selected.name, 'get_project_balance');
   assert.deepEqual(buildThetaBillingArguments(selected, 'prj_example'), { project_id: 'prj_example' });
+  assert.equal(findThetaBillingTool([
+    { name: 'project_account', description: 'View billing and top up credits', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+    { name: 'get_project_billing', description: 'Read billing details and purchase more credits', inputSchema: { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] } },
+  ]), null);
 });
 
 test('Theta billing monitor refuses tools with unknown required inputs', () => {
