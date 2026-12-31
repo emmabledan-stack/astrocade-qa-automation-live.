@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:neon": "tsx --test src/server/neonStore.test.ts",
-    "test:direct-inventory": "node --test scripts/provider-credit-monitor.test.mjs && tsx --test src/server/directInventoryQa.test.ts src/server/repairService.test.ts src/server/aiProviderFallback.test.ts src/server/cohereFallback.test.ts src/server/compactRepairFallback.test.ts && node --test scripts/orcarouter-preflight-utils.node-test.mjs scripts/cloudflare-preflight-utils.test.mjs",
+    "test:direct-inventory": "node scripts/validate-provider-wiring.mjs && node --test scripts/provider-credit-monitor.test.mjs && tsx --test src/server/directInventoryQa.test.ts src/server/repairService.test.ts src/server/aiProviderFallback.test.ts src/server/cohereFallback.test.ts src/server/compactRepairFallback.test.ts && node --test scripts/orcarouter-preflight-utils.node-test.mjs scripts/cloudflare-preflight-utils.test.mjs",
     "lint:firestore-rules": "eslint firestore.rules"
   },
   "dependencies": {
