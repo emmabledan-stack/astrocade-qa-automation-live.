@@ -28,7 +28,7 @@ export interface ProposedDraftRepair {
   patchedFilesMap: Record<string, string>;
   patchedFileRecords: PatchedFileRecord[];
   reasonIfSkipped?: string;
-  providerUsed?: 'gemini' | 'cloudflare' | 'nvidia' | 'groq' | 'theta' | 'orcarouter';
+  providerUsed?: 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter';
 }
 
 export const REPAIR_FALLBACK_TPM_BUDGET = 7400;
@@ -68,7 +68,7 @@ export function hasConfiguredRepairProviderKey(
   );
 }
 
-export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'nvidia', 'groq', 'theta', 'orcarouter'] as const;
+export const REPAIR_PROVIDER_ORDER = ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'orcarouter'] as const;
 export const REPAIR_ORCAROUTER_TIMEOUT_MS = 120_000;
 export const REPAIR_CLOUDFLARE_TIMEOUT_MS = 120_000;
 export const REPAIR_GEMINI_TIMEOUT_MS = 20_000;
@@ -368,12 +368,12 @@ export function getCloudflareRepairMaxTokens(
   return Math.min(maxOutputTokens, availableOutputTokens, requiredOutputTokens);
 }
 
-export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'nvidia' | 'groq' | 'theta' | 'orcarouter' {
+export function getRepairProvider(modelUsed: string): 'gemini' | 'cloudflare' | 'openai' | 'groq' | 'theta' | 'orcarouter' {
   if (modelUsed.startsWith('firecrawl:')) {
     throw new Error('Firecrawl is an auxiliary research service, not an AI repair provider.');
   }
   if (modelUsed.startsWith('cloudflare:')) return 'cloudflare';
-  if (modelUsed.startsWith('nvidia:')) return 'nvidia';
+  if (modelUsed.startsWith('openai:')) return 'openai';
   if (modelUsed.startsWith('groq:')) return 'groq';
   if (modelUsed.startsWith('theta:')) return 'theta';
   if (modelUsed.startsWith('orcarouter:')) return 'orcarouter';
@@ -501,10 +501,10 @@ export async function generateTargetedPrivateDraftRepair(input: {
   const groqPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GROQ !== 'false';
   const thetaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_THETA !== 'false';
   const orcaRouterPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_ORCAROUTER !== 'false';
-  const nvidiaPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_nvidia !== 'false';
-  const nvidiaConfigured = nvidiaPreflightPassed && process.env.nvidia_ENABLE_FALLBACK === 'true' && Boolean(process.env.nvidia_API_KEY?.trim());
+  const openAIPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_OPENAI !== 'false';
+  const openAIConfigured = openAIPreflightPassed && process.env.OPENAI_ENABLE_FALLBACK === 'true' && Boolean(process.env.OPENAI_API_KEY?.trim());
   const apiKey = geminiPreflightPassed ? process.env.GEMINI_API_KEY?.trim() : undefined;
-  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !nvidiaConfigured) {
+  if ((!apiKey || apiKey === 'MY_GEMINI_API_KEY') && !(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured) {
     return {
       canSafelyRepair: false,
       method: 'none',
@@ -524,7 +524,7 @@ export async function generateTargetedPrivateDraftRepair(input: {
         Boolean(process.env.THETA_API_KEY?.trim()) &&
         Boolean(process.env.THETA_MODEL?.trim())) ||
       (orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) ||
-      nvidiaConfigured;
+      openAIConfigured;
 
     // Gemini model discovery can itself fail (for example, a temporary API
     // outage or invalid Gemini credential). Keep OrcaRouter and Cloudflare
@@ -699,7 +699,7 @@ Rules:
       ? fallbackMaxTokensEffective
       : getCloudflareRepairMaxTokens(prompt, sourceContext);
     const providerCircuitState = input.providerCircuitState ?? repairProviderCircuitState;
-    // Provider order: Cloudflare primary -> Gemini -> enabled nvidia -> Groq -> enabled Theta -> OrcaRouter final fallback.
+    // Provider order: Cloudflare primary -> Gemini -> enabled OpenAI -> Groq -> enabled Theta -> OrcaRouter final fallback.
     if (!parsed && process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE === 'true' && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim() && providerCircuitState.cloudflareUnavailable !== true && cloudflareMaxTokens >= 512) {
       const cfModel = process.env.CLOUDFLARE_MODEL.trim();
       console.info('[ai-provider-attempt]', JSON.stringify({
@@ -865,7 +865,7 @@ Rules:
           phase: 'repair-second-fallback',
           detail: sanitizeDiagnosticText(geminiError instanceof Error ? geminiError.message : String(geminiError)),
         }));
-        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !nvidiaConfigured) throw geminiError;
+        if (!(cloudflarePreflightPassed && hasConfiguredCloudflareAccountTokenPair() && process.env.CLOUDFLARE_MODEL?.trim()) && !(groqPreflightPassed && hasConfiguredRepairProviderKey('GROQ_API_KEY')) && !(thetaPreflightPassed && process.env.THETA_ENABLE_FALLBACK === 'true' && process.env.THETA_API_KEY?.trim() && process.env.THETA_MODEL?.trim()) && !(orcaRouterPreflightPassed && hasConfiguredRepairProviderKey('ORCAROUTER_API_KEY')) && !openAIConfigured) throw geminiError;
         try {
           if (fallbackMaxTokens === 0 && !useCompactFallback) {
             throw new InvalidGeminiResponseError('The complete source context exceeds provider limits and no safe compact source window could be built; no oversized request was sent.');
