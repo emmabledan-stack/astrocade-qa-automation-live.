@@ -429,6 +429,10 @@ export function validateJavaScriptSyntax(fileName: string, code: string): boolea
   return getJavaScriptSyntaxDiagnostic(fileName, code) === null;
 }
 
+function isAiProviderRepairDisabled(): boolean {
+  return true;
+}
+
 export async function generateTargetedPrivateDraftRepair(input: {
   game: GameInventoryItem;
   filesMap: Record<string, string>;
@@ -498,15 +502,19 @@ export async function generateTargetedPrivateDraftRepair(input: {
 
   // Owner policy: repairs must not call external AI providers. Keep only the
   // narrowly-scoped deterministic rules above; unsupported defects are review-only.
-  return {
-    canSafelyRepair: false,
-    method: 'none',
-    rootCause: bugs.map((bug) => bug.message).join('; ') || reviewReasons.join('; ') || 'No supported deterministic repair rule matched.',
-    summary: 'No safe deterministic repair rule matched. AI-provider repair is disabled; source was left unchanged and the finding remains NEEDS_REVIEW.',
-    patchedFilesMap: filesMap,
-    patchedFileRecords: [],
-    reasonIfSkipped: 'AI-provider repair is disabled by owner policy. Only exact evidence-backed deterministic repairs are permitted.',
-  };
+  // Use a runtime predicate so TypeScript still checks the legacy fallback block
+  // below while the policy remains unconditionally enabled.
+  if (isAiProviderRepairDisabled()) {
+    return {
+      canSafelyRepair: false,
+      method: 'none',
+      rootCause: bugs.map((bug) => bug.message).join('; ') || reviewReasons.join('; ') || 'No supported deterministic repair rule matched.',
+      summary: 'No safe deterministic repair rule matched. AI-provider repair is disabled; source was left unchanged and the finding remains NEEDS_REVIEW.',
+      patchedFilesMap: filesMap,
+      patchedFileRecords: [],
+      reasonIfSkipped: 'AI-provider repair is disabled by owner policy. Only exact evidence-backed deterministic repairs are permitted.',
+    };
+  }
 
   const geminiPreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_GEMINI !== 'false';
   const cloudflarePreflightPassed = process.env.ASTROCADE_PROVIDER_PREFLIGHT_CLOUDFLARE !== 'false';
