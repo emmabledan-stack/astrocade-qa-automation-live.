@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright-core';
-import { runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
+import { runAgentChromeVisualPreflight, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 import {
   buildAdaptiveTestPlan,
   CANVAS_START_LABEL_PATTERN,
@@ -731,8 +731,8 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       .map((action) => action.key as string);
     agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl, agentChromeGameplayKeys);
 
-    const agentChromeGameplayVerified = agentChromeInspection?.status === 'gameplay_verified' && agentChromeInspection.gameplayVerified === true;
-    if (!agentChromeGameplayVerified) {
+    const agentChromeGameplayVerified = !shouldUsePlaywrightFallback(agentChromeInspection);
+    if (shouldUsePlaywrightFallback(agentChromeInspection)) {
     let browser: Browser;
     try {
       browser = await getOrLaunchBrowser();
