@@ -71,7 +71,7 @@ test('Cloudflare repair responses are attributed to Cloudflare Workers AI', () =
 });
 
 test('repair provider order is Cloudflare primary, then Gemini, OpenAI, Groq, Theta and OrcaRouter last', () => {
-  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'openai', 'groq', 'theta', 'orcarouter']);
+  assert.deepEqual(REPAIR_PROVIDER_ORDER, ['cloudflare', 'gemini', 'openai', 'cohere', 'groq', 'theta', 'orcarouter']);
 });
 
 test('Firecrawl cannot be attributed as a repair provider', () => {
