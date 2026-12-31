@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
+import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -30,4 +30,27 @@ test('Agent Chrome refuses non-HTTPS preview URLs without making a network reque
     if (previous === undefined) delete process.env.AGENT_CHROME_MCP_KEY;
     else process.env.AGENT_CHROME_MCP_KEY = previous;
   }
+});
+
+test('Agent Chrome gameplay requires Start, three inputs, and an observed frame change', () => {
+  assert.equal(hasVerifiedGameplayEvidence({
+    startControlClicked: true,
+    gameplayInputsSent: ['ArrowLeft', 'ArrowRight', 'Space'],
+    gameplayVisualChanged: true,
+  }), true);
+  assert.equal(hasVerifiedGameplayEvidence({
+    startControlClicked: true,
+    gameplayInputsSent: ['Space'],
+    gameplayVisualChanged: true,
+  }), false);
+  assert.equal(hasVerifiedGameplayEvidence({
+    startControlClicked: true,
+    gameplayInputsSent: ['ArrowLeft', 'ArrowRight', 'Space'],
+    gameplayVisualChanged: false,
+  }), false);
+  assert.equal(hasVerifiedGameplayEvidence({
+    startControlClicked: false,
+    gameplayInputsSent: ['ArrowLeft', 'ArrowRight', 'Space'],
+    gameplayVisualChanged: true,
+  }), false);
 });
