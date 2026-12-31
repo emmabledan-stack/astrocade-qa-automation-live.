@@ -88,14 +88,12 @@ const routerHelp = router.includes('up to 30 private unpublished drafts') || rou
 requireText(routerHelp, 'Safe command router must describe the 30-game cap.');
 console.log('Provider wiring, numbered account slots, owner-only safety, and private-draft priority checks passed.');
 
+const aiProviderFallback = read('src/server/aiProviderFallback.ts');
 for (const workflow of [direct, daily, providerOnly]) {
-  requireText(workflow.includes("OPENAI_API_KEY: ''"), 'A QA workflow must not inject a direct OpenAI API key.');
-  requireText(workflow.includes("OPENAI_ENABLE_FALLBACK: 'false'"), 'Direct OpenAI API fallback must remain disabled while OrcaRouter is used.');
+  requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL|openai_healthy/i.test(workflow), 'A QA workflow must not reference the removed OpenAI provider.');
 }
-requireText(repairService.includes('openAIConfigured'), 'Repair service does not recognize the opt-in OpenAI provider.');
-requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
-requireText(daily.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Daily QA runtime does not receive the validated OpenAI model.');
-requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
+requireText(!/OpenAIProviderError|generateWithOpenAIFallback|OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|openAIConfigured|openaiUnavailable/i.test(aiProviderFallback), 'OpenAI provider implementation remains in the fallback chain.');
+requireText(!/OPENAI_API_KEY|OPENAI_ENABLE_FALLBACK|OPENAI_MODEL|api\\.openai\\.com|async function openai\\(/i.test(providerPreflight), 'OpenAI provider preflight remains configured.');
 
 const cohereFallback = read('src/server/cohereFallback.ts');
 const providerFallback = read('src/server/aiProviderFallback.ts');
