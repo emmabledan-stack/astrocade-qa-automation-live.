@@ -191,7 +191,7 @@ export interface DraftRepairRecord {
 }
 
 export interface AgentChromeVisualInspection {
-  status: 'inspected' | 'unavailable' | 'not_configured';
+  status: 'gameplay_verified' | 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
   screenshotCaptured: boolean;
   interactiveControlsAvailable: boolean;
