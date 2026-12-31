@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasVerifiedGameplayEvidence, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
+import { hasVerifiedGameplayEvidence, isAgentChromeCircuitOpen, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -60,6 +60,12 @@ test('Agent Chrome gameplay requires Start, three inputs, and an observed frame 
     gameplayInputsSent: ['ArrowLeft', 'ArrowRight', 'Space'],
     gameplayVisualChanged: true,
   }), false);
+});
+
+test('Agent Chrome circuit breaker expires so later QA runs can retry a recovered session', () => {
+  assert.equal(isAgentChromeCircuitOpen(20_000, 19_999), true);
+  assert.equal(isAgentChromeCircuitOpen(20_000, 20_000), false);
+  assert.equal(isAgentChromeCircuitOpen(20_000, 25_000), false);
 });
 
 test('Playwright runs only when Agent Chrome did not verify gameplay', () => {
