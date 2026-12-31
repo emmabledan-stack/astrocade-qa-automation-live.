@@ -476,8 +476,8 @@ test('Playwright browser runner distinguishes PASS (including private drafts wit
     assert.equal(passReport.executionMode, 'genuine_browser_bundle');
     assert.equal(
       passReport.finalStatus,
-      'PASS',
-      `Expected healthy fixture to pass; diagnostics: ${JSON.stringify({
+      'NEEDS_REVIEW',
+      `Expected isolated source-bundle fixture to remain review-only without live-preview gameplay evidence; diagnostics: ${JSON.stringify({
         pageErrors: passReport.pageErrors,
         consoleErrors: passReport.consoleErrors,
         networkErrors: passReport.networkErrors,
