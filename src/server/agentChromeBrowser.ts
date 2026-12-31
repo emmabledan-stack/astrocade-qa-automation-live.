@@ -8,13 +8,15 @@ const ENDPOINT = 'https://agentchrome.dev/mcp';
 let agentChromeCircuitOpen = false;
 
 export type AgentChromeVisualResult = {
-  status: 'inspected' | 'unavailable' | 'not_configured';
+  status: 'gameplay_verified' | 'inspected' | 'unavailable' | 'not_configured';
   detail: string;
   screenshotCaptured: boolean;
   interactiveControlsAvailable: boolean;
   startControlClicked?: boolean;
   gameplayInputSent?: boolean;
   gameplayVisualChanged?: boolean;
+  gameplayVerified?: boolean;
+  gameplayInputsSent?: string[];
 };
 
 function parsedCandidates(result: any): any[] {
@@ -214,6 +216,7 @@ export async function runAgentChromeVisualPreflight(
     let startControlClicked = false;
     let gameplayInputSent = false;
     let gameplayVisualChanged = false;
+    const gameplayInputsSent: string[] = [];
     if (interactiveControlsAvailable) {
       const page = await client.callTool({
         name: 'read_page',
@@ -232,15 +235,20 @@ export async function runAgentChromeVisualPreflight(
               name: 'wait',
               arguments: { seconds: 1, tabId, browser: browserId },
             });
-            const input = await client.callTool({
-              name: 'press_key',
-              arguments: { keys: 'Space', tabId, browser: browserId },
-            });
-            gameplayInputSent = !resultFailed(input);
-            await client.callTool({
-              name: 'wait',
-              arguments: { seconds: 2, tabId, browser: browserId },
-            });
+            // Exercise more than one input so a page load or a single keypress
+            // can never be mistaken for a gameplay session.
+            for (const keys of ['ArrowLeft', 'ArrowRight', 'Space']) {
+              const input = await client.callTool({
+                name: 'press_key',
+                arguments: { keys, tabId, browser: browserId },
+              });
+              if (!resultFailed(input)) gameplayInputsSent.push(keys);
+              await client.callTool({
+                name: 'wait',
+                arguments: { seconds: 1, tabId, browser: browserId },
+              });
+            }
+            gameplayInputSent = gameplayInputsSent.length === 3;
             const afterInput = await client.callTool({
               name: 'screenshot',
               arguments: { tabId, fullPage: false, format: 'png', browser: browserId },
@@ -255,10 +263,13 @@ export async function runAgentChromeVisualPreflight(
       }
     }
 
+    const gameplayVerified = startControlClicked && gameplayInputSent && gameplayVisualChanged;
     return {
-      status: 'inspected',
-      detail: startControlClicked && gameplayInputSent
-        ? 'Agent Chrome opened the owner-only draft preview, clicked its visible Start/Play control, and sent a Space gameplay input. A visual change was ' + (gameplayVisualChanged ? 'observed' : 'not confirmed') + '. Playwright continues the independent full gameplay/telemetry pass.'
+      status: gameplayVerified ? 'gameplay_verified' : 'inspected',
+      detail: gameplayVerified
+        ? 'Agent Chrome opened the owner-only draft preview, clicked Start/Play, sent three gameplay inputs (ArrowLeft, ArrowRight, Space), and confirmed a changed game frame.'
+        : startControlClicked && gameplayInputSent
+          ? 'Agent Chrome clicked Start/Play and sent three gameplay inputs, but a changed game frame was not confirmed; this is inspection only and must not count as verified gameplay.'
         : interactiveControlsAvailable
           ? 'Agent Chrome opened and inspected the owner-only draft preview. Interactive controls are available, but no accessible Start/Play control was found and clicked; Playwright will perform the gameplay test.'
           : 'Agent Chrome opened the owner-only draft preview and captured a visual/page inspection. Interactive click/keyboard tools were not advertised by this MCP session, so Playwright will perform the gameplay test.',
@@ -267,6 +278,8 @@ export async function runAgentChromeVisualPreflight(
       startControlClicked,
       gameplayInputSent,
       gameplayVisualChanged,
+      gameplayVerified,
+      gameplayInputsSent,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
