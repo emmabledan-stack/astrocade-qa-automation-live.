@@ -2259,7 +2259,7 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     Boolean(game.isPrivateDraft),
     privateDraftPreviewLoaded,
     executionMode,
-    realGameplayExecuted
+    loadingResult === 'loaded' && executionMode === 'genuine_browser_bundle'
   );
   if (game.isPrivateDraft && !privateDraftPreviewLoaded && !privatePreviewUnavailableToCi) {
     reviewReasons.push(
