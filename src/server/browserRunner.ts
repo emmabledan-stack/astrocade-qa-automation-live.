@@ -726,7 +726,10 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
     // When its MCP contract advertises click/keyboard controls, it must click an
     // accessible Start/Play control and send a gameplay input before the independent
     // Playwright telemetry pass. Missing controls or a disconnected session fail over.
-    agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl);
+    const agentChromeGameplayKeys = plan.gameplayInputs
+      .filter((action) => action.type === 'key' && typeof action.key === 'string')
+      .map((action) => action.key as string);
+    agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl, agentChromeGameplayKeys);
 
     const agentChromeGameplayVerified = agentChromeInspection?.status === 'gameplay_verified' && agentChromeInspection.gameplayVerified === true;
     if (!agentChromeGameplayVerified) {
