@@ -105,6 +105,21 @@ export function shouldUsePlaywrightFallback(result: AgentChromeVisualResult | un
   return !(result?.status === 'gameplay_verified' && result.gameplayVerified === true);
 }
 
+export function selectAgentChromeGameplayKeys(gameplayKeys: string[]): string[] {
+  const available = gameplayKeys
+    .filter((key) => typeof key === 'string' && key.trim())
+    .slice(0, 5);
+  if (available.length === 0) return [];
+
+  // Repeat only source-identified actions when a game exposes fewer than three
+  // distinct keys. A single supported action can still be exercised repeatedly.
+  const selected = [...available];
+  while (selected.length < 3) {
+    selected.push(available[selected.length % available.length]);
+  }
+  return selected.slice(0, 5);
+}
+
 export function hasVerifiedGameplayEvidence(input: {
   startControlClicked: boolean;
   gameplayInputsSent: string[];
@@ -252,7 +267,7 @@ export async function runAgentChromeVisualPreflight(
             });
             // Exercise more than one input so a page load or a single keypress
             // can never be mistaken for a gameplay session.
-            const keysToTry = [...new Set(gameplayKeys.filter((key) => typeof key === 'string' && key.trim()))].slice(0, 5);
+            const keysToTry = selectAgentChromeGameplayKeys(gameplayKeys);
             for (const keys of keysToTry) {
               const input = await client.callTool({
                 name: 'press_key',
