@@ -196,10 +196,12 @@ export function findThetaBillingTool(tools) {
   const candidates = tools.filter((tool) => {
     const name = String(tool?.name || '');
     const description = String(tool?.description || '');
-    const text = (name + ' ' + description).toLowerCase();
-    return /(balance|billing|credit|usage|top.?up)/i.test(text)
-      && !/(create|delete|start|stop|restart|write|update|purchase|top.?up)/i.test(name)
-      && /(read|view|list|show|balance|usage|billing|credit)/i.test(description + ' ' + name);
+    const combined = name + ' ' + description;
+    // Require an explicitly read-oriented tool name. A description mentioning
+    // billing/read access is not enough to make an ambiguous tool safe to call.
+    return /^(get|list|read|view|show|fetch|query|retrieve)[_-]/i.test(name)
+      && /(balance|billing|credit|usage)/i.test(combined)
+      && !/(create|delete|start|stop|restart|write|update|purchase|top.?up|add.?credit|recharge|provision|modify|set.?limit)/i.test(combined);
   });
   const balance = candidates.find((tool) => /(balance|credit)/i.test(tool.name + ' ' + tool.description));
   return balance || candidates.find((tool) => /(usage|billing)/i.test(tool.name + ' ' + tool.description)) || null;
