@@ -264,9 +264,13 @@ export function classifyThetaBillingError(result) {
   return 'read-only billing request failed without a classified HTTP status; verify project key, project ID, and billing:read access.';
 }
 
-export function buildThetaBillingHeaders(projectKey) {
-  const key = String(projectKey || '').trim();
-  return key ? { 'x-api-key': key } : {};
+export function buildThetaBillingHeaders(projectKey, onDemandKey = '') {
+  const project = String(projectKey || '').trim();
+  const onDemand = String(onDemandKey || '').trim();
+  return {
+    ...(project ? { 'x-api-key': project } : {}),
+    ...(onDemand ? { Authorization: 'Bearer ' + onDemand } : {}),
+  };
 }
 
 async function checkThetaProjectBilling() {
@@ -285,7 +289,7 @@ async function checkThetaProjectBilling() {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
     client = new Client({ name: 'astrocade-provider-credit-monitor', version: '1.0.0' });
-    const headers = buildThetaBillingHeaders(projectKey);
+    const headers = buildThetaBillingHeaders(projectKey, process.env.THETA_API_KEY);
     const transport = new StreamableHTTPClientTransport(new URL(process.env.THETA_MCP_URL?.trim() || 'https://controller.thetaedgecloud.com/mcp'), { requestInit: { headers } });
     await bounded(client.connect(transport), 10000);
     const listing = await bounded(client.listTools(), 10000);
