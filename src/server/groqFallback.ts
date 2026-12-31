@@ -183,7 +183,7 @@ async function generateWithGroqUsingKey<T = string>(
           model,
           messages,
           temperature: 0.1,
-          max_tokens: Math.min(request.maxTokens ?? 4096, 4096),
+          max_tokens: Math.min(request.maxTokens ?? 512, 512),
         };
         if (request.jsonMode) body.response_format = { type: 'json_object' };
 
