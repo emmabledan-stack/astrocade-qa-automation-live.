@@ -194,9 +194,14 @@ export async function runAgentChromeVisualPreflight(
     stage = 'listing_tools';
     const { tools } = await client.listTools();
     const toolNames = new Set(tools.map((tool) => tool.name));
-    const required = ['list_browsers', 'select_browser', 'tabs_create', 'tabs_context', 'wait_for', 'get_page_text', 'screenshot', 'tabs_close'];
+    const required = [
+      'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
+      'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
+      'read_page', 'click', 'press_key', 'wait',
+    ];
     if (required.some((name) => !toolNames.has(name))) {
-      throw new Error('required_visual_tools_missing');
+      // Fail before opening any tab: a visual-only session is not a game test.
+      throw new Error('required_gameplay_tools_missing');
     }
 
     stage = 'listing_browsers';
@@ -246,8 +251,7 @@ export async function runAgentChromeVisualPreflight(
     // Use the interactive Agent Chrome tools when they are actually advertised
     // by the authenticated MCP endpoint. Never report gameplay merely because
     // the preview rendered: require a real Start/Play click and a keyboard input.
-    const interactiveRequired = ['read_page', 'click', 'press_key', 'wait'];
-    const interactiveControlsAvailable = interactiveRequired.every((name) => toolNames.has(name));
+    const interactiveControlsAvailable = true; // Enforced before opening the preview above.
     let startControlClicked = false;
     let gameplayInputSent = false;
     let gameplayVisualChanged = false;
