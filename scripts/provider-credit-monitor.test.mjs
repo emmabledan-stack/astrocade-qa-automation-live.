@@ -110,7 +110,7 @@ test('Theta billing monitor extracts only explicit numeric balance or credit fie
     { field: 'remaining_balance', value: 0 },
     { field: 'available_credit', value: 17.25 },
   ]);
-  assert.deepEqual(extractThetaBillingNumbers([{ text: '{\"remaining_balance\": 4.5}' }]), [{ field: 'remaining_balance', value: 4.5 }]);
+  assert.deepEqual(extractThetaBillingNumbers([{ text: '{\"remaining_balance\": 4.5}' }]), [{ field: 'text.remaining_balance', value: 4.5 }]);
 });
 
 test('provider credit monitor CLI entrypoint runs safely with no configured credentials', () => {
@@ -129,5 +129,5 @@ test('provider credit monitor CLI entrypoint runs safely with no configured cred
   const result = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', env, timeout: 10000 });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /PROVIDER_CREDIT_MONITOR_SUMMARY verified=0 providers_reported=2/);
+  assert.match(result.stdout, /PROVIDER_CREDIT_MONITOR_SUMMARY verified=0 providers_reported=3/);
 });
