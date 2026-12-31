@@ -74,6 +74,12 @@ function resultFailed(result: any): boolean {
   return result?.isError === true;
 }
 
+function hasImageContent(result: any): boolean {
+  return Array.isArray(result?.content) && result.content.some((item: any) =>
+    item?.type === 'image' || (typeof item?.mimeType === 'string' && item.mimeType.startsWith('image/'))
+  );
+}
+
 /**
  * Agent Chrome gets first look at the authenticated owner-only draft preview.
  * Its currently advertised MCP contract has no click/keyboard tools, so
@@ -167,6 +173,7 @@ export async function runAgentChromeVisualPreflight(
       arguments: { tabId, fullPage: false, format: 'png', save: false, browser: browserId },
     });
     if (resultFailed(screenshot)) throw new Error('preview_screenshot_failed');
+    if (!hasImageContent(screenshot)) throw new Error('preview_screenshot_missing');
 
     return {
       status: 'inspected',
