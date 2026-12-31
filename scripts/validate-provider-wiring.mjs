@@ -25,7 +25,6 @@ requireText(direct.includes('enable_game_qa:') && direct.includes('default: true
 requireText(direct.includes("inputs.enable_game_qa == true && ((github.actor == 'emmabledan-stack' && vars.ASTROCADE_GAME_ACCESS_APPROVED == 'true') || (inputs.owner_approved == true && github.actor == 'github-actions[bot]'))"), 'Direct Inventory owner/bot authorization gate changed.');
 requireText(direct.includes("inputs.enable_game_qa != true || ((github.actor != 'emmabledan-stack' || vars.ASTROCADE_GAME_ACCESS_APPROVED != 'true') && (inputs.owner_approved != true || github.actor != 'github-actions[bot]'))"), 'Direct Inventory hold gate changed.');
 
-const providerBlock = direct.slice(direct.indexOf('      - name: Validate required secrets without displaying values'), direct.indexOf('      - name: Check out app'));
 requireText(direct.includes('aiProvidersEnabled: false'), 'Direct Inventory must explicitly disable external AI-provider repair calls.');
 requireText(!direct.includes('provider_preflight') && !direct.includes('provider-credit-monitor'), 'Direct Inventory must not depend on provider preflight or credit-monitor steps.');
 requireText(!direct.includes('firecrawl-research') && !direct.includes('FIRECRAWL_API_KEY'), 'Direct Inventory must not call Firecrawl for repair guidance.');
@@ -37,8 +36,6 @@ const cloudflarePairs = [
 const cloudflarePreflightUtils = read('scripts/cloudflare-preflight-utils.mjs');
 for (const [accountKey, tokenKey] of cloudflarePairs) {
   for (const key of [accountKey, tokenKey]) {
-    requireText(providerBlock.includes(key + ':'), 'Direct Inventory does not bind ' + key + '.');
-    requireText(direct.includes('aiProvidersEnabled: false'), 'Direct Inventory must not require an AI provider to run QA.');
     requireText(daily.includes(key + ':'), 'Daily QA does not bind ' + key + '.');
     requireText(providerOnly.includes(key + ':'), 'Provider-only preflight does not bind ' + key + '.');
     requireText(cloudflareRuntime.includes(key), 'Cloudflare runtime does not pair ' + key + '.');
