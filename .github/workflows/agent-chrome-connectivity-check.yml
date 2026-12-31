@@ -14,7 +14,7 @@ jobs:
   connectivity:
     # Only the repository owner may run this check, and only from the trusted
     # main branch or this reviewed integration branch.
-    if: ${{ github.actor == github.repository_owner && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/agent-chrome-fallback-handoff') }}
+    if: ${{ github.actor == github.repository_owner && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/agent-chrome-fallback-handoff' || github.ref == 'refs/heads/feat/agent-chrome-primary-playwright-fallback') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

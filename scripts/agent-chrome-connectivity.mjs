@@ -115,6 +115,20 @@ async function main() {
 
     stage = 'discovering_tools';
     const { tools } = await client.listTools();
+    // Report the remote browser-control contract without exposing credentials or
+    // calling tools that mutate browser state. This inventory is used to wire the
+    // actual gameplay adapter against verified names and schemas.
+    const browserTools = tools.filter((tool) =>
+      /browser|tab|navigate|page|screenshot|click|type|key|wait/i.test(tool.name)
+    );
+    console.log(`Agent Chrome advertised browser-control tools: ${browserTools.length}`);
+    for (const tool of browserTools) {
+      console.log(`Agent Chrome tool schema: ${JSON.stringify({
+        name: tool.name,
+        description: typeof tool.description === 'string' ? tool.description.slice(0, 180) : '',
+        inputSchema: tool.inputSchema ?? null,
+      })}`);
+    }
     const browserTool = tools.find((tool) => tool.name === 'list_browsers');
     if (!browserTool) throw new Error('list_browsers_tool_not_advertised');
 
