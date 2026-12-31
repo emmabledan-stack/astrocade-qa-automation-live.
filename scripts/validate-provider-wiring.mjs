@@ -96,3 +96,16 @@ requireText(repairService.includes('openAIConfigured'), 'Repair service does not
 requireText(direct.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Direct Inventory runtime does not receive the validated OpenAI model.');
 requireText(daily.includes('OPENAI_MODEL: ${{ steps.provider_preflight.outputs.validated_openai_model'), 'Daily QA runtime does not receive the validated OpenAI model.');
 requireText(read('src/server/aiProviderFallback.ts').includes('generateWithOpenAIFallback'), 'AI fallback chain does not implement OpenAI.');
+
+const cohereFallback = read('src/server/cohereFallback.ts');
+const providerFallback = read('src/server/aiProviderFallback.ts');
+const providerPreflight = read('scripts/provider-preflight.mjs');
+for (const workflow of [direct, daily, providerOnly]) {
+  requireText(workflow.includes('secrets.COHERE_API_KEY'), 'Workflow does not bind the Cohere API key secret.');
+  requireText(workflow.includes('COHERE_ENABLE_FALLBACK') && workflow.includes("'false'"), 'Cohere must remain disabled unless explicitly enabled.');
+  requireText(workflow.includes('command-a-03-2025'), 'Workflow must define the Cohere model fallback.');
+}
+requireText(cohereFallback.includes('https://api.cohere.com/v2/chat'), 'Cohere adapter must use the official v2 Chat API.');
+requireText(providerFallback.includes('generateWithCohereFallback') && providerFallback.includes('COHERE_ENABLE_FALLBACK'), 'Cohere is not wired into the optional AI fallback chain.');
+requireText(providerPreflight.includes('async function cohere()') && providerPreflight.includes('cohere_healthy'), 'Cohere live preflight and health output are missing.');
+requireText(repairService.includes('cohereConfigured') && repairService.includes("modelUsed.startsWith('cohere:')"), 'Repair service does not recognize Cohere as a configured repair provider.');
