@@ -182,7 +182,7 @@ export async function runAgentChromeVisualPreflight(
     };
   }
 
-  const client = new Client({ name: 'astrocade-agent-chrome-visual-qa', version: '1.0.0' });
+  const client = new Client({ name: 'ChatGPT', version: '1.0.0' });
   let tabId: number | undefined;
   let browserId: string | undefined;
   let stage = 'connecting';
