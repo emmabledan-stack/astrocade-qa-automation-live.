@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_deploy:
-        description: "Explicitly authorize creating/reusing a Cloudflare Worker, D1 database, KV namespace and R2 bucket"
+        description: "Explicitly authorize creating/reusing a Cloudflare Worker, D1 database and KV namespace"
         required: true
         type: boolean
         default: false
@@ -82,6 +82,12 @@ jobs:
           console.log('Pinned Agent Chrome source contains the agent computer tool.');
           NODE
 
+      - name: Patch upstream artifact storage to use Workers KV
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/patch-agentchrome-kv-artifacts.mjs "$RUNNER_TEMP/agentchrome"
+
       - name: Install pinned Agent Chrome dependencies
         shell: bash
         working-directory: ${{ runner.temp }}/agentchrome
@@ -102,7 +108,6 @@ jobs:
             [`/accounts/${encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)}/workers/scripts`, 'workers_scripts_read'],
             [`/accounts/${encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)}/d1/database`, 'd1_read'],
             [`/accounts/${encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)}/storage/kv/namespaces`, 'kv_read'],
-            [`/accounts/${encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)}/r2/buckets`, 'r2_read'],
           ];
           for (const [path, label] of paths) {
             const response = await fetch(base + path, {
@@ -115,7 +120,7 @@ jobs:
             console.log(`check=${label} http=${response.status} success=${ok}`);
             if (!ok) throw new Error(`Cloudflare read preflight failed for ${label}; no resources have been created.`);
           }
-          console.log('Cloudflare token can read all required resource families. Proceeding with the explicitly approved deployment.');
+          console.log('Cloudflare token can read Workers, D1 and KV. Proceeding with the explicitly approved deployment.');
           NODE
 
       - name: Prepare isolated workers.dev configuration
@@ -135,13 +140,13 @@ jobs:
           config.d1_databases[0].database_name = process.env.WORKER_NAME;
           delete config.d1_databases[0].database_id;
           config.kv_namespaces[0] = { binding: 'OAUTH_KV' };
-          config.r2_buckets[0].bucket_name = process.env.WORKER_NAME + '-artifacts';
+          delete config.r2_buckets;
           config.vars = { ...(config.vars || {}), SIGNUP_MODE: 'closed' };
           writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
           console.log('Prepared a private workers.dev deployment with custom-domain routes removed and sign-ups closed.');
           NODE
 
-      - name: Create or reuse D1, KV and R2 resources
+      - name: Create or reuse D1 and KV resources
         shell: bash
         working-directory: ${{ runner.temp }}/agentchrome/packages/server
         run: |
@@ -152,17 +157,9 @@ jobs:
           KV_ID="$(npx wrangler kv namespace list | WORKER_NAME="$WORKER_NAME-oauth" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const a=JSON.parse(s);const x=a.find(v=>v.title===process.env.WORKER_NAME);console.log(x?.id||"")})')"
           [ -n "$DB_ID" ] || { echo "::error::Could not create or find the Agent Chrome D1 database."; exit 1; }
           [ -n "$KV_ID" ] || { echo "::error::Could not create or find the Agent Chrome KV namespace."; exit 1; }
-          R2_EXISTS="$(curl --silent --show-error --fail \
-            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            --header "Accept: application/json" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets" \
-            | WORKER_BUCKET="$WORKER_NAME-artifacts" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const x=JSON.parse(s);const a=x.result?.buckets||x.result||[];console.log(a.some(v=>v.name===process.env.WORKER_BUCKET)?"true":"false")})')"
-          if [ "$R2_EXISTS" != "true" ]; then
-            npx wrangler r2 bucket create "$WORKER_NAME-artifacts"
-          fi
           echo "DB_ID=$DB_ID" >> "$GITHUB_ENV"
           echo "KV_ID=$KV_ID" >> "$GITHUB_ENV"
-          echo "D1, KV and R2 resources are ready (resource identifiers withheld)."
+          echo "D1 and KV resources are ready (resource identifiers withheld)."
 
       - name: Write final Worker bindings
         shell: bash
@@ -282,6 +279,7 @@ jobs:
             echo "- Extension package: $WORKER_URL/agentchrome-extension.zip"
             echo "- Agent-profile `computer` tool: verified"
             echo "- Sign-ups: closed"
+            echo "- Artifact storage: Workers KV with a 7-day expiry and 20 MiB per-file limit"
             echo "- Existing account key: reused by storing only its SHA-256 hash in D1"
             echo "- GitHub variable `AGENT_CHROME_MCP_URL`: updated"
             echo
