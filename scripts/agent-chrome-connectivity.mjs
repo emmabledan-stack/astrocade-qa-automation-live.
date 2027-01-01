@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 function normalizeEndpoint(value) {
-  const endpoint = (value || 'https://agentchrome.dev/mcp').trim().replace(new RegExp('/+;
+  const endpoint = (value || 'https://agentchrome.dev/mcp').trim().replace(new RegExp('/+$'), '')
   if (!endpoint) return 'https://agentchrome.dev/mcp';
   return endpoint.endsWith('/mcp') ? endpoint : endpoint + '/mcp';
 }
