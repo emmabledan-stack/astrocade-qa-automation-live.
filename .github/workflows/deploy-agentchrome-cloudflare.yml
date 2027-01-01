@@ -150,6 +150,8 @@ jobs:
           writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
           console.log('Prepared a private workers.dev deployment with custom-domain routes removed and sign-ups closed.');
           NODE
+          # Wrangler requires the assets directory on the initial deploy; build-all fills it after the Worker URL is known.
+          mkdir -p public
 
       - name: Create or reuse D1 and KV resources
         shell: bash
