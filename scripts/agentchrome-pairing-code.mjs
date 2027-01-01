@@ -1,7 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const endpoint = process.env.AGENT_CHROME_MCP_URL;
+function normalizeEndpoint(value) {
+  let endpoint = (value || '').trim();
+  while (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+  if (!endpoint) return '';
+  return endpoint.endsWith('/mcp') ? endpoint : endpoint + '/mcp';
+}
+
+const endpoint = normalizeEndpoint(process.env.AGENT_CHROME_MCP_URL);
 const key = process.env.AGENT_CHROME_MCP_KEY;
 if (!endpoint || !key) throw new Error('AGENT_CHROME_MCP_URL and AGENT_CHROME_MCP_KEY are required.');
 if (endpoint === 'https://agentchrome.dev/mcp') throw new Error('The self-hosted Agent Chrome endpoint has not been configured.');

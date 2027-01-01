@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   hold:
@@ -43,9 +42,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.AGENT_CHROME_CLOUDFLARE_ACCOUNT_ID || secrets.AGENT_CHROME_CLOUDFLARE_ACCOUNT_ID }}
       AGENT_CHROME_MCP_KEY: ${{ secrets.AGENT_CHROME_MCP_KEY }}
       UPSTREAM_SHA: "4e15be8c0a99b05e402270b4622ba5d7571c36b4"
-      GH_TOKEN: ${{ github.token }}
-      GH_API_URL: ${{ github.api_url }}
-      GH_REPOSITORY: ${{ github.repository }}
+      AGENT_CHROME_MCP_URL: ${{ vars.AGENT_CHROME_MCP_URL || secrets.AGENT_CHROME_MCP_URL }}
       NO_COLOR: "1"
       CI: "1"
     steps:
@@ -282,32 +279,21 @@ jobs:
           if (missing.length) throw new Error('Private Agent Chrome MCP tool contract incomplete: ' + missing.join(', '));
           NODE
 
-      - name: Point GitHub QA workflows at the private MCP endpoint
+      - name: Verify GitHub QA workflows target the private MCP endpoint
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          const base = process.env.GH_API_URL + '/repos/' + process.env.GH_REPOSITORY + '/actions/variables';
-          const name = 'AGENT_CHROME_MCP_URL';
-          const value = process.env.WORKER_URL + '/mcp';
-          const headers = {
-            Authorization: 'Bearer ' + process.env.GH_TOKEN,
-            Accept: 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-            'Content-Type': 'application/json',
-          };
-          const existing = await fetch(base + '/' + name, { headers });
-          let response;
-          if (existing.status === 404) {
-            response = await fetch(base, { method: 'POST', headers, body: JSON.stringify({ name, value }) });
-          } else if (existing.ok) {
-            response = await fetch(base + '/' + name, { method: 'PATCH', headers, body: JSON.stringify({ value }) });
-          } else {
-            throw new Error('Could not inspect repository variable; HTTP ' + existing.status);
-          }
-          if (!response.ok) throw new Error('Could not update AGENT_CHROME_MCP_URL; HTTP ' + response.status);
-          console.log('GitHub QA workflows now target the private Agent Chrome MCP endpoint.');
-          NODE
+          configured="${AGENT_CHROME_MCP_URL%/}"
+          expected="${WORKER_URL%/}"
+          if [ -z "$configured" ]; then
+            echo "::error::Repository variable AGENT_CHROME_MCP_URL is missing."
+            exit 1
+          fi
+          if [ "$configured" != "$expected" ] && [ "$configured" != "$expected/mcp" ]; then
+            echo "::error::AGENT_CHROME_MCP_URL does not match the deployed Worker endpoint."
+            exit 1
+          fi
+          echo "Repository endpoint variable matches the deployed Worker; base URLs are normalized to /mcp by the QA clients."
 
       - name: Write deployment summary
         shell: bash
@@ -322,7 +308,7 @@ jobs:
             echo "- Sign-ups: closed"
             echo "- Artifact storage: Workers KV with a 7-day expiry and 20 MiB per-file limit"
             echo "- Existing account key: reused by storing only its SHA-256 hash in D1"
-            echo "- GitHub variable `AGENT_CHROME_MCP_URL`: updated"
+            echo "- GitHub variable `AGENT_CHROME_MCP_URL`: verified (base URL normalized to /mcp)"
             echo
             echo "### Next step"
             echo "Use a separate Chrome profile to preserve the existing public Agent Chrome connection. Download and unzip the extension package, open chrome://extensions, enable Developer mode, and choose Load unpacked. Sign into Astrocade in that profile, then run the Agent Chrome Pairing Code workflow and enter its single-use code in the extension popup."

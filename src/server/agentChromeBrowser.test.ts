@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentChromeActionCall, hasAgentChromeInteractiveControls, hasVerifiedGameplayEvidence, isAgentChromeCircuitOpen, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
+import { normalizeAgentChromeMcpEndpoint, createAgentChromeActionCall, hasAgentChromeInteractiveControls, hasVerifiedGameplayEvidence, isAgentChromeCircuitOpen, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -114,4 +114,11 @@ test('Agent Chrome preserves the directory action calls when the chat tool set i
     createAgentChromeActionCall(['click', 'press_key', 'wait'], 'press_key', { keys: 'Space', tabId: 3, browser: 'Emmab' }),
     { name: 'press_key', arguments: { keys: 'Space', tabId: 3, browser: 'Emmab' } },
   );
+});
+
+
+test('Agent Chrome normalizes a Worker base URL to its MCP endpoint', () => {
+  assert.equal(normalizeAgentChromeMcpEndpoint('https://retroforge-agentchrome.emmabledan.workers.dev'), 'https://retroforge-agentchrome.emmabledan.workers.dev/mcp');
+  assert.equal(normalizeAgentChromeMcpEndpoint('https://retroforge-agentchrome.emmabledan.workers.dev/mcp/'), 'https://retroforge-agentchrome.emmabledan.workers.dev/mcp');
+  assert.equal(normalizeAgentChromeMcpEndpoint(undefined), 'https://agentchrome.dev/mcp');
 });

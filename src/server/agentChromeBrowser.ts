@@ -1,7 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const ENDPOINT = (process.env.AGENT_CHROME_MCP_URL || 'https://agentchrome.dev/mcp').trim();
+export function normalizeAgentChromeMcpEndpoint(value?: string): string {
+  let endpoint = (value || 'https://agentchrome.dev/mcp').trim();
+  while (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+  if (!endpoint) return 'https://agentchrome.dev/mcp';
+  return endpoint.endsWith('/mcp') ? endpoint : endpoint + '/mcp';
+}
+
+const ENDPOINT = normalizeAgentChromeMcpEndpoint(process.env.AGENT_CHROME_MCP_URL);
 
 // Avoid repeated handshakes after a disconnect, but retry on a later QA run so a
 // recovered Agent Chrome session is not disabled for the lifetime of a warm server.
