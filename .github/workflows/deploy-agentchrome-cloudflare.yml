@@ -97,6 +97,11 @@ jobs:
           corepack prepare pnpm@10.0.0 --activate
           pnpm install --frozen-lockfile
 
+      - name: Type-check patched Agent Chrome server before resource writes
+        shell: bash
+        working-directory: ${{ runner.temp }}/agentchrome
+        run: pnpm --filter @agentchrome/server run typecheck
+
       - name: Verify Cloudflare read permissions before any resource writes
         shell: bash
         run: |
