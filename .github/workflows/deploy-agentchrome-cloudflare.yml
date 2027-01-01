@@ -153,6 +153,40 @@ jobs:
           # Wrangler requires the assets directory on the initial deploy; build-all fills it after the Worker URL is known.
           mkdir -p public
 
+      - name: Ensure the account workers.dev subdomain is registered
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.AGENT_CHROME_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.AGENT_CHROME_CLOUDFLARE_ACCOUNT_ID || secrets.AGENT_CHROME_CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const base = 'https://api.cloudflare.com/client/v4';
+          const headers = { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, Accept: 'application/json' };
+          const url = base + '/accounts/' + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + '/workers/subdomain';
+          const read = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+          let body = {};
+          try { body = await read.json(); } catch {}
+          if (read.ok && body.success === true && body.result?.subdomain) {
+            console.log('Existing workers.dev account subdomain is registered; name withheld.');
+            process.exit(0);
+          }
+          const subdomain = 'emmabledan';
+          const create = await fetch(url, {
+            method: 'PUT',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subdomain }),
+            signal: AbortSignal.timeout(15000),
+          });
+          let created = {};
+          try { created = await create.json(); } catch {}
+          if (!create.ok || created.success !== true || created.result?.subdomain !== subdomain) {
+            const codes = Array.isArray(created.errors) ? created.errors.map((e) => String(e.code ?? 'unknown')).slice(0, 4).join(',') : 'none';
+            throw new Error('Could not register the existing account subdomain (emmabledan.workers.dev); HTTP ' + create.status + ', errorCodes=' + codes + '. No Worker has been deployed.');
+          }
+          console.log('Registered the account workers.dev subdomain shown in Cloudflare dashboard.');
+          NODE
+
       - name: Create or reuse D1 and KV resources
         shell: bash
         working-directory: ${{ runner.temp }}/agentchrome/packages/server
