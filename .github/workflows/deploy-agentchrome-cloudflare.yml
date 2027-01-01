@@ -222,6 +222,7 @@ jobs:
 
       - name: Verify server info and interactive MCP tool contract
         shell: bash
+        working-directory: ${{ runner.temp }}/agentchrome
         run: |
           set -euo pipefail
           curl --silent --show-error --fail "$WORKER_URL/api/info" -o /tmp/agentchrome-info.json
