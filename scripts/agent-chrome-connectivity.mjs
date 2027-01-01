@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const ENDPOINT = 'https://agentchrome.dev/mcp';
+const ENDPOINT = (process.env.AGENT_CHROME_MCP_URL || 'https://agentchrome.dev/mcp').trim();
 
 function safeAgentChromeKeyType(value) {
   if (typeof value !== 'string' || !value) return 'missing';
@@ -60,6 +60,13 @@ function summarizeBrowserResult(result) {
   };
 }
 
+function interactiveToolMode(tools) {
+  const names = new Set(tools.map((tool) => tool.name));
+  if (names.has('computer')) return 'agent_computer';
+  if (['click', 'press_key', 'wait'].every((name) => names.has(name))) return 'chat_directory';
+  return 'incomplete';
+}
+
 function safeFailureCategory(error) {
   const code = typeof error?.code === 'string' ? error.code : '';
   const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
@@ -104,6 +111,9 @@ async function main() {
     assert.equal(safeAgentChromeKeyType('acm_dt_example'), 'device_token');
     assert.equal(safeAgentChromeKeyType('legacy-token'), 'unknown_prefix');
     assert.equal(safeAgentChromeKeyType(''), 'missing');
+    assert.equal(interactiveToolMode([{ name: 'computer' }]), 'agent_computer');
+    assert.equal(interactiveToolMode([{ name: 'click' }, { name: 'press_key' }, { name: 'wait' }]), 'chat_directory');
+    assert.equal(interactiveToolMode([{ name: 'navigate' }, { name: 'read_page' }]), 'incomplete');
 
     assert.equal(safeFailureCategory(new Error('missing_agent_chrome_secret')), 'missing_secret');
     assert.equal(safeFailureCategory(new Error('no_online_browser_profile')), 'no_online_profile');
@@ -122,7 +132,7 @@ async function main() {
   // authenticating this GitHub Actions MCP client.
   console.log(`Agent Chrome credential kind: ${safeAgentChromeKeyType(key)} (credential value withheld).`);
 
-  const client = new Client({ name: 'ChatGPT', version: '1.0.0' });
+  const client = new Client({ name: 'github-agent-chrome-connectivity-check', version: '1.0.0' });
   try {
     stage = 'connecting_to_mcp';
     const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
@@ -136,7 +146,7 @@ async function main() {
     // calling tools that mutate browser state. This inventory is used to wire the
     // actual gameplay adapter against verified names and schemas.
     const browserTools = tools.filter((tool) =>
-      /browser|tab|navigate|page|screenshot|click|type|key|wait/i.test(tool.name)
+      /browser|tab|navigate|page|screenshot|click|type|key|wait|computer/i.test(tool.name)
     );
     console.log(`Agent Chrome advertised browser-control tools: ${browserTools.length}`);
     for (const tool of browserTools) {
@@ -165,15 +175,15 @@ async function main() {
     }));
     console.log(`Agent Chrome MCP authentication passed. Paired profiles: ${summary.total}; online: ${summary.online}; profiles: ${JSON.stringify(profiles)}.`);
 
-    const requiredInteractiveTools = [
+    const requiredBaseTools = [
       'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
-      'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
-      'read_page', 'click', 'press_key', 'wait',
+      'wait_for', 'get_page_text', 'screenshot', 'tabs_close', 'read_page',
     ];
-    const missingInteractiveTools = requiredInteractiveTools.filter((name) => !tools.some((tool) => tool.name === name));
-    console.log(`Agent Chrome interactive gameplay contract: ${missingInteractiveTools.length === 0 ? 'available' : 'incomplete'}.`);
-    if (missingInteractiveTools.length > 0) {
-      console.error(`Missing interactive tools: ${missingInteractiveTools.join(', ')}`);
+    const missingBaseTools = requiredBaseTools.filter((name) => !tools.some((tool) => tool.name === name));
+    const controlMode = interactiveToolMode(tools);
+    console.log(`Agent Chrome interactive gameplay contract: ${missingBaseTools.length === 0 && controlMode !== 'incomplete' ? 'available' : 'incomplete'} (mode=${controlMode}).`);
+    if (missingBaseTools.length > 0 || controlMode === 'incomplete') {
+      console.error(`Missing base tools: ${missingBaseTools.join(', ') || 'none'}; interactive control mode: ${controlMode} (expected computer or click+press_key+wait).`);
       throw new Error('interactive_gameplay_tools_missing');
     }
 

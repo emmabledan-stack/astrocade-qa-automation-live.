@@ -30,4 +30,5 @@ jobs:
       - name: Authenticate to Agent Chrome and check paired-browser presence
         env:
           AGENT_CHROME_MCP_KEY: ${{ secrets.AGENT_CHROME_MCP_KEY }}
+          AGENT_CHROME_MCP_URL: ${{ vars.AGENT_CHROME_MCP_URL || secrets.AGENT_CHROME_MCP_URL || 'https://agentchrome.dev/mcp' }}
         run: bun scripts/agent-chrome-connectivity.mjs
