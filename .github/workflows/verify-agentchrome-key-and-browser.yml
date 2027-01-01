@@ -1,0 +1,119 @@
+name: Verify Agent Chrome MCP Key and Browser Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hold:
+    if: ${{ github.actor != github.repository_owner }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Owner-only guard
+        run: |
+          echo "Only the repository owner can run this private connection check." >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    if: ${{ github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AGENT_CHROME_MCP_URL: ${{ vars.AGENT_CHROME_MCP_URL || secrets.AGENT_CHROME_MCP_URL }}
+      AGENT_CHROME_MCP_KEY: ${{ secrets.AGENT_CHROME_MCP_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --omit=dev
+
+      - name: Authenticate and verify the live Chrome connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${AGENT_CHROME_MCP_URL:-}" ] || { echo "::error::AGENT_CHROME_MCP_URL is missing."; exit 1; }
+          [ -n "${AGENT_CHROME_MCP_KEY:-}" ] || { echo "::error::AGENT_CHROME_MCP_KEY is missing."; exit 1; }
+          export AGENT_CHROME_MCP_URL AGENT_CHROME_MCP_KEY
+          node --input-type=module <<'NODE'
+          import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+          import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+          function endpointFor(value) {
+            let value2 = value.trim().replace(/\\/+$/, '');
+            return value2.endsWith('/mcp') ? value2 : value2 + '/mcp';
+          }
+
+          const endpoint = endpointFor(process.env.AGENT_CHROME_MCP_URL || '');
+          if (endpoint === 'https://agentchrome.dev/mcp') {
+            throw new Error('Refusing the public Agent Chrome endpoint; private Worker required.');
+          }
+
+          const client = new Client({ name: 'agentchrome-connection-verifier', version: '1.0.0' });
+          let connected = false;
+          try {
+            await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), {
+              requestInit: { headers: { Authorization: 'Bearer ' + process.env.AGENT_CHROME_MCP_KEY } },
+            }));
+            connected = true;
+
+            const { tools } = await client.listTools();
+            const names = new Set(tools.map((tool) => tool.name));
+            for (const required of ['list_browsers', 'computer']) {
+              if (!names.has(required)) throw new Error('Authenticated MCP server is missing required tool: ' + required);
+            }
+
+            const browserResult = await client.callTool({ name: 'list_browsers', arguments: {} });
+            if (browserResult.isError === true) throw new Error('MCP authentication worked, but list_browsers returned an error.');
+
+            const textParts = (browserResult.content || [])
+              .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+              .map((part) => part.text);
+            const raw = textParts.join('\\n').trim();
+            if (!raw) throw new Error('list_browsers returned no readable browser status.');
+
+            let parsed;
+            try { parsed = JSON.parse(raw); }
+            catch { throw new Error('list_browsers returned an unexpected response format; no browser status was assumed.'); }
+
+            const browsers = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.browsers) ? parsed.browsers : []);
+            const online = browsers.filter((browser) => browser && browser.online === true);
+            const safeProfiles = browsers.map((browser) => ({
+              name: browser.name || 'Unnamed profile',
+              online: browser.online === true,
+              extensionVersion: browser.extensionVersion || null,
+              lastSeen: browser.lastSeen || null,
+            }));
+
+            console.log('MCP authentication: PASS');
+            console.log('Required browser tools: PASS');
+            console.log('Browser profiles: ' + JSON.stringify(safeProfiles));
+
+            if (online.length === 0) {
+              throw new Error('The MCP key authenticated successfully, but no Chrome profile is currently online. Open the private Agent Chrome extension and retry this workflow.');
+            }
+
+            console.log('Live Chrome connection: PASS (' + online.length + ' online profile(s)).');
+            const summary = [
+              '## Agent Chrome connection verification',
+              '',
+              '- MCP authentication with the configured GitHub secret: **PASS**',
+              '- Private Agent Chrome browser tools: **PASS**',
+              '- Live Chrome profile: **ONLINE**',
+              '- Online profile count: ' + online.length,
+              '- Raw MCP key: **not displayed, exported, or written to artifacts**',
+              '',
+              'The configured key authenticates to the private MCP server and at least one Chrome profile is live.'
+            ].join('\\n');
+            await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY, summary + '\\n'));
+          } finally {
+            if (connected) await client.close();
+          }
+          NODE
