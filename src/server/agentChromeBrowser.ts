@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const ENDPOINT = 'https://agentchrome.dev/mcp';
+const ENDPOINT = (process.env.AGENT_CHROME_MCP_URL || 'https://agentchrome.dev/mcp').trim();
 
 // Avoid repeated handshakes after a disconnect, but retry on a later QA run so a
 // recovered Agent Chrome session is not disabled for the lifetime of a warm server.
@@ -135,6 +135,52 @@ export function hasVerifiedGameplayEvidence(input: {
     input.gameplayVisualChanged;
 }
 
+export type AgentChromeInteractionAction = 'click' | 'press_key' | 'wait';
+
+export function hasAgentChromeInteractiveControls(toolNames: string[]): boolean {
+  const available = new Set(toolNames);
+  const directoryControls = ['click', 'press_key', 'wait'].every((name) => available.has(name));
+  return directoryControls || available.has('computer');
+}
+
+export function createAgentChromeActionCall(
+  toolNames: string[],
+  action: AgentChromeInteractionAction,
+  args: Record<string, unknown>,
+): { name: string; arguments: Record<string, unknown> } {
+  const available = new Set(toolNames);
+  if (['click', 'press_key', 'wait'].every((name) => available.has(name))) {
+    return { name: action, arguments: args };
+  }
+  if (!available.has('computer')) throw new Error('interactive_tool_not_available');
+
+  const common = {
+    ...(typeof args.tabId === 'number' ? { tabId: args.tabId } : {}),
+    ...(typeof args.browser === 'string' ? { browser: args.browser } : {}),
+  };
+  if (action === 'click') {
+    return {
+      name: 'computer',
+      arguments: {
+        action: 'left_click',
+        ...(typeof args.ref === 'string' ? { ref: args.ref } : {}),
+        ...(Array.isArray(args.coordinate) ? { coordinate: args.coordinate } : {}),
+        ...common,
+      },
+    };
+  }
+  if (action === 'press_key') {
+    return {
+      name: 'computer',
+      arguments: { action: 'key', text: String(args.keys ?? ''), ...common },
+    };
+  }
+  return {
+    name: 'computer',
+    arguments: { action: 'wait', duration: Number(args.seconds ?? 0), ...common },
+  };
+}
+
 function findStartControlRef(page: string): string | undefined {
   const line = page.split(/\r?\n/).find((entry) =>
     /\b(button|link)\b/i.test(entry) &&
@@ -146,8 +192,9 @@ function findStartControlRef(page: string): string | undefined {
 
 /**
  * Agent Chrome gets first access to the authenticated owner-only draft preview.
- * If the authenticated MCP endpoint advertises click/keyboard tools, this adapter
- * starts the game and sends a gameplay input. Playwright remains the independent
+ * If the authenticated MCP endpoint advertises either the agent `computer` tool
+ * or the chat directory click/keyboard tools, this adapter starts the game and
+ * sends gameplay inputs. Playwright remains the independent
  * telemetry runner and immediate fallback when Agent Chrome is unavailable.
  */
 export async function runAgentChromeVisualPreflight(
@@ -182,7 +229,7 @@ export async function runAgentChromeVisualPreflight(
     };
   }
 
-  const client = new Client({ name: 'ChatGPT', version: '1.0.0' });
+  const client = new Client({ name: 'astrocade-agent-chrome-visual-qa', version: '1.0.0' });
   let tabId: number | undefined;
   let browserId: string | undefined;
   let stage = 'connecting';
@@ -196,10 +243,9 @@ export async function runAgentChromeVisualPreflight(
     const toolNames = new Set(tools.map((tool) => tool.name));
     const required = [
       'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
-      'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
-      'read_page', 'click', 'press_key', 'wait',
+      'wait_for', 'get_page_text', 'screenshot', 'tabs_close', 'read_page',
     ];
-    if (required.some((name) => !toolNames.has(name))) {
+    if (required.some((name) => !toolNames.has(name)) || !hasAgentChromeInteractiveControls([...toolNames])) {
       // Fail before opening any tab: a visual-only session is not a game test.
       throw new Error('required_gameplay_tools_missing');
     }
@@ -264,16 +310,11 @@ export async function runAgentChromeVisualPreflight(
       if (!resultFailed(page)) {
         const startRef = findStartControlRef(textContent(page));
         if (startRef) {
-          const clicked = await client.callTool({
-            name: 'click',
-            arguments: { ref: startRef, tabId, button: 'left', browser: browserId },
-          });
+          const clickCall = createAgentChromeActionCall([...toolNames], 'click', { ref: startRef, tabId, button: 'left', browser: browserId });
+          const clicked = await client.callTool(clickCall);
           if (!resultFailed(clicked)) {
             startControlClicked = true;
-            await client.callTool({
-              name: 'wait',
-              arguments: { seconds: 1, tabId, browser: browserId },
-            });
+            await client.callTool(createAgentChromeActionCall([...toolNames], 'wait', { seconds: 1, tabId, browser: browserId }));
             // Take the baseline after Start/Play so a menu-to-game transition
             // cannot be mistaken for a response to gameplay controls.
             const beforeInput = await client.callTool({
@@ -285,15 +326,9 @@ export async function runAgentChromeVisualPreflight(
             // can never be mistaken for a gameplay session.
             const keysToTry = selectAgentChromeGameplayKeys(gameplayKeys);
             for (const keys of keysToTry) {
-              const input = await client.callTool({
-                name: 'press_key',
-                arguments: { keys, tabId, browser: browserId },
-              });
+              const input = await client.callTool(createAgentChromeActionCall([...toolNames], 'press_key', { keys, tabId, browser: browserId }));
               if (!resultFailed(input)) gameplayInputsSent.push(keys);
-              await client.callTool({
-                name: 'wait',
-                arguments: { seconds: 1, tabId, browser: browserId },
-              });
+              await client.callTool(createAgentChromeActionCall([...toolNames], 'wait', { seconds: 1, tabId, browser: browserId }));
             }
             gameplayInputSent = gameplayInputsSent.length >= 3;
             const afterInput = await client.callTool({
