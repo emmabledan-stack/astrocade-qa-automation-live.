@@ -1,0 +1,53 @@
+name: Generate Self-Hosted Agent Chrome Pairing Code
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hold:
+    if: ${{ github.actor != github.repository_owner }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record owner-only hold
+        run: echo "Only the repository owner can generate a single-use Agent Chrome pairing code." >> "$GITHUB_STEP_SUMMARY"
+
+  pairing:
+    if: ${{ github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AGENT_CHROME_MCP_URL: ${{ vars.AGENT_CHROME_MCP_URL || secrets.AGENT_CHROME_MCP_URL }}
+      AGENT_CHROME_MCP_KEY: ${{ secrets.AGENT_CHROME_MCP_KEY }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --omit=dev
+
+      - name: Generate one-time pairing code
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${AGENT_CHROME_MCP_URL:-}" ] || { echo "::error::AGENT_CHROME_MCP_URL is not configured; deploy the private Worker first."; exit 1; }
+          [ -n "${AGENT_CHROME_MCP_KEY:-}" ] || { echo "::error::Missing AGENT_CHROME_MCP_KEY."; exit 1; }
+          node scripts/agentchrome-pairing-code.mjs > /tmp/agentchrome-pairing-code.txt
+          {
+            echo "## Self-hosted Agent Chrome pairing code"
+            echo
+            echo "**Single use; expires in 15 minutes.** Enter this code in the Agent Chrome extension popup in the new QA Chrome profile."
+            echo
+            cat /tmp/agentchrome-pairing-code.txt
+            echo
+            echo "Do not share this code. It can pair one browser to your private Agent Chrome account."
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f /tmp/agentchrome-pairing-code.txt
