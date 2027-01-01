@@ -729,6 +729,18 @@ export async function runRealGameplayTest(input: RunGameplayTestInput): Promise<
       .filter((action) => action.type === 'key' && typeof action.key === 'string')
       .map((action) => action.key as string);
     agentChromeInspection = await runAgentChromeVisualPreflight(draftPlayUrl, agentChromeGameplayKeys);
+    console.info('[AgentChrome] gameplay_preflight', JSON.stringify({
+      status: agentChromeInspection.status,
+      detail: agentChromeInspection.detail,
+      screenshotCaptured: agentChromeInspection.screenshotCaptured,
+      interactiveControlsAvailable: agentChromeInspection.interactiveControlsAvailable,
+      startControlClicked: agentChromeInspection.startControlClicked === true,
+      gameplayInputsSent: agentChromeInspection.gameplayInputsSent ?? [],
+      gameplayVisualChanged: agentChromeInspection.gameplayVisualChanged === true,
+      gameplayVerified: agentChromeInspection.gameplayVerified === true,
+      privateDraftPreviewUrlAvailable: Boolean(draftPlayUrl),
+      playwrightFallbackRequired: shouldUsePlaywrightFallback(agentChromeInspection),
+    }));
 
     if (shouldUsePlaywrightFallback(agentChromeInspection)) {
     let browser: Browser;

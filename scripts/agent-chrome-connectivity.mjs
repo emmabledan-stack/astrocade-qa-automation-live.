@@ -130,7 +130,11 @@ async function main() {
         inputSchema: tool.inputSchema ?? null,
       })}`);
     }
-    const requiredInteractiveTools = ['read_page', 'click', 'press_key', 'wait'];
+    const requiredInteractiveTools = [
+      'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
+      'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
+      'read_page', 'click', 'press_key', 'wait',
+    ];
     const missingInteractiveTools = requiredInteractiveTools.filter((name) => !tools.some((tool) => tool.name === name));
     console.log(`Agent Chrome interactive gameplay contract: ${missingInteractiveTools.length === 0 ? 'available' : 'incomplete'}.`);
     if (missingInteractiveTools.length > 0) {
