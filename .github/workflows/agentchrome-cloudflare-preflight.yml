@@ -62,6 +62,7 @@ jobs:
               console.log(`slot=${slot.name} accountResourceChecks=skipped_missing_account_id`);
               continue;
             }
+            await probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/workers/subdomain`, 'workers_subdomain_read');
             const checks = await Promise.all([
               probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/workers/scripts`, 'workers_scripts_read'),
               probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/d1/database`, 'd1_read'),
