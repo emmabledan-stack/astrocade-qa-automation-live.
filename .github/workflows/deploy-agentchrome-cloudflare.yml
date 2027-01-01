@@ -196,8 +196,9 @@ jobs:
         run: |
           set -euo pipefail
           ACM_DEFAULT_SERVER="$WORKER_URL" node scripts/build-all.mjs
-          npx --prefix packages/server wrangler deploy --config packages/server/wrangler.self.jsonc
-          head -c 48 /dev/urandom | base64 | tr -d '\n' | npx --prefix packages/server wrangler secret put SESSION_SECRET --config packages/server/wrangler.self.jsonc
+          cd packages/server
+          npx wrangler deploy --config wrangler.self.jsonc
+          head -c 48 /dev/urandom | base64 | tr -d '\n' | npx wrangler secret put SESSION_SECRET --config wrangler.self.jsonc
 
       - name: Seed the existing GitHub Agent Chrome account key without exposing it
         shell: bash
