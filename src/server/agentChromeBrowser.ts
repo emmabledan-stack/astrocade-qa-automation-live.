@@ -337,9 +337,9 @@ export async function runAgentChromeVisualPreflight(
       agentChromeCircuitOpenUntil = Date.now() + AGENT_CHROME_CIRCUIT_COOLDOWN_MS;
     }
     const safeFailure = message
-      .replace(/Bearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
+      .replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]')
       .replace(/[A-Za-z0-9_-]{48,}/g, '[redacted]')
-      .replace(/[\\r\\n]+/g, ' ')
+      .replace(/[\r\n]+/g, ' ')
       .slice(0, 180);
     return {
       status: 'unavailable',
