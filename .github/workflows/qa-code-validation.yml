@@ -124,5 +124,11 @@ jobs:
       - name: Test Agent Chrome response parsing offline (no network or credentials)
         run: bun scripts/agent-chrome-connectivity.mjs --self-test
 
+      - name: Syntax-check Agent Chrome pairing helper
+        run: node --check scripts/agentchrome-pairing-code.mjs
+
+      - name: Parse self-hosted Agent Chrome workflow YAML
+        run: ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .github/workflows/deploy-agentchrome-cloudflare.yml .github/workflows/agentchrome-pairing-code.yml
+
       - name: Unit and regression tests (no live Astrocade connection)
         run: bunx tsx --test src/lib/*.test.ts src/server/*.test.ts
