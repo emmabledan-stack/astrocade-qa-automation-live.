@@ -4,6 +4,13 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const ENDPOINT = 'https://agentchrome.dev/mcp';
 
+function safeAgentChromeKeyType(value) {
+  if (typeof value !== 'string' || !value) return 'missing';
+  if (value.startsWith('acm_sk_')) return 'account_key';
+  if (value.startsWith('acm_dt_')) return 'device_token';
+  return 'unknown_prefix';
+}
+
 function browserRecordsFromResult(result) {
   if (result?.isError) throw new Error('browser_list_tool_failed');
 
@@ -93,6 +100,11 @@ async function main() {
     });
     assert.deepEqual(emptyAccountResult, { total: 0, online: 0 });
 
+    assert.equal(safeAgentChromeKeyType('acm_sk_example'), 'account_key');
+    assert.equal(safeAgentChromeKeyType('acm_dt_example'), 'device_token');
+    assert.equal(safeAgentChromeKeyType('legacy-token'), 'unknown_prefix');
+    assert.equal(safeAgentChromeKeyType(''), 'missing');
+
     assert.equal(safeFailureCategory(new Error('missing_agent_chrome_secret')), 'missing_secret');
     assert.equal(safeFailureCategory(new Error('no_online_browser_profile')), 'no_online_profile');
     assert.equal(safeFailureCategory(Object.assign(new Error('request failed'), { status: 401 })), 'authentication_rejected');
@@ -105,6 +117,10 @@ async function main() {
   let stage = 'checking_secret';
   const key = process.env.AGENT_CHROME_MCP_KEY;
   if (!key) throw new Error('missing_agent_chrome_secret');
+  // Distinguish an account key from a paired-browser device token without ever
+  // printing or hashing the secret itself. Only an account key is suitable for
+  // authenticating this GitHub Actions MCP client.
+  console.log(`Agent Chrome credential kind: ${safeAgentChromeKeyType(key)} (credential value withheld).`);
 
   const client = new Client({ name: 'github-agent-chrome-connectivity-check', version: '1.0.0' });
   try {
