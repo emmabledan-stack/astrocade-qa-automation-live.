@@ -146,6 +146,25 @@ async function main() {
         inputSchema: tool.inputSchema ?? null,
       })}`);
     }
+    const browserTool = tools.find((tool) => tool.name === 'list_browsers');
+    if (!browserTool) throw new Error('list_browsers_tool_not_advertised');
+
+    // Check the paired profile before enforcing the interactive tool contract.
+    // This distinguishes a mismatched account key / unpaired browser from a
+    // server-side tool-set restriction, without opening or changing any tabs.
+    stage = 'calling_list_browsers';
+    const result = await client.callTool({ name: browserTool.name, arguments: {} });
+
+    stage = 'parsing_browser_list';
+    const summary = summarizeBrowserResult(result);
+    const profiles = browserRecordsFromResult(result).map((browser) => ({
+      id: typeof browser?.id === 'string' ? browser.id : undefined,
+      name: typeof browser?.name === 'string' ? browser.name : undefined,
+      online: browser?.online === true,
+      extensionVersion: typeof browser?.extensionVersion === 'string' ? browser.extensionVersion : undefined,
+    }));
+    console.log(`Agent Chrome MCP authentication passed. Paired profiles: ${summary.total}; online: ${summary.online}; profiles: ${JSON.stringify(profiles)}.`);
+
     const requiredInteractiveTools = [
       'list_browsers', 'select_browser', 'tabs_create', 'tabs_context',
       'wait_for', 'get_page_text', 'screenshot', 'tabs_close',
@@ -158,16 +177,6 @@ async function main() {
       throw new Error('interactive_gameplay_tools_missing');
     }
 
-    const browserTool = tools.find((tool) => tool.name === 'list_browsers');
-    if (!browserTool) throw new Error('list_browsers_tool_not_advertised');
-
-    stage = 'calling_list_browsers';
-    const result = await client.callTool({ name: browserTool.name, arguments: {} });
-
-    stage = 'parsing_browser_list';
-    const summary = summarizeBrowserResult(result);
-
-    console.log(`Agent Chrome MCP authentication passed. Paired profiles: ${summary.total}; online: ${summary.online}.`);
     if (summary.online < 1) {
       stage = 'checking_browser_presence';
       throw new Error('no_online_browser_profile');
