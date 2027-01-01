@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-const ENDPOINT = (process.env.AGENT_CHROME_MCP_URL || 'https://agentchrome.dev/mcp').trim();
+function normalizeEndpoint(value) {
+  const endpoint = (value || 'https://agentchrome.dev/mcp').trim().replace(/\\/+$/, '');
+  if (!endpoint) return 'https://agentchrome.dev/mcp';
+  return endpoint.endsWith('/mcp') ? endpoint : endpoint + '/mcp';
+}
+
+const ENDPOINT = normalizeEndpoint(process.env.AGENT_CHROME_MCP_URL);
 
 function safeAgentChromeKeyType(value) {
   if (typeof value !== 'string' || !value) return 'missing';
@@ -111,6 +117,8 @@ async function main() {
     assert.equal(safeAgentChromeKeyType('acm_dt_example'), 'device_token');
     assert.equal(safeAgentChromeKeyType('legacy-token'), 'unknown_prefix');
     assert.equal(safeAgentChromeKeyType(''), 'missing');
+    assert.equal(normalizeEndpoint('https://retroforge-agentchrome.emmabledan.workers.dev'), 'https://retroforge-agentchrome.emmabledan.workers.dev/mcp');
+    assert.equal(normalizeEndpoint('https://retroforge-agentchrome.emmabledan.workers.dev/mcp/'), 'https://retroforge-agentchrome.emmabledan.workers.dev/mcp');
     assert.equal(interactiveToolMode([{ name: 'computer' }]), 'agent_computer');
     assert.equal(interactiveToolMode([{ name: 'click' }, { name: 'press_key' }, { name: 'wait' }]), 'chat_directory');
     assert.equal(interactiveToolMode([{ name: 'navigate' }, { name: 'read_page' }]), 'incomplete');
