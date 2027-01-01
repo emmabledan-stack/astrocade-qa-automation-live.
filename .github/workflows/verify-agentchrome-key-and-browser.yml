@@ -47,7 +47,7 @@ jobs:
           import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
           function endpointFor(value) {
-            let value2 = value.trim().replace(/\\/+$/, '');
+            let value2 = value.trim().replace(/\/+$/, '');
             return value2.endsWith('/mcp') ? value2 : value2 + '/mcp';
           }
 
@@ -76,7 +76,7 @@ jobs:
             const textParts = (browserResult.content || [])
               .filter((part) => part?.type === 'text' && typeof part.text === 'string')
               .map((part) => part.text);
-            const raw = textParts.join('\\n').trim();
+            const raw = textParts.join('\n').trim();
             if (!raw) throw new Error('list_browsers returned no readable browser status.');
 
             let parsed;
@@ -111,8 +111,8 @@ jobs:
               '- Raw MCP key: **not displayed, exported, or written to artifacts**',
               '',
               'The configured key authenticates to the private MCP server and at least one Chrome profile is live.'
-            ].join('\\n');
-            await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY, summary + '\\n'));
+            ].join('\n');
+            await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY, summary + '\n'));
           } finally {
             if (connected) await client.close();
           }
