@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasVerifiedGameplayEvidence, isAgentChromeCircuitOpen, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
+import { createAgentChromeActionCall, hasAgentChromeInteractiveControls, hasVerifiedGameplayEvidence, isAgentChromeCircuitOpen, runAgentChromeVisualPreflight, selectAgentChromeGameplayKeys, shouldUsePlaywrightFallback } from './agentChromeBrowser.ts';
 
 test('Agent Chrome visual preflight skips cleanly when no preview URL or key is configured', async () => {
   const previous = process.env.AGENT_CHROME_MCP_KEY;
@@ -84,4 +84,34 @@ test('Playwright runs only when Agent Chrome did not verify gameplay', () => {
     gameplayVerified: false,
   }), true);
   assert.equal(shouldUsePlaywrightFallback(undefined), true);
+});
+
+test('Agent Chrome accepts either the agent computer tool or the chat directory controls', () => {
+  assert.equal(hasAgentChromeInteractiveControls(['list_browsers', 'computer']), true);
+  assert.equal(hasAgentChromeInteractiveControls(['click', 'press_key', 'wait']), true);
+  assert.equal(hasAgentChromeInteractiveControls(['list_browsers', 'tabs_create', 'navigate']), false);
+  assert.equal(hasAgentChromeInteractiveControls(['click', 'press_key']), false);
+});
+
+test('Agent Chrome maps gameplay interactions onto the computer tool for agent-profile sessions', () => {
+  const names = ['computer'];
+  assert.deepEqual(
+    createAgentChromeActionCall(names, 'click', { ref: 'ref_12', tabId: 7, button: 'left', browser: 'Emmab' }),
+    { name: 'computer', arguments: { action: 'left_click', ref: 'ref_12', tabId: 7, browser: 'Emmab' } },
+  );
+  assert.deepEqual(
+    createAgentChromeActionCall(names, 'press_key', { keys: 'ArrowLeft', tabId: 7, browser: 'Emmab' }),
+    { name: 'computer', arguments: { action: 'key', text: 'ArrowLeft', tabId: 7, browser: 'Emmab' } },
+  );
+  assert.deepEqual(
+    createAgentChromeActionCall(names, 'wait', { seconds: 1, tabId: 7, browser: 'Emmab' }),
+    { name: 'computer', arguments: { action: 'wait', duration: 1, tabId: 7, browser: 'Emmab' } },
+  );
+});
+
+test('Agent Chrome preserves the directory action calls when the chat tool set is advertised', () => {
+  assert.deepEqual(
+    createAgentChromeActionCall(['click', 'press_key', 'wait'], 'press_key', { keys: 'Space', tabId: 3, browser: 'Emmab' }),
+    { name: 'press_key', arguments: { keys: 'Space', tabId: 3, browser: 'Emmab' } },
+  );
 });
