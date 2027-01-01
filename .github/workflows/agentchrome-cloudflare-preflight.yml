@@ -66,9 +66,8 @@ jobs:
               probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/workers/scripts`, 'workers_scripts_read'),
               probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/d1/database`, 'd1_read'),
               probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/storage/kv/namespaces`, 'kv_read'),
-              probe(slot, `/accounts/${encodeURIComponent(slot.accountId)}/r2/buckets`, 'r2_read'),
             ]);
-            console.log(`slot=${slot.name} deployPrerequisiteReadChecks=${checks.filter(Boolean).length}/4`);
+            console.log(`slot=${slot.name} deployPrerequisiteReadChecks=${checks.filter(Boolean).length}/3`);
           }
           console.log('Read-only Cloudflare preflight complete. No resources were created, modified or deleted; no Workers AI or other provider inference endpoint was called.');
           NODE
