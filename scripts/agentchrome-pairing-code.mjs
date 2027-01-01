@@ -7,10 +7,12 @@ if (!endpoint || !key) throw new Error('AGENT_CHROME_MCP_URL and AGENT_CHROME_MC
 if (endpoint === 'https://agentchrome.dev/mcp') throw new Error('The self-hosted Agent Chrome endpoint has not been configured.');
 
 const client = new Client({ name: 'astrocade-agent-chrome-pairing', version: '1.0.0' });
+let connected = false;
 try {
   await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), {
     requestInit: { headers: { Authorization: 'Bearer ' + key } },
   }));
+  connected = true;
   const { tools } = await client.listTools();
   const names = new Set(tools.map((tool) => tool.name));
   if (!names.has('computer')) throw new Error('The self-hosted Agent Chrome computer tool is unavailable.');
@@ -24,5 +26,5 @@ try {
   if (!output || result.isError === true) throw new Error('Agent Chrome did not return a valid pairing code.');
   process.stdout.write(output + '\n');
 } finally {
-  await client.close();
+  if (connected) await client.close();
 }
