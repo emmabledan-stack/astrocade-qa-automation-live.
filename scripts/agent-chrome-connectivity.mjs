@@ -122,7 +122,7 @@ async function main() {
   // authenticating this GitHub Actions MCP client.
   console.log(`Agent Chrome credential kind: ${safeAgentChromeKeyType(key)} (credential value withheld).`);
 
-  const client = new Client({ name: 'github-agent-chrome-connectivity-check', version: '1.0.0' });
+  const client = new Client({ name: 'ChatGPT', version: '1.0.0' });
   try {
     stage = 'connecting_to_mcp';
     const transport = new StreamableHTTPClientTransport(new URL(ENDPOINT), {
